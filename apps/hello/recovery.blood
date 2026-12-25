@@ -1,0 +1,17 @@
+namespace hello;
+
+/// Explicit diagnostic for a dedicated test bot. No registration or REST actions.
+priv fn resume_check() -> u8 needs {
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env,
+    std.sys.Stdio, http.HostLookup, http.Client, std.tasks.Tasks
+} {
+    let .Some(token) = bdiscord.bot_token() else {std.sys.Stdio.eprintln("Missing DISCORD_BOT_TOKEN");return 2}
+    let gate = std.sync.Channel.new<bdiscord.StartGate>(1)
+    let _ = gate.send(bdiscord.StartGate.new(bdiscord.SessionStartLimit {remaining:1,max_concurrency:1}))
+    let bot = bdiscord.Client {probe_resume:true}
+    let report = bot.run_report(token,180,gate)
+    let _ = std.sync.Channel.into_vec(move gate)
+    let m = report.metrics
+    std.sys.Stdio.eprintln("connections=${m.connections} ready=${m.ready} acks=${m.acks} interrupted=${m.interrupted} resume_sent=${m.resume_sent} resumed=${m.resumed} recovery_acks=${m.recovery_acks} close=${report.close} completion=${report.completion}")
+    if report.resume_verified() {0u8} else {1u8}
+}

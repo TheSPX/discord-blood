@@ -333,10 +333,10 @@ pub fn slash_answer(token: str, call: SlashCall) -> Result<str, str> needs { std
     let cfg = match default_category() { .Some(c) => c, .None => "" }
     let local = call.clone()
     local.category = cfg
-    execute_command(token, local)
+    provide { RunLimits } { execute_command(token, local) }
 }
 
-priv fn execute_command(token: str, call: SlashCall) -> Result<str,str> needs { http.Client, std.sys.Clock } {
+priv fn execute_command(token: str, call: SlashCall) -> Result<str,str> needs { WorkerLimits, http.Client, std.sys.Clock } {
     if !command_allowed(call.name, call.permissions) {
         let label: str = permission_label(call.name)
         return .Ok(message_data_text("you need the ${label} permission to use /${call.name}"))
@@ -372,7 +372,7 @@ priv fn execute_command(token: str, call: SlashCall) -> Result<str,str> needs { 
     if call.name == "channel" {
         let cat = call.category.clone()
         if !valid_id(cat) { return .Ok(message_data_text("Invalid category.")) }
-        let check = rest_call_nowait(RestRequest { token: token.clone(), path: "/channels/${cat}" })
+        let check = worker_http(RestRequest { token: token.clone(), path: "/channels/${cat}" })
         let .Ok(category) = check else { return .Err("category lookup failed") }
         if category.status != 200 { return .Ok(message_data_text("Cannot verify category.")) }
         let .Ok(info) = decode_json(category.body) else { return .Err("invalid category data") }
@@ -381,7 +381,7 @@ priv fn execute_command(token: str, call: SlashCall) -> Result<str,str> needs { 
         }
         let body: str = "{\"name\":${json_string(call.option)},\"type\":0,\"parent_id\":${json_string(cat)}}"
         let path: str = "/guilds/${call.guild}/channels"
-        match rest_call_nowait(RestRequest { token: token.clone(), method: "POST", path: path, body: body }) {
+        match worker_http(RestRequest { token: token.clone(), method: "POST", path: path, body: body }) {
             .Ok(reply) => if reply.status == 200u16 || reply.status == 201u16 {
                 match decode_json(reply.body) {
                     .Ok(v) => .Ok(message_data_text("created channel ${json_str(v, "name")} (id ${json_str(v, "id")}) under category ${cat}")),
@@ -395,7 +395,7 @@ priv fn execute_command(token: str, call: SlashCall) -> Result<str,str> needs { 
     } else if call.name == "role" {
         let body: str = "{\"name\":${json_string(call.option)}}"
         let path: str = "/guilds/${call.guild}/roles"
-        match rest_call_nowait(RestRequest { token: token.clone(), method: "POST", path: path, body: body }) {
+        match worker_http(RestRequest { token: token.clone(), method: "POST", path: path, body: body }) {
             .Ok(reply) => if reply.status == 200u16 || reply.status == 201u16 {
                 match decode_json(reply.body) {
                     .Ok(v) => .Ok(message_data_text("created role ${json_str(v, "name")} (id ${json_str(v, "id")})")),
@@ -408,7 +408,7 @@ priv fn execute_command(token: str, call: SlashCall) -> Result<str,str> needs { 
         }
     } else if call.name == "member" {
         let path: str = "/guilds/${call.guild}/members/${call.option}"
-        match rest_call_nowait(RestRequest { token: token.clone(), method: "GET", path: path, body: "" }) {
+        match worker_http(RestRequest { token: token.clone(), method: "GET", path: path, body: "" }) {
             .Ok(reply) => if reply.status == 200u16 {
                 match decode_json(reply.body) {
                     .Ok(v) => .Ok(message_data_text("member ${user_username(v)} (nick ${json_str(v, "nick")}) joined ${json_str(v, "joined_at")}")),
@@ -421,7 +421,7 @@ priv fn execute_command(token: str, call: SlashCall) -> Result<str,str> needs { 
         }
     } else if call.name == "user" {
         let path: str = "/users/${call.option}"
-        match rest_call_nowait(RestRequest { token: token.clone(), method: "GET", path: path, body: "" }) {
+        match worker_http(RestRequest { token: token.clone(), method: "GET", path: path, body: "" }) {
             .Ok(reply) => if reply.status == 200u16 {
                 match decode_json(reply.body) {
                     .Ok(v) => .Ok(message_data_text("user ${json_str(v, "username")} (id ${json_str(v, "id")})")),
@@ -435,7 +435,7 @@ priv fn execute_command(token: str, call: SlashCall) -> Result<str,str> needs { 
     } else if call.name == "thread" {
         let body: str = "{\"name\":${json_string(call.option)},\"type\":11}"
         let path: str = "/channels/${call.channel}/threads"
-        match rest_call_nowait(RestRequest { token: token.clone(), method: "POST", path: path, body: body }) {
+        match worker_http(RestRequest { token: token.clone(), method: "POST", path: path, body: body }) {
             .Ok(reply) => if reply.status == 200u16 || reply.status == 201u16 {
                 match decode_json(reply.body) {
                     .Ok(v) => .Ok(message_data_text("created thread ${json_str(v, "name")} (id ${json_str(v, "id")})")),
@@ -449,7 +449,7 @@ priv fn execute_command(token: str, call: SlashCall) -> Result<str,str> needs { 
     } else if call.name == "button" {
         .Ok(button_payload("button from Blood", "Click me", "blood_ping"))
     } else if call.name == "purge" {
-        match purge_channel(token,call.channel,strict_decimal(call.option)) {
+        match worker_purge(token,call.channel,strict_decimal(call.option)) {
             .Ok(msg) => .Ok(message_data_text(msg)),
             .Err(msg) => .Ok(message_data_text(msg)),
         }
@@ -459,13 +459,13 @@ priv fn execute_command(token: str, call: SlashCall) -> Result<str,str> needs { 
 }
 
 /// POSTs JSON `body` to `path` with the bot `token` and returns the reply.
-priv fn post_json(token: str, path: str, body: str) -> Result<RestReply, str> needs { http.Client } {
-    rest_call_nowait(RestRequest { token: token.clone(), method: "POST", path: path.clone(), body: body.clone() })
+priv fn post_json(token: str, path: str, body: str) -> Result<RestReply, str> needs { WorkerLimits, http.Client, std.sys.Clock } {
+    worker_http(RestRequest { token: token.clone(), method: "POST", path: path.clone(), body: body.clone() })
 }
 
 /// PATCHes JSON `body` to `path` with the bot `token` and returns the reply.
-priv fn patch_json(token: str, path: str, body: str) -> Result<RestReply, str> needs { http.Client } {
-    rest_call_nowait(RestRequest { token: token.clone(), method: "PATCH", path: path.clone(), body: body.clone() })
+priv fn patch_json(token: str, path: str, body: str) -> Result<RestReply, str> needs { WorkerLimits, http.Client, std.sys.Clock } {
+    worker_http(RestRequest { token: token.clone(), method: "PATCH", path: path.clone(), body: body.clone() })
 }
 
 /// Prints `out` and clears it once it grew past 32 KiB, so a long session keeps no more than
@@ -505,6 +505,7 @@ priv fn listen_loop(bot: Client, token: str, seconds: u64, urgent: std.sync.Chan
     // Set when the loop gives up because the reconnect backoff no longer fits before the deadline.
     let transport_exhausted = false
     // How the last socket was released (CLOSE_* in session.blood).
+    let metrics = GatewayMetrics {}
     let close_state = "none"
     while !machine.stopping && std.sys.Clock.now() < deadline {
         cap_log(mut out)
@@ -534,6 +535,7 @@ priv fn listen_loop(bot: Client, token: str, seconds: u64, urgent: std.sync.Chan
                 continue
             },
         }
+        metric_opened(mut metrics)
         machine.begin(std.sys.Clock.now())
         let online = false
         // Only an intentional graceful shutdown closes with 1000; every other exit aborts the
@@ -567,6 +569,7 @@ priv fn listen_loop(bot: Client, token: str, seconds: u64, urgent: std.sync.Chan
             match ev {
                 .Ok(Option.Some(http.WsEvent.Message(http.WsMessage.Text(text)))) => {
                     let .Ok(root) = decode_json(text) else { continue }
+                    let pending = machine.awaiting_ack
                     let step = machine.on_frame(root, std.sys.Clock.now())
                     if step == "identify" {
                         if !acquire_identify(gate,bot.shard_id,deadline) {
@@ -594,8 +597,10 @@ priv fn listen_loop(bot: Client, token: str, seconds: u64, urgent: std.sync.Chan
                             e => Option.Some("${e}")
                         }
                         if err is .Some(m) { out.push("resume failed: $m\n"); disc = "transport"; break }
+                        metric_sent_resume(mut metrics)
                         out.push("${machine.reason}\n")
                     } else if step == "dispatch" {
+                        metric_dispatch(mut metrics,machine.dispatch_t)
                         if machine.dispatch_t == "READY" {
                             online = true
                             // Initial READY keeps configured collectors; a replacement session cancels them.
@@ -620,6 +625,11 @@ priv fn listen_loop(bot: Client, token: str, seconds: u64, urgent: std.sync.Chan
                         disc = machine.close_reason
                         break
                     } else if step == "ok" {
+                        if online && pending && (gateway_opcode(root) ?? 99u64) == 11u64 && metric_ack(mut metrics,bot.probe_resume) {
+                            out.push("resume diagnostic: interrupting socket once\n")
+                            disc = "transport"
+                            break
+                        }
                         out.push("${machine.reason}\n")
                     }
                 },
@@ -667,6 +677,7 @@ priv fn listen_loop(bot: Client, token: str, seconds: u64, urgent: std.sync.Chan
     let signals = RunSignals { fatal: machine.fatal, established: machine.established, stopping: machine.stopping, transport_exhausted: transport_exhausted }
     let completion = run_completion(signals)
     let report = outcome_report(signals, completion, machine.fatal_code, out)
+    report.metrics = metrics
     report.close = close_state.clone()
     report
 }

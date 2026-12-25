@@ -1,0 +1,252 @@
+namespace bdiscord;
+
+test "production diagnostic only fires once after ready and two matching acks" {
+    let m = GatewayMetrics {}
+    metric_opened(mut m)
+    metric_dispatch(mut m,"READY")
+    assert !metric_ack(mut m,true) && metric_ack(mut m,true)
+    metric_opened(mut m)
+    metric_sent_resume(mut m)
+    metric_dispatch(mut m,"RESUMED")
+    let r = RunReport {ok:true,established:true,close:CLOSE_REQUESTED,metrics:m}
+    assert !r.resume_verified()
+    assert !metric_ack(mut m,true)
+    r.metrics = m
+    assert r.resume_verified() && m.connections == 2
+    let failed = merge_worker_failure(move r,WorkerStatus {acks_failed:true,sends_failed:false})
+    assert failed.metrics.recovered && !failed.resume_verified()
+}
+
+test "a replacement ready or missing resume write cannot prove recovery" {
+    let m = GatewayMetrics {interrupted:true}
+    metric_dispatch(mut m,"RESUMED")
+    assert !m.recovered
+    metric_sent_resume(mut m)
+    metric_dispatch(mut m,"READY")
+    metric_sent_resume(mut m)
+    metric_dispatch(mut m,"RESUMED")
+    assert !m.recovered
+}
+
+test "ordinary clients never trigger the socket interruption" {
+    let bot = Client {}
+    let m = GatewayMetrics {ready:1}
+    for i in 0..20 { assert !metric_ack(mut m,bot.probe_resume) }
+    assert m.acks == 20 && !m.interrupted
+}
+
+test "worker global pauses block ordinary traffic without blocking interaction acknowledgements" {
+    let cfg = http.ClientStubConfig.empty()
+    provide {RunLimits,http.Client.Stub(move cfg),std.sys.Clock.Fixed} {
+        let now = std.sys.Clock.now()/1_000_000
+        WorkerLimits.record("GET","/channels/2",RestReply {status:429,global:true,retry_after_ms:1200},now)
+        let .Ok(blocked) = worker_http(RestRequest {token:"stub",path:"/channels/3"}) else {assert false;return}
+        assert blocked.status == 429 && http.ClientStubCtrl.request_count() == 0
+        assert WorkerLimits.wait_ms("POST","/interactions/1/fake/callback",now) == 0
+        assert WorkerLimits.wait_ms("GET","/channels/2",now+1200) == 0
+    }
+}
+
+test "worker rate observations cross tasks and expire at the deadline" {
+    provide {RunLimits,std.tasks.Tasks = std.tasks.PoolTasks} {
+        let done = scope {
+            let a = fork { WorkerLimits.record("PATCH","/webhooks/1/fake/messages/@original",RestReply {status:429,retry_after_ms:900},10) }
+            std.tasks.Task.join(move a).is_ok()
+        }
+        assert done
+        assert WorkerLimits.wait_ms("PATCH","/webhooks/1/fake/messages/@original",11) == 899
+        assert WorkerLimits.wait_ms("PATCH","/webhooks/1/fake/messages/@original",910) == 0
+        assert WorkerLimits.wait_ms("GET","/channels/1",11) == 0
+    }
+}
+
+test "typed arguments distinguish zero false and missing" {
+    let e = Event {keys:["count","public"],values:["0","false"]}
+    assert e.uint("count",0,30) == .Ok(0u64)
+    assert e.boolean("public") == .Ok(false)
+    assert e.uint("count",1,30).is_err() && e.boolean("other").is_err()
+    assert e.uint("missing",0,30).is_err()
+}
+
+test "typed arguments reject overflow noncanonical numbers and duplicate keys" {
+    for n in ["-1","01","18446744073709551616","3.5",""] {
+        let e = Event {keys:["a"],values:[n.clone()]}
+        assert e.uint("a",0,std.u64.MAX).is_err()
+    }
+    let e = Event {keys:["a","a"],values:["true","true"]}
+    assert e.boolean("a").is_err()
+}
+
+test "text forms reject malformed and unexpected submissions" {
+    let f = TextForm.new("apply","Apply")
+    f.field("title","Title",4,false)
+    let .Ok(r) = f.open() else {assert false;return}
+    assert r.kind == 9 && r.data.contains("max_length")
+    let e = Event {kind:"modal",name:"apply",keys:["title"],values:["demo"]}
+    assert f.accepts(e)
+    e.name = "different"
+    assert !f.accepts(e)
+    e.name = "apply"
+    e.values = ["     "]
+    assert !f.accepts(e)
+    e.values = ["12345"]
+    assert !f.accepts(e)
+    f.field("title","Duplicate",20,true)
+    assert f.open().is_err()
+}
+
+priv fn deck_test(e: Event) -> Result<Reply,str> {
+    let p = Pager {title:"Test",pages:["one","two","three"],ttl_ms:100}
+    p.open(e)
+}
+priv fn deck_bot() -> Client {
+    let m = CommandModule.new("reader")
+    let bot = Client {}
+    let _ = m.command(SlashBuilder.new("read","Read"),Cooldown {},deck_test)
+    let _ = bot.mount(m)
+    bot
+}
+priv fn deck_event() -> Event {
+    Event {kind:"slash",name:"read",id:"9",guild:"5",channel:"4",user_id:"2"}
+}
+priv fn deck_click() -> Event {
+    Event {kind:"button",name:"db:p:9:1",origin_id:"9",source_message:"99",guild:"5",channel:"4",user_id:"2"}
+}
+
+test "pager is bound to owner guild channel origin and source" {
+    let bot = deck_bot()
+    let state = DispatchState.new()
+    let .Some(first) = bot.dispatch_at(mut state,deck_event(),0) else {assert false;return}
+    assert first.kind == 4 && first.data.contains("db:p:9:1")
+    let .Some(next) = bot.dispatch_at(mut state,deck_click(),1) else {assert false;return}
+    assert next.kind == 7 && next.data.contains("Page 2 of 3")
+    for i in 0..5 {
+        let e = deck_click()
+        if i == 0 {e.guild = "3"}
+        if i == 1 {e.user_id = "3"}
+        if i == 2 {e.channel = "3"}
+        if i == 3 {e.origin_id = "3"}
+        if i == 4 {e.source_message = "3"}
+        let .Some(r) = bot.dispatch_at(mut state,e,2) else {assert false;return}
+        assert r.kind == 4 && r.data.contains("\"flags\":64")
+    }
+}
+
+test "pager close releases state and stale buttons are private" {
+    let bot = deck_bot()
+    let state = DispatchState.new()
+    let _ = bot.dispatch_at(mut state,deck_event(),0)
+    let e = deck_click()
+    e.name = "db:p:9:x1"
+    let .Some(done) = bot.dispatch_at(mut state,e,2) else {assert false;return}
+    assert done.kind == 7 && done.data.contains("\"components\":[]") && state.views.len() == 0
+    let .Some(stale) = bot.dispatch_at(mut state,e,3) else {assert false;return}
+    assert stale.kind == 4 && stale.data.contains("expired")
+}
+
+test "idle view expiration and session replacement release memory" {
+    let bot = deck_bot()
+    let s = StreamState {}
+    let _ = bot.dispatch_at(mut s.dispatch_state,deck_event(),0)
+    let _ = s.sweep(99)
+    assert s.dispatch_state.views.len() == 1
+    let _ = s.sweep(100)
+    assert s.dispatch_state.views.len() == 0
+    let _ = bot.dispatch_at(mut s.dispatch_state,deck_event(),110)
+    s.cancel_all()
+    assert s.dispatch_state.views.len() == 0
+}
+
+test "pager accepts wire metadata and rejects unbounded input" {
+    let .Ok(d) = decode_json(r#"{"type":3,"data":{"component_type":2,"custom_id":"db:p:9:1"},"message":{"id":"99","interaction_metadata":{"id":"9"}}}"#) else {assert false;return}
+    let .Some(e) = event_from("INTERACTION_CREATE",d,"!") else {assert false;return}
+    assert e.origin_id == "9" && e.source_message == "99"
+    let p = Pager {title:"x",pages:["alone"]}
+    assert p.open(deck_event()).is_err()
+}
+
+test "module replacement commits routes and timers together or preserves both" {
+    let bot = Client {}
+    let m = CommandModule.new("desk")
+    let r = Reminder {name:"lobby",channel:"2",text:"Meet",due_ms:10,repeat_ms:60000}
+    assert m.remind(r)
+    assert m.command(SlashBuilder.new("before","Before"),Cooldown {},deck_test).is_ok()
+    assert bot.mount(m).is_ok()
+    let other = r.clone()
+    other.name = "outside"
+    assert bot.schedule.add(other)
+    let bad = CommandModule.new("desk")
+    assert bad.remind(other)
+    assert bad.command(SlashBuilder.new("after","After"),Cooldown {},deck_test).is_ok()
+    assert bot.replace_module(bad).is_err()
+    assert bot.routes[0].key == "before" && bot.schedule.items.len() == 2
+    let good = CommandModule.new("desk")
+    assert good.command(SlashBuilder.new("after","After"),Cooldown {},deck_test).is_ok()
+    assert good.remind(r)
+    assert bot.replace_module(good).is_ok()
+    assert bot.routes[0].key == "after" && bot.schedule.items.len() == 2
+    assert bot.unmount("desk") && bot.schedule.items.len() == 1
+    assert bot.schedule.items[0].name == "outside"
+}
+
+test "cache handles clock overflow and exact idle expiration" {
+    let c = Cache.new(3,10)
+    c.put("a","1",std.u64.MAX-3)
+    assert c.prune(std.u64.MAX-1) == 0 && c.prune(std.u64.MAX) == 1
+    c.ttl_ms = 0
+    c.put("b","2",2)
+    assert c.prune(std.u64.MAX) == 0
+}
+
+test "interaction scope is opt-in and silently filters before stateful dispatch" {
+    let bot = deck_bot()
+    assert bot.accepts_interaction("","")
+    bot.interaction_scope = .Some(InteractionScope {guild:"5",channel:"4"})
+    let e = deck_event()
+    let s = DispatchState.new()
+    e.channel = "1"
+    assert bot.dispatch_at(mut s,e,0) is .None && s.views.len() == 0
+    assert !bot.accepts_interaction("6","4") && !bot.accepts_interaction("","")
+    assert bot.dispatch_at(mut s,deck_event(),0) is .Some
+}
+
+test "worker observes a real stub 429 and suppresses only the affected route" {
+    let cfg = http.ClientStubConfig.empty()
+    provide {RunLimits,http.Client.Stub(move cfg),std.sys.Clock.Fixed} {
+        http.ClientStubCtrl.on_post("/api/v10/channels/1/messages",429,"{\"retry_after\":2}")
+        http.ClientStubCtrl.on_post("/api/v10/channels/2/messages",200,"{}")
+        let .Ok(first) = post_json("stub","/channels/1/messages","{}") else {assert false;return}
+        let .Ok(next) = post_json("stub","/channels/1/messages","{}") else {assert false;return}
+        let .Ok(other) = post_json("stub","/channels/2/messages","{}") else {assert false;return}
+        assert first.status == 429 && next.status == 429 && other.status == 200
+        assert http.ClientStubCtrl.request_count() == 2
+    }
+}
+
+test "pager capacity rejects excess without evicting an active session" {
+    let bot = deck_bot()
+    let s = DispatchState.new()
+    let e = deck_event()
+    for i in 0..64 {
+        e.id = "${i+1}"
+        let .Some(page) = bot.dispatch_at(mut s,e,0) else {assert false;return}
+        assert page.data.contains("Page 1")
+    }
+    e.id = "700"
+    let .Some(busy) = bot.dispatch_at(mut s,e,1) else {assert false;return}
+    assert busy.data.contains("Busy") && s.views.len() == 64
+    assert s.prune_views(100) == 64
+}
+
+test "pager duplicate destinations are idempotent and invalid destinations cannot close" {
+    let bot = deck_bot()
+    let s = DispatchState.new()
+    let _ = bot.dispatch_at(mut s,deck_event(),0)
+    let click = deck_click()
+    let .Some(a) = bot.dispatch_at(mut s,click,1) else {assert false;return}
+    let .Some(b) = bot.dispatch_at(mut s,click,2) else {assert false;return}
+    assert a.data == b.data
+    click.name = "db:p:9:x999"
+    let .Some(bad) = bot.dispatch_at(mut s,click,3) else {assert false;return}
+    assert bad.kind == 4 && s.views.len() == 1
+}

@@ -45,6 +45,7 @@ pub struct CommandModule {
     pub name: str,
     priv routes: Vec<Route> = [],
     priv guards: Vec<Guard> = [],
+    priv reminders: Schedule = Schedule {},
     priv invalid: bool = false,
 }
 
@@ -80,7 +81,10 @@ pub fn CommandModule.component(mut m: CommandModule,kind: str,key: str,handler: 
 
 pub fn Client.mount(mut bot: Client,m: CommandModule) -> Result<(),str> {
     if !valid_key(m.name) || m.invalid || m.routes.len() == 0 { return .Err("invalid module") }
-    let staged = Client {routes:bot.routes.clone()}
+    let staged = Client {routes:bot.routes.clone(),schedule:bot.schedule.clone()}
+    for r in m.reminders.items.view_of() {
+        if !staged.schedule.add(r) {return .Err("reminder collision or capacity")}
+    }
     for existing in bot.routes.view_of() { if existing.owner == m.name { return .Err("duplicate module") } }
     for i in 0..m.routes.len() {
         let next = m.routes[i].clone()
@@ -93,6 +97,7 @@ pub fn Client.mount(mut bot: Client,m: CommandModule) -> Result<(),str> {
         staged.routes.push(route)
     }
     if staged.commands() is .Err(reason) { return .Err(reason) }
+    bot.schedule = staged.schedule
     bot.routes = staged.routes
     .Ok(())
 }
@@ -102,12 +107,16 @@ pub fn Client.unmount(mut bot: Client,name: str) -> bool {
     let kept: Vec<Route> = []
     for i in 0..bot.routes.len() { if bot.routes[i].owner != name { kept.push(bot.routes[i].clone()) } }
     if kept.len() == bot.routes.len() { return false }
+    let remaining: Vec<Reminder> = []
+    for r in bot.schedule.items.view_of() {if r.owner != name {remaining.push(r.clone())}}
+    bot.schedule.items = remaining
     bot.routes = kept
     true
 }
 
 /// Explicit state per Gateway loop. Retain one instance for repeated offline dispatches.
 pub struct DispatchState {
+    priv views: Vec<ActivePage> = [],
     pub capacity: u64 = 4096,
     priv entries: Vec<CacheEntry> = [],
 }
@@ -197,6 +206,11 @@ priv fn reply_valid_for(e: Event,r: Reply) -> bool {
 
 /// Order is permission, guards, cooldown, observers, responder. Only success consumes a slot.
 pub fn Client.dispatch_at(bot: Client,mut state: DispatchState,e: Event,now_ms: u64) -> Option<Reply> {
+    if interaction_event(e.kind) && !bot.accepts_interaction(e.guild,e.channel) {return .None}
+    if e.kind == "button" && e.name.starts_with("db:p:") {
+        if page_click(mut state,e,now_ms) is .Some(page) {return .Some(page.clone())}
+        if valid_id(e.origin_id) && e.name.starts_with("db:p:${e.origin_id}:") {return .Some(ephemeral("Panel expired. Run the command again."))}
+    }
     if e.kind == "autocomplete" {
         for parent in bot.routes.view_of() {
             if parent.kind == "slash" && parent.key == e.name {
@@ -239,6 +253,9 @@ pub fn Client.dispatch_at(bot: Client,mut state: DispatchState,e: Event,now_ms: 
         // gets one safe ephemeral fallback and must not consume the cooldown. Autocomplete
         // failures become an empty choice list through `rejected`.
         if !reply_valid_for(e,result) { return rejected(bot,e,"handler","empty_reply",0) }
+        if result.pager is .Some(deck) {
+            if !start_page(mut state,e,deck,now_ms) {return rejected(bot,e,"capacity","",0)}
+        }
         if duration > 0 {
             let slot = CacheEntry {key:key,expires_ms:now_ms+duration}
             if free < state.entries.len() {state.entries[free] = slot} else {state.entries.push(slot)}
@@ -252,3 +269,22 @@ pub fn Client.dispatch_at(bot: Client,mut state: DispatchState,e: Event,now_ms: 
 
 pub fn CommandModule.new(name: str) -> CommandModule { CommandModule {name:name.clone()} }
 pub fn DispatchState.new() -> DispatchState { DispatchState {} }
+
+
+/// Attach an in-memory reminder to this module before mounting it.
+pub fn CommandModule.remind(mut m: CommandModule,r: Reminder) -> bool {
+    let owned = r.clone()
+    owned.owner = m.name.clone()
+    if !m.reminders.add(owned) {m.invalid = true;return false}
+    true
+}
+
+/// Swap all owned routes and reminders atomically before the next run.
+pub fn Client.replace_module(mut bot: Client,m: CommandModule) -> Result<(),str> {
+    let staged = Client {routes:bot.routes.clone(),schedule:bot.schedule.clone()}
+    if !staged.unmount(m.name) {return .Err("module not mounted")}
+    if staged.mount(m) is .Err(reason) {return .Err(reason.clone())}
+    bot.routes = staged.routes
+    bot.schedule = staged.schedule
+    .Ok(())
+}

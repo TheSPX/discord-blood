@@ -24,7 +24,7 @@ pub const LATE_DEFERRAL_NS: u64 = 10_000_000_000u64
 /// Whether a deferred command is so late that executing it is no longer acceptable.
 pub fn late_deferral(now: u64, expires: u64) -> bool { now > expires + LATE_DEFERRAL_NS }
 
-priv fn respond(token: str, job: Delivery, jobs: std.sync.Channel<Delivery>) needs { http.Client, std.sys.Clock, std.sys.Stdio } {
+priv fn respond(token: str, job: Delivery, jobs: std.sync.Channel<Delivery>) needs { WorkerLimits, http.Client, std.sys.Clock, std.sys.Stdio } {
     if std.sys.Clock.now() >= job.expires {
         std.sys.Stdio.eprintln("interaction expired in queue")
         return
@@ -41,7 +41,7 @@ priv fn respond(token: str, job: Delivery, jobs: std.sync.Channel<Delivery>) nee
     }
 }
 
-priv fn work(token: str, job: Delivery) needs { http.Client, std.sys.Clock, std.sys.Stdio } {
+priv fn work(token: str, job: Delivery) needs { WorkerLimits, http.Client, std.sys.Clock, std.sys.Stdio } {
     if job.edit.len() == 0 && job.expires != 0 && std.sys.Clock.now() >= job.expires { return }
     if job.edit.len() > 0 {
         let result = if late_deferral(std.sys.Clock.now(), job.expires) {
@@ -62,14 +62,14 @@ priv fn work(token: str, job: Delivery) needs { http.Client, std.sys.Clock, std.
     }
 }
 
-priv fn callbacks(token: str, urgent: std.sync.Channel<Delivery>, jobs: std.sync.Channel<Delivery>) needs { http.Client, std.sys.Clock, std.sys.Stdio } {
+priv fn callbacks(token: str, urgent: std.sync.Channel<Delivery>, jobs: std.sync.Channel<Delivery>) needs { WorkerLimits, http.Client, std.sys.Clock, std.sys.Stdio } {
     while true {
         let job = try { urgent.recv()? } catch { std.sync.ChannelClosed {} => break }
         respond(token,job,jobs)
     }
 }
 
-priv fn deliveries(token: str, jobs: std.sync.Channel<Delivery>) needs { http.Client, std.sys.Clock, std.sys.Stdio } {
+priv fn deliveries(token: str, jobs: std.sync.Channel<Delivery>) needs { WorkerLimits, http.Client, std.sys.Clock, std.sys.Stdio } {
     while true {
         let job = try { jobs.recv()? } catch { std.sync.ChannelClosed {} => break }
         work(token,job)
@@ -108,7 +108,7 @@ pub fn Client.run_report(bot: Client, token: str, seconds: u64, gate: std.sync.C
     if bot.commands() is .Err(reason) { return RunReport { invalid: true, transcript: reason.clone() } }
     let urgent = std.sync.Channel.new<Delivery>(64)
     let jobs = std.sync.Channel.new<Delivery>(64)
-    let report: RunReport = scope {
+    let report: RunReport = provide { RunLimits } { scope {
         let sender = fork { deliveries(token,jobs) }
         let acker = fork { callbacks(token,urgent,jobs) }
         let outcome = listen_loop(bot,token,seconds,urgent,jobs,gate)
@@ -117,7 +117,7 @@ pub fn Client.run_report(bot: Client, token: str, seconds: u64, gate: std.sync.C
         jobs.close()
         let sends = std.tasks.Task.join(move sender)
         merge_worker_failure(move outcome, WorkerStatus { acks_failed: acks.is_err(), sends_failed: sends.is_err() })
-    }
+    } }
     let _ = std.sync.Channel.into_vec(move urgent)
     let _ = std.sync.Channel.into_vec(move jobs)
     report
@@ -134,6 +134,7 @@ pub fn gateway_run(token: str, seconds: u64) -> Result<str, str> needs {
 priv fn enqueue(bot: Client, token: str, t: str, d: std.json.Value, app: str, urgent: std.sync.Channel<Delivery>, jobs: std.sync.Channel<Delivery>, mut seen: InteractionSeen, mut stream: StreamState) needs { std.sys.Clock, std.sys.Env, http.Client, std.sys.Stdio } {
     let now = std.sys.Clock.now()
     let interaction = t == "INTERACTION_CREATE"
+    if interaction && !bot.accepts_interaction(json_str(d,"guild_id"),json_str(d,"channel_id")) {return}
     if interaction {
         let id = json_str(d,"id")
         if !valid_id(id) || json_str(d,"token").len() == 0 || seen.has(id,now / 1_000_000) { return }

@@ -1,0 +1,96 @@
+namespace bdiscord;
+
+/// Owner-only, in-memory pages. Custom IDs encode an absolute destination so
+/// two clicks on Next from the same rendered page cannot skip a page.
+@derive(std.Eq, std.Show)
+pub struct Pager {
+    pub title: str,
+    pub pages: Vec<str>,
+    pub ttl_ms: u64 = 120_000,
+}
+
+priv struct ActivePage {
+    id: str,
+    user: str,
+    guild: str,
+    channel: str,
+    message: str = "",
+    expires: u64,
+    deck: Pager,
+}
+
+priv fn render_page(deck: Pager,id: str,index: u64,closed: bool) -> Reply {
+    let embed = EmbedBuilder.new()
+    embed.title(deck.title)
+    embed.color(0xED2346)
+    embed.description(deck.pages[index])
+    let total = deck.pages.len()
+    embed.footer(if closed {"Closed"} else {"Page ${index+1} of ${total}"})
+    let .Ok(card) = embed.build() else {return Reply {}}
+    let controls = ""
+    if !closed {
+        let row = RowBuilder.new()
+        if index > 0 { row.button("db:p:${id}:${index-1}","Previous",2) }
+        if index+1 < total { row.button("db:p:${id}:${index+1}","Next",1) }
+        row.button("db:p:${id}:x${index}","Close",4)
+        let .Ok(parts) = row.build() else {return Reply {}}
+        controls = parts.clone()
+    }
+    Reply {kind:7,data:"{\"embeds\":[${card}],\"components\":[${controls}],\"allowed_mentions\":{\"parse\":[]}}"}
+}
+
+pub fn Pager.open(deck: Pager,e: Event) -> Result<Reply,str> {
+    if e.kind != "slash" || !valid_id(e.id) || !valid_id(e.user_id) || !valid_id(e.channel) ||
+       deck.title.len() == 0 || deck.title.len() > 200 || deck.pages.len() < 2 || deck.pages.len() > 12 ||
+       deck.ttl_ms == 0 || deck.ttl_ms > 900_000 {return .Err("invalid pager")}
+    for page in deck.pages.view_of() {
+        if page.trim().len() == 0 || page.len() > 2000 {return .Err("invalid page")}
+    }
+    let r = render_page(deck,e.id,0,false)
+    if r.data.len() == 0 {return .Err("invalid page")}
+    r.kind = 4
+    r.pager = .Some(deck.clone())
+    .Ok(r)
+}
+
+pub fn DispatchState.prune_views(mut state: DispatchState,now: u64) -> u64 {
+    let before = state.views.len()
+    let expired = for v in state.views.view_of() {if now >= v.expires {break true}} else {false}
+    if !expired {return 0}
+    let keep: Vec<ActivePage> = []
+    for v in state.views.view_of() {if now < v.expires {keep.push(v.clone())}}
+    state.views = keep
+    before-state.views.len()
+}
+
+priv fn start_page(mut state: DispatchState,e: Event,deck: Pager,now: u64) -> bool {
+    let _ = state.prune_views(now)
+    if state.capacity == 0 || state.views.len() >= 64 || now > std.u64.MAX-deck.ttl_ms || deck.open(e).is_err() {return false}
+    for v in state.views.view_of() {if v.id == e.id {return false}}
+    state.views.push(ActivePage {id:e.id.clone(),user:e.user_id.clone(),guild:e.guild.clone(),channel:e.channel.clone(),expires:now+deck.ttl_ms,deck:deck.clone()})
+    true
+}
+
+priv fn page_click(mut state: DispatchState,e: Event,now: u64) -> Option<Reply> {
+    let fields = e.name.split(":")
+    if fields.len() != 4 {return .None}
+    let _ = state.prune_views(now)
+    for i in 0..state.views.len() {
+        if state.views[i].id != fields[2] {continue}
+        let v = state.views[i].clone()
+        if e.user_id != v.user || e.guild != v.guild || e.channel != v.channel ||
+           !valid_id(e.source_message) || e.origin_id != v.id || (v.message.len() > 0 && v.message != e.source_message) {
+            return .Some(ephemeral("This panel belongs to another interaction."))
+        }
+        let raw = fields[3].clone()
+        let close = raw.starts_with("x")
+        let target = if close {raw[1..raw.len()].clone()} else {raw.clone()}
+        let n = strict_decimal(target)
+        if "${n}" != target || n >= v.deck.pages.len() {return .Some(ephemeral("Invalid page."))}
+        let reply = render_page(v.deck,v.id,n,close)
+        state.views[i].message = e.source_message.clone()
+        if close {state.views[i].expires = now;let _ = state.prune_views(now)}
+        return .Some(reply)
+    }
+    .None
+}

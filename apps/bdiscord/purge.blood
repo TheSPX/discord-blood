@@ -118,9 +118,13 @@ pub fn now_ms() -> u64 needs { std.sys.Clock } {
 
 /// Both front ends use the same validated scope and the same deletion plan.
 pub fn purge_channel(token: str, channel: str, count: u64) -> Result<str, str> needs { http.Client, std.sys.Clock } {
+    provide { RunLimits } { worker_purge(token,channel,count) }
+}
+
+priv fn worker_purge(token: str, channel: str, count: u64) -> Result<str, str> needs { WorkerLimits, http.Client, std.sys.Clock } {
     if !valid_id(channel) || !valid_purge_count(count) { return .Err("invalid channel or count (1-100)") }
     let path = "/channels/${channel}/messages?limit=$count"
-    let listed = rest_call_nowait(RestRequest { token: token.clone(), path: path })
+    let listed = worker_http(RestRequest { token: token.clone(), path: path })
     let .Ok(response) = listed else { return .Err("message listing failed") }
     if response.status != 200 { return .Err("message listing HTTP ${response.status}") }
     let .Ok(array) = decode_json(response.body) else { return .Err("invalid message list") }
@@ -134,7 +138,7 @@ pub fn purge_channel(token: str, channel: str, count: u64) -> Result<str, str> n
     if !single && plan.bulk_count == 0 { return .Ok("purged 0, skipped $skipped") }
     let amount: u64 = if single { 1 } else { plan.bulk_count }
     let target = if single { "/channels/${channel}/messages/${plan.single}" } else { "/channels/${channel}/messages/bulk-delete" }
-    let result = rest_call_nowait(RestRequest { token: token.clone(), path: target, method: if single { "DELETE" } else { "POST" }, body: plan.bulk_json })
+    let result = worker_http(RestRequest { token: token.clone(), path: target, method: if single { "DELETE" } else { "POST" }, body: plan.bulk_json })
     match result {
         .Ok(r) => if ack_accepted(r.status) { .Ok("purged $amount, skipped $skipped") } else { .Err("purge HTTP ${r.status}, failed $amount, skipped $skipped") },
         .Err(_) => .Err("purge outcome unknown, check channel before retrying"),

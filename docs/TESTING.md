@@ -1,5 +1,26 @@
 # Testing
 
+## 0.9.0 candidate · Linux x86-64
+
+Blood 0.0.22 on fresh source copies. Check passed, lint reported zero findings, and the native suite executed 226 tests with 226 passes, zero skips, refusals or failures. The previous 206 cases remain, with the worker test fixtures updated for the shared provider. Both development builds succeeded. The CLI reports 0.9.0.
+
+```sh
+blood check apps/bdiscord apps/hello
+blood lint apps/bdiscord apps/hello
+blood test --engine native apps/bdiscord apps/hello
+blood build --dev apps/bdiscord -o bdiscord
+blood build --dev apps/hello -o showcase
+./bdiscord --version
+./showcase --studio-demo
+./showcase --studio-schema
+./showcase --extension-demo
+```
+
+Studio, extension, workshop, schedule and original showcase demo outputs parsed as JSON. Shard plans produced 2, 4 and 1 rows for the previous three scenarios. Studio, Studio plan, resume check, smoke, workshop, workshop registration, sync plan and sync changes exited 2 without credentials.
+
+The public probe failed at DNS before HTTP. No authenticated tests, Windows builds or production-loop reconnect results for 0.9 are claimed here. All Windows and Discord records below refer to earlier versions. See [how to verify recovery](STUDIO.md).
+
+
 ## 0.8.0 preview candidate · Windows x86-64 (review verification)
 
 Blood 0.0.22, Windows x64, branch `review/0.8.0`. Check passed, zero lint findings, 206 native

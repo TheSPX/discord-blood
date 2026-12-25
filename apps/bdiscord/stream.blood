@@ -56,12 +56,14 @@ pub fn StreamState.session_ready(mut state: StreamState) -> bool {
 
 /// Cancels and releases every collector (used when a session ends or reconnects).
 pub fn StreamState.cancel_all(mut state: StreamState) {
+    state.dispatch_state.views = []
     for c in mut state.collectors { c.cancel() }
 }
 
 /// Releases retained ids and texts of every ended collector (expired, cancelled or complete)
 /// without needing another message. Returns how many collectors were cleared.
 pub fn StreamState.sweep(mut state: StreamState, now: u64) -> u64 {
+    let _ = state.dispatch_state.prune_views(now)
     let cleared: u64 = 0u64
     for i in 0..state.collectors.len() {
         if !state.collectors[i].ended(now) { continue }

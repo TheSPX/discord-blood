@@ -2,13 +2,26 @@
 
 # Discord Blood
 
-**0.8.0 preview candidate · Made with ♥ by Ayouboto**
-[API guide](docs/API.md) · [Migration](docs/MIGRATION.md) · [Test results](docs/TESTING.md) · [New in 0.8](docs/WORKSHOP.md) · [Release notes](docs/release-notes-0.8.0-preview.md)
+**0.9.0 preview candidate · Made with ♥ by Ayouboto**
+[API guide](docs/API.md) · [Migration](docs/MIGRATION.md) · [Test results](docs/TESTING.md) · [New in 0.8](docs/WORKSHOP.md) · [0.8 release notes](docs/release-notes-0.8.0-preview.md)
 
 
 Build a Discord bot in Blood. Start with [the sample bot](apps/hello/main.blood), then read the [client and CLI guide](apps/bdiscord/README.md). The [Architecture](docs/ARCHITECTURE.md) covers what changed and what still needs testing.
 
-## Try 0.8.0 without a token
+## Try the new Studio demo
+
+Build a session guide with Next, Previous and Close buttons. Give the reader a short feedback form and validate their score. The [Studio guide](docs/STUDIO.md) explains the [working example](apps/hello/studio.blood), including the owner check and the private summary option.
+
+```sh
+blood build --dev apps/hello -o showcase
+./showcase --studio-demo
+./showcase --studio-schema
+./showcase --extension-demo
+```
+
+These examples work offline. See [testing](docs/TESTING.md) for the Linux results and [migration](docs/MIGRATION.md) for scope filters, worker rate limits and the opt-in production reconnect diagnostic.
+
+## Previous release 0.8.0
 
 Publish a team notice, acknowledge it and try a second post during the channel cooldown. The [community workshop](docs/WORKSHOP.md) explains each response and links to the [complete Blood example](apps/hello/workshop.blood).
 

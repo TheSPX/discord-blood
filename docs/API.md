@@ -1,4 +1,19 @@
-# API reference (0.8.0 preview candidate)
+# API reference (0.9.0 preview candidate)
+
+## Framework additions in 0.9
+
+| API | Usage |
+| --- | --- |
+| Pager.open(event) | Return a caller-bound paged reply from a slash handler. |
+| DispatchState.prune_views(now_ms) | Remove expired pages and return the count. StreamState.sweep calls it automatically. |
+| Event.required_text, Event.uint, Event.boolean | Read one named field and reject missing or ambiguous values. |
+| TextForm.new, field, open, accepts | Declare a modal and validate submissions with the same schema. |
+| Client.interaction_scope | Set Some(InteractionScope {guild, channel}) to drop other interactions before ingestion. This does not filter other event types, message sends or registration. |
+| CommandModule.remind, Client.replace_module | Stage routes and timers together before startup. |
+| Cache.prune, Rest.prune_cache | Reclaim expired entries using the caller's monotonic millisecond clock. Cached reads also prune. |
+| RunReport.metrics, RunReport.resume_verified() | Inspect production loop counters and verify a controlled recovery. |
+
+[Examples and limitations](STUDIO.md)
 
 ## Modules and runtime state
 
@@ -232,7 +247,7 @@ Known limitations:
   `Rest.adopt(api, book)` merges the book into the client's own limits and needs `std.sys.Clock`.
   Coordinated across merged books: global 429 deadline, per-bucket deadlines, missing route-bucket
   mappings. Independent per client until merged: everything else; merging is a snapshot, not a
-  lock, and gateway worker REST calls (`rest_call_nowait`) keep no book.
+  lock. From 0.9 onward, Gateway workers share a separate per-run provider.
 
 ## 0.7.0 second review pass
 

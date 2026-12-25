@@ -1,9 +1,12 @@
 # Architecture
 
-The 0.8.0 preview routes Gateway deliveries through Client.dispatch_at with a DispatchState owned by StreamState. Interaction deduplication precedes dispatch. Module checks run before observers and the single responder. The queue and callback workers remain separate. The reminder scheduler runs after heartbeat processing on an established connection and only attempts nonblocking admission to the message queue. Command list comparison and REST writes run outside the Gateway loop. See [Workshop](WORKSHOP.md).
+The 0.9.0 preview routes Gateway deliveries through Client.dispatch_at with a DispatchState owned by StreamState. Interaction deduplication precedes dispatch. Module checks run before observers and the single responder. The queue and callback workers remain separate. The reminder scheduler runs after heartbeat processing on an established connection and only attempts nonblocking admission to the message queue. Command list comparison and REST writes run outside the Gateway loop. See [Workshop](WORKSHOP.md).
 
 | Module | Responsibility |
 |---|---|
+| `views.blood` | Owner-bound panels held by the Gateway dispatch state |
+| `forms.blood` | Input parsing and modal schemas |
+| `worker_limits.blood` | Shared per-run cooldowns with no lock held across network calls |
 | `client.blood` | `Client` (routes, prefix, intents), `Event`, `Reply`, dispatch, slash metadata |
 | `gateway.blood` | WebSocket session: identify/resume, heartbeat, reconnect decisions, built-in handlers |
 | `workers.blood` | Bounded acknowledgement and delivery workers (channels) |

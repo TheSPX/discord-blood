@@ -1,6 +1,15 @@
 # Changelog
 
-## 0.8.0 preview candidate — Developer experience
+## 0.9.0 preview candidate — Framework evolution
+
+- Build a [session guide](docs/STUDIO.md) with scoped page controls and typed modal submissions.
+- Swap command modules and owned reminders atomically before starting the bot.
+- Restrict interactions to an explicit guild and channel, and reclaim expired cache entries.
+- Share observed rate limits across workers within a run. Keep bot and interaction cooldowns separate.
+- Measure Gateway recovery in the shipped socket loop with an opt-in diagnostic.
+- Add 20 native tests. See [verification and limitations](docs/TESTING.md).
+
+## 0.8.0 preview — Developer experience
 
 - Mount command modules atomically, guard related handlers and detach observers by handle.
 - Apply scoped cooldowns and turn command errors into safe private replies.

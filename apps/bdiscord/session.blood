@@ -62,6 +62,7 @@ pub const CLOSE_REQUESTED: str = "close_requested"
 /// bad token, intents or shard) that a launcher must never retry automatically. `established`
 /// records whether a usable Gateway session (READY or RESUMED) was ever reached during the run.
 pub struct RunReport {
+    pub metrics: GatewayMetrics = GatewayMetrics {},
     pub ok: bool = false,
     pub established: bool = false,
     pub fatal: bool = false,
@@ -138,6 +139,7 @@ pub fn merge_worker_failure(move outcome: RunReport, workers: WorkerStatus) -> R
         fatal_code: outcome.fatal_code,
         completion: completion,
         close: outcome.close.clone(),
+        metrics: outcome.metrics,
         transcript: transcript,
     }
 }
@@ -320,3 +322,59 @@ pub fn GatewaySession.on_close(mut s: GatewaySession, code: u16) -> str {
 
 /// Next reconnect backoff: doubles from 1 s up to 8 s, then holds at 10 s.
 pub fn next_backoff(ms: u64) -> u64 { if ms < 8_000u64 { ms * 2u64 } else { 10_000u64 } }
+
+/// Evidence from the actual socket loop. No token, user or session identifiers.
+@derive(Copy, std.Eq, std.Show)
+pub struct GatewayMetrics {
+    pub connections: u64 = 0,
+    pub ready: u64 = 0,
+    pub acks: u64 = 0,
+    pub resume_sent: u64 = 0,
+    pub resumed: u64 = 0,
+    pub interrupted: bool = false,
+    pub recovered: bool = false,
+    pub recovery_acks: u64 = 0,
+    priv waiting: bool = false,
+    priv recovered_socket: bool = false,
+    priv replaced: bool = false,
+}
+
+priv fn metric_opened(mut m: GatewayMetrics) {
+    m.connections += 1
+    m.waiting = false
+    m.recovered_socket = false
+}
+
+priv fn metric_sent_resume(mut m: GatewayMetrics) {
+    m.resume_sent += 1
+    m.waiting = m.interrupted && !m.replaced
+}
+
+priv fn metric_dispatch(mut m: GatewayMetrics,t: str) {
+    if t == "READY" {
+        m.ready += 1
+        if m.interrupted {m.replaced = true}
+        m.waiting = false
+        m.recovered_socket = false
+    } else if t == "RESUMED" {
+        m.resumed += 1
+        if m.waiting { m.recovered = true; m.recovered_socket = true }
+        m.waiting = false
+    }
+}
+
+/// Called only for a matching ACK for an outstanding heartbeat after READY.
+priv fn metric_ack(mut m: GatewayMetrics,diagnostic: bool) -> bool {
+    m.acks += 1
+    if m.recovered_socket { m.recovery_acks += 1 }
+    if diagnostic && !m.interrupted && m.ready > 0 && m.acks >= 2 {
+        m.interrupted = true
+        return true
+    }
+    false
+}
+
+pub fn RunReport.resume_verified(r: RunReport) -> bool {
+    r.ok && r.established && r.close == CLOSE_REQUESTED && r.metrics.interrupted &&
+        r.metrics.recovered && r.metrics.recovery_acks > 0 && !r.metrics.replaced
+}

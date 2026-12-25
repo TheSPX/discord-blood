@@ -1,4 +1,10 @@
-# Migrating to 0.8.0
+# Migrating to 0.9.0
+
+Rebuild both apps using Blood 0.0.22. The new fields have defaults. Leave Reminder.owner unset and reserve the db:p: component namespace for the SDK. Use a retained DispatchState for pagers. Client.interaction_scope is opt-in and affects only inbound interaction handling. Keep probe_resume disabled for normal runs.
+
+Gateway workers now reject requests during observed cooldowns within one run. Delivery is best effort. Retained Rest clients still manage their own books. See the [Studio guide](STUDIO.md) for limits, examples and the dedicated recovery check.
+
+## Migrating to 0.8.0
 
 Existing command, slash, on, listen and dispatch calls continue to work for legacy routes. Rebuild both applications from source. New fields have defaults. Exhaustive struct destructuring may need a rest pattern. Modules are opt-in. Keep one DispatchState per offline session when testing throttled commands. The Gateway worker supplies that state automatically.
 

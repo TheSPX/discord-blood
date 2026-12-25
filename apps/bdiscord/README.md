@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/dblood.png" width="160" alt="Discord Blood"></p>
 
-# Discord Blood · 0.8.0 preview candidate
+# Discord Blood · 0.9.0 preview candidate
 
 [Build a command module](../../docs/WORKSHOP.md) · [Example source](../hello/workshop.blood)
 
