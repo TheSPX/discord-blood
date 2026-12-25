@@ -250,3 +250,16 @@ test "pager duplicate destinations are idempotent and invalid destinations canno
     let .Some(bad) = bot.dispatch_at(mut s,click,3) else {assert false;return}
     assert bad.kind == 4 && s.views.len() == 1
 }
+
+test "built-in slash answers use the run worker book instead of a nested provider" {
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact,[("BDISCORD_CATEGORY_ID","")])?
+    provide { RunLimits, http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.Env.Fixed(move env), std.sys.SystemStdio } {
+        http.ClientStubCtrl.on_get("/api/v10/guilds/2/members/1",200,"{\"user\":{\"username\":\"a\",\"id\":\"1\"},\"nick\":\"\",\"joined_at\":\"2020\"}")
+        WorkerLimits.record("GET","/guilds/2/members/1",RestReply {status:429,global:true,retry_after_ms:60000},10)
+        assert WorkerLimits.wait_ms("GET","/guilds/2/members/1",10) > 0
+        let call = SlashCall { name:"member", option:"1", guild:"2", channel:"3", user:"u", user_id:"4", permissions:0 }
+        let .Ok(answer) = slash_answer("stub", call) else {assert false;return}
+        assert answer.contains("429") && http.ClientStubCtrl.request_count() == 0
+    }
+}

@@ -352,7 +352,7 @@ test "invalid callback kind does not consume a cooldown" {
 test "deferred interaction acknowledgement is queued without a data field" {
     let cfg = http.ClientStubConfig.empty()
     let env = std.sys.EnvMap.from_in(.Exact,[("BDISCORD_CATEGORY_ID","")])?
-    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.Env.Fixed(move env), std.sys.SystemStdio } {
+    provide { RunLimits, http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.Env.Fixed(move env), std.sys.SystemStdio } {
         let bot = Client {}
         let m = CommandModule.new("team")
         assert m.command(SlashBuilder.new("defer","Defer"),Cooldown {},rp_defer5).is_ok()
@@ -372,7 +372,7 @@ test "deferred interaction acknowledgement is queued without a data field" {
 test "deferred component acknowledgement is queued without a data field" {
     let cfg = http.ClientStubConfig.empty()
     let env = std.sys.EnvMap.from_in(.Exact,[("BDISCORD_CATEGORY_ID","")])?
-    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.Env.Fixed(move env), std.sys.SystemStdio } {
+    provide { RunLimits, http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.Env.Fixed(move env), std.sys.SystemStdio } {
         let bot = Client {}
         let m = CommandModule.new("team")
         m.component("button","press",rp_c6)
@@ -392,7 +392,7 @@ test "deferred component acknowledgement is queued without a data field" {
 test "invalid slash update callback is queued as a private fallback" {
     let cfg = http.ClientStubConfig.empty()
     let env = std.sys.EnvMap.from_in(.Exact,[("BDISCORD_CATEGORY_ID","")])?
-    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.Env.Fixed(move env), std.sys.SystemStdio } {
+    provide { RunLimits, http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.Env.Fixed(move env), std.sys.SystemStdio } {
         let bot = Client {}
         let m = CommandModule.new("team")
         assert m.command(SlashBuilder.new("six","Six"),Cooldown {},rp_defer6).is_ok()
@@ -417,7 +417,7 @@ test "intentional silent non-interaction handler sends nothing" {
     assert r.data.len() == 0
     let cfg = http.ClientStubConfig.empty()
     let env = std.sys.EnvMap.from_in(.Exact,[("BDISCORD_CATEGORY_ID","")])?
-    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.Env.Fixed(move env), std.sys.SystemStdio } {
+    provide { RunLimits, http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.Env.Fixed(move env), std.sys.SystemStdio } {
         let urgent = std.sync.Channel.new<Delivery>(4)
         let jobs = std.sync.Channel.new<Delivery>(4)
         let seen = InteractionSeen {}
@@ -454,7 +454,7 @@ test "autocomplete keeps its choices requirement for wrong or empty replies" {
 test "invalid interaction reply is acknowledged exactly once across duplicate deliveries" {
     let cfg = http.ClientStubConfig.empty()
     let env = std.sys.EnvMap.from_in(.Exact,[("BDISCORD_CATEGORY_ID","")])?
-    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.Env.Fixed(move env), std.sys.SystemStdio } {
+    provide { RunLimits, http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.Env.Fixed(move env), std.sys.SystemStdio } {
         let bot = Client {}
         let m = CommandModule.new("team")
         assert m.command(SlashBuilder.new("post","Publish"),Cooldown {ms:500,scope:"user"},rp_post).is_ok()

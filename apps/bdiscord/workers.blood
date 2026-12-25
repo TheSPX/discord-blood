@@ -131,7 +131,7 @@ pub fn gateway_run(token: str, seconds: u64) -> Result<str, str> needs {
     bot.run(token,seconds)
 }
 
-priv fn enqueue(bot: Client, token: str, t: str, d: std.json.Value, app: str, urgent: std.sync.Channel<Delivery>, jobs: std.sync.Channel<Delivery>, mut seen: InteractionSeen, mut stream: StreamState) needs { std.sys.Clock, std.sys.Env, http.Client, std.sys.Stdio } {
+priv fn enqueue(bot: Client, token: str, t: str, d: std.json.Value, app: str, urgent: std.sync.Channel<Delivery>, jobs: std.sync.Channel<Delivery>, mut seen: InteractionSeen, mut stream: StreamState) needs { std.sys.Clock, std.sys.Env, WorkerLimits, http.Client, std.sys.Stdio } {
     let now = std.sys.Clock.now()
     let interaction = t == "INTERACTION_CREATE"
     if interaction && !bot.accepts_interaction(json_str(d,"guild_id"),json_str(d,"channel_id")) {return}

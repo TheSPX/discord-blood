@@ -53,7 +53,7 @@ test "patch TTL expires at the exact boundary" {
 
 test "patch malformed delivery does not consume the valid retry" {
     let cfg = http.ClientStubConfig.empty()
-    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.Env.Empty, std.sys.SystemStdio } {
+    provide { RunLimits, http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.Env.Empty, std.sys.SystemStdio } {
         let bot = Client {builtins:true}
         let urgent = std.sync.Channel.new<Delivery>(4)
         let jobs = std.sync.Channel.new<Delivery>(4)

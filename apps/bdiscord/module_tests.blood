@@ -151,7 +151,7 @@ test "module guard suppresses autocomplete and blocks command" {
 test "module command cooldown applied by real gateway enqueue across deliveries" {
     let cfg = http.ClientStubConfig.empty()
     let env = std.sys.EnvMap.from_in(.Exact,[("BDISCORD_CATEGORY_ID","")])?
-    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.Env.Fixed(move env), std.sys.SystemStdio } {
+    provide { RunLimits, http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.Env.Fixed(move env), std.sys.SystemStdio } {
         let bot = limited("user")
         let urgent = std.sync.Channel.new<Delivery>(4)
         let jobs = std.sync.Channel.new<Delivery>(4)
@@ -250,7 +250,7 @@ test "parent command permission denies autocomplete until granted" {
 test "gateway queue denies a module command before the handler and replies privately" {
     let cfg = http.ClientStubConfig.empty()
     let env = std.sys.EnvMap.from_in(.Exact,[("BDISCORD_CATEGORY_ID","")])?
-    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.Env.Fixed(move env), std.sys.SystemStdio } {
+    provide { RunLimits, http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.Env.Fixed(move env), std.sys.SystemStdio } {
         let bot = Client {}
         let m = CommandModule.new("team")
         let spec = SlashBuilder.new("notice","Publish")
