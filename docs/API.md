@@ -347,3 +347,25 @@ dispatch.
 
 Still unverified live: production-loop reconnection and RESUME, multi-sharding, the repository
 showcase registration path (`--workshop-register`), moderation and upload paths.
+
+## Live verification (0.9.0)
+
+Windows x86-64, Blood 0.0.22, isolated test bot with no other listener, local hidden-input
+launcher running `showcase.exe --resume-check` (shipped `listen_loop`, commit `a5824e4`).
+Sanitized counters:
+
+```
+connections=2 ready=1 acks=4 interrupted=true resume_sent=1 resumed=1 recovery_acks=2 close=close_requested completion=completed
+exit=0
+```
+
+- Production Gateway loop: READY, four acknowledged heartbeats, the diagnostic interrupted its own
+  socket once, the RESUME frame was written, `RESUMED` was received on that connection (not a fresh
+  READY), two post-recovery heartbeat acknowledgements followed and the run completed. Exit 0.
+- This is the production loop, not the separate reconnection test loop used in 0.8.0 (that loop
+  drove `GatewaySession` + `http.WsConn` directly and applies to 0.8.0 only).
+- UNVERIFIED: the WebSocket close handshake. `close=close_requested` means a 1000 close frame was
+  requested; `http.WsConn.close` returns no status.
+
+Still unverified live in 0.9: multi-sharding, live worker rate limits, the Studio live modes
+(`--studio`, `--studio-plan`) and moderation paths.

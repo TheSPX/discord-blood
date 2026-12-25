@@ -7,7 +7,7 @@
 - Restrict interactions to an explicit guild and channel, and reclaim expired cache entries.
 - Share observed rate limits across workers within a run. Keep bot and interaction cooldowns separate.
 - Measure Gateway recovery in the shipped socket loop with an opt-in diagnostic.
-- Add 20 native tests. See [verification and limitations](docs/TESTING.md).
+- Add 20 native tests. Verified on Windows x86-64 (Blood 0.0.22): check passed, 0 lint findings, 227 native tests passed (206 from 0.8.0 preserved), both development builds, every demo parsed as JSON and `--probe` HTTP 200. Live production-loop recovery passed: `--resume-check` interrupted its own socket once and recovered with `RESUMED` and post-recovery heartbeat acknowledgements (`connections=2 ready=1 acks=4 interrupted=true resume_sent=1 resumed=1 recovery_acks=2 close=close_requested completion=completed`, exit 0). The WebSocket close handshake remains unverified. See [verification and limitations](docs/TESTING.md).
 
 ## 0.8.0 preview — Developer experience
 

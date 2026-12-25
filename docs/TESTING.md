@@ -1,5 +1,58 @@
 # Testing
 
+## 0.9.0 preview candidate · Windows x86-64 and live production recovery
+
+Blood 0.0.22, Windows x64, branch `review/0.9.0` (candidate `7c71112` plus the review fix
+`a5824e4`). `blood check` passed, `blood lint` reported 0 findings and the native suite executed
+227 tests with 227 passes (226 from the candidate plus 1 regression test for the review fix; the
+206 cases from 0.8.0 remain). Both development builds succeeded (`bdiscord.exe` 5,002,240 B,
+`showcase.exe` 4,341,760 B). `bdiscord --version` reports 0.9.0.
+
+| Command | Result |
+| --- | --- |
+| `blood check apps/bdiscord apps/hello` | `ok: check` |
+| `blood lint apps/bdiscord apps/hello` | `ok: 0 lint findings` |
+| `blood test --engine native apps/bdiscord apps/hello` | `picked=227 executed=227 passed=227 failed=0 skipped=0 refused=0` |
+| `./showcase.exe --studio-demo` | valid JSON: `first`, `next` (Previous revealed), `denied` (private), `form` (2 inputs), `thanks` (private score) |
+| `./showcase.exe --studio-schema` | valid JSON: `handbook` with optional `brief`, `feedback` |
+| `./showcase.exe --extension-demo` | valid JSON, only the replacement reminder |
+| `./showcase.exe --demo`, `--workshop-demo`, `--workshop-schema`, `--schedule-demo` | valid JSON |
+| `./showcase.exe --plan 4 2 2` / `4 2 4` / `2 1 1` | 2 / 4 / 1 rows |
+| `./showcase.exe --probe` | `Gateway probe HTTP 200` |
+| `--studio`, `--studio-plan`, `--resume-check` without credentials | exit 2 |
+
+### Live production recovery (RESUME) — PASS
+
+Run with an isolated test bot and no other listener through a local hidden-input launcher
+(`showcase.exe --resume-check`, shipped `listen_loop`, commit `a5824e4`). Sanitized counters:
+
+```
+connections=2 ready=1 acks=4 interrupted=true resume_sent=1 resumed=1 recovery_acks=2 close=close_requested completion=completed
+exit=0
+```
+
+| Check | Result |
+| --- | --- |
+| Gateway READY before the interruption | PASS (`ready=1`) |
+| Two or more acknowledged heartbeats before the interruption | PASS (`acks=4`) |
+| The diagnostic interrupted its own socket once | PASS (`interrupted=true`) |
+| RESUME frame written on the reconnect | PASS (`resume_sent=1`) |
+| `RESUMED` received on that connection (not a fresh READY) | PASS (`resumed=1`) |
+| Post-recovery heartbeat acknowledgement | PASS (`recovery_acks=2`) |
+| Run completed | PASS (`completion=completed`) |
+| Exit status | PASS (`exit=0`) |
+| WebSocket close handshake | UNVERIFIED |
+
+This is the **production** Gateway loop (`listen_loop`, the code shipped in `bdiscord`), not the
+separate reconnection test loop used in 0.8.0. The 0.8.0 record (controlled socket interruption and
+RESUMED through a test loop over `GatewaySession` + `http.WsConn`) applies to 0.8.0 only.
+
+`close=close_requested` means a 1000 close frame was requested. The WebSocket close handshake
+remains **UNVERIFIED**: `http.WsConn.close` returns no status.
+
+Not verified live in 0.9: multi-sharding, live worker rate limits, the Studio live modes
+(`--studio`, `--studio-plan`) and moderation paths.
+
 ## 0.9.0 candidate · Linux x86-64
 
 Blood 0.0.22 on fresh source copies. Check passed, lint reported zero findings, and the native suite executed 226 tests with 226 passes, zero skips, refusals or failures. The previous 206 cases remain, with the worker test fixtures updated for the shared provider. Both development builds succeeded. The CLI reports 0.9.0.
@@ -18,7 +71,7 @@ blood build --dev apps/hello -o showcase
 
 Studio, extension, workshop, schedule and original showcase demo outputs parsed as JSON. Shard plans produced 2, 4 and 1 rows for the previous three scenarios. Studio, Studio plan, resume check, smoke, workshop, workshop registration, sync plan and sync changes exited 2 without credentials.
 
-The public probe failed at DNS before HTTP. No authenticated tests, Windows builds or production-loop reconnect results for 0.9 are claimed here. All Windows and Discord records below refer to earlier versions. See [how to verify recovery](STUDIO.md).
+The public probe failed at DNS before HTTP. This Linux record claims no authenticated tests, Windows builds or production-loop reconnect results; see the Windows and live production recovery record above. All Windows and Discord records below refer to earlier versions. See [how to verify recovery](STUDIO.md).
 
 
 ## 0.8.0 preview candidate · Windows x86-64 (review verification)

@@ -19,7 +19,9 @@ blood build --dev apps/hello -o showcase
 ./showcase --extension-demo
 ```
 
-These examples work offline. See [testing](docs/TESTING.md) for the Linux results and [migration](docs/MIGRATION.md) for scope filters, worker rate limits and the opt-in production reconnect diagnostic.
+These examples work offline. See [testing](docs/TESTING.md) for the Linux and Windows results and [migration](docs/MIGRATION.md) for scope filters, worker rate limits and the opt-in production reconnect diagnostic.
+
+Windows x86-64 verification: 227 native tests, both development builds and an automated check of every demo, plan and the public probe. Live production-loop recovery is verified: `--resume-check` opened a real Gateway session, interrupted its own socket once and recovered with `RESUMED` and post-recovery heartbeat acknowledgements (`connections=2 ready=1 acks=4 interrupted=true resume_sent=1 resumed=1 recovery_acks=2 close=close_requested completion=completed`, exit 0). This used the shipped `listen_loop`, not the separate reconnection test loop from 0.8.0. The WebSocket close handshake remains UNVERIFIED.
 
 ## Previous release 0.8.0
 
