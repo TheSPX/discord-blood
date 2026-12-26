@@ -211,7 +211,7 @@ pub enum Cmd {
         @cli.Command(long: "seconds", value_name: "N", help: "How long to listen (default 60)")
         seconds: Option<u64>,
     },
-    @cli.Command(help: "Print the built-in answer for a slash command (dry run, no gateway)")
+    @cli.Command(help: "Print the built-in answer for a local slash command (dry run, no gateway, no HTTP)")
     Slash {
         @cli.Command(positional: true, value_name: "NAME", help: "Built-in command name")
         name: str,
@@ -865,7 +865,7 @@ pub fn exec_words(words: Vec<str>) -> u8 needs {
             let gid: str = match guild { Option.Some(v) => v, Option.None => "" }
             let cid: str = match channel { Option.Some(v) => v, Option.None => "" }
             let call = SlashCall { name: name, option: opt, guild: gid, channel: cid }
-            match slash_answer(token, call) {
+            match slash_dry_run(token, call) {
                 .Ok(body) => write_stdout_or_err("${body}\n", 0u8),
                 .Err(m) => {
                     std.sys.Stdio.eprintln("bdiscord: ${m}")

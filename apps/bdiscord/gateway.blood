@@ -336,6 +336,24 @@ pub fn slash_answer(token: str, call: SlashCall) -> Result<str, str> needs { std
     provide { RunLimits, RunDelivery } { slash_answer_in(token, call) }
 }
 
+/// Built-in commands whose answer is computed locally, with no REST call. Every other built-in
+/// may call the Discord API. The offline dry run accepts only these names.
+pub fn local_command(name: str) -> bool {
+    name == "ping" || name == "help" || name == "echo" || name == "embed" || name == "whoami" ||
+    name == "server" || name == "category" || name == "button"
+}
+
+/// Offline dry run of a built-in slash answer for the CLI: refuses every command that could
+/// perform a REST call (channel, role, member, user, thread, purge) before any request is made,
+/// then answers an allowlisted local command through the public [[slash_answer]]. No HTTP
+/// provider call is reachable for a refused name.
+pub fn slash_dry_run(token: str, call: SlashCall) -> Result<str, str> needs { std.sys.Env, http.Client, std.sys.Clock } {
+    if !local_command(call.name) {
+        return .Err("dry run refuses /${call.name}: only local commands (ping, help, echo, embed, whoami, server, category, button) are answered offline")
+    }
+    slash_answer(token, call)
+}
+
 /// Built-in slash answer inside the current run: uses the ambient per-run worker limits so the
 /// run's shared bot book applies to built-in commands too (no nested provider).
 priv fn slash_answer_in(token: str, call: SlashCall) -> Result<str, str> needs { std.sys.Env, WorkerLimits, DeliveryCount, http.Client, std.sys.Clock } {
