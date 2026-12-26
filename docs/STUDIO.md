@@ -72,6 +72,6 @@ Verified live on Windows x86-64 (Blood 0.0.22) with an isolated test bot: `conne
 
 Each Gateway run shares observed cooldowns across its two HTTP workers. Interaction responses and bot endpoints have separate books. The lock covers only lookup and observation. A known wait returns a local 429 immediately. Delivery can therefore be skipped. There is no replay of non-idempotent actions. Concurrent in-flight requests can still race before either response arrives. Callback routes are grouped conservatively by method. Independent shards, processes and retained Rest clients do not share these books.
 
-`RunReport.delivery` reports what the workers did: acknowledgements and deliveries succeeded or failed, local rate-limit suppression (`rate_limited`), queue saturation, expired jobs and duplicate interactions. The counters hold no ids, tokens or payloads. `rate_limited` counts only local suppression; an actual HTTP 429 is a failed request. Each outcome is counted once, and the snapshot is kept when a worker fails.
+Use [delivery counters](API.md) to distinguish an accepted callback from a later message edit. For example, a full work queue can still deliver a “Busy” response. Check `queue_saturated` even when `deliveries_failed` is zero.
 
 Protocol references include [Discord Gateway](https://docs.discord.com/developers/events/gateway) and [rate limits](https://docs.discord.com/developers/topics/rate-limits).

@@ -43,7 +43,7 @@ dependency.
   `deliveries_failed`, `rate_limited`, `queue_saturated`, `expired_jobs` and
   `duplicate_interactions`. They hold no interaction ids, tokens, request bodies or paths, never
   hold a lock across HTTP, and are preserved through `merge_worker_failure`. Each outcome is
-  counted once; `rate_limited` counts local suppression only, while a real HTTP 429 is counted as
+  counted once; `rate_limited` counts local suppression only, while an HTTP 429 on a callback or delivery counts as
   a failed acknowledgement or delivery.
 - **Public `slash_answer` compatibility and offline slash dry runs** — `slash_answer(token, call)`
   is restored as a public standalone wrapper with its 0.8.0 signature, `needs { std.sys.Env,
@@ -73,41 +73,14 @@ dependency.
   180 seconds; exit 2 means missing credentials, 1 means recovery was not proven, and 0 means all
   criteria passed.
 
+## Reliability fixes
+
+Queue-full edits now contribute to delivery outcomes. Late responses that reveal a bucket respect any remaining direct cooldown. Deferred expiry checks avoid adding a grace period to an already large timestamp.
+
 ## Verification
 
-- **Windows x86-64, code candidate `5f4f94e`** (branch `review/0.9.0`, Blood 0.0.22, native
-  engine): `blood check apps/bdiscord apps/hello` → `ok: check`; `blood lint apps/bdiscord
-  apps/hello` → `ok: 0 lint findings`; `blood test --engine native apps/bdiscord apps/hello` →
-  `picked=245 executed=245 passed=245 failed=0 skipped=0 refused=0` (206 preserved from 0.8.0
-  plus 39 in 0.9.0). Both development builds succeeded (`bdiscord.exe` 5,037,568 bytes,
-  `showcase.exe` 4,357,632 bytes), `bdiscord --version` reported `bdiscord 0.9.0`, the offline
-  Studio, extension, demo, workshop and schedule outputs parsed as JSON, and shard plans 4 2 2,
-  4 2 4 and 2 1 1 produced 2, 4 and 1 rows. CLI dry runs: `slash ping` returned the `pong from
-  Blood` message data with exit 0; `slash channel` and `slash nope` refused on stderr with exit
-  1; `slash ping` without a token exited 2.
-- **Historical Linux verification**: the 0.9.0 candidate was verified on Linux x86-64 with
-  **226 native tests** (check and lint clean, both development builds succeeded). That record is
-  preserved in `docs/TESTING.md`; the Linux suite was not re-run for the final candidate, and no
-  Linux 245-test claim is made.
-- **Live production recovery record — tested commit `a5824e4`** (Windows x86-64, Blood 0.0.22,
-  isolated test bot, no other listener, local hidden-input launcher running `showcase.exe
-  --resume-check`, shipped `listen_loop`). Sanitized counters:
+The reviewed source passed check, lint, 250 native tests and both development builds on Linux x86-64 with Blood 0.0.22. Seven offline JSON modes and three shard plans passed. The public probe stopped at DNS resolution. The Windows record at `5f4f94e` covers 245 tests.
 
-```
-connections=2 ready=1 acks=4 interrupted=true resume_sent=1 resumed=1 recovery_acks=2 close=close_requested completion=completed
-exit=0
-```
+On Windows, `a5824e4` recovered a live session in the production Gateway loop. The diagnostic saw one READY, one RESUMED and two heartbeat acknowledgements after recovery. A normal close was requested. Peer confirmation remains unknown.
 
-  The diagnostic established `READY`, acknowledged heartbeat frames, interrupted its own socket
-  once, wrote the `RESUME` frame, received `RESUMED` on that connection (not a fresh `READY`),
-  acknowledged post-recovery heartbeats and completed with a requested normal close. This is a
-  historical record: the latest candidate `5f4f94e` has not been live re-verified for recovery.
-  Later commits add delivery counters, the public `slash_answer` wrapper, the offline CLI
-  allowlist and regression tests; this documentation pass does not substitute for a live run.
-- **WebSocket close handshake: UNVERIFIED** — `http.WsConn.close` returns no status, so
-  `close=close_requested` records only that a 1000 close frame was requested, not that the peer
-  confirmed the handshake.
-- **Studio live testing: pending** — `--studio` and `--studio-plan` are implemented but have not
-  been live-tested. Live multi-sharding, live worker rate limits and moderation paths are also
-  unverified.
-- Full records: `docs/TESTING.md` and `docs/API.md` (Live verification sections).
+Windows verification and live recovery on the revised source are pending. Live Studio, multi-sharding, worker rate limits and moderation remain unverified. See [testing](TESTING.md) and [migration](MIGRATION.md).

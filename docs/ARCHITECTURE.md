@@ -24,3 +24,9 @@ The 0.9.0 preview routes Gateway deliveries through Client.dispatch_at with a Di
 Handlers are named Blood functions (`fn(Event) -> Reply`) stored in `Client.routes`; a reply is a
 `Reply` (message data, kind 4/7/9, optional channel). Dispatch is linear in routes, which keeps
 the API small and readable.
+
+## Following a deferred reply
+
+The callback worker acknowledges the interaction before handing the job to the work queue. A full queue skips the command and triggers a “Busy” edit. Both edit paths use `deliver_edit` in [workers.blood](../apps/bdiscord/workers.blood). [DeliveryMetrics](../apps/bdiscord/delivery.blood) records the acknowledgement and edit separately. A single interaction can therefore have a successful acknowledgement, a saturated queue and a failed edit.
+
+The rate book uses the latest applicable deadline across the direct route, mapped bucket and global limit. An in-flight response can reveal a bucket after a route has already received a 429. Keeping the direct deadline effective prevents an early retry.

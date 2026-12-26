@@ -4,6 +4,8 @@ Rebuild both apps using Blood 0.0.22. The new fields have defaults. Leave Remind
 
 Gateway workers now reject requests during observed cooldowns within one run. Delivery is best effort. Retained Rest clients still manage their own books. See the [Studio guide](STUDIO.md) for limits, examples and the dedicated recovery check.
 
+For local previews use `slash_dry_run(token, call)`. The standalone `slash_answer` can issue HTTP requests. When charting delivery totals, include queue-full edits and keep diagnostic counts separate from outcome totals.
+
 `slash_answer(token, call)` keeps its 0.8.0 signature and standalone behaviour; Gateway workers use the shared run book internally. `RunReport` gained `delivery` (`DeliveryMetrics`, all counters default to 0) so existing report literals keep working. Pager button clicks (`db:p:`) never notify observers.
 
 ## Migrating to 0.8.0

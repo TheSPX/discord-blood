@@ -8,6 +8,16 @@ Made with ♥ by Ayouboto
 
 Use this package from a second Blood app or run the built-in CLI. The [example](../hello/main.blood) imports the library and defines a panel with a language menu, a private ID reply, and a feedback form. The feedback form previews input privately and stores nothing.
 
+## Preview a built-in locally
+
+`bdiscord slash <name>` accepts `ping`, `help`, `echo`, `embed`, `whoami`, `server`, `category` and `button`. Names are case-sensitive. Every other name exits 1 before dispatch. The CLI checks for a nonempty token first and exits 2 if absent. A placeholder works for this offline example.
+
+```sh
+DISCORD_BOT_TOKEN=offline-placeholder ./bdiscord slash echo --option hello
+```
+
+For an interactive guide, see [Studio](../../docs/STUDIO.md) and the [preview notes](../../docs/release-notes-0.9.0-preview.md).
+
 ## Add a command
 
 In the example, add this named function at file scope.

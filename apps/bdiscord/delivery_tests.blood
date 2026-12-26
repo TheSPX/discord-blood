@@ -164,3 +164,70 @@ test "delivery metrics survive worker failure and carry no payload" {
         let _ = std.sync.Channel.into_vec(move jobs)
     }
 }
+
+test "queue overflow reports a successful busy edit separately from the acknowledgement" {
+    let cfg = http.ClientStubConfig.empty()
+    provide {RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.SystemStdio} {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/1/test/callback",204,"")
+        http.ClientStubCtrl.on_patch("/api/v10/webhooks/3/test/messages/@original",200,"{}")
+        let jobs = std.sync.Channel.new<Delivery>(1)
+        assert jobs.try_send(Delivery {}).is_ok()
+        let job = Delivery {path:"/interactions/1/test/callback",body:callback_deferred(),edit:"/webhooks/3/test/messages/@original",expires:std.sys.Clock.now()+1_000_000}
+        respond("stub",job,jobs)
+        let pending = std.sync.Channel.into_vec(move jobs)
+        let m = DeliveryCount.snapshot()
+        assert pending.len() == 1 && http.ClientStubCtrl.request_count() == 2
+        assert m.queue_saturated == 1 && m.acknowledgements_succeeded == 1
+        assert m.deliveries_succeeded == 1 && m.deliveries_failed == 0
+    }
+}
+
+test "queue overflow counts a locally suppressed busy edit once" {
+    let cfg = http.ClientStubConfig.empty()
+    provide {RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.SystemStdio} {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/1/test/callback",204,"")
+        let jobs = std.sync.Channel.new<Delivery>(1)
+        assert jobs.try_send(Delivery {}).is_ok()
+        let job = Delivery {path:"/interactions/1/test/callback",body:callback_deferred(),edit:"/webhooks/3/test/messages/@original",expires:std.sys.Clock.now()+1_000_000}
+        WorkerLimits.record("PATCH",job.edit,RestReply {status:429,retry_after_ms:5000},std.sys.Clock.now()/1_000_000)
+        respond("stub",job,jobs)
+        let pending = std.sync.Channel.into_vec(move jobs)
+        let m = DeliveryCount.snapshot()
+        assert pending.len() == 1 && http.ClientStubCtrl.request_count() == 1
+        assert m.queue_saturated == 1 && m.acknowledgements_succeeded == 1
+        assert m.rate_limited == 1 && m.deliveries_failed == 1 && m.deliveries_succeeded == 0
+    }
+}
+
+test "a late bucket header cannot hide an active direct route cooldown" {
+    let b = RateBook {}
+    let path = "/channels/4/messages"
+    b.observe("POST",path,RestReply {status:429,retry_after_ms:1000},10)
+    b.observe("POST",path,RestReply {status:200,bucket:"inflight",remaining:4},20)
+    assert b.wait_ms("POST",path,30) == 980
+    assert b.wait_ms("POST",path,1010) == 0
+}
+
+test "deferred expiry near the clock ceiling cannot wrap" {
+    assert !late_deferral(std.u64.MAX,std.u64.MAX-1)
+    assert !late_deferral(10+LATE_DEFERRAL_NS,10)
+    assert late_deferral(11+LATE_DEFERRAL_NS,10)
+}
+
+test "busy edit distinguishes a remote 429 from local suppression" {
+    let cfg = http.ClientStubConfig.empty()
+    provide {RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.SystemStdio} {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/1/test/callback",204,"")
+        http.ClientStubCtrl.on_patch("/api/v10/webhooks/3/test/messages/@original",429,"{\"retry_after\":2}")
+        let jobs = std.sync.Channel.new<Delivery>(1)
+        assert jobs.try_send(Delivery {}).is_ok()
+        let job = Delivery {path:"/interactions/1/test/callback",body:callback_deferred(),edit:"/webhooks/3/test/messages/@original",expires:std.sys.Clock.now()+1_000_000}
+        respond("stub",job,jobs)
+        let pending = std.sync.Channel.into_vec(move jobs)
+        let m = DeliveryCount.snapshot()
+        assert pending.len() == 1 && http.ClientStubCtrl.request_count() == 2
+        assert m.queue_saturated == 1 && m.acknowledgements_succeeded == 1
+        assert m.rate_limited == 0 && m.deliveries_failed == 1 && m.deliveries_succeeded == 0
+        assert WorkerLimits.wait_ms("PATCH",job.edit,std.sys.Clock.now()/1_000_000) > 0
+    }
+}

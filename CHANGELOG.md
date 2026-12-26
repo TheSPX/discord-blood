@@ -10,7 +10,9 @@
 - Restore the public `slash_answer(token, call)` with its 0.8.0 signature as a standalone wrapper; the Gateway workers keep the shared run rate book through a private worker-aware entry, and `bdiscord slash <name>` prints a built-in answer as a dry run.
 - Add bounded, thread-safe delivery counters on `RunReport.delivery`: acknowledgements and deliveries succeeded or failed, local rate-limit suppression, queue saturation, expired jobs and duplicate interactions. Counters hold no ids, tokens or payloads, never hold a lock across HTTP, and are preserved through worker failure. A local suppression is distinguished from a real HTTP 429 response.
 - Define pager observer behaviour: `db:p:` clicks are handled before module routes and observers are not notified; panels live in the dispatch state and outlive module removal and RESUMED, and expired slots are recycled.
-- Add 34 native tests in total (20 from the candidate, 14 in the review pass). Verified on Windows x86-64 (Blood 0.0.22): check passed, 0 lint findings, 241 native tests passed (206 from 0.8.0 preserved), both development builds, every demo parsed as JSON and `--probe` HTTP 200. Live production-loop recovery passed: `--resume-check` interrupted its own socket once and recovered with `RESUMED` and post-recovery heartbeat acknowledgements (`connections=2 ready=1 acks=4 interrupted=true resume_sent=1 resumed=1 recovery_acks=2 close=close_requested completion=completed`, exit 0). The WebSocket close handshake remains unverified. See [verification and limitations](docs/TESTING.md).
+- Limit `bdiscord slash` to eight local commands. Reject unknown and network-capable names before dispatch.
+- Count the outcome of queue-full fallback edits, retain active route cooldowns when late responses reveal a bucket, and avoid overflow when checking deferred deadlines.
+- The reviewed source passed 250 native tests on Linux, up from 206 in 0.8.0. Windows passed 245 at `5f4f94e`. The earlier `a5824e4` diagnostic recovered a live session. See [verification and limitations](docs/TESTING.md).
 
 ## 0.8.0 preview — Developer experience
 

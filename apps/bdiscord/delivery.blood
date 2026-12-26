@@ -1,12 +1,12 @@
 /// Bounded, thread-safe delivery diagnostics for one Gateway run. Counters only: no ids,
 /// tokens, request bodies or paths are ever stored. Every increment holds a short mutex that is
-/// never held across HTTP, so Gateway heartbeat processing is never delayed.
+/// released before any HTTP operation.
 namespace bdiscord;
 
 /// What the acknowledgement and delivery workers did during one run. Every counter is a
-/// saturating-free `u64` increment; no counter carries interaction ids, tokens or payloads.
+/// fixed-size `u64` value. Diagnostic counters can overlap a delivery outcome.
 /// Semantics (each outcome is counted once, never twice):
-/// - `acknowledgements_succeeded`: an interaction callback POST was accepted (2xx).
+/// - `acknowledgements_succeeded`: an interaction callback POST was accepted (200 or 204).
 /// - `acknowledgements_failed`: an interaction callback POST was rejected, failed in transport,
 ///   or was suppressed locally by a known rate limit.
 /// - `deliveries_succeeded`: a deferred original-response edit or a channel message POST was
@@ -15,7 +15,7 @@ namespace bdiscord;
 ///   locally by a known rate limit.
 /// - `rate_limited`: a request was not sent because the run's rate book already knew a wait.
 ///   This is local suppression only: an actual HTTP 429 response is not counted here, it is
-///   counted as a failed acknowledgement or delivery and recorded in the rate book.
+///   recorded in the rate book. A suppressed lookup can still yield a successful error edit.
 /// - `queue_saturated`: a job was dropped because its bounded queue was full.
 /// - `expired_jobs`: a queued job was dropped or downgraded because its deadline had passed.
 /// - `duplicate_interactions`: an interaction was ignored because its id was already seen.

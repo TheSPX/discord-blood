@@ -13,6 +13,8 @@
 | Cache.prune, Rest.prune_cache | Reclaim expired entries using the caller's monotonic millisecond clock. Cached reads also prune. |
 | RunReport.metrics, RunReport.resume_verified() | Inspect production loop counters and verify a controlled recovery. |
 | RunReport.delivery | Bounded delivery counters for one run: acknowledgements, deliveries, local rate-limit suppression, saturation, expiry and duplicates. |
+| `local_command(name)` | Check exact membership in the local slash allowlist. |
+| `slash_dry_run(token, call)` | Return an error before dispatch for any name outside the [CLI allowlist](../apps/bdiscord/README.md). |
 | slash_answer(token, call) | Standalone built-in slash answer with the 0.8.0 signature and its own worker book. Gateway workers use the shared run book. |
 
 [Examples and limitations](STUDIO.md)
@@ -51,7 +53,7 @@ See the [workshop](WORKSHOP.md) for complete usage, registration modes and limit
 | `expired_jobs` | a queued job was dropped or downgraded because its deadline had passed |
 | `duplicate_interactions` | an interaction was ignored because its id was already seen |
 
-Each outcome increments exactly one success or failure counter, so a request is never counted twice. `rate_limited` is local suppression only: a real HTTP 429 response is counted as a failed acknowledgement or delivery and recorded in the rate book, never in `rate_limited`. A locally suppressed request is counted in both its failure counter and `rate_limited`. The counters live behind one short mutex that is never held across HTTP, so the Gateway heartbeat is never delayed; they are snapshotted after both workers join and survive a worker failure (`merge_worker_failure` keeps them).
+A callback and its later edit have separate outcomes. If the work queue fills after a successful deferral, the worker counts the saturation and the outcome of its “Busy” edit. Diagnostic counters can overlap. A known wait increments `rate_limited` when it prevents a request. A suppressed lookup can still lead to a successful error edit. An actual HTTP 429 on an edit counts as a failed delivery and updates the rate book. The workers release the counter lock before HTTP and snapshot the totals after joining, including on worker failure.
 
 ## Earlier APIs
 
@@ -214,8 +216,7 @@ Known limitations:
 - `pkg/tls` is unaudited.
 - The WebSocket close handshake is unverified: `http.WsConn.close` returns no status, so a graceful run records only that a 1000 close frame was requested.
 - Studio live testing (`--studio`, `--studio-plan`) is pending; only the offline Studio modes are verified.
-- The live production recovery record belongs to commit `a5824e4`; the latest code candidate `5f4f94e` was not re-verified live.
-- The historical Linux 0.9.0 candidate record verified 226 tests and was not re-run for the final candidate; no Linux 245-test claim is made.
+- Live production recovery passed at `a5824e4`. The [reviewed Linux source](TESTING.md) passed 250 native tests. Live recovery on this revision remains pending.
 
 ## 0.7.0 reliability details
 

@@ -22,7 +22,19 @@ pub fn accepted(result: Result<RestReply, str>) -> bool {
 pub const LATE_DEFERRAL_NS: u64 = 10_000_000_000u64
 
 /// Whether a deferred command is so late that executing it is no longer acceptable.
-pub fn late_deferral(now: u64, expires: u64) -> bool { now > expires + LATE_DEFERRAL_NS }
+pub fn late_deferral(now: u64, expires: u64) -> bool { now > expires && now - expires > LATE_DEFERRAL_NS }
+
+/// Both the normal completion and the queue-full fallback edit the original reply.
+priv fn deliver_edit(token: str,path: str,body: str) needs { WorkerLimits, DeliveryCount, http.Client, std.sys.Clock, std.sys.Stdio } {
+    if patch_json(token,path,body) is .Ok(r) {
+        if r.status >= 200 && r.status < 300 {
+            DeliveryCount.delivery_ok()
+            return
+        }
+    }
+    DeliveryCount.delivery_failed()
+    std.sys.Stdio.eprintln("interaction edit failed")
+}
 
 priv fn respond(token: str, job: Delivery, jobs: std.sync.Channel<Delivery>) needs { WorkerLimits, DeliveryCount, http.Client, std.sys.Clock, std.sys.Stdio } {
     if std.sys.Clock.now() >= job.expires {
@@ -40,7 +52,7 @@ priv fn respond(token: str, job: Delivery, jobs: std.sync.Channel<Delivery>) nee
         if jobs.try_send(job.clone()).is_err() {
             DeliveryCount.queue_saturated()
             std.sys.Stdio.eprintln("work queue full, command skipped")
-            let _ = patch_json(token,job.edit,message_data_text("Busy. No action taken."))
+            deliver_edit(token,job.edit,message_data_text("Busy. No action taken."))
         }
     }
 }
@@ -61,19 +73,14 @@ priv fn work(token: str, job: Delivery) needs { WorkerLimits, DeliveryCount, htt
                 .Err(_) => message_data_text("Request failed. Check the result before retrying."),
             }
         }
-        if accepted(patch_json(token,job.edit,result)) {
-            DeliveryCount.delivery_ok()
-        } else {
-            DeliveryCount.delivery_failed()
-            std.sys.Stdio.eprintln("interaction edit failed")
-        }
+        deliver_edit(token,job.edit,result)
     } else {
         let .Ok(r) = post_json(token,job.path,job.body) else {
             DeliveryCount.delivery_failed()
             std.sys.Stdio.eprintln("message transport failed")
             return
         }
-        if r.status >= 300 {
+        if r.status < 200 || r.status >= 300 {
             DeliveryCount.delivery_failed()
             std.sys.Stdio.eprintln("send HTTP ${r.status}")
         } else {

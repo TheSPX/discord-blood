@@ -1,5 +1,26 @@
 # Testing
 
+## 0.9.0 reviewed source · Linux x86-64
+
+The uploaded workspace based on `5f4f94e` passed 245 native tests before this review. Four additional assertions failed on that implementation. Two exposed missing outcomes for queue-full edits, one reproduced a late bucket assignment hiding 980 ms of remaining cooldown, and one caught a deferred deadline wrapping near the clock ceiling. A fifth test checks HTTP 429 accounting.
+
+With the fixes, Blood 0.0.22 passed the following checks from the workspace root.
+
+```sh
+blood check apps/bdiscord apps/hello
+blood lint apps/bdiscord apps/hello
+blood test --engine native apps/bdiscord apps/hello
+blood build --dev apps/bdiscord -o bdiscord
+blood build --dev apps/hello -o showcase
+```
+
+- Check passed, lint had zero findings and both builds succeeded. All 250 tests passed with zero skipped or refused.
+- Version and help worked. Eight allowed slash names returned JSON and eight refused names exited 1. Missing credentials for `slash ping` and eight live showcase modes produced exit 2.
+- Seven offline demos and schemas parsed as JSON. The three shard plans produced 2, 4 and 1 rows.
+- The public `--probe` exited 1 at DNS resolution before an HTTP response. No authenticated calls ran.
+
+The Windows record at `5f4f94e` reports check, zero lint findings and 245 passing tests. The live recovery record below applies to `a5824e4` only. Windows builds, Studio live tests, recovery on this revision and the peer close handshake remain unverified for the reviewed source. Earlier results follow in their original context.
+
 ## 0.9.0 preview candidate · review pass 2 (Windows x86-64)
 
 Blood 0.0.22, Windows x64, branch `review/0.9.0` on top of the candidate (`7c71112`), the review
