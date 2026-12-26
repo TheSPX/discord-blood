@@ -12,6 +12,8 @@
 | CommandModule.remind, Client.replace_module | Stage routes and timers together before startup. |
 | Cache.prune, Rest.prune_cache | Reclaim expired entries using the caller's monotonic millisecond clock. Cached reads also prune. |
 | RunReport.metrics, RunReport.resume_verified() | Inspect production loop counters and verify a controlled recovery. |
+| RunReport.delivery | Bounded delivery counters for one run: acknowledgements, deliveries, local rate-limit suppression, saturation, expiry and duplicates. |
+| slash_answer(token, call) | Standalone built-in slash answer with the 0.8.0 signature and its own worker book. Gateway workers use the shared run book. |
 
 [Examples and limitations](STUDIO.md)
 
@@ -33,6 +35,23 @@ See the [workshop](WORKSHOP.md) for complete usage, registration modes and limit
 | `client.sync_guild(mut api,app,guild,apply)` | Return CommandChanges with create/update lists and unchanged/written counts. False previews changes. |
 | `client.schedule.add(reminder)` | Configure a timed message. Remove by name with `cancel`. |
 | `embed.author(name,link)` and `embed.url(link)` | Set an author, optional author link and clickable title. |
+
+## Delivery diagnostics (0.9)
+
+`RunReport.delivery` is a `DeliveryMetrics` snapshot of the run's two HTTP workers. It holds eight `u64` counters and nothing else: no interaction ids, tokens, request bodies or paths are stored, and the snapshot is plain text without any of them.
+
+| Counter | Counted once when |
+| --- | --- |
+| `acknowledgements_succeeded` | an interaction callback POST was accepted (200 or 204) |
+| `acknowledgements_failed` | a callback POST was rejected, failed in transport, or was suppressed locally |
+| `deliveries_succeeded` | a deferred original-response edit or a channel message POST was accepted (2xx) |
+| `deliveries_failed` | such a request was rejected, failed in transport, or was suppressed locally |
+| `rate_limited` | a request was not sent because the run's rate book already knew a wait |
+| `queue_saturated` | a job was dropped because its bounded queue was full |
+| `expired_jobs` | a queued job was dropped or downgraded because its deadline had passed |
+| `duplicate_interactions` | an interaction was ignored because its id was already seen |
+
+Each outcome increments exactly one success or failure counter, so a request is never counted twice. `rate_limited` is local suppression only: a real HTTP 429 response is counted as a failed acknowledgement or delivery and recorded in the rate book, never in `rate_limited`. A locally suppressed request is counted in both its failure counter and `rate_limited`. The counters live behind one short mutex that is never held across HTTP, so the Gateway heartbeat is never delayed; they are snapshotted after both workers join and survive a worker failure (`merge_worker_failure` keeps them).
 
 ## Earlier APIs
 
@@ -120,6 +139,8 @@ This example echoes a number privately. It does not connect to a ticket database
 ## Replies and observers
 
 Use one responding route per key. The first matching responder wins. Multiple Client.listen observers can inspect the same event in registration order. Each takes one Event and returns a string. Nonempty strings append to Event.notes in order, so the next listener and the responder can use them. The Verify example labels the context as server or private. They run synchronously, cannot reply, and must stay fast. A denied route returns a private error before observers run. Unmatched events can still reach observers. These callbacks are pure Blood functions with no network provider.
+
+Pager button clicks (`db:p:` custom IDs) are handled by the SDK before module routes, permission checks, cooldowns and observers. They never reach a component route and no observer is notified for them, even when one is subscribed to the exact button key. Every other event keeps the observer order above.
 
 Event.actor() identifies the person interacting. Event.selected_user() requires one valid snowflake. For events decoded from Discord, it also checks that Event.component_type is "5" (User Select). Manually constructed events with no component type preserve the previous behavior. Event.guild_ref(), Event.channel_ref() and Event.message_ref() return typed refs (GuildRef, ChannelRef, MessageRef) or None for a missing or malformed snowflake. Use it only for a known user-select route. The helper does not fetch a Discord member or verify guild membership. Verify is a private acknowledgement demo and grants no role.
 

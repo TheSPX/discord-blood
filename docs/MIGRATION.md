@@ -4,6 +4,8 @@ Rebuild both apps using Blood 0.0.22. The new fields have defaults. Leave Remind
 
 Gateway workers now reject requests during observed cooldowns within one run. Delivery is best effort. Retained Rest clients still manage their own books. See the [Studio guide](STUDIO.md) for limits, examples and the dedicated recovery check.
 
+`slash_answer(token, call)` keeps its 0.8.0 signature and standalone behaviour; Gateway workers use the shared run book internally. `RunReport` gained `delivery` (`DeliveryMetrics`, all counters default to 0) so existing report literals keep working. Pager button clicks (`db:p:`) never notify observers.
+
 ## Migrating to 0.8.0
 
 Existing command, slash, on, listen and dispatch calls continue to work for legacy routes. Rebuild both applications from source. New fields have defaults. Exhaustive struct destructuring may need a rest pattern. Modules are opt-in. Keep one DispatchState per offline session when testing throttled commands. The Gateway worker supplies that state automatically.

@@ -1,5 +1,46 @@
 # Testing
 
+## 0.9.0 preview candidate · review pass 2 (Windows x86-64)
+
+Blood 0.0.22, Windows x64, branch `review/0.9.0` on top of the candidate (`7c71112`), the review
+fix (`a5824e4`) and the live-recovery record (`99205a0`). This pass restores the public
+`slash_answer(token, call)` wrapper, adds bounded delivery counters to `RunReport.delivery`,
+defines and documents pager observer behaviour, and adds the regression tests for all three.
+`blood check` passed, `blood lint` reported 0 findings and the native suite executed 241 tests
+with 241 passes (227 preserved plus 14 new). Both development builds succeeded (`bdiscord.exe`
+5,036,032 B, `showcase.exe` 4,357,632 B) and `bdiscord --version` reports 0.9.0.
+
+| Command | Result |
+| --- | --- |
+| `blood check apps/bdiscord apps/hello` | `ok: check` |
+| `blood lint apps/bdiscord apps/hello` | `ok: 0 lint findings` |
+| `blood test --engine native apps/bdiscord apps/hello` | `picked=241 executed=241 passed=241 failed=0 skipped=0 refused=0` |
+| `blood build --dev apps/bdiscord -o bdiscord` | ok (`bdiscord.exe` 5,036,032 B) |
+| `blood build --dev apps/hello -o showcase` | ok (`showcase.exe` 4,357,632 B) |
+| `./showcase.exe --studio-demo`, `--studio-schema`, `--extension-demo`, `--demo`, `--workshop-demo`, `--workshop-schema`, `--schedule-demo` | every output parsed as JSON |
+| `./showcase.exe --plan 4 2 2` / `4 2 4` / `2 1 1` | 2 / 4 / 1 rows |
+| `./showcase.exe --probe` | `Gateway probe HTTP 200` |
+| `--studio`, `--studio-plan`, `--resume-check`, `--smoke`, `--workshop`, `--workshop-register`, `--sync-plan`, `--sync-changes` without credentials | exit 2 |
+| `./bdiscord.exe slash ping` (dry run, stub token) | `pong from Blood` message data |
+
+New coverage in this pass:
+
+- Public `slash_answer` with the 0.8.0 signature, called from another package (`apps/hello`)
+  with only `Env`, `http.Client` and `Clock` provided.
+- Deferred built-in commands use the run's shared worker book; a bot-wide cooldown does not
+  suppress interaction callbacks; duplicate interactions are counted once and answered once.
+- Every `RunReport.delivery` counter (`acknowledgements_*`, `deliveries_*`, `rate_limited`,
+  `queue_saturated`, `expired_jobs`, `duplicate_interactions`), the local-suppression versus
+  HTTP 429 distinction, preservation through `merge_worker_failure` and the absence of ids,
+  tokens or payloads in the snapshot.
+- Pager buttons are handled before module routes and observers are not notified; an expired
+  panel answers privately; panels outlive module removal and RESUMED but not a replacement
+  READY; capacity recycles expired slots; interleaved owner and stranger clicks stay consistent.
+
+The live production recovery record below was produced on `a5824e4`. Gateway reconnect code and
+recovery metrics are unchanged since then; the changes here only add counters, the restored
+public wrapper and a CLI dry-run command.
+
 ## 0.9.0 preview candidate · Windows x86-64 and live production recovery
 
 Blood 0.0.22, Windows x64, branch `review/0.9.0` (candidate `7c71112` plus the review fix

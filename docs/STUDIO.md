@@ -40,6 +40,8 @@ A pager holds 2–12 text pages of at most 2,000 UTF-8 bytes each. The title lim
 
 Each click must match the actor, guild, channel and original interaction ID from the source message metadata. The first valid click binds its source message ID. No custom ID alone grants access. Stored pages should contain only content suitable for everyone in the channel. If authorization changes, close or discard the session before reusing state. A pager does not rerun the original slash command's guards.
 
+Pager clicks are answered by the SDK before module routes, permission checks and cooldowns. They never reach a component route and observers subscribed with `Client.listen` are not notified for them. Panels live in the `DispatchState`, not in a module: removing or replacing the module that opened them leaves them working until they expire. Expired slots are recycled, so repeated creation stays at 64 panels. An expired or closed panel answers a later click privately and the state holds no page data.
+
 ## Validate inputs
 
 `Event.uint(key,low,high)` requires a canonical unsigned decimal within inclusive bounds. `Event.boolean(key)` accepts true or false. `Event.required_text(key,max_bytes)` rejects blank input. These helpers operate on normalized values and reject duplicate or missing keys. They do not prove a Discord wire type.
@@ -69,5 +71,7 @@ Verified live on Windows x86-64 (Blood 0.0.22) with an isolated test bot: `conne
 ## Worker limits
 
 Each Gateway run shares observed cooldowns across its two HTTP workers. Interaction responses and bot endpoints have separate books. The lock covers only lookup and observation. A known wait returns a local 429 immediately. Delivery can therefore be skipped. There is no replay of non-idempotent actions. Concurrent in-flight requests can still race before either response arrives. Callback routes are grouped conservatively by method. Independent shards, processes and retained Rest clients do not share these books.
+
+`RunReport.delivery` reports what the workers did: acknowledgements and deliveries succeeded or failed, local rate-limit suppression (`rate_limited`), queue saturation, expired jobs and duplicate interactions. The counters hold no ids, tokens or payloads. `rate_limited` counts only local suppression; an actual HTTP 429 is a failed request. Each outcome is counted once, and the snapshot is kept when a worker fails.
 
 Protocol references include [Discord Gateway](https://docs.discord.com/developers/events/gateway) and [rate limits](https://docs.discord.com/developers/topics/rate-limits).
