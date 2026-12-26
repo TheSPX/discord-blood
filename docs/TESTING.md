@@ -19,7 +19,29 @@ blood build --dev apps/hello -o showcase
 - Seven offline demos and schemas parsed as JSON. The three shard plans produced 2, 4 and 1 rows.
 - The public `--probe` exited 1 at DNS resolution before an HTTP response. No authenticated calls ran.
 
-The Windows record at `5f4f94e` reports check, zero lint findings and 245 passing tests. The live recovery record below applies to `a5824e4` only. Windows builds, Studio live tests, recovery on this revision and the peer close handshake remain unverified for the reviewed source. Earlier results follow in their original context.
+The Windows checks below used the same source tree. An earlier Windows run at `5f4f94e` passed check, lint and 245 native tests.
+
+## 0.9.0 reviewed source · Windows x86-64
+
+Blood 0.0.22, commit `3d391c6`, tree `406be7360dcdafc6e45ca4dc63112a7c160a3cab`. The check, lint, native test and development build commands above also passed on Windows.
+
+| Check | Windows result |
+| --- | --- |
+| Native tests | 250 executed and passed, zero failed, skipped or refused |
+| Lint | Zero findings |
+| Development builds | `bdiscord.exe` 5,038,592 bytes and `showcase.exe` 4,359,168 bytes |
+| CLI | `--version` printed `bdiscord 0.9.0` and `--help` listed `slash` |
+| Offline examples | All seven demo and schema outputs parsed as JSON |
+| Shard plans | `4 2 2`, `4 2 4` and `2 1 1` produced 2, 4 and 1 rows respectively |
+| Public probe | `--probe` returned HTTP 200 without authentication |
+
+The CLI checks used an offline placeholder for the first two groups and removed it for the third.
+
+- Exit 0 and valid JSON for `ping`, `help`, `echo`, `embed`, `whoami`, `server`, `category` and `button`.
+- Exit 1 with a dry-run refusal for `channel`, `role`, `member`, `user`, `thread`, `purge`, `nope` and `CHANNEL`.
+- Exit 2 without credentials for `bdiscord slash ping` and the showcase modes `--studio`, `--studio-plan`, `--resume-check`, `--smoke`, `--workshop`, `--workshop-register`, `--sync-plan` and `--sync-changes`.
+
+The public probe checks HTTPS reachability. Live Studio and production recovery remain pending on this revision. The successful live recovery record below applies to `a5824e4`. Peer confirmation of the close handshake remains unverified.
 
 ## 0.9.0 preview candidate · review pass 2 (Windows x86-64)
 

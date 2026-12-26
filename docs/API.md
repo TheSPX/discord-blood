@@ -216,7 +216,7 @@ Known limitations:
 - `pkg/tls` is unaudited.
 - The WebSocket close handshake is unverified: `http.WsConn.close` returns no status, so a graceful run records only that a 1000 close frame was requested.
 - Studio live testing (`--studio`, `--studio-plan`) is pending; only the offline Studio modes are verified.
-- Live production recovery passed at `a5824e4`. The [reviewed Linux source](TESTING.md) passed 250 native tests. Live recovery on this revision remains pending.
+- The [reviewed source](TESTING.md) passed 250 native tests on Linux and Windows x86-64. Live production recovery passed at `a5824e4` and remains pending on `3d391c6`.
 
 ## 0.7.0 reliability details
 

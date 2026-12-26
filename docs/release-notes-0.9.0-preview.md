@@ -79,8 +79,8 @@ Queue-full edits now contribute to delivery outcomes. Late responses that reveal
 
 ## Verification
 
-The reviewed source passed check, lint, 250 native tests and both development builds on Linux x86-64 with Blood 0.0.22. Seven offline JSON modes and three shard plans passed. The public probe stopped at DNS resolution. The Windows record at `5f4f94e` covers 245 tests.
+Blood 0.0.22 passed check, lint, 250 native tests and both development builds on Linux and Windows x86-64 at `3d391c6`. Seven JSON modes, three shard plans and 25 CLI cases passed on both platforms. The public probe returned HTTP 200 on Windows and stopped at DNS resolution on Linux. The earlier Windows run at `5f4f94e` covered 245 tests.
 
 On Windows, `a5824e4` recovered a live session in the production Gateway loop. The diagnostic saw one READY, one RESUMED and two heartbeat acknowledgements after recovery. A normal close was requested. Peer confirmation remains unknown.
 
-Windows verification and live recovery on the revised source are pending. Live Studio, multi-sharding, worker rate limits and moderation remain unverified. See [testing](TESTING.md) and [migration](MIGRATION.md).
+Live recovery on this revision, Studio, multi-sharding, worker rate limits and moderation remain unverified. See [testing](TESTING.md) and [migration](MIGRATION.md).

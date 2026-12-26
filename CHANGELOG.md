@@ -12,7 +12,7 @@
 - Define pager observer behaviour: `db:p:` clicks are handled before module routes and observers are not notified; panels live in the dispatch state and outlive module removal and RESUMED, and expired slots are recycled.
 - Limit `bdiscord slash` to eight local commands. Reject unknown and network-capable names before dispatch.
 - Count the outcome of queue-full fallback edits, retain active route cooldowns when late responses reveal a bucket, and avoid overflow when checking deferred deadlines.
-- The reviewed source passed 250 native tests on Linux, up from 206 in 0.8.0. Windows passed 245 at `5f4f94e`. The earlier `a5824e4` diagnostic recovered a live session. See [verification and limitations](docs/TESTING.md).
+- All 250 native tests passed on Linux and Windows x86-64 at `3d391c6`, up from 206 tests in 0.8.0. The earlier Windows run at `5f4f94e` passed 245. Live recovery passed at `a5824e4`. See [verification and limitations](docs/TESTING.md).
 
 ## 0.8.0 preview — Developer experience
 
