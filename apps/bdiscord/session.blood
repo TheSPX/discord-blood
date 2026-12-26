@@ -63,6 +63,8 @@ pub const CLOSE_REQUESTED: str = "close_requested"
 /// records whether a usable Gateway session (READY or RESUMED) was ever reached during the run.
 pub struct RunReport {
     pub metrics: GatewayMetrics = GatewayMetrics {},
+    /// What the delivery workers did during this run (counters only, no identifiers).
+    pub delivery: DeliveryMetrics = DeliveryMetrics {},
     pub ok: bool = false,
     pub established: bool = false,
     pub fatal: bool = false,
@@ -140,6 +142,7 @@ pub fn merge_worker_failure(move outcome: RunReport, workers: WorkerStatus) -> R
         completion: completion,
         close: outcome.close.clone(),
         metrics: outcome.metrics,
+        delivery: outcome.delivery,
         transcript: transcript,
     }
 }

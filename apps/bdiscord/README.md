@@ -104,6 +104,7 @@ body go to stderr) and `2` on a usage error or a missing `DISCORD_BOT_TOKEN`.
 | `register-commands GUILD_ID` | `PUT /applications/<me>/guilds/<g>/commands` with `slash_commands_json()` |
 | `commands GUILD_ID` | `GET /applications/<me>/guilds/<g>/commands`: registered slash commands |
 | `listen [--seconds N]` | Connect to the gateway, identify, heartbeat, record connection status and answer commands |
+| `slash NAME [--option VALUE] [--guild ID] [--channel ID]` | Print the built-in answer for a slash command as a dry run (no gateway, no message) |
 
 Registered slash commands: `/ping`, `/help`, `/echo <text>`, `/embed`, `/whoami`, `/server`,
 `/category`, `/channel <name>` (creates under `BDISCORD_CATEGORY_ID`), `/role <name>`,

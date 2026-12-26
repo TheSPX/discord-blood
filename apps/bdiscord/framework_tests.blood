@@ -37,7 +37,7 @@ test "ordinary clients never trigger the socket interruption" {
 
 test "worker global pauses block ordinary traffic without blocking interaction acknowledgements" {
     let cfg = http.ClientStubConfig.empty()
-    provide {RunLimits,http.Client.Stub(move cfg),std.sys.Clock.Fixed} {
+    provide {RunLimits, RunDelivery,http.Client.Stub(move cfg),std.sys.Clock.Fixed} {
         let now = std.sys.Clock.now()/1_000_000
         WorkerLimits.record("GET","/channels/2",RestReply {status:429,global:true,retry_after_ms:1200},now)
         let .Ok(blocked) = worker_http(RestRequest {token:"stub",path:"/channels/3"}) else {assert false;return}
@@ -48,7 +48,7 @@ test "worker global pauses block ordinary traffic without blocking interaction a
 }
 
 test "worker rate observations cross tasks and expire at the deadline" {
-    provide {RunLimits,std.tasks.Tasks = std.tasks.PoolTasks} {
+    provide {RunLimits, RunDelivery,std.tasks.Tasks = std.tasks.PoolTasks} {
         let done = scope {
             let a = fork { WorkerLimits.record("PATCH","/webhooks/1/fake/messages/@original",RestReply {status:429,retry_after_ms:900},10) }
             std.tasks.Task.join(move a).is_ok()
@@ -212,7 +212,7 @@ test "interaction scope is opt-in and silently filters before stateful dispatch"
 
 test "worker observes a real stub 429 and suppresses only the affected route" {
     let cfg = http.ClientStubConfig.empty()
-    provide {RunLimits,http.Client.Stub(move cfg),std.sys.Clock.Fixed} {
+    provide {RunLimits, RunDelivery,http.Client.Stub(move cfg),std.sys.Clock.Fixed} {
         http.ClientStubCtrl.on_post("/api/v10/channels/1/messages",429,"{\"retry_after\":2}")
         http.ClientStubCtrl.on_post("/api/v10/channels/2/messages",200,"{}")
         let .Ok(first) = post_json("stub","/channels/1/messages","{}") else {assert false;return}
@@ -254,12 +254,85 @@ test "pager duplicate destinations are idempotent and invalid destinations canno
 test "built-in slash answers use the run worker book instead of a nested provider" {
     let cfg = http.ClientStubConfig.empty()
     let env = std.sys.EnvMap.from_in(.Exact,[("BDISCORD_CATEGORY_ID","")])?
-    provide { RunLimits, http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.Env.Fixed(move env), std.sys.SystemStdio } {
+    provide { RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.Env.Fixed(move env), std.sys.SystemStdio } {
         http.ClientStubCtrl.on_get("/api/v10/guilds/2/members/1",200,"{\"user\":{\"username\":\"a\",\"id\":\"1\"},\"nick\":\"\",\"joined_at\":\"2020\"}")
         WorkerLimits.record("GET","/guilds/2/members/1",RestReply {status:429,global:true,retry_after_ms:60000},10)
         assert WorkerLimits.wait_ms("GET","/guilds/2/members/1",10) > 0
         let call = SlashCall { name:"member", option:"1", guild:"2", channel:"3", user:"u", user_id:"4", permissions:0 }
-        let .Ok(answer) = slash_answer("stub", call) else {assert false;return}
+        let .Ok(answer) = slash_answer_in("stub", call) else {assert false;return}
         assert answer.contains("429") && http.ClientStubCtrl.request_count() == 0
+        assert DeliveryCount.snapshot().rate_limited == 1
     }
+}
+
+priv fn view_watch(e: Event) -> str { "observed" }
+priv fn view_route(e: Event) -> Reply { reply(e.notes.get(0) ?? "route answered") }
+
+test "pager buttons are handled before routes and observers are not notified" {
+    let bot = deck_bot()
+    let m = CommandModule.new("buttons")
+    m.component("button","db:p:9:1",view_route)
+    m.component("button","plain",view_route)
+    assert bot.mount(m).is_ok()
+    bot.listen("button","db:p:9:1",view_watch)
+    bot.listen("button","plain",view_watch)
+    let state = DispatchState.new()
+    let _ = bot.dispatch_at(mut state,deck_event(),0)
+    let .Some(next) = bot.dispatch_at(mut state,deck_click(),1) else {assert false;return}
+    assert next.data.contains("Page 2 of 3") && !next.data.contains("observed")
+    let plain = Event {kind:"button",name:"plain",guild:"5",channel:"4",user_id:"2",id:"11"}
+    let .Some(seen) = bot.dispatch_at(mut state,plain,2) else {assert false;return}
+    assert seen.data.contains("observed") && !seen.data.contains("route answered")
+}
+
+test "an expired pager panel answers privately after its ttl" {
+    let bot = deck_bot()
+    let state = DispatchState.new()
+    let _ = bot.dispatch_at(mut state,deck_event(),0)
+    let .Some(stale) = bot.dispatch_at(mut state,deck_click(),100) else {assert false;return}
+    assert stale.kind == 4 && stale.data.contains("expired") && state.views.len() == 0
+}
+
+test "pager panels outlive module removal and resumed sessions" {
+    let bot = deck_bot()
+    let s = StreamState {}
+    let _ = bot.dispatch_at(mut s.dispatch_state,deck_event(),0)
+    assert bot.unmount("reader")
+    let .Some(next) = bot.dispatch_at(mut s.dispatch_state,deck_click(),1) else {assert false;return}
+    assert next.data.contains("Page 2 of 3")
+    assert !s.session_ready() && s.dispatch_state.views.len() == 1
+    assert s.session_ready()
+    s.cancel_all()
+    assert s.dispatch_state.views.len() == 0
+}
+
+test "pager capacity recycles expired panels without growing past its limit" {
+    let bot = deck_bot()
+    let state = DispatchState.new()
+    let e = deck_event()
+    for i in 0..64 {
+        e.id = "${i+1}"
+        assert bot.dispatch_at(mut state,e,0) is .Some
+    }
+    assert state.views.len() == 64
+    e.id = "700"
+    let .Some(busy) = bot.dispatch_at(mut state,e,50) else {assert false;return}
+    assert busy.data.contains("Busy")
+    let .Some(fresh) = bot.dispatch_at(mut state,e,100) else {assert false;return}
+    assert fresh.data.contains("Page 1") && state.views.len() == 1
+}
+
+test "interleaved clicks from the owner and a stranger keep the panel intact" {
+    let bot = deck_bot()
+    let state = DispatchState.new()
+    let _ = bot.dispatch_at(mut state,deck_event(),0)
+    let click = deck_click()
+    let .Some(owner) = bot.dispatch_at(mut state,click,1) else {assert false;return}
+    click.user_id = "77"
+    click.name = "db:p:9:2"
+    let .Some(stranger) = bot.dispatch_at(mut state,click,1) else {assert false;return}
+    assert owner.data.contains("Page 2 of 3") && stranger.kind == 4 && stranger.data.contains("\"flags\":64")
+    click.user_id = "2"
+    let .Some(again) = bot.dispatch_at(mut state,click,1) else {assert false;return}
+    assert again.data.contains("Page 3 of 3") && state.views.len() == 1
 }

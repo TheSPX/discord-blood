@@ -1,0 +1,166 @@
+namespace bdiscord;
+
+/// Text of a metrics snapshot, used to prove that no identifier or payload leaks into it.
+priv fn shown_metrics(m: DeliveryMetrics) -> str {
+    let s: str = ""
+    std.Show.show(m, mut s)
+    s
+}
+
+test "public slash_answer keeps the standalone v0.8.0 signature" {
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact,[("BDISCORD_CATEGORY_ID","")])?
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.Env.Fixed(move env), std.sys.SystemStdio } {
+        http.ClientStubCtrl.on_get("/api/v10/guilds/2/members/1",200,"{\"user\":{\"username\":\"a\",\"id\":\"1\"},\"nick\":\"\",\"joined_at\":\"2020\"}")
+        let call = SlashCall { name:"member", option:"1", guild:"2", channel:"3" }
+        let .Ok(answer) = slash_answer("stub", call) else {assert false;return}
+        assert answer.contains("member a") && http.ClientStubCtrl.request_count() == 1
+        let .Ok(pong) = slash_answer("stub", SlashCall { name:"ping" }) else {assert false;return}
+        assert pong.contains("pong from Blood") && http.ClientStubCtrl.request_count() == 1
+    }
+}
+
+test "deferred built-in commands use the run worker book" {
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact,[("BDISCORD_CATEGORY_ID","")])?
+    provide { RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.Env.Fixed(move env), std.sys.SystemStdio } {
+        http.ClientStubCtrl.on_get("/api/v10/guilds/2/members/1",200,"{\"user\":{\"username\":\"a\",\"id\":\"1\"},\"nick\":\"\",\"joined_at\":\"2020\"}")
+        http.ClientStubCtrl.on_patch("/api/v10/webhooks/9/secret/messages/@original",200,"{}")
+        let now = std.sys.Clock.now()
+        WorkerLimits.record("GET","/guilds/2/members/1",RestReply {status:429,retry_after_ms:5000},now / 1_000_000)
+        let job = Delivery { edit:"/webhooks/9/secret/messages/@original", call: SlashCall {name:"member",option:"1",guild:"2",channel:"3"}, expires: now + 2_800_000_000u64 }
+        work("stub", job)
+        assert http.ClientStubCtrl.request_count() == 1
+        let m = DeliveryCount.snapshot()
+        assert m.rate_limited == 1 && m.deliveries_succeeded == 1 && m.deliveries_failed == 0
+    }
+}
+
+test "a bot-wide cooldown does not suppress interaction callbacks" {
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact,[("BDISCORD_CATEGORY_ID","")])?
+    provide { RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.Env.Fixed(move env), std.sys.SystemStdio } {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/5/tok/callback",204,"")
+        let now = std.sys.Clock.now()
+        WorkerLimits.record("GET","/channels/2",RestReply {status:429,global:true,retry_after_ms:60000},now / 1_000_000)
+        let jobs = std.sync.Channel.new<Delivery>(2)
+        let job = Delivery { path:"/interactions/5/tok/callback", body:"{\"type\":4,\"data\":{}}", expires: now + 2_800_000_000u64 }
+        respond("stub", job, jobs)
+        assert http.ClientStubCtrl.request_count() == 1
+        let m = DeliveryCount.snapshot()
+        assert m.acknowledgements_succeeded == 1 && m.rate_limited == 0
+        let _ = std.sync.Channel.into_vec(move jobs)
+    }
+}
+
+test "duplicate interactions are counted once and never answered twice" {
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact,[("BDISCORD_CATEGORY_ID","")])?
+    provide { RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.Env.Fixed(move env), std.sys.SystemStdio } {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/5/tok/callback",204,"")
+        let bot = Client { builtins: true }
+        let urgent = std.sync.Channel.new<Delivery>(4)
+        let jobs = std.sync.Channel.new<Delivery>(4)
+        let seen = InteractionSeen {}
+        let stream = StreamState {}
+        let .Ok(d) = decode_json("{\"id\":\"5\",\"type\":2,\"data\":{\"name\":\"ping\"},\"token\":\"tok\",\"member\":{\"user\":{\"id\":\"6\"}}}") else {assert false;return}
+        enqueue(bot,"fixture","INTERACTION_CREATE",d,"9",urgent,jobs,mut seen,mut stream)
+        enqueue(bot,"fixture","INTERACTION_CREATE",d,"9",urgent,jobs,mut seen,mut stream)
+        let pending = std.sync.Channel.into_vec(move urgent)
+        let _ = std.sync.Channel.into_vec(move jobs)
+        assert pending.len() == 1
+        assert DeliveryCount.snapshot().duplicate_interactions == 1
+        let out = std.sync.Channel.new<Delivery>(2)
+        respond("stub", pending[0].clone(), out)
+        assert http.ClientStubCtrl.request_count() == 1
+        assert DeliveryCount.snapshot().acknowledgements_succeeded == 1
+        let _ = std.sync.Channel.into_vec(move out)
+    }
+}
+
+test "delivery metrics count acknowledgements and deliveries with their failures" {
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact,[("BDISCORD_CATEGORY_ID","")])?
+    provide { RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.Env.Fixed(move env), std.sys.SystemStdio } {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/5/tok/callback",204,"")
+        http.ClientStubCtrl.on_post("/api/v10/interactions/6/tok/callback",400,"{}")
+        http.ClientStubCtrl.on_post("/api/v10/channels/2/messages",200,"{}")
+        http.ClientStubCtrl.on_post("/api/v10/channels/3/messages",500,"{}")
+        http.ClientStubCtrl.on_patch("/api/v10/webhooks/9/secret/messages/@original",200,"{}")
+        http.ClientStubCtrl.on_patch("/api/v10/webhooks/8/secret/messages/@original",400,"{}")
+        let jobs = std.sync.Channel.new<Delivery>(8)
+        let now = std.sys.Clock.now()
+        let ok_callback = Delivery { path:"/interactions/5/tok/callback", body:"{\"type\":4,\"data\":{}}", expires: now + 2_800_000_000u64 }
+        let bad_callback = Delivery { path:"/interactions/6/tok/callback", body:"{\"type\":4,\"data\":{}}", expires: now + 2_800_000_000u64 }
+        respond("stub", ok_callback, jobs)
+        respond("stub", bad_callback, jobs)
+        work("stub", Delivery { path:"/channels/2/messages", body:"{}" })
+        work("stub", Delivery { path:"/channels/3/messages", body:"{}" })
+        work("stub", Delivery { edit:"/webhooks/9/secret/messages/@original", expires: now + 2_800_000_000u64 })
+        work("stub", Delivery { edit:"/webhooks/8/secret/messages/@original", expires: now + 2_800_000_000u64 })
+        let m = DeliveryCount.snapshot()
+        assert m.acknowledgements_succeeded == 1 && m.acknowledgements_failed == 1
+        assert m.deliveries_succeeded == 2 && m.deliveries_failed == 2
+        assert m.rate_limited == 0 && m.expired_jobs == 0 && m.queue_saturated == 0 && m.duplicate_interactions == 0
+        let _ = std.sync.Channel.into_vec(move jobs)
+    }
+}
+
+test "delivery metrics count expired jobs and late deferrals" {
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact,[("BDISCORD_CATEGORY_ID","")])?
+    provide { RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Clock.Test, std.sys.Env.Fixed(move env), std.sys.SystemStdio } {
+        http.ClientStubCtrl.on_patch("/api/v10/webhooks/9/secret/messages/@original",200,"{}")
+        let jobs = std.sync.Channel.new<Delivery>(4)
+        std.sys.Clock.Test.advance(std.time.seconds(20))
+        let expired_callback = Delivery { path:"/interactions/5/tok/callback", body:"{}", expires: 0 }
+        respond("stub", expired_callback, jobs)
+        work("stub", Delivery { path:"/channels/2/messages", body:"{}", expires: 1 })
+        work("stub", Delivery { edit:"/webhooks/9/secret/messages/@original", call: SlashCall { name:"ping" }, expires: 0 })
+        let m = DeliveryCount.snapshot()
+        assert m.expired_jobs == 3 && m.acknowledgements_failed == 0 && m.deliveries_succeeded == 1
+        assert http.ClientStubCtrl.request_count() == 1
+        let _ = std.sync.Channel.into_vec(move jobs)
+    }
+}
+
+test "delivery metrics count queue saturation" {
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact,[("BDISCORD_CATEGORY_ID","")])?
+    provide { RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.Env.Fixed(move env), std.sys.SystemStdio } {
+        let bot = Client { builtins: true }
+        let urgent = std.sync.Channel.new<Delivery>(1)
+        let jobs = std.sync.Channel.new<Delivery>(1)
+        let seen = InteractionSeen {}
+        let stream = StreamState {}
+        let .Ok(a) = decode_json("{\"id\":\"5\",\"type\":2,\"data\":{\"name\":\"ping\"},\"token\":\"tok\",\"member\":{\"user\":{\"id\":\"6\"}}}") else {assert false;return}
+        let .Ok(b) = decode_json("{\"id\":\"7\",\"type\":2,\"data\":{\"name\":\"ping\"},\"token\":\"tok\",\"member\":{\"user\":{\"id\":\"6\"}}}") else {assert false;return}
+        enqueue(bot,"fixture","INTERACTION_CREATE",a,"9",urgent,jobs,mut seen,mut stream)
+        enqueue(bot,"fixture","INTERACTION_CREATE",b,"9",urgent,jobs,mut seen,mut stream)
+        let pending = std.sync.Channel.into_vec(move urgent)
+        let _ = std.sync.Channel.into_vec(move jobs)
+        assert pending.len() == 1
+        let m = DeliveryCount.snapshot()
+        assert m.queue_saturated == 1 && m.duplicate_interactions == 0
+    }
+}
+
+test "delivery metrics survive worker failure and carry no payload" {
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact,[("BDISCORD_CATEGORY_ID","")])?
+    provide { RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.Env.Fixed(move env), std.sys.SystemStdio } {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/5/tok/callback",204,"")
+        let jobs = std.sync.Channel.new<Delivery>(2)
+        let job = Delivery { path:"/interactions/5/tok/callback", body:"{\"type\":4,\"data\":{\"content\":\"secret\"}}", expires: std.sys.Clock.now() + 2_800_000_000u64 }
+        respond("stub", job, jobs)
+        let counted = DeliveryCount.snapshot()
+        let report = merge_worker_failure(RunReport { ok: true, established: true, delivery: counted }, WorkerStatus { acks_failed: false, sends_failed: true })
+        assert !report.ok && report.completion == RUN_WORKER_FAILED
+        assert report.delivery.acknowledgements_succeeded == 1
+        assert report.delivery.acknowledgements_failed == 0
+        let shown = shown_metrics(report.delivery)
+        assert shown.contains("acknowledgements_succeeded: 1")
+        assert !shown.contains("tok") && !shown.contains("secret") && !shown.contains("/interactions") && !shown.contains("callback")
+        let _ = std.sync.Channel.into_vec(move jobs)
+    }
+}

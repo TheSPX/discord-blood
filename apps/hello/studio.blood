@@ -107,3 +107,16 @@ test "studio optional boolean opens a private summary instead of a pager" {
     let .Some(deck) = bot.dispatch_at(mut s,e,5000) else {assert false;return}
     assert deck.data.contains("db:p:4:1")
 }
+
+test "public slash_answer works from another package with only the v0.8.0 providers" {
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact,[("BDISCORD_CATEGORY_ID","")])?
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.Env.Fixed(move env), std.sys.SystemStdio } {
+        http.ClientStubCtrl.on_get("/api/v10/guilds/2/members/1",200,"{\"user\":{\"username\":\"a\",\"id\":\"1\"},\"nick\":\"\",\"joined_at\":\"2020\"}")
+        let .Ok(pong) = bdiscord.slash_answer("stub", bdiscord.SlashCall { name:"ping" }) else {assert false;return}
+        assert pong.contains("pong from Blood") && http.ClientStubCtrl.request_count() == 0
+        let call = bdiscord.SlashCall { name:"member", option:"1", guild:"2", channel:"3" }
+        let .Ok(member) = bdiscord.slash_answer("stub", call) else {assert false;return}
+        assert member.contains("member a") && http.ClientStubCtrl.request_count() == 1
+    }
+}

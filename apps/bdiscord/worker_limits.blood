@@ -35,9 +35,12 @@ priv layer RunLimits: WorkerLimits {
 }
 
 /// Do not retry side effects or hold up the acknowledgement queue on a known limit.
-priv fn worker_http(call: RestRequest) -> Result<RestReply,str> needs {http.Client,std.sys.Clock,WorkerLimits} {
+priv fn worker_http(call: RestRequest) -> Result<RestReply,str> needs {http.Client,std.sys.Clock,WorkerLimits,DeliveryCount} {
     let wait = WorkerLimits.wait_ms(call.method,call.path,std.sys.Clock.now()/1_000_000)
-    if wait > 0 { return .Ok(RestReply {status:429,retry_after_ms:wait}) }
+    if wait > 0 {
+        DeliveryCount.rate_limited()
+        return .Ok(RestReply {status:429,retry_after_ms:wait})
+    }
     let result = rest_call_nowait(call)
     if result is .Ok(r) {
         WorkerLimits.record(call.method,call.path,r,std.sys.Clock.now()/1_000_000)

@@ -24,27 +24,36 @@ pub const LATE_DEFERRAL_NS: u64 = 10_000_000_000u64
 /// Whether a deferred command is so late that executing it is no longer acceptable.
 pub fn late_deferral(now: u64, expires: u64) -> bool { now > expires + LATE_DEFERRAL_NS }
 
-priv fn respond(token: str, job: Delivery, jobs: std.sync.Channel<Delivery>) needs { WorkerLimits, http.Client, std.sys.Clock, std.sys.Stdio } {
+priv fn respond(token: str, job: Delivery, jobs: std.sync.Channel<Delivery>) needs { WorkerLimits, DeliveryCount, http.Client, std.sys.Clock, std.sys.Stdio } {
     if std.sys.Clock.now() >= job.expires {
+        DeliveryCount.expired_job()
         std.sys.Stdio.eprintln("interaction expired in queue")
         return
     }
     if !accepted(post_json(token, job.path, job.body)) {
+        DeliveryCount.acknowledgement_failed()
         std.sys.Stdio.eprintln("interaction acknowledgement failed")
         return
     }
+    DeliveryCount.acknowledgement_ok()
     if job.edit.len() > 0 {
         if jobs.try_send(job.clone()).is_err() {
+            DeliveryCount.queue_saturated()
             std.sys.Stdio.eprintln("work queue full, command skipped")
             let _ = patch_json(token,job.edit,message_data_text("Busy. No action taken."))
         }
     }
 }
 
-priv fn work(token: str, job: Delivery) needs { WorkerLimits, http.Client, std.sys.Clock, std.sys.Stdio } {
-    if job.edit.len() == 0 && job.expires != 0 && std.sys.Clock.now() >= job.expires { return }
+priv fn work(token: str, job: Delivery) needs { WorkerLimits, DeliveryCount, http.Client, std.sys.Clock, std.sys.Stdio } {
+    if job.edit.len() == 0 && job.expires != 0 && std.sys.Clock.now() >= job.expires {
+        DeliveryCount.expired_job()
+        return
+    }
     if job.edit.len() > 0 {
-        let result = if late_deferral(std.sys.Clock.now(), job.expires) {
+        let late = late_deferral(std.sys.Clock.now(), job.expires)
+        if late { DeliveryCount.expired_job() }
+        let result = if late {
             message_data_text("Queue timeout. No action taken.")
         } else {
             match execute_command(token, job.call) {
@@ -52,24 +61,35 @@ priv fn work(token: str, job: Delivery) needs { WorkerLimits, http.Client, std.s
                 .Err(_) => message_data_text("Request failed. Check the result before retrying."),
             }
         }
-        if !accepted(patch_json(token,job.edit,result)) { std.sys.Stdio.eprintln("interaction edit failed") }
+        if accepted(patch_json(token,job.edit,result)) {
+            DeliveryCount.delivery_ok()
+        } else {
+            DeliveryCount.delivery_failed()
+            std.sys.Stdio.eprintln("interaction edit failed")
+        }
     } else {
         let .Ok(r) = post_json(token,job.path,job.body) else {
+            DeliveryCount.delivery_failed()
             std.sys.Stdio.eprintln("message transport failed")
             return
         }
-        if r.status >= 300 { std.sys.Stdio.eprintln("send HTTP ${r.status}") }
+        if r.status >= 300 {
+            DeliveryCount.delivery_failed()
+            std.sys.Stdio.eprintln("send HTTP ${r.status}")
+        } else {
+            DeliveryCount.delivery_ok()
+        }
     }
 }
 
-priv fn callbacks(token: str, urgent: std.sync.Channel<Delivery>, jobs: std.sync.Channel<Delivery>) needs { WorkerLimits, http.Client, std.sys.Clock, std.sys.Stdio } {
+priv fn callbacks(token: str, urgent: std.sync.Channel<Delivery>, jobs: std.sync.Channel<Delivery>) needs { WorkerLimits, DeliveryCount, http.Client, std.sys.Clock, std.sys.Stdio } {
     while true {
         let job = try { urgent.recv()? } catch { std.sync.ChannelClosed {} => break }
         respond(token,job,jobs)
     }
 }
 
-priv fn deliveries(token: str, jobs: std.sync.Channel<Delivery>) needs { WorkerLimits, http.Client, std.sys.Clock, std.sys.Stdio } {
+priv fn deliveries(token: str, jobs: std.sync.Channel<Delivery>) needs { WorkerLimits, DeliveryCount, http.Client, std.sys.Clock, std.sys.Stdio } {
     while true {
         let job = try { jobs.recv()? } catch { std.sync.ChannelClosed {} => break }
         work(token,job)
@@ -108,16 +128,21 @@ pub fn Client.run_report(bot: Client, token: str, seconds: u64, gate: std.sync.C
     if bot.commands() is .Err(reason) { return RunReport { invalid: true, transcript: reason.clone() } }
     let urgent = std.sync.Channel.new<Delivery>(64)
     let jobs = std.sync.Channel.new<Delivery>(64)
-    let report: RunReport = provide { RunLimits } { scope {
-        let sender = fork { deliveries(token,jobs) }
-        let acker = fork { callbacks(token,urgent,jobs) }
-        let outcome = listen_loop(bot,token,seconds,urgent,jobs,gate)
-        urgent.close()
-        let acks = std.tasks.Task.join(move acker)
-        jobs.close()
-        let sends = std.tasks.Task.join(move sender)
-        merge_worker_failure(move outcome, WorkerStatus { acks_failed: acks.is_err(), sends_failed: sends.is_err() })
-    } }
+    let report: RunReport = provide { RunLimits, RunDelivery } {
+        let merged = scope {
+            let sender = fork { deliveries(token,jobs) }
+            let acker = fork { callbacks(token,urgent,jobs) }
+            let outcome = listen_loop(bot,token,seconds,urgent,jobs,gate)
+            urgent.close()
+            let acks = std.tasks.Task.join(move acker)
+            jobs.close()
+            let sends = std.tasks.Task.join(move sender)
+            merge_worker_failure(move outcome, WorkerStatus { acks_failed: acks.is_err(), sends_failed: sends.is_err() })
+        }
+        let delivery: DeliveryMetrics = DeliveryCount.snapshot()
+        merged.delivery = delivery
+        merged
+    }
     let _ = std.sync.Channel.into_vec(move urgent)
     let _ = std.sync.Channel.into_vec(move jobs)
     report
@@ -131,13 +156,17 @@ pub fn gateway_run(token: str, seconds: u64) -> Result<str, str> needs {
     bot.run(token,seconds)
 }
 
-priv fn enqueue(bot: Client, token: str, t: str, d: std.json.Value, app: str, urgent: std.sync.Channel<Delivery>, jobs: std.sync.Channel<Delivery>, mut seen: InteractionSeen, mut stream: StreamState) needs { std.sys.Clock, std.sys.Env, WorkerLimits, http.Client, std.sys.Stdio } {
+priv fn enqueue(bot: Client, token: str, t: str, d: std.json.Value, app: str, urgent: std.sync.Channel<Delivery>, jobs: std.sync.Channel<Delivery>, mut seen: InteractionSeen, mut stream: StreamState) needs { std.sys.Clock, std.sys.Env, WorkerLimits, DeliveryCount, http.Client, std.sys.Stdio } {
     let now = std.sys.Clock.now()
     let interaction = t == "INTERACTION_CREATE"
     if interaction && !bot.accepts_interaction(json_str(d,"guild_id"),json_str(d,"channel_id")) {return}
     if interaction {
         let id = json_str(d,"id")
-        if !valid_id(id) || json_str(d,"token").len() == 0 || seen.has(id,now / 1_000_000) { return }
+        if !valid_id(id) || json_str(d,"token").len() == 0 { return }
+        if seen.has(id,now / 1_000_000) {
+            DeliveryCount.duplicate_interaction()
+            return
+        }
     }
     let .Some(e) = stream.ingest(t,d,bot.prefix,now / 1_000_000) else { return }
     if interaction { seen.add(e.id,now / 1_000_000) }
@@ -152,6 +181,7 @@ priv fn enqueue(bot: Client, token: str, t: str, d: std.json.Value, app: str, ur
         let channel = if msg.channel.len() == 0 { e.channel.clone() } else { msg.channel.clone() }
         if valid_id(channel) && msg.data.len() > 0 {
             if jobs.try_send(Delivery { path: "/channels/${channel}/messages", body: msg.data, expires: now + 15_000_000_000u64 }).is_err() {
+                DeliveryCount.queue_saturated()
                 std.sys.Stdio.eprintln("message queue full")
             }
         }
@@ -179,11 +209,14 @@ priv fn enqueue(bot: Client, token: str, t: str, d: std.json.Value, app: str, ur
             task.call = call
             task.call.category = match default_category() { .Some(c) => c, .None => "" }
         } else {
-            let .Ok(answer) = slash_answer(token,call) else { return }
+            let .Ok(answer) = slash_answer_in(token,call) else { return }
             task.body = callback_with_data(answer)
         }
     } else if bot.builtins && e.kind == "button" {
         task.body = callback_text("button ${e.name} clicked by ${e.user}")
     } else { return }
-    if urgent.try_send(move task).is_err() { std.sys.Stdio.eprintln("ack queue full, interaction dropped") }
+    if urgent.try_send(move task).is_err() {
+        DeliveryCount.queue_saturated()
+        std.sys.Stdio.eprintln("ack queue full, interaction dropped")
+    }
 }

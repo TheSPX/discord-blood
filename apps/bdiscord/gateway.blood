@@ -328,17 +328,24 @@ pub struct SlashCall {
 
 /// Builds message data for the slash command. May call the
 /// REST API: `/channel` creates a text channel under `BDISCORD_CATEGORY_ID`, `/role` creates a
-/// role in the guild.
+/// role in the guild. Standalone entry point with the v0.8.0 signature: it answers the command
+/// under its own fresh worker rate book, so it can be called from any package without a
+/// provider. Inside a Gateway run the workers call [[slash_answer_in]] instead, which shares the
+/// run's book.
+pub fn slash_answer(token: str, call: SlashCall) -> Result<str, str> needs { std.sys.Env, http.Client, std.sys.Clock } {
+    provide { RunLimits, RunDelivery } { slash_answer_in(token, call) }
+}
+
 /// Built-in slash answer inside the current run: uses the ambient per-run worker limits so the
 /// run's shared bot book applies to built-in commands too (no nested provider).
-priv fn slash_answer(token: str, call: SlashCall) -> Result<str, str> needs { std.sys.Env, WorkerLimits, http.Client, std.sys.Clock } {
+priv fn slash_answer_in(token: str, call: SlashCall) -> Result<str, str> needs { std.sys.Env, WorkerLimits, DeliveryCount, http.Client, std.sys.Clock } {
     let cfg = match default_category() { .Some(c) => c, .None => "" }
     let local = call.clone()
     local.category = cfg
     execute_command(token, local)
 }
 
-priv fn execute_command(token: str, call: SlashCall) -> Result<str,str> needs { WorkerLimits, http.Client, std.sys.Clock } {
+priv fn execute_command(token: str, call: SlashCall) -> Result<str,str> needs { WorkerLimits, DeliveryCount, http.Client, std.sys.Clock } {
     if !command_allowed(call.name, call.permissions) {
         let label: str = permission_label(call.name)
         return .Ok(message_data_text("you need the ${label} permission to use /${call.name}"))
@@ -461,12 +468,12 @@ priv fn execute_command(token: str, call: SlashCall) -> Result<str,str> needs { 
 }
 
 /// POSTs JSON `body` to `path` with the bot `token` and returns the reply.
-priv fn post_json(token: str, path: str, body: str) -> Result<RestReply, str> needs { WorkerLimits, http.Client, std.sys.Clock } {
+priv fn post_json(token: str, path: str, body: str) -> Result<RestReply, str> needs { WorkerLimits, DeliveryCount, http.Client, std.sys.Clock } {
     worker_http(RestRequest { token: token.clone(), method: "POST", path: path.clone(), body: body.clone() })
 }
 
 /// PATCHes JSON `body` to `path` with the bot `token` and returns the reply.
-priv fn patch_json(token: str, path: str, body: str) -> Result<RestReply, str> needs { WorkerLimits, http.Client, std.sys.Clock } {
+priv fn patch_json(token: str, path: str, body: str) -> Result<RestReply, str> needs { WorkerLimits, DeliveryCount, http.Client, std.sys.Clock } {
     worker_http(RestRequest { token: token.clone(), method: "PATCH", path: path.clone(), body: body.clone() })
 }
 
@@ -494,7 +501,7 @@ priv fn cap_log(mut out: str) needs { std.sys.Stdio } {
 /// Each log line is kept in the transcript up to 32 KiB, then flushed to stdout.
 priv fn listen_loop(bot: Client, token: str, seconds: u64, urgent: std.sync.Channel<Delivery>, jobs: std.sync.Channel<Delivery>, gate: std.sync.Channel<StartGate>) -> RunReport needs {
     std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env,
-    WorkerLimits, std.sys.Stdio, http.HostLookup, http.Client
+    WorkerLimits, DeliveryCount, std.sys.Stdio, http.HostLookup, http.Client
 } {
     let out: str = std.text.with_capacity(1024u64)
     let deadline: u64 = std.sys.Clock.now() + seconds * 1_000_000_000u64

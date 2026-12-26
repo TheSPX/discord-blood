@@ -1,0 +1,84 @@
+/// Bounded, thread-safe delivery diagnostics for one Gateway run. Counters only: no ids,
+/// tokens, request bodies or paths are ever stored. Every increment holds a short mutex that is
+/// never held across HTTP, so Gateway heartbeat processing is never delayed.
+namespace bdiscord;
+
+/// What the acknowledgement and delivery workers did during one run. Every counter is a
+/// saturating-free `u64` increment; no counter carries interaction ids, tokens or payloads.
+/// Semantics (each outcome is counted once, never twice):
+/// - `acknowledgements_succeeded`: an interaction callback POST was accepted (2xx).
+/// - `acknowledgements_failed`: an interaction callback POST was rejected, failed in transport,
+///   or was suppressed locally by a known rate limit.
+/// - `deliveries_succeeded`: a deferred original-response edit or a channel message POST was
+///   accepted (2xx).
+/// - `deliveries_failed`: such a request was rejected, failed in transport, or was suppressed
+///   locally by a known rate limit.
+/// - `rate_limited`: a request was not sent because the run's rate book already knew a wait.
+///   This is local suppression only: an actual HTTP 429 response is not counted here, it is
+///   counted as a failed acknowledgement or delivery and recorded in the rate book.
+/// - `queue_saturated`: a job was dropped because its bounded queue was full.
+/// - `expired_jobs`: a queued job was dropped or downgraded because its deadline had passed.
+/// - `duplicate_interactions`: an interaction was ignored because its id was already seen.
+@derive(Copy, std.Eq, std.Show)
+pub struct DeliveryMetrics {
+    pub acknowledgements_succeeded: u64 = 0,
+    pub acknowledgements_failed: u64 = 0,
+    pub deliveries_succeeded: u64 = 0,
+    pub deliveries_failed: u64 = 0,
+    pub rate_limited: u64 = 0,
+    pub queue_saturated: u64 = 0,
+    pub expired_jobs: u64 = 0,
+    pub duplicate_interactions: u64 = 0,
+}
+
+priv shareable service DeliveryCount {
+    fn acknowledgement_ok();
+    fn acknowledgement_failed();
+    fn delivery_ok();
+    fn delivery_failed();
+    fn rate_limited();
+    fn queue_saturated();
+    fn expired_job();
+    fn duplicate_interaction();
+    fn snapshot() -> DeliveryMetrics;
+}
+
+priv layer RunDelivery: DeliveryCount {
+    let state: std.sync.Shared<std.sync.Mutex<DeliveryMetrics>> = std.sync.Shared.new_mutex<DeliveryMetrics>(DeliveryMetrics {})
+
+    fn acknowledgement_ok() {
+        std.sync.Shared.with_mutex<DeliveryMetrics,()>(state, |mut m: DeliveryMetrics| { m.acknowledgements_succeeded += 1u64 })
+    }
+
+    fn acknowledgement_failed() {
+        std.sync.Shared.with_mutex<DeliveryMetrics,()>(state, |mut m: DeliveryMetrics| { m.acknowledgements_failed += 1u64 })
+    }
+
+    fn delivery_ok() {
+        std.sync.Shared.with_mutex<DeliveryMetrics,()>(state, |mut m: DeliveryMetrics| { m.deliveries_succeeded += 1u64 })
+    }
+
+    fn delivery_failed() {
+        std.sync.Shared.with_mutex<DeliveryMetrics,()>(state, |mut m: DeliveryMetrics| { m.deliveries_failed += 1u64 })
+    }
+
+    fn rate_limited() {
+        std.sync.Shared.with_mutex<DeliveryMetrics,()>(state, |mut m: DeliveryMetrics| { m.rate_limited += 1u64 })
+    }
+
+    fn queue_saturated() {
+        std.sync.Shared.with_mutex<DeliveryMetrics,()>(state, |mut m: DeliveryMetrics| { m.queue_saturated += 1u64 })
+    }
+
+    fn expired_job() {
+        std.sync.Shared.with_mutex<DeliveryMetrics,()>(state, |mut m: DeliveryMetrics| { m.expired_jobs += 1u64 })
+    }
+
+    fn duplicate_interaction() {
+        std.sync.Shared.with_mutex<DeliveryMetrics,()>(state, |mut m: DeliveryMetrics| { m.duplicate_interactions += 1u64 })
+    }
+
+    fn snapshot() -> DeliveryMetrics {
+        std.sync.Shared.with_mutex<DeliveryMetrics,DeliveryMetrics>(state, |mut m: DeliveryMetrics| -> DeliveryMetrics { m })
+    }
+}
