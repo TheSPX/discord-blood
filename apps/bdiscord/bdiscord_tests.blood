@@ -228,12 +228,12 @@ test "json helpers read fields of a decoded object" {
         Option.None => fail test_fail("o missing"),
     }
     assert json_str(nested, "name") == "x"
-    let ready: std.json.Value = match decode_json("{\"user\":{\"username\":\"BLOOD\",\"id\":\"1523398934251176058\"}}") {
+    let ready: std.json.Value = match decode_json("{\"user\":{\"username\":\"BLOOD\",\"id\":\"1400000000000000000\"}}") {
         .Ok(x) => x,
         .Err(_) => fail test_fail("decode failed"),
     }
     assert ready_username(ready) == "BLOOD"
-    assert ready_id(ready) == "1523398934251176058"
+    assert ready_id(ready) == "1400000000000000000"
     let msg: std.json.Value = match decode_json("{\"content\":\"!ping\",\"channel_id\":\"9\",\"author\":{\"username\":\"Ann\",\"bot\":false}}") {
         .Ok(x) => x,
         .Err(_) => fail test_fail("decode failed"),

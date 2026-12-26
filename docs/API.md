@@ -95,7 +95,8 @@ Each outcome increments exactly one success or failure counter, so a request is 
 - `rest_call(RestRequest)` (429 retry, bounded), `rest_call_nowait`, `rate_limit_of`, `retry_after_ms`, `seconds_to_ms`, `backoff_ms`, `jitter_offset`
 
 ## Cache (`cache.blood`)
-- `Cache.new(cap, ttl_ms)`, `Cache.get(c, key, now_ms)`, `Cache.put(mut c, key, value, now_ms)`
+- `Cache.new(cap, ttl_ms)`, `Cache.get(c, key, now_ms)`, `Cache.put(mut c, key, value, now_ms)`, `Cache.prune(mut c, now_ms)`
+- `Cache.put` saturates expiry arithmetic at `std.u64.MAX`; `Rest.get_cached` prunes expired entries before lookup and `Rest.prune_cache(now_ms)` exposes explicit reclamation.
 
 ## Permissions (`permissions.blood`)
 - `PERM_ADMINISTRATOR`, `PERM_MANAGE_CHANNELS`, `PERM_MANAGE_MESSAGES`, `PERM_MANAGE_ROLES`
@@ -211,6 +212,10 @@ Known limitations:
 - `Rest.sync_epoch` requires the caller to pass the stream epoch; collectors release their retained
   data on `StreamState.sweep` but keep their entry.
 - `pkg/tls` is unaudited.
+- The WebSocket close handshake is unverified: `http.WsConn.close` returns no status, so a graceful run records only that a 1000 close frame was requested.
+- Studio live testing (`--studio`, `--studio-plan`) is pending; only the offline Studio modes are verified.
+- The live production recovery record belongs to commit `a5824e4`; the latest code candidate `5f4f94e` was not re-verified live.
+- The historical Linux 0.9.0 candidate record verified 226 tests and was not re-run for the final candidate; no Linux 245-test claim is made.
 
 ## 0.7.0 reliability details
 
