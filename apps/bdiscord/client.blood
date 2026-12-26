@@ -123,7 +123,7 @@ pub fn Client.commands(bot: Client) -> Result<str, str> {
     for route in bot.routes.view_of() {
         if route.kind != "slash" { continue }
         let key = route.key.clone()
-        if !valid_key(key) || route.description.len() == 0 || route.description.len() > 100 { return .Err("invalid command metadata") }
+        if !valid_key(key) || std.text.char_count(route.description) == 0 || std.text.char_count(route.description) > 100 { return .Err("invalid command metadata") }
         for prev in names.view_of() {
             if prev == key { return .Err("duplicate slash command") }
         }

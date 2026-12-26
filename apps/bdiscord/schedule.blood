@@ -16,7 +16,7 @@ pub struct Schedule { pub items: Vec<Reminder> = [] }
 
 pub fn Schedule.add(mut s: Schedule,r: Reminder) -> bool {
     if s.items.len() >= 32 || !valid_key(r.name) || !valid_id(r.channel) { return false }
-    if r.text.len() == 0 || r.text.len() > 2000 || (r.repeat_ms != 0 && r.repeat_ms < 60_000) { return false }
+    if r.text.len() == 0 || std.text.char_count(r.text) > 2000 || (r.repeat_ms != 0 && r.repeat_ms < 60_000) { return false }
     for existing in s.items.view_of() { if existing.name == r.name { return false } }
     s.items.push(r.clone())
     true

@@ -1,6 +1,7 @@
 namespace bdiscord;
 
-/// A unique, nonblank text argument. Limits are UTF-8 bytes.
+/// A unique, nonblank text argument. Limits are UTF-8 bytes, not characters: Discord enforces
+/// `max_length` on submitted input in UTF-8 bytes.
 pub fn Event.required_text(e: Event,key: str,max_bytes: u64) -> Result<str,str> {
     let value = single_field(e,key)
     if value.len() == 0 || value.len() > max_bytes || value.trim().len() == 0 { return .Err("invalid text field") }

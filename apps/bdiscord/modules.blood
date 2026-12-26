@@ -72,7 +72,7 @@ pub fn CommandModule.command(mut m: CommandModule,spec: SlashBuilder,limit: Cool
 
 /// Register a persistent custom-id route. Reinstall the module at each startup.
 pub fn CommandModule.component(mut m: CommandModule,kind: str,key: str,handler: fn(Event) -> Reply) {
-    if (kind != "button" && kind != "select" && kind != "modal" && kind != "autocomplete") || key.len() == 0 || key.len() > 100 {
+    if (kind != "button" && kind != "select" && kind != "modal" && kind != "autocomplete") || std.text.char_count(key) == 0 || std.text.char_count(key) > 100 {
         m.invalid = true
         return
     }
@@ -164,11 +164,72 @@ priv fn callback_kind_valid(e: Event, kind: u64) -> bool {
     false
 }
 
+/// Structural checks for raw modal callbacks, before a handler can charge a cooldown.
+/// Modal limits are character counts. The builders have their own input checks.
+priv fn modal_field_ok(v: std.json.Value, key: str, limit: u64) -> bool {
+    let n = std.text.char_count(json_str(v,key))
+    n > 0 && n <= limit
+}
+
+/// A Label wraps one interactive control. Text Display belongs at the top level.
+priv fn modal_control_ok(v: std.json.Value) -> bool {
+    if !(v is .Object) || !modal_field_ok(v,"custom_id",100) { return false }
+    let kind = json_number(v,"type")
+    if kind == "4" {
+        let style = json_number(v,"style")
+        return style == "1" || style == "2"
+    }
+    if kind == "3" || kind == "21" || kind == "22" {
+        let .Some(options) = json_field(v,"options") else { return false }
+        let .List {items} = options else { return false }
+        if items.len() == 0 || items.len() > 25 { return false }
+        if kind != "3" && items.len() > 10 { return false }
+        if kind == "21" && items.len() < 2 { return false }
+        for i in 0..items.len() {
+            let item = items.get(i).clone()
+            if !(item is .Object) || !modal_field_ok(item,"label",100) || !modal_field_ok(item,"value",100) { return false }
+        }
+        return true
+    }
+    kind == "5" || kind == "6" || kind == "7" || kind == "8" ||
+        kind == "19" || kind == "23" || kind == "28"
+}
+
+priv fn modal_component_ok(v: std.json.Value) -> bool {
+    if !(v is .Object) { return false }
+    let kind = json_number(v,"type")
+    if kind == "10" { return json_str(v,"content").len() > 0 }
+    if kind == "18" {
+        if !modal_field_ok(v,"label",45) { return false }
+        let .Some(child) = json_field(v,"component") else { return false }
+        return modal_control_ok(child)
+    }
+    // Retain the legacy one-text-input Action Row used by existing clients.
+    if kind != "1" { return false }
+    let .Some(row) = json_field(v,"components") else { return false }
+    let .List {items} = row else { return false }
+    if items.len() != 1 { return false }
+    let child = items.get(0).clone()
+    json_number(child,"type") == "4" && modal_field_ok(child,"label",45) && modal_control_ok(child)
+}
+
+priv fn modal_data_valid(v: std.json.Value) -> bool {
+    if !modal_field_ok(v,"custom_id",100) || !modal_field_ok(v,"title",45) { return false }
+    let .Some(parts) = json_field(v,"components") else { return false }
+    let .List {items} = parts else { return false }
+    if items.len() == 0 || items.len() > 5 { return false }
+    for i in 0..items.len() {
+        if !modal_component_ok(items.get(i).clone()) { return false }
+    }
+    true
+}
+
 /// Callback data must be one JSON object. Autocomplete data must carry a `choices` array of at
 /// most 25 entries, each an object with a non-empty string `name` and a string or number `value`.
 priv fn callback_data_valid(kind: u64, data: str) -> bool {
     let .Ok(v) = decode_json(data) else { return false }
     if !(v is .Object) { return false }
+    if kind == 9u64 { return modal_data_valid(v) }
     if kind != 8u64 { return true }
     let .Some(choices) = json_field(v,"choices") else { return false }
     match choices {
@@ -178,11 +239,11 @@ priv fn callback_data_valid(kind: u64, data: str) -> bool {
                 let item = items.get(i).clone()
                 if !(item is .Object) { return false }
                 let name = json_str(item,"name")
-                if name.len() == 0 || name.len() > 100 { return false }
+                if std.text.char_count(name) == 0 || std.text.char_count(name) > 100 { return false }
                 let .Some(value) = json_field(item,"value") else { return false }
                 match value {
                     std.json.Value.Str { value } => {
-                        if value.len() > 100 { return false }
+                        if std.text.char_count(value) > 100 { return false }
                     },
                     std.json.Value.Number { .. } => (),
                     _ => return false,

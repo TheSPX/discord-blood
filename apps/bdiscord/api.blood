@@ -43,7 +43,7 @@ pub fn Rest.send(mut api: Rest, channel: str, card: Card) -> Result<RestReply,st
 }
 
 pub fn Rest.edit(mut api: Rest, channel: str, id: str, text: str) -> Result<RestReply,str> needs { http.Client, std.sys.Clock } {
-    if !valid_id(channel) || !valid_id(id) || text.len() > 2000 || text.len() == 0 { return .Err("invalid edit") }
+    if !valid_id(channel) || !valid_id(id) || std.text.char_count(text) > 2000 || text.len() == 0 { return .Err("invalid edit") }
     api.request("PATCH","/channels/${channel}/messages/${id}",message_data_text(text))
 }
 

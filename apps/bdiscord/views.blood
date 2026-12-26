@@ -41,10 +41,10 @@ priv fn render_page(deck: Pager,id: str,index: u64,closed: bool) -> Reply {
 
 pub fn Pager.open(deck: Pager,e: Event) -> Result<Reply,str> {
     if e.kind != "slash" || !valid_id(e.id) || !valid_id(e.user_id) || !valid_id(e.channel) ||
-       deck.title.len() == 0 || deck.title.len() > 200 || deck.pages.len() < 2 || deck.pages.len() > 12 ||
+       deck.title.len() == 0 || std.text.char_count(deck.title) > 200 || deck.pages.len() < 2 || deck.pages.len() > 12 ||
        deck.ttl_ms == 0 || deck.ttl_ms > 900_000 {return .Err("invalid pager")}
     for page in deck.pages.view_of() {
-        if page.trim().len() == 0 || page.len() > 2000 {return .Err("invalid page")}
+        if page.trim().len() == 0 || std.text.char_count(page) > 2000 {return .Err("invalid page")}
     }
     let r = render_page(deck,e.id,0,false)
     if r.data.len() == 0 {return .Err("invalid page")}

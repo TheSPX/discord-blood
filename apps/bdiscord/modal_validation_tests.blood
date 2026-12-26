@@ -1,0 +1,83 @@
+namespace bdiscord;
+
+priv fn audit_parts(parts: str) -> bool {
+    callback_data_valid(9,"{\"custom_id\":\"f\",\"title\":\"T\",\"components\":[${parts}]}")
+}
+
+priv fn audit_label(child: str) -> bool {
+    audit_parts("{\"type\":18,\"label\":\"Answer\",\"component\":${child}}")
+}
+
+priv fn audit_lengths(id_count: u64, title_count: u64) -> bool {
+    let id = json_string(std.text.repeat("é",id_count))
+    let title = json_string(std.text.repeat("界",title_count))
+    callback_data_valid(9,"{\"custom_id\":${id},\"title\":${title},\"components\":[{\"type\":18,\"label\":\"Field\",\"component\":{\"type\":4,\"custom_id\":\"q\",\"style\":1}}]}")
+}
+
+test "raw modal requires string fields and a component array" {
+    let parts = "[{\"type\":18,\"label\":\"Answer\",\"component\":{\"type\":4,\"style\":1,\"custom_id\":\"q\"}}]"
+    assert !callback_data_valid(9,"{\"title\":\"T\",\"components\":${parts}}")
+    assert !callback_data_valid(9,"{\"custom_id\":\"f\",\"components\":${parts}}")
+    assert !callback_data_valid(9,"{\"title\":\"T\",\"custom_id\":\"f\"}")
+    assert !callback_data_valid(9,"{\"custom_id\":1,\"title\":\"T\",\"components\":${parts}}")
+    assert !callback_data_valid(9,"{\"custom_id\":\"f\",\"title\":false,\"components\":${parts}}")
+    assert !audit_parts("null")
+    assert !audit_parts("{\"type\":\"18\"}")
+}
+
+test "raw modal measures ID and title by Unicode scalar count" {
+    assert audit_lengths(1,1)
+    assert audit_lengths(100,45)
+    assert !audit_lengths(101,45)
+    assert !audit_lengths(100,46)
+    assert !audit_lengths(0,1)
+    assert !audit_lengths(1,0)
+}
+
+test "modal component count includes text displays and labels" {
+    let parts = std.text.with_capacity(512u64)
+    parts.push("{\"type\":18,\"label\":\"Answer\",\"component\":{\"type\":4,\"style\":1,\"custom_id\":\"q\"}}")
+    assert !audit_parts("")
+    assert audit_parts(parts)
+    for i in 0..4 { parts.push(",{\"type\":10,\"content\":\"Hint ${i}\"}") }
+    assert audit_parts(parts)
+    parts.push(",{\"type\":10,\"content\":\"Extra\"}")
+    assert !audit_parts(parts)
+}
+
+test "label requires one supported child and legacy row one text input" {
+    assert !audit_parts("{\"type\":18,\"label\":\"Missing\"}")
+    assert !audit_parts("{\"type\":18,\"component\":{\"type\":23,\"custom_id\":\"x\"}}")
+    assert !audit_parts("{\"type\":19,\"custom_id\":\"file\"}")
+    assert !audit_parts("{\"type\":1,\"components\":[]}")
+    assert !audit_parts("{\"type\":1,\"components\":[{\"type\":4,\"style\":1,\"custom_id\":\"a\",\"label\":\"A\"},{\"type\":4,\"style\":1,\"custom_id\":\"b\",\"label\":\"B\"}]}")
+    assert !audit_label("null")
+    assert !audit_label("{\"type\":10,\"content\":\"bad\"}")
+    assert !audit_label("{\"type\":4,\"custom_id\":\"q\",\"style\":3}")
+    assert !audit_label("{\"type\":4,\"style\":1}")
+    assert callback_data_valid(9,rp_modal())
+}
+
+test "modal accepts current label controls including radio checkbox and color" {
+    let options = "[{\"label\":\"Yes\",\"value\":\"y\"},{\"label\":\"No\",\"value\":\"n\"}]"
+    assert audit_label("{\"type\":3,\"custom_id\":\"s\",\"options\":${options}}")
+    assert audit_label("{\"type\":21,\"custom_id\":\"r\",\"options\":${options}}")
+    assert audit_label("{\"type\":22,\"custom_id\":\"g\",\"options\":${options}}")
+    assert audit_label("{\"type\":23,\"custom_id\":\"c\"}")
+    assert audit_label("{\"type\":28,\"custom_id\":\"color\"}")
+    assert audit_label("{\"type\":19,\"custom_id\":\"files\"}")
+    assert !audit_label("{\"type\":21,\"custom_id\":\"q\",\"options\":[{\"label\":\"A\",\"value\":\"a\"}]}")
+    assert !audit_label("{\"type\":22,\"custom_id\":\"q\",\"options\":[]}")
+}
+
+test "both SDK form builders produce accepted type nine callbacks" {
+    let m = ModalBuilder.new("form","Survey")
+    m.input("answer","Answer",1,true,100)
+    let .Ok(data) = m.build() else {assert false;return}
+    let e = Event {kind:"slash",name:"post"}
+    assert reply_valid_for(e,Reply {kind:9,data:data})
+    let f = TextForm.new("form","Survey")
+    f.field("answer","Answer",100,true)
+    let .Ok(r) = f.open() else {assert false;return}
+    assert r.kind == 9 && reply_valid_for(e,r)
+}
