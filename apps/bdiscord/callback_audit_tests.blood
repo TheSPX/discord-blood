@@ -1,0 +1,42 @@
+namespace bdiscord;
+
+// Temporary regression probes for the reviewed 0.9.0 source.
+// Uses the existing rp_client (500 ms cooldown) and rp_modal test fixtures.
+priv fn audit_modal_handler(e: Event) -> Result<Reply,str> {
+    if e.text == "valid" { return .Ok(Reply {kind:9,data:rp_modal()}) }
+    .Ok(Reply {kind:9,data:e.text.clone()})
+}
+
+test "audit malformed modal returns a private fallback" {
+    let bot = rp_client(audit_modal_handler)
+    let state = DispatchState.new()
+    let e = Event {kind:"slash",name:"post",user_id:"2",guild:"7",text:"{\"title\":\"Form\"}"}
+    let .Some(r) = bot.dispatch_at(mut state,e,0) else {assert false;return}
+    assert r.kind == 4 && r.data.contains("\"flags\":64")
+}
+
+test "audit malformed modal leaves the next valid submission available" {
+    let bot = rp_client(audit_modal_handler)
+    let state = DispatchState.new()
+    let e = Event {kind:"slash",name:"post",user_id:"2",guild:"7",text:"{}"}
+    let _ = bot.dispatch_at(mut state,e,0)
+    e.text = "valid"
+    let .Some(r) = bot.dispatch_at(mut state,e,1) else {assert false;return}
+    assert r.kind == 9 && r.data == rp_modal()
+}
+
+test "audit modal rejects malformed component containers" {
+    let e = Event {kind:"slash",name:"post"}
+    assert !reply_valid_for(e,Reply {kind:9,data:"{\"custom_id\":\"f\",\"title\":\"Form\",\"components\":{}}"})
+    assert !reply_valid_for(e,Reply {kind:9,data:"{\"custom_id\":\"f\",\"title\":\"Form\",\"components\":[]}"})
+}
+
+test "audit preserves valid modal deferrals and update field clearing" {
+    let e = Event {kind:"slash",name:"post"}
+    assert reply_valid_for(e,Reply {kind:9,data:rp_modal()})
+    assert reply_valid_for(e,Reply {kind:5})
+    e.kind = "button"
+    assert reply_valid_for(e,Reply {kind:6})
+    assert reply_valid_for(e,Reply {kind:7,data:"{\"components\":[]}"})
+    assert !reply_valid_for(e,Reply {kind:9})
+}

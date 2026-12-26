@@ -43,7 +43,7 @@ pub fn Rest.send(mut api: Rest, channel: str, card: Card) -> Result<RestReply,st
 }
 
 pub fn Rest.edit(mut api: Rest, channel: str, id: str, text: str) -> Result<RestReply,str> needs { http.Client, std.sys.Clock } {
-    if !valid_id(channel) || !valid_id(id) || text.len() > 2000 || text.len() == 0 { return .Err("invalid edit") }
+    if !valid_id(channel) || !valid_id(id) || std.text.char_count(text) > 2000 || text.len() == 0 { return .Err("invalid edit") }
     api.request("PATCH","/channels/${channel}/messages/${id}",message_data_text(text))
 }
 
@@ -111,6 +111,7 @@ pub fn Client.start(bot: Client, seconds: u64, register: bool) -> u8 needs {
 /// GET `path`, answered from the in-process cache while fresh (60 s, 128 entries): repeated
 /// lookups of the same resource cost one request.
 pub fn Rest.get_cached(mut api: Rest, path: str, now_ms: u64) -> Result<RestReply,str> needs { http.Client, std.sys.Clock } {
+    let _ = api.prune_cache(now_ms)
     if api.cache.get(path, now_ms) is .Some(body) {
         return .Ok(RestReply { status: 200u16, body: body })
     }

@@ -130,6 +130,23 @@ pub fn main() -> u8 {
         http.ClientFetch(http.ClientFetchConfig.default()), std.tasks.Tasks = std.tasks.PoolTasks,
     } {
         let args = std.os.args()
+        if args.len() == 1 && args[0] == "--extension-demo" {return extension_demo()}
+        if args.len() == 1 && (args[0] == "--studio" || args[0] == "--studio-plan" || args[0] == "--studio-schema") {
+            let .Ok(studio) = studio_client() else {return 1}
+            if args[0] == "--studio-schema" {
+                let .Ok(schema) = studio.commands() else {return 1}
+                let _ = try { std.sys.Stdio.write_out_or_broken_pipe("${schema}\n")? } catch { std.sys.IoError { .. } => return 1 }
+                return 0
+            }
+            if args[0] == "--studio-plan" {return sync_preview(studio,false)}
+            let .Some(guild) = std.sys.Env.var_non_empty("DISCORD_GUILD_ID") else {return 2}
+            let .Some(channel) = std.sys.Env.var_non_empty("DISCORD_CHANNEL_ID") else {return 2}
+            if !bdiscord.valid_id(guild) || !bdiscord.valid_id(channel) {return 2}
+            studio.interaction_scope = .Some(bdiscord.InteractionScope {guild:guild,channel:channel})
+            return studio.start(3600,false)
+        }
+        if args.len() == 1 && args[0] == "--studio-demo" { return studio_demo() }
+        if args.len() == 1 && args[0] == "--resume-check" { return resume_check() }
         if args.len() == 1 && args[0] == "--schedule-demo" {return schedule_demo()}
         if args.len() == 1 && args[0] == "--smoke" { return live(false) }
         if args.len() == 1 && args[0] == "--testinglive" { return live(true) }

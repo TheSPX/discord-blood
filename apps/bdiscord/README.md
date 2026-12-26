@@ -1,12 +1,22 @@
 <p align="center"><img src="assets/dblood.png" width="160" alt="Discord Blood"></p>
 
-# Discord Blood · 0.8.0 preview candidate
+# Discord Blood · 0.9.0 preview candidate
 
 [Build a command module](../../docs/WORKSHOP.md) · [Example source](../hello/workshop.blood)
 
 Made with ♥ by Ayouboto
 
 Use this package from a second Blood app or run the built-in CLI. The [example](../hello/main.blood) imports the library and defines a panel with a language menu, a private ID reply, and a feedback form. The feedback form previews input privately and stores nothing.
+
+## Preview a built-in locally
+
+`bdiscord slash <name>` accepts `ping`, `help`, `echo`, `embed`, `whoami`, `server`, `category` and `button`. Names are case-sensitive. Every other name exits 1 before dispatch. The CLI checks for a nonempty token first and exits 2 if absent. A placeholder works for this offline example.
+
+```sh
+DISCORD_BOT_TOKEN=offline-placeholder ./bdiscord slash echo --option hello
+```
+
+For an interactive guide, see [Studio](../../docs/STUDIO.md) and the [preview notes](../../docs/release-notes-0.9.0-preview.md).
 
 ## Add a command
 
@@ -46,7 +56,7 @@ Keep handlers fast. Blood functions here are synchronous and cannot capture loca
 
 ## Sending messages
 
-`Rest.new(token)` provides `send`, `edit`, `delete_message`, `react` and `request` inside a scope with `http.Client` and `std.sys.Clock`. Check both the Result and HTTP status. Avoid invoking blocking operations from event callbacks. Card supports one embed, five buttons and one string selector. Labels are also select values. Limits use conservative UTF-8 byte lengths. All built-in message builders disable automatic mentions. Raw payloads are the caller's responsibility.
+`Rest.new(token)` provides `send`, `edit`, `delete_message`, `react` and `request` inside a scope with `http.Client` and `std.sys.Clock`. Check both the Result and HTTP status. Avoid invoking blocking operations from event callbacks. Card supports one embed, five buttons and one string selector. Labels are also select values. Discord text limits count Unicode characters (including `Card` buttons, selects, modals and embeds); explicit byte budgets such as `TextForm` fields, URLs and upload filenames remain bytes. All built-in message builders disable automatic mentions. Raw payloads are the caller's responsibility.
 
 ## CLI reference
 
@@ -104,6 +114,7 @@ body go to stderr) and `2` on a usage error or a missing `DISCORD_BOT_TOKEN`.
 | `register-commands GUILD_ID` | `PUT /applications/<me>/guilds/<g>/commands` with `slash_commands_json()` |
 | `commands GUILD_ID` | `GET /applications/<me>/guilds/<g>/commands`: registered slash commands |
 | `listen [--seconds N]` | Connect to the gateway, identify, heartbeat, record connection status and answer commands |
+| `slash NAME [--option VALUE] [--guild ID] [--channel ID]` | Print the built-in answer for a slash command as a dry run (no gateway, no message) |
 
 Registered slash commands: `/ping`, `/help`, `/echo <text>`, `/embed`, `/whoami`, `/server`,
 `/category`, `/channel <name>` (creates under `BDISCORD_CATEGORY_ID`), `/role <name>`,

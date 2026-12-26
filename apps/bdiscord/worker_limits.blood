@@ -1,0 +1,49 @@
+namespace bdiscord;
+
+/// One instance per run. Keep interaction callbacks and original-response edits
+/// separate from bot-wide limits. Never hold the mutex while performing HTTP.
+priv struct WorkerBooks {
+    bot: RateBook = RateBook {},
+    interactions: RateBook = RateBook {},
+}
+
+priv shareable service WorkerLimits {
+    fn wait_ms(method: str,path: str,now: u64) -> u64;
+    fn record(method: str,path: str,r: RestReply,now: u64);
+}
+
+priv fn callback_route(path: str) -> bool {
+    path.starts_with("/interactions/") || path.starts_with("/webhooks/")
+}
+
+priv layer RunLimits: WorkerLimits {
+    let state: std.sync.Shared<std.sync.Mutex<WorkerBooks>> = std.sync.Shared.new_mutex<WorkerBooks>(WorkerBooks {})
+
+    fn wait_ms(method: str,path: str,now: u64) -> u64 {
+        std.sync.Shared.with_mutex<WorkerBooks,u64>(state, |mut b: WorkerBooks| -> u64 {
+            if callback_route(path) { b.interactions.wait_ms(method,path,now) }
+            else { b.bot.wait_ms(method,path,now) }
+        })
+    }
+
+    fn record(method: str,path: str,r: RestReply,now: u64) {
+        std.sync.Shared.with_mutex<WorkerBooks,()>(state, |mut b: WorkerBooks| {
+            if callback_route(path) { b.interactions.observe(method,path,r,now) }
+            else { b.bot.observe(method,path,r,now) }
+        })
+    }
+}
+
+/// Do not retry side effects or hold up the acknowledgement queue on a known limit.
+priv fn worker_http(call: RestRequest) -> Result<RestReply,str> needs {http.Client,std.sys.Clock,WorkerLimits,DeliveryCount} {
+    let wait = WorkerLimits.wait_ms(call.method,call.path,std.sys.Clock.now()/1_000_000)
+    if wait > 0 {
+        DeliveryCount.rate_limited()
+        return .Ok(RestReply {status:429,retry_after_ms:wait})
+    }
+    let result = rest_call_nowait(call)
+    if result is .Ok(r) {
+        WorkerLimits.record(call.method,call.path,r,std.sys.Clock.now()/1_000_000)
+    }
+    result
+}

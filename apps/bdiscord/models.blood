@@ -210,7 +210,7 @@ pub fn Channel.history(c: Channel, mut api: Rest, before: str, limit: u64) -> Re
 
 /// Send ordinary channel text with mention parsing disabled.
 pub fn Channel.send(c: Channel,mut api: Rest,text: str) -> Result<Message,ApiError> needs { http.Client,std.sys.Clock } {
-    if !valid_id(c.id) || text.len() == 0 || text.len() > 2000 { return .Err(ApiError {kind:"invalid_message"}) }
+    if !valid_id(c.id) || text.len() == 0 || std.text.char_count(text) > 2000 { return .Err(ApiError {kind:"invalid_message"}) }
     let r = match api.checked("POST","/channels/${c.id}/messages",reply(text).data) {
         .Ok(v) => v,
         .Err(err) => return .Err(err),
@@ -222,6 +222,6 @@ pub fn Channel.send(c: Channel,mut api: Rest,text: str) -> Result<Message,ApiErr
 }
 
 pub fn Message.edit(m: Message,mut api: Rest,text: str) -> Result<RestReply,ApiError> needs { http.Client,std.sys.Clock } {
-    if !valid_id(m.id) || !valid_id(m.channel) || text.len() == 0 || text.len() > 2000 { return .Err(ApiError {kind:"invalid_message"}) }
+    if !valid_id(m.id) || !valid_id(m.channel) || text.len() == 0 || std.text.char_count(text) > 2000 { return .Err(ApiError {kind:"invalid_message"}) }
     api.checked("PATCH","/channels/${m.channel}/messages/${m.id}",reply(text).data)
 }

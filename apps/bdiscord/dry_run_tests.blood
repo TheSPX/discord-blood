@@ -1,0 +1,66 @@
+namespace bdiscord;
+
+/// Every built-in that may call the Discord API. The offline CLI dry run must refuse all of
+/// them without making a single request.
+priv const NETWORK_BUILTINS: [str; 6] = ["channel","role","member","user","thread","purge"]
+
+/// Every built-in whose answer is computed locally.
+priv const LOCAL_BUILTINS: [str; 8] = ["ping","help","echo","embed","whoami","server","category","button"]
+
+test "offline slash dry run refuses network-capable commands without any HTTP" {
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact,[("BDISCORD_CATEGORY_ID","7")])?
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.Env.Fixed(move env), std.sys.SystemStdio } {
+        for i in 0..NETWORK_BUILTINS.len() {
+            let name = NETWORK_BUILTINS[i].clone()
+            assert !local_command(name)
+            let call = SlashCall { name: name, option: "1", guild: "2", channel: "3", user: "u", user_id: "4", permissions: 8 }
+            assert slash_dry_run("stub", call).is_err()
+        }
+        assert http.ClientStubCtrl.request_count() == 0
+    }
+}
+
+test "the public slash_answer is network-capable for refused commands" {
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact,[("BDISCORD_CATEGORY_ID","7")])?
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.Env.Fixed(move env), std.sys.SystemStdio } {
+        http.ClientStubCtrl.on_get("/api/v10/guilds/2/members/1",200,"{\"user\":{\"username\":\"a\",\"id\":\"1\"},\"nick\":\"\",\"joined_at\":\"2020\"}")
+        let call = SlashCall { name:"member", option:"1", guild:"2", channel:"3" }
+        assert slash_dry_run("stub", call).is_err()
+        assert http.ClientStubCtrl.request_count() == 0
+        let .Ok(answer) = slash_answer("stub", call) else {assert false;return}
+        assert answer.contains("member a") && http.ClientStubCtrl.request_count() == 1
+    }
+}
+
+test "offline slash dry run answers local commands with zero HTTP" {
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact,[("BDISCORD_CATEGORY_ID","7")])?
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.Env.Fixed(move env), std.sys.SystemStdio } {
+        for i in 0..LOCAL_BUILTINS.len() {
+            let name = LOCAL_BUILTINS[i].clone()
+            assert local_command(name)
+            let call = SlashCall { name: name, option: "hello", guild: "2", channel: "3", user: "u", user_id: "4" }
+            let .Ok(answer) = slash_dry_run("stub", call) else {assert false;return}
+            assert answer.starts_with("{\"") && answer.len() > 10
+        }
+        assert http.ClientStubCtrl.request_count() == 0
+        let .Ok(echo) = slash_dry_run("stub", SlashCall { name:"echo", option:"hello" }) else {assert false;return}
+        assert echo.contains("hello")
+        let .Ok(help) = slash_dry_run("stub", SlashCall { name:"help" }) else {assert false;return}
+        assert help.contains("/ping")
+    }
+}
+
+test "local allowlist excludes every slow command and every unknown name" {
+    for i in 0..NETWORK_BUILTINS.len() {
+        let name = NETWORK_BUILTINS[i].clone()
+        assert slash_is_slow(name) && !local_command(name)
+    }
+    for i in 0..LOCAL_BUILTINS.len() {
+        let name = LOCAL_BUILTINS[i].clone()
+        assert !slash_is_slow(name) && local_command(name)
+    }
+    assert !local_command("") && !local_command("nope") && !local_command("CHANNEL")
+}

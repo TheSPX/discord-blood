@@ -1,0 +1,77 @@
+namespace bdiscord;
+
+/// A unique, nonblank text argument. Limits are UTF-8 bytes, not characters: Discord enforces
+/// `max_length` on submitted input in UTF-8 bytes.
+pub fn Event.required_text(e: Event,key: str,max_bytes: u64) -> Result<str,str> {
+    let value = single_field(e,key)
+    if value.len() == 0 || value.len() > max_bytes || value.trim().len() == 0 { return .Err("invalid text field") }
+    .Ok(value)
+}
+
+priv fn single_field(e: Event,key: str) -> str {
+    if key.len() == 0 || e.keys.len() != e.values.len() { return "" }
+    let index = e.keys.len()
+    for i in 0..e.keys.len() {
+        if e.keys[i] == key {
+            if index < e.keys.len() {return ""}
+            index = i
+        }
+    }
+    e.values.get(index) ?? ""
+}
+
+pub fn Event.uint(e: Event,key: str,low: u64,high: u64) -> Result<u64,str> {
+    let raw = single_field(e,key)
+    let n = strict_decimal(raw)
+    if raw != "${n}" || n < low || n > high {return .Err("invalid unsigned integer")}
+    .Ok(n)
+}
+
+pub fn Event.boolean(e: Event,key: str) -> Result<bool,str> {
+    let raw = single_field(e,key)
+    if raw == "true" {return .Ok(true)}
+    if raw == "false" {return .Ok(false)}
+    .Err("invalid boolean")
+}
+
+/// Reuse the same limits for the displayed modal and server-side validation.
+pub struct TextForm {
+    pub id: str,
+    pub title: str,
+    priv names: Vec<str> = [],
+    priv labels: Vec<str> = [],
+    priv limits: Vec<u64> = [],
+    priv multiline: Vec<bool> = [],
+    priv invalid: bool = false,
+}
+
+pub fn TextForm.new(id: str,title: str) -> TextForm {
+    TextForm {id:id.clone(),title:title.clone()}
+}
+
+pub fn TextForm.field(mut f: TextForm,key: str,label: str,max_bytes: u64,paragraph: bool) {
+    if f.names.len() >= 5 || max_bytes == 0 || max_bytes > 4000 {f.invalid = true;return}
+    for name in f.names.view_of() { if name == key {f.invalid = true;return} }
+    f.names.push(key.clone())
+    f.labels.push(label.clone())
+    f.limits.push(max_bytes)
+    f.multiline.push(paragraph)
+}
+
+pub fn TextForm.open(f: TextForm) -> Result<Reply,str> {
+    if f.invalid {return .Err("invalid form")}
+    let builder = ModalBuilder.new(f.id,f.title)
+    for i in 0..f.names.len() {
+        builder.input(f.names[i],f.labels[i],if f.multiline[i] {2u64} else {1u64},true,f.limits[i])
+    }
+    let .Ok(data) = builder.build() else {return .Err("invalid form")}
+    .Ok(Reply {kind:9,data:data})
+}
+
+pub fn TextForm.accepts(f: TextForm,e: Event) -> bool {
+    if e.kind != "modal" || e.name != f.id || e.keys.len() != f.names.len() || f.open().is_err() { return false }
+    for i in 0..f.names.len() {
+        if e.required_text(f.names[i],f.limits[i]).is_err() {return false}
+    }
+    true
+}

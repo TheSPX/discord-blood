@@ -1,0 +1,506 @@
+namespace bdiscord;
+
+// Unicode regression coverage for Discord character limits. Discord measures text limits in
+// Unicode characters, while explicit byte budgets (form fields, filenames, URLs, truncation)
+// stay byte-based on purpose.
+
+priv fn uni_e(n: u64) -> str { std.text.repeat("\u{00e9}", n) }
+priv fn uni_cjk(n: u64) -> str { std.text.repeat("\u{754c}", n) }
+priv fn uni_mid(n: u64) -> str { std.text.repeat("\u{4e2d}", n) }
+
+priv fn uni_modal_raw(id_chars: u64, title_chars: u64, label_chars: u64) -> str {
+    let id = json_string(uni_e(id_chars))
+    let title = json_string(uni_cjk(title_chars))
+    let label = json_string(uni_mid(label_chars))
+    "{\"custom_id\":${id},\"title\":${title},\"components\":[{\"type\":18,\"label\":${label},\"component\":{\"type\":4,\"custom_id\":\"q\",\"style\":1}}]}"
+}
+
+priv fn uni_modal_valid(id_chars: u64, title_chars: u64, label_chars: u64) -> bool {
+    callback_data_valid(9, uni_modal_raw(id_chars, title_chars, label_chars))
+}
+
+priv fn uni_child(child: str) -> bool {
+    callback_data_valid(9, "{\"custom_id\":\"f\",\"title\":\"T\",\"components\":[{\"type\":18,\"label\":\"L\",\"component\":${child}}]}")
+}
+
+priv fn uni_label_options(kind: u64, label_chars: u64, value_chars: u64, count: u64) -> bool {
+    let label = json_string(uni_e(label_chars))
+    let value = json_string(uni_cjk(value_chars))
+    let opts = std.text.with_capacity(512)
+    opts.push("[")
+    for i in 0..count {
+        if i > 0u64 { opts.push(",") }
+        opts.push("{\"label\":${label},\"value\":${value}}")
+    }
+    opts.push("]")
+    uni_child("{\"type\":${kind},\"custom_id\":\"c\",\"options\":${opts}}")
+}
+
+priv fn uni_legacy(label_chars: u64) -> bool {
+    let label = json_string(uni_mid(label_chars))
+    callback_data_valid(9, "{\"custom_id\":\"f\",\"title\":\"T\",\"components\":[{\"type\":1,\"components\":[{\"type\":4,\"custom_id\":\"q\",\"label\":${label},\"style\":1}]}]}")
+}
+
+priv fn uni_choices(name_chars: u64, value_chars: u64, n: u64) -> str {
+    let name = json_string(uni_e(name_chars))
+    let value = json_string(uni_cjk(value_chars))
+    let out = std.text.with_capacity(512)
+    out.push("{\"choices\":[")
+    for i in 0..n {
+        if i > 0u64 { out.push(",") }
+        out.push("{\"name\":${name},\"value\":${value}}")
+    }
+    out.push("]}")
+    out
+}
+
+priv fn uni_component_handler(e: Event) -> Reply { ephemeral("handled") }
+
+priv fn uni_modal_handler(e: Event) -> Result<Reply,str> {
+    .Ok(Reply {kind:9, data:e.text.clone()})
+}
+
+test "card button id label and style boundaries count unicode characters" {
+    let id100 = uni_e(100)
+    let label80 = uni_cjk(80)
+    let card = Card { content: "hi" }
+    card.button(id100, label80, 1u64)
+    let .Ok(body) = card.build() else { assert false; return }
+    assert decode_json(body).is_ok() && body.contains("\"custom_id\":${json_string(id100)}")
+    let bad_label = Card { content: "hi" }
+    bad_label.button("ok", uni_cjk(81), 1u64)
+    assert bad_label.build().is_err()
+    let bad_id = Card { content: "hi" }
+    bad_id.button(uni_e(101), "OK", 1u64)
+    assert bad_id.build().is_err()
+    let bad_style_low = Card { content: "hi" }
+    bad_style_low.button("ok", "OK", 0u64)
+    assert bad_style_low.build().is_err()
+    let bad_style_high = Card { content: "hi" }
+    bad_style_high.button("ok", "OK", 5u64)
+    assert bad_style_high.build().is_err()
+    let duplicate = Card { content: "hi" }
+    duplicate.button("ok", "OK", 1u64)
+    duplicate.button("ok", "Again", 2u64)
+    assert duplicate.build().is_err()
+    let many = Card { content: "hi" }
+    for i in 0..5u64 { many.button("b${i}", "B", 1u64) }
+    many.button("extra", "X", 1u64)
+    assert many.build().is_err()
+}
+
+test "card select boundaries count unicode characters" {
+    let id100 = uni_e(100)
+    let labels: Vec<str> = []
+    labels.push(uni_cjk(100))
+    labels.push(uni_mid(100))
+    let sel = Card { content: "menu" }
+    sel.select(id100, labels)
+    let .Ok(body) = sel.build() else { assert false; return }
+    assert decode_json(body).is_ok() && body.contains("\"custom_id\":${json_string(id100)}")
+    let bad_id = Card { content: "menu" }
+    bad_id.select(uni_e(101), ["A"])
+    assert bad_id.build().is_err()
+    let bad_label = Card { content: "menu" }
+    bad_label.select("id", [uni_cjk(101)])
+    assert bad_label.build().is_err()
+    let empty = Card { content: "menu" }
+    let none: Vec<str> = []
+    empty.select("id", none)
+    assert empty.build().is_err()
+    let many: Vec<str> = []
+    for i in 0..26u64 { many.push("opt${i}") }
+    let too_many = Card { content: "menu" }
+    too_many.select("id", many)
+    assert too_many.build().is_err()
+    let duplicate = Card { content: "menu" }
+    duplicate.select("id", ["same", "same"])
+    assert duplicate.build().is_err()
+}
+
+test "card build text limits count unicode characters" {
+    let content_ok = Card { content: uni_e(2000) }
+    assert content_ok.build().is_ok()
+    let content_bad = Card { content: uni_e(2001) }
+    assert content_bad.build().is_err()
+    let title_ok = Card { title: uni_cjk(256) }
+    assert title_ok.build().is_ok()
+    let title_bad = Card { title: uni_cjk(257) }
+    assert title_bad.build().is_err()
+    let desc_ok = Card { description: uni_mid(4096) }
+    assert desc_ok.build().is_ok()
+    let desc_bad = Card { description: uni_mid(4097) }
+    assert desc_bad.build().is_err()
+}
+
+test "legacy modal helper counts unicode characters and still validates" {
+    let ok = modal(uni_e(100), uni_cjk(45), uni_mid(45))
+    assert ok.kind == 9 && callback_data_valid(9, ok.data)
+    assert reply_valid_for(Event {kind:"slash", name:"post"}, ok)
+    assert modal(uni_e(101), "T", "L").kind == 4
+    assert modal("id", uni_cjk(46), "L").kind == 4
+    assert modal("id", "T", uni_mid(46)).kind == 4
+}
+
+test "row builder counts unicode labels placeholders and ids" {
+    let id100 = uni_e(100)
+    let label80 = uni_cjk(80)
+    let row = RowBuilder.new()
+    row.button(id100, label80, 1u64)
+    let .Ok(body) = row.build() else { assert false; return }
+    assert decode_json(body).is_ok() && body.contains("\"label\":${json_string(label80)}")
+    let bad_label = RowBuilder.new()
+    bad_label.button("ok", uni_cjk(81), 1u64)
+    assert bad_label.build().is_err()
+    let bad_id = RowBuilder.new()
+    bad_id.button(uni_e(101), "OK", 1u64)
+    assert bad_id.build().is_err()
+    let link_ok = RowBuilder.new()
+    link_ok.link(label80, "https://example.com")
+    assert link_ok.build().is_ok()
+    let link_bad = RowBuilder.new()
+    link_bad.link(uni_cjk(81), "https://example.com")
+    assert link_bad.build().is_err()
+    let menu = RowBuilder.new()
+    menu.select(id100, uni_e(100), ["A", "B"])
+    let .Ok(menu_json) = menu.build() else { assert false; return }
+    assert decode_json(menu_json).is_ok() && menu_json.contains("\"placeholder\":")
+    let placeholder_omitted = RowBuilder.new()
+    placeholder_omitted.select("id", uni_e(101), ["A"])
+    let .Ok(omitted_json) = placeholder_omitted.build() else { assert false; return }
+    assert !omitted_json.contains("\"placeholder\":")
+    let menu_bad = RowBuilder.new()
+    menu_bad.select("id", "Pick", [uni_cjk(101)])
+    assert menu_bad.build().is_err()
+    let user = RowBuilder.new()
+    user.user_select(id100, uni_e(100))
+    let .Ok(user_json) = user.build() else { assert false; return }
+    assert decode_json(user_json).is_ok() && user_json.contains("\"placeholder\":")
+    let user_omitted = RowBuilder.new()
+    user_omitted.user_select("id", uni_e(101))
+    let .Ok(user_omitted_json) = user_omitted.build() else { assert false; return }
+    assert !user_omitted_json.contains("\"placeholder\":")
+}
+
+test "modal builder counts unicode ids titles and labels" {
+    let mb = ModalBuilder.new(uni_e(100), uni_cjk(45))
+    mb.input(uni_e(100), uni_mid(45), 1u64, true, 100u64)
+    let .Ok(json) = mb.build() else { assert false; return }
+    assert callback_data_valid(9, json)
+    let bad_id = ModalBuilder.new(uni_e(101), "T")
+    assert bad_id.build().is_err()
+    let bad_title = ModalBuilder.new("id", uni_cjk(46))
+    assert bad_title.build().is_err()
+    let bad_label = ModalBuilder.new("id", "T")
+    bad_label.input("q", uni_mid(46), 1u64, true, 10u64)
+    assert bad_label.build().is_err()
+    let bad_input_id = ModalBuilder.new("id", "T")
+    bad_input_id.input(uni_e(101), "L", 1u64, true, 10u64)
+    assert bad_input_id.build().is_err()
+    let high = ModalBuilder.new("id", "T")
+    high.input("q", "L", 1u64, false, 5000u64)
+    let .Ok(high_json) = high.build() else { assert false; return }
+    assert high_json.contains("\"max_length\":4000")
+    let low = ModalBuilder.new("id", "T")
+    low.input("q", "L", 1u64, false, 0u64)
+    let .Ok(low_json) = low.build() else { assert false; return }
+    assert low_json.contains("\"max_length\":1")
+}
+
+test "panel builder counts unicode text section and button fields" {
+    let id100 = uni_e(100)
+    let label80 = uni_cjk(80)
+    let p = PanelBuilder.new()
+    p.text(uni_cjk(4000))
+    p.section(uni_mid(4000), id100, label80)
+    let .Ok(json) = p.build() else { assert false; return }
+    assert decode_json(json).is_ok()
+    let bad_text = PanelBuilder.new()
+    bad_text.text(uni_cjk(4001))
+    assert bad_text.build().is_err()
+    let bad_section_text = PanelBuilder.new()
+    bad_section_text.section(uni_mid(4001), "id", "L")
+    assert bad_section_text.build().is_err()
+    let bad_section_id = PanelBuilder.new()
+    bad_section_id.section("hi", uni_e(101), "L")
+    assert bad_section_id.build().is_err()
+    let bad_section_label = PanelBuilder.new()
+    bad_section_label.section("hi", id100, uni_cjk(81))
+    assert bad_section_label.build().is_err()
+}
+
+test "slash builder and suggestions count unicode descriptions and choices" {
+    let s = SlashBuilder.new("uni", uni_e(100))
+    s.text_option("q", uni_cjk(100), true, 100u64)
+    let .Ok(json) = s.build() else { assert false; return }
+    assert decode_json(json).is_ok()
+    let bad_desc = SlashBuilder.new("uni", uni_e(101))
+    assert bad_desc.build().is_err()
+    let empty_desc = SlashBuilder.new("uni", "")
+    assert empty_desc.build().is_err()
+    let bad_opt = SlashBuilder.new("uni", "ok")
+    bad_opt.text_option("q", uni_cjk(101), true, 100u64)
+    assert bad_opt.build().is_err()
+    let r = suggestions([uni_e(100), uni_cjk(101), uni_mid(100)])
+    let .Ok(sv) = decode_json(r.data) else { assert false; return }
+    let .Some(choices) = json_field(sv, "choices") else { assert false; return }
+    let .List {items} = choices else { assert false; return }
+    assert items.len() == 2u64
+    let first = items.get(0).clone()
+    assert json_str(first, "name") == uni_e(100) && json_str(first, "value") == uni_e(100)
+    let second = items.get(1).clone()
+    assert json_str(second, "name") == uni_mid(100) && json_str(second, "value") == uni_mid(100)
+}
+
+test "embed builder counts unicode field limits and the 6000 character aggregate" {
+    let t = EmbedBuilder.new()
+    t.description("x")
+    t.title(uni_e(256))
+    assert t.build().is_ok()
+    t.title(uni_e(257))
+    assert t.build().is_err()
+    let d = EmbedBuilder.new()
+    d.title("x")
+    d.description(uni_cjk(4096))
+    assert d.build().is_ok()
+    d.description(uni_cjk(4097))
+    assert d.build().is_err()
+    let f = EmbedBuilder.new()
+    f.description("x")
+    f.footer(uni_mid(2048))
+    assert f.build().is_ok()
+    f.footer(uni_mid(2049))
+    assert f.build().is_err()
+    let a = EmbedBuilder.new()
+    a.title("x")
+    a.author(uni_e(256), "")
+    assert a.build().is_ok()
+    let a_bad = EmbedBuilder.new()
+    a_bad.title("x")
+    a_bad.author(uni_e(257), "")
+    assert a_bad.build().is_err()
+    let a_empty = EmbedBuilder.new()
+    a_empty.title("x")
+    a_empty.author("", "")
+    assert a_empty.build().is_err()
+    let field = EmbedBuilder.new()
+    field.field(uni_e(256), uni_cjk(1024), false)
+    assert field.build().is_ok()
+    let bad_name = EmbedBuilder.new()
+    bad_name.field(uni_e(257), "v", false)
+    assert bad_name.build().is_err()
+    let bad_value = EmbedBuilder.new()
+    bad_value.field("n", uni_cjk(1025), false)
+    assert bad_value.build().is_err()
+    let empty_name = EmbedBuilder.new()
+    empty_name.field("", "v", false)
+    assert empty_name.build().is_err()
+    let empty_value = EmbedBuilder.new()
+    empty_value.field("n", "", false)
+    assert empty_value.build().is_err()
+    let many = EmbedBuilder.new()
+    for i in 0..25u64 { many.field("n${i}", "v", false) }
+    assert many.build().is_ok()
+    many.field("extra", "v", false)
+    assert many.build().is_err()
+    let agg = EmbedBuilder.new()
+    agg.title(uni_e(256))
+    agg.description(uni_cjk(4096))
+    agg.footer(uni_mid(1648))
+    assert agg.build().is_ok()
+    agg.author("a", "")
+    assert agg.build().is_err()
+    let agg2 = EmbedBuilder.new()
+    agg2.description(uni_cjk(4096))
+    agg2.field(uni_e(256), uni_mid(1024), false)
+    agg2.footer(uni_e(624))
+    assert agg2.build().is_ok()
+    agg2.footer(uni_e(625))
+    assert agg2.build().is_err()
+}
+
+test "raw modal validation counts unicode ids titles labels and options" {
+    assert uni_modal_valid(1, 1, 1)
+    assert uni_modal_valid(100, 45, 45)
+    assert !uni_modal_valid(101, 45, 45)
+    assert !uni_modal_valid(100, 46, 45)
+    assert !uni_modal_valid(100, 45, 46)
+    assert !uni_modal_valid(0, 1, 1)
+    assert !uni_modal_valid(1, 0, 1)
+    assert !uni_modal_valid(1, 1, 0)
+    assert uni_legacy(45)
+    assert !uni_legacy(46)
+    let id100 = json_string(uni_e(100))
+    let id101 = json_string(uni_e(101))
+    assert uni_child("{\"type\":4,\"custom_id\":${id100},\"style\":1}")
+    assert uni_child("{\"type\":4,\"custom_id\":${id100},\"style\":2}")
+    assert !uni_child("{\"type\":4,\"custom_id\":${id101},\"style\":1}")
+    assert !uni_child("{\"type\":4,\"custom_id\":\"q\",\"style\":3}")
+    assert !uni_child("{\"type\":4,\"custom_id\":\"q\"}")
+    assert !uni_child("{\"type\":4,\"style\":1}")
+    assert uni_label_options(3u64, 100, 100, 25)
+    assert !uni_label_options(3u64, 101, 100, 1)
+    assert !uni_label_options(3u64, 100, 101, 1)
+    assert !uni_label_options(3u64, 100, 100, 26)
+    assert uni_label_options(21u64, 100, 100, 2)
+    assert uni_label_options(21u64, 100, 100, 10)
+    assert !uni_label_options(21u64, 100, 100, 1)
+    assert !uni_label_options(21u64, 100, 100, 11)
+    assert uni_label_options(22u64, 100, 100, 1)
+    assert uni_label_options(22u64, 100, 100, 10)
+    assert !uni_label_options(22u64, 100, 100, 11)
+}
+
+test "autocomplete validation counts unicode choices" {
+    let e = Event {kind:"autocomplete", name:"post"}
+    assert reply_valid_for(e, Reply {kind:8, data:uni_choices(100, 100, 25)})
+    assert !reply_valid_for(e, Reply {kind:8, data:uni_choices(101, 100, 1)})
+    assert !reply_valid_for(e, Reply {kind:8, data:uni_choices(100, 101, 1)})
+    assert !reply_valid_for(e, Reply {kind:8, data:uni_choices(100, 100, 26)})
+    assert !reply_valid_for(e, Reply {kind:8, data:uni_choices(0, 100, 1)})
+}
+
+test "unicode modal boundaries are accepted and rejected before cooldown commit" {
+    let bot = rp_client(uni_modal_handler)
+    bot.on_failure(rp_render)
+    let s = DispatchState.new()
+    let ok = uni_modal_raw(100, 45, 45)
+    let e_ok = Event {kind:"slash", name:"post", user_id:"2", guild:"7", text:ok.clone()}
+    let .Some(r) = bot.dispatch_at(mut s,e_ok,0) else { assert false; return }
+    assert r.kind == 9 && r.data == ok
+    let .Some(wait) = bot.dispatch_at(mut s,e_ok,1) else { assert false; return }
+    assert wait.data.contains("cooldown/")
+    for user in ["3","4","5","6"] {
+        let bad = if user == "3" { uni_modal_raw(101, 45, 45) } else if user == "4" { uni_modal_raw(100, 46, 45) } else if user == "5" { uni_modal_raw(100, 45, 46) } else { "{\"custom_id\":\"f\",\"title\":\"T\",\"components\":[]}" }
+        let e = Event {kind:"slash", name:"post", user_id:user.clone(), guild:"7", text:bad}
+        let .Some(fallback) = bot.dispatch_at(mut s,e,0) else { assert false; return }
+        assert fallback.kind == 4 && fallback.data.contains("\"flags\":64") && fallback.data.contains("handler/empty_reply")
+        e.text = ok.clone()
+        let .Some(valid) = bot.dispatch_at(mut s,e,1) else { assert false; return }
+        assert valid.kind == 9 && valid.data == ok
+        let .Some(wait2) = bot.dispatch_at(mut s,e,2) else { assert false; return }
+        assert wait2.data.contains("cooldown/")
+    }
+}
+
+test "component route keys count unicode characters" {
+    let key100 = uni_e(100)
+    let key101 = uni_e(101)
+    let m = CommandModule.new("uni")
+    m.component("button", key100, uni_component_handler)
+    let bot = Client {}
+    assert bot.mount(m).is_ok()
+    let .Some(r) = bot.dispatch(Event {kind:"button", name:key100}) else { assert false; return }
+    assert r.data.contains("handled")
+    let m2 = CommandModule.new("uni")
+    m2.component("button", key101, uni_component_handler)
+    let bot2 = Client {}
+    assert bot2.mount(m2).is_err()
+    let m3 = CommandModule.new("uni")
+    m3.component("button", "", uni_component_handler)
+    let bot3 = Client {}
+    assert bot3.mount(m3).is_err()
+}
+
+test "message text limits count unicode characters" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_post("/api/v10/channels/2/messages", 200, "{\"id\":\"10\",\"channel_id\":\"2\",\"content\":\"ok\"}")
+        http.ClientStubCtrl.on_patch("/api/v10/channels/2/messages/3", 200, "{}")
+        let api = Rest.new("fixture")
+        let c = Channel {id:"2", guild:"4", name:"test", kind:"0", parent:""}
+        let m = Message {id:"3", channel:"2", author:"1", content:"old", timestamp:""}
+        let ok = uni_e(2000)
+        let bad = uni_e(2001)
+        assert c.send(mut api, ok).is_ok()
+        assert c.send(mut api, bad).is_err()
+        assert m.edit(mut api, ok).is_ok()
+        assert m.edit(mut api, bad).is_err()
+        assert api.edit("2", "3", ok).is_ok()
+        assert api.edit("2", "3", bad).is_err()
+        assert http.ClientStubCtrl.request_count() == 3
+    }
+}
+
+test "reminder and pager limits count unicode characters" {
+    let s = Schedule {}
+    assert s.add(Reminder {name:"ok", channel:"2", text:uni_cjk(2000), due_ms:0})
+    assert !s.add(Reminder {name:"bad", channel:"2", text:uni_cjk(2001), due_ms:0})
+    assert s.items.len() == 1
+    let e = Event {kind:"slash", name:"read", id:"9", guild:"5", channel:"4", user_id:"2"}
+    let ok = Pager {title:uni_e(200), pages:[uni_cjk(2000), "two"], ttl_ms:100}
+    assert ok.open(e).is_ok()
+    let bad_title = Pager {title:uni_e(201), pages:["one", "two"], ttl_ms:100}
+    assert bad_title.open(e).is_err()
+    let bad_page = Pager {title:"T", pages:[uni_cjk(2001), "two"], ttl_ms:100}
+    assert bad_page.open(e).is_err()
+}
+
+test "command descriptions count unicode characters" {
+    let bot = Client {}
+    bot.on_command("say", uni_e(100), "", 0, uni_component_handler)
+    assert bot.commands().is_ok()
+    let bot2 = Client {}
+    bot2.on_command("say", uni_e(101), "", 0, uni_component_handler)
+    assert bot2.commands().is_err()
+}
+
+test "intentional byte budgets stay byte based for forms files urls and truncation" {
+    let e = Event {keys:["f"], values:[uni_e(2)]}
+    assert e.required_text("f", 4).is_ok()
+    e.values = [uni_e(3)]
+    assert e.required_text("f", 4).is_err()
+    e.values = [uni_cjk(1)]
+    assert e.required_text("f", 4).is_ok()
+    e.values = [uni_cjk(2)]
+    assert e.required_text("f", 4).is_err()
+    e.values = ["    "]
+    assert e.required_text("f", 100).is_err()
+    let f = TextForm.new("apply", "Apply")
+    f.field("note", "Note", 4, false)
+    let .Ok(r) = f.open() else { assert false; return }
+    assert r.kind == 9 && callback_data_valid(9, r.data)
+    let m = Event {kind:"modal", name:"apply", keys:["note"], values:[uni_e(2)]}
+    assert f.accepts(m)
+    m.values = [uni_e(3)]
+    assert !f.accepts(m)
+    m.values = [uni_cjk(1)]
+    assert f.accepts(m)
+    m.values = [uni_cjk(2)]
+    assert !f.accepts(m)
+    let bad_form = TextForm.new("apply", "Apply")
+    bad_form.field("note", "Note", 4001, false)
+    assert bad_form.open().is_err()
+    let max_form = TextForm.new("apply", "Apply")
+    max_form.field("note", "Note", 4000, true)
+    assert max_form.open().is_ok()
+    let dup_form = TextForm.new("apply", "Apply")
+    dup_form.field("a", "A", 10, false)
+    dup_form.field("a", "B", 10, false)
+    assert dup_form.open().is_err()
+    let many_form = TextForm.new("apply", "Apply")
+    for i in 0..6u64 { many_form.field("k${i}", "L", 10, false) }
+    assert many_form.open().is_err()
+    let base = "https://example.com/"
+    let pad = 2048u64 - base.len()
+    assert valid_url("${base}${std.text.repeat("a", pad)}")
+    assert !valid_url("${base}${std.text.repeat("a", pad + 1u64)}")
+    assert valid_url("${base}${uni_e(700)}")
+    assert !valid_url("${base}${uni_e(1100)}")
+    let img = EmbedBuilder.new()
+    img.description("x")
+    img.image("${base}${uni_e(1100)}")
+    assert img.build().is_err()
+    assert truncate_chars(uni_e(2), 3) == "\u{00e9}..."
+    assert truncate_chars(uni_cjk(2), 4) == "\u{754c}..."
+    assert truncate_chars("abc", 10) == "abc"
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_post("/api/v10/channels/2/messages", 200, "{}")
+        let api = Rest.new("fixture")
+        assert api.upload("2", std.text.repeat("a", 128), b"x").is_ok()
+        assert api.upload("2", std.text.repeat("a", 129), b"x").is_err()
+        assert api.upload("2", "\u{00e9}.txt", b"x").is_err()
+        assert http.ClientStubCtrl.request_count() == 1
+    }
+}

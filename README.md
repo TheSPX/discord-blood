@@ -2,36 +2,28 @@
 
 # Discord Blood
 
-**0.8.0 preview candidate · Made with ♥ by Ayouboto**
-[API guide](docs/API.md) · [Migration](docs/MIGRATION.md) · [Test results](docs/TESTING.md) · [New in 0.8](docs/WORKSHOP.md) · [Release notes](docs/release-notes-0.8.0-preview.md)
+**0.9.0 preview candidate · Made with ♥ by Ayouboto**
+[API guide](docs/API.md) · [Migration](docs/MIGRATION.md) · [Test results](docs/TESTING.md) · [Studio](docs/STUDIO.md) · [0.9 preview notes](docs/release-notes-0.9.0-preview.md)
 
 
 Build a Discord bot in Blood. Start with [the sample bot](apps/hello/main.blood), then read the [client and CLI guide](apps/bdiscord/README.md). The [Architecture](docs/ARCHITECTURE.md) covers what changed and what still needs testing.
 
-## Try 0.8.0 without a token
+## Try the new Studio demo
 
-Publish a team notice, acknowledge it and try a second post during the channel cooldown. The [community workshop](docs/WORKSHOP.md) explains each response and links to the [complete Blood example](apps/hello/workshop.blood).
+Install Blood 0.0.22 and a native linker. From the folder containing `workspace.blood`, build a session guide with Next, Previous and Close buttons. Give the reader a short feedback form and validate their score. The [Studio guide](docs/STUDIO.md) explains the [working example](apps/hello/studio.blood), including the owner check and the private summary option.
 
-```
+```sh
 blood build --dev apps/hello -o showcase
-./showcase --workshop-demo
-./showcase --workshop-schema
-./showcase --schedule-demo
+./showcase --studio-demo
+./showcase --studio-schema
+./showcase --extension-demo
 ```
 
-The preview adds command modules, removable observers, permission guards, rate-limited commands, private errors, linked embeds, scheduled reminders and a guild sync preview. The original showcase remains available. Read the [0.8.0-preview release notes](docs/release-notes-0.8.0-preview.md).
+All three commands run offline. The first shows what the reader sees, including a private denial for a different user. The second prints the two command definitions. The third shows how replacing a module changes its scheduled reminder.
 
-Windows x86-64 verification is recorded in [Testing](docs/TESTING.md): 206 native tests, both development builds, an automated live run against Discord (16 PASS, 0 FAIL, 1 UNVERIFIED) and an interactive workshop run (12 PASS, 0 FAIL). Production Gateway loop results (HELLO, IDENTIFY, READY, 3 heartbeat acknowledgements, `RunReport` completed) are kept separate from a separate reconnection test loop (controlled interruption and RESUMED). Production-loop reconnection was not verified live, and the WebSocket close handshake stays UNVERIFIED because `http.WsConn.close` returns no status. The Windows binaries and live observations in the 0.7.0 section below belong to 0.7.0.
+The reviewed source passed **250 native tests on Linux and Windows x86-64**; with the F-001 modal fix and F-002 Unicode limits, **277 native tests pass on Windows x86-64**. The public probe returned HTTP 200 on Windows and stopped at DNS resolution on Linux. The live recovery test used an earlier build (`a5824e4`). See [test results](docs/TESTING.md) for details.
 
-## Previous release 0.7.0
-
-[Developer guide](docs/index.md) · [Grouped command example](apps/hello/main.blood) · [Network tests](apps/bdiscord/network_tests.blood)
-
-Build grouped slash commands and collect button or menu interactions. The sample now offers opt-in shard discovery, startup registration, audit counts and one-file uploads. A retained REST client remembers observed rate limits and can invalidate cached messages by channel. Windows x86-64 verification is recorded in [docs/TESTING.md](docs/TESTING.md) (150 native tests). Authenticated live verification passed with a dedicated test bot: bot authentication, read-only guild access, Gateway HELLO, IDENTIFY, READY, session establishment, two heartbeat acknowledgements in 120 seconds, graceful shutdown and `RunReport` completion=completed. Reconnection, RESUME, live multi-sharding, uploads and moderation remain unverified.
-
-## Previous release 0.6.1
-
-Guild permission helpers now require matching guild IDs. The interaction parser distinguishes numeric string choices from user selections. Applications using `Rest.sync_epoch` also refresh snapshots after new messages and reconnects. Read the [migration notes](docs/MIGRATION.md) before upgrading.
+For a smaller example, try the [community notice board](docs/WORKSHOP.md).
 
 ## Choose a layout
 
@@ -53,11 +45,11 @@ blood build --dev apps/bdiscord -o bdiscord
 ./showcase --demo
 ```
 
-On Windows name the outputs showcase.exe and bdiscord.exe and invoke them with .\showcase.exe and .\bdiscord.exe. Windows x86-64 is verified with Blood 0.0.22 for 0.7.0 (150 native tests, check and lint clean, `--help`, `--demo`, `--probe` and `--plan` run); 0.6.1 passed 98 there and 0.6.0 passed 89. If your editor cannot find a package, open the workspace root instead of a single app directory.
+On Windows, use `.\showcase.exe` and `.\bdiscord.exe`. Open the workspace root in your editor so it can find the packages.
 
 ### Windows runtime requirements
 
-The prebuilt executables in `discord-blood-0.7.0-windows-x64.zip` link dynamically against the Microsoft C runtime: they import `VCRUNTIME140.dll` and the Universal CRT (`api-ms-win-crt-*`). The Universal CRT ships with Windows 10/11; `VCRUNTIME140.dll` comes from the Microsoft Visual C++ Redistributable for Visual Studio 2015-2022 (x64). Install that redistributable if the executables do not start. Builds produced from source with the Blood 0.0.22 toolchain use the same native linker and have the same requirement.
+Earlier Windows x64 builds required the Microsoft Visual C++ Redistributable (2015–2022, x64) for `VCRUNTIME140.dll`. Verify the runtime dependencies when packaging a new build.
 
 ## Test in Discord
 

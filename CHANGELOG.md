@@ -1,6 +1,21 @@
 # Changelog
 
-## 0.8.0 preview candidate — Developer experience
+## 0.9.0 preview candidate — Framework evolution
+
+- Build a [session guide](docs/STUDIO.md) with scoped page controls and typed modal submissions.
+- Swap command modules and owned reminders atomically before starting the bot.
+- Restrict interactions to an explicit guild and channel, and reclaim expired cache entries.
+- Share observed rate limits across workers within a run. Keep bot and interaction cooldowns separate.
+- Measure Gateway recovery in the shipped socket loop with an opt-in diagnostic.
+- Restore the public `slash_answer(token, call)` with its 0.8.0 signature as a standalone wrapper; the Gateway workers keep the shared run rate book through a private worker-aware entry, and `bdiscord slash <name>` prints a built-in answer as a dry run.
+- Add bounded, thread-safe delivery counters on `RunReport.delivery`: acknowledgements and deliveries succeeded or failed, local rate-limit suppression, queue saturation, expired jobs and duplicate interactions. Counters hold no ids, tokens or payloads, never hold a lock across HTTP, and are preserved through worker failure. A local suppression is distinguished from a real HTTP 429 response.
+- Define pager observer behaviour: `db:p:` clicks are handled before module routes and observers are not notified; panels live in the dispatch state and outlive module removal and RESUMED, and expired slots are recycled.
+- Limit `bdiscord slash` to eight local commands. Reject unknown and network-capable names before dispatch.
+- Count the outcome of queue-full fallback edits, retain active route cooldowns when late responses reveal a bucket, and avoid overflow when checking deferred deadlines.
+- **F-001/F-002 audit fixes:** raw type 9 modal replies are structurally validated before a cooldown slot is committed; Discord text limits count Unicode characters via `std.text.char_count` (`Card.button`, `Card.select`, `Card.build`, `modal()`, builders including the 6,000-character embed aggregate, autocomplete choices, component route keys, command descriptions, message text, reminders and pagers). Intentional byte budgets remain bytes: `Event.required_text` / `TextForm` input, upload filenames, URLs and `truncate_chars`. 17 new Unicode regression tests cover boundaries and preserved byte budgets.
+- All 277 native tests passed on Windows x86-64 after the F-001/F-002 fixes (260 after F-001, 250 in the reviewed tree at `3d391c6`, up from 206 in 0.8.0). The earlier Windows run at `5f4f94e` passed 245. Live recovery passed at `a5824e4`. See [verification and limitations](docs/TESTING.md).
+
+## 0.8.0 preview — Developer experience
 
 - Mount command modules atomically, guard related handlers and detach observers by handle.
 - Apply scoped cooldowns and turn command errors into safe private replies.

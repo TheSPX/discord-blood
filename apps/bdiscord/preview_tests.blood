@@ -319,7 +319,7 @@ test "transport failure surfaces the stage through Rest.checked" {
 test "duplicate interaction delivery queues exactly one acknowledgement" {
     let cfg = http.ClientStubConfig.empty()
     let env = std.sys.EnvMap.from_in(.Exact,[("BDISCORD_CATEGORY_ID","")])?
-    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.Env.Fixed(move env), std.sys.SystemStdio } {
+    provide { RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.Env.Fixed(move env), std.sys.SystemStdio } {
         let bot = Client { intents: 1, builtins: true }
         let urgent = std.sync.Channel.new<Delivery>(4)
         let jobs = std.sync.Channel.new<Delivery>(4)

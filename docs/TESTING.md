@@ -1,5 +1,182 @@
 # Testing
 
+## 0.9.0 preview candidate · F-001/F-002 fixes (Windows x86-64)
+
+Windows x86-64, Blood 0.0.22, branch `review/0.9.0` worktree on top of `dbfc66f` (reviewed tree `25a6abcec41eccb4728305fc9cbd19b028e5f33d`). This pass applies the F-001 raw modal reply validation and the F-002 Unicode character-limit fixes, plus 17 focused Unicode regression tests in `apps/bdiscord/unicode_limits_tests.blood` (27 tests added in total since the reviewed tree).
+
+| Check | Result |
+| --- | --- |
+| `blood check apps/bdiscord apps/hello` | `ok: check` |
+| `blood lint apps/bdiscord apps/hello` | `ok: 0 lint findings` |
+| `blood test --engine native apps/bdiscord apps/hello` | `picked=277 executed=277 passed=277 failed=0 skipped=0 refused=0` |
+| `blood build --dev apps/bdiscord -o bdiscord` | ok (`bdiscord.exe` 5,052,416 B) |
+| `blood build --dev apps/hello -o showcase` | ok (`showcase.exe` 4,367,360 B) |
+| `./bdiscord.exe --version` | `bdiscord 0.9.0` |
+| `./showcase.exe --probe` | `Gateway probe HTTP 200` |
+| CLI dry runs | Eight local names returned JSON (exit 0); `channel` and `CHANNEL` exited 1; eight credential-requiring showcase modes exited 2 |
+| Offline examples | Seven demo and schema outputs parsed as JSON |
+| Shard plans | `4 2 2`, `4 2 4` and `2 1 1` produced 2, 4 and 1 rows |
+
+The F-001/F-002 changes are covered by `callback_audit_tests.blood` (4 tests), `modal_validation_tests.blood` (6 tests) and `unicode_limits_tests.blood` (17 tests). Character limits use `std.text.char_count`; intentional byte budgets (`Event.required_text` / `TextForm`, upload filenames, URLs, `truncate_chars`) remain byte-based and are asserted as such.
+
+## 0.9.0 reviewed source · Linux x86-64
+
+The uploaded workspace based on `5f4f94e` passed 245 native tests before this review. Four additional assertions failed on that implementation. Two exposed missing outcomes for queue-full edits, one reproduced a late bucket assignment hiding 980 ms of remaining cooldown, and one caught a deferred deadline wrapping near the clock ceiling. A fifth test checks HTTP 429 accounting.
+
+With the fixes, Blood 0.0.22 passed the following checks from the workspace root.
+
+```sh
+blood check apps/bdiscord apps/hello
+blood lint apps/bdiscord apps/hello
+blood test --engine native apps/bdiscord apps/hello
+blood build --dev apps/bdiscord -o bdiscord
+blood build --dev apps/hello -o showcase
+```
+
+- Check passed, lint had zero findings and both builds succeeded. All 250 tests passed with zero skipped or refused.
+- Version and help worked. Eight allowed slash names returned JSON and eight refused names exited 1. Missing credentials for `slash ping` and eight live showcase modes produced exit 2.
+- Seven offline demos and schemas parsed as JSON. The three shard plans produced 2, 4 and 1 rows.
+- The public `--probe` exited 1 at DNS resolution before an HTTP response. No authenticated calls ran.
+
+The Windows checks below used the same source tree. An earlier Windows run at `5f4f94e` passed check, lint and 245 native tests.
+
+## 0.9.0 reviewed source · Windows x86-64
+
+Blood 0.0.22, commit `3d391c6`, tree `406be7360dcdafc6e45ca4dc63112a7c160a3cab`. The check, lint, native test and development build commands above also passed on Windows.
+
+| Check | Windows result |
+| --- | --- |
+| Native tests | 250 executed and passed, zero failed, skipped or refused |
+| Lint | Zero findings |
+| Development builds | `bdiscord.exe` 5,038,592 bytes and `showcase.exe` 4,359,168 bytes |
+| CLI | `--version` printed `bdiscord 0.9.0` and `--help` listed `slash` |
+| Offline examples | All seven demo and schema outputs parsed as JSON |
+| Shard plans | `4 2 2`, `4 2 4` and `2 1 1` produced 2, 4 and 1 rows respectively |
+| Public probe | `--probe` returned HTTP 200 without authentication |
+
+The CLI checks used an offline placeholder for the first two groups and removed it for the third.
+
+- Exit 0 and valid JSON for `ping`, `help`, `echo`, `embed`, `whoami`, `server`, `category` and `button`.
+- Exit 1 with a dry-run refusal for `channel`, `role`, `member`, `user`, `thread`, `purge`, `nope` and `CHANNEL`.
+- Exit 2 without credentials for `bdiscord slash ping` and the showcase modes `--studio`, `--studio-plan`, `--resume-check`, `--smoke`, `--workshop`, `--workshop-register`, `--sync-plan` and `--sync-changes`.
+
+The public probe checks HTTPS reachability. Live Studio and production recovery remain pending on this revision. The successful live recovery record below applies to `a5824e4`. Peer confirmation of the close handshake remains unverified.
+
+## 0.9.0 preview candidate · review pass 2 (Windows x86-64)
+
+Blood 0.0.22, Windows x64, branch `review/0.9.0` on top of the candidate (`7c71112`), the review
+fix (`a5824e4`) and the live-recovery record (`99205a0`). This pass restores the public
+`slash_answer(token, call)` wrapper, adds bounded delivery counters to `RunReport.delivery`,
+defines and documents pager observer behaviour, and adds the regression tests for all three.
+`blood check` passed, `blood lint` reported 0 findings and the native suite executed 241 tests
+with 241 passes (227 preserved plus 14 new). Both development builds succeeded (`bdiscord.exe`
+5,036,032 B, `showcase.exe` 4,357,632 B) and `bdiscord --version` reports 0.9.0.
+
+| Command | Result |
+| --- | --- |
+| `blood check apps/bdiscord apps/hello` | `ok: check` |
+| `blood lint apps/bdiscord apps/hello` | `ok: 0 lint findings` |
+| `blood test --engine native apps/bdiscord apps/hello` | `picked=241 executed=241 passed=241 failed=0 skipped=0 refused=0` |
+| `blood build --dev apps/bdiscord -o bdiscord` | ok (`bdiscord.exe` 5,036,032 B) |
+| `blood build --dev apps/hello -o showcase` | ok (`showcase.exe` 4,357,632 B) |
+| `./showcase.exe --studio-demo`, `--studio-schema`, `--extension-demo`, `--demo`, `--workshop-demo`, `--workshop-schema`, `--schedule-demo` | every output parsed as JSON |
+| `./showcase.exe --plan 4 2 2` / `4 2 4` / `2 1 1` | 2 / 4 / 1 rows |
+| `./showcase.exe --probe` | `Gateway probe HTTP 200` |
+| `--studio`, `--studio-plan`, `--resume-check`, `--smoke`, `--workshop`, `--workshop-register`, `--sync-plan`, `--sync-changes` without credentials | exit 2 |
+| `./bdiscord.exe slash ping` (dry run, stub token) | `pong from Blood` message data |
+
+New coverage in this pass:
+
+- Public `slash_answer` with the 0.8.0 signature, called from another package (`apps/hello`)
+  with only `Env`, `http.Client` and `Clock` provided.
+- Deferred built-in commands use the run's shared worker book; a bot-wide cooldown does not
+  suppress interaction callbacks; duplicate interactions are counted once and answered once.
+- Every `RunReport.delivery` counter (`acknowledgements_*`, `deliveries_*`, `rate_limited`,
+  `queue_saturated`, `expired_jobs`, `duplicate_interactions`), the local-suppression versus
+  HTTP 429 distinction, preservation through `merge_worker_failure` and the absence of ids,
+  tokens or payloads in the snapshot.
+- Pager buttons are handled before module routes and observers are not notified; an expired
+  panel answers privately; panels outlive module removal and RESUMED but not a replacement
+  READY; capacity recycles expired slots; interleaved owner and stranger clicks stay consistent.
+
+The live production recovery record below was produced on `a5824e4`. Gateway reconnect code and
+recovery metrics are unchanged since then; the changes here only add counters, the restored
+public wrapper and a CLI dry-run command.
+
+## 0.9.0 preview candidate · Windows x86-64 and live production recovery
+
+Blood 0.0.22, Windows x64, branch `review/0.9.0` (candidate `7c71112` plus the review fix
+`a5824e4`). `blood check` passed, `blood lint` reported 0 findings and the native suite executed
+227 tests with 227 passes (226 from the candidate plus 1 regression test for the review fix; the
+206 cases from 0.8.0 remain). Both development builds succeeded (`bdiscord.exe` 5,002,240 B,
+`showcase.exe` 4,341,760 B). `bdiscord --version` reports 0.9.0.
+
+| Command | Result |
+| --- | --- |
+| `blood check apps/bdiscord apps/hello` | `ok: check` |
+| `blood lint apps/bdiscord apps/hello` | `ok: 0 lint findings` |
+| `blood test --engine native apps/bdiscord apps/hello` | `picked=227 executed=227 passed=227 failed=0 skipped=0 refused=0` |
+| `./showcase.exe --studio-demo` | valid JSON: `first`, `next` (Previous revealed), `denied` (private), `form` (2 inputs), `thanks` (private score) |
+| `./showcase.exe --studio-schema` | valid JSON: `handbook` with optional `brief`, `feedback` |
+| `./showcase.exe --extension-demo` | valid JSON, only the replacement reminder |
+| `./showcase.exe --demo`, `--workshop-demo`, `--workshop-schema`, `--schedule-demo` | valid JSON |
+| `./showcase.exe --plan 4 2 2` / `4 2 4` / `2 1 1` | 2 / 4 / 1 rows |
+| `./showcase.exe --probe` | `Gateway probe HTTP 200` |
+| `--studio`, `--studio-plan`, `--resume-check` without credentials | exit 2 |
+
+### Live production recovery (RESUME) — PASS
+
+Run with an isolated test bot and no other listener through a local hidden-input launcher
+(`showcase.exe --resume-check`, shipped `listen_loop`, commit `a5824e4`). Sanitized counters:
+
+```
+connections=2 ready=1 acks=4 interrupted=true resume_sent=1 resumed=1 recovery_acks=2 close=close_requested completion=completed
+exit=0
+```
+
+| Check | Result |
+| --- | --- |
+| Gateway READY before the interruption | PASS (`ready=1`) |
+| Two or more acknowledged heartbeats before the interruption | PASS (`acks=4`) |
+| The diagnostic interrupted its own socket once | PASS (`interrupted=true`) |
+| RESUME frame written on the reconnect | PASS (`resume_sent=1`) |
+| `RESUMED` received on that connection (not a fresh READY) | PASS (`resumed=1`) |
+| Post-recovery heartbeat acknowledgement | PASS (`recovery_acks=2`) |
+| Run completed | PASS (`completion=completed`) |
+| Exit status | PASS (`exit=0`) |
+| WebSocket close handshake | UNVERIFIED |
+
+This is the **production** Gateway loop (`listen_loop`, the code shipped in `bdiscord`), not the
+separate reconnection test loop used in 0.8.0. The 0.8.0 record (controlled socket interruption and
+RESUMED through a test loop over `GatewaySession` + `http.WsConn`) applies to 0.8.0 only.
+
+`close=close_requested` means a 1000 close frame was requested. The WebSocket close handshake
+remains **UNVERIFIED**: `http.WsConn.close` returns no status.
+
+Not verified live in 0.9: multi-sharding, live worker rate limits, the Studio live modes
+(`--studio`, `--studio-plan`) and moderation paths.
+
+## 0.9.0 candidate · Linux x86-64
+
+Blood 0.0.22 on fresh source copies. Check passed, lint reported zero findings, and the native suite executed 226 tests with 226 passes, zero skips, refusals or failures. The previous 206 cases remain, with the worker test fixtures updated for the shared provider. Both development builds succeeded. The CLI reports 0.9.0.
+
+```sh
+blood check apps/bdiscord apps/hello
+blood lint apps/bdiscord apps/hello
+blood test --engine native apps/bdiscord apps/hello
+blood build --dev apps/bdiscord -o bdiscord
+blood build --dev apps/hello -o showcase
+./bdiscord --version
+./showcase --studio-demo
+./showcase --studio-schema
+./showcase --extension-demo
+```
+
+Studio, extension, workshop, schedule and original showcase demo outputs parsed as JSON. Shard plans produced 2, 4 and 1 rows for the previous three scenarios. Studio, Studio plan, resume check, smoke, workshop, workshop registration, sync plan and sync changes exited 2 without credentials.
+
+The public probe failed at DNS before HTTP. This Linux record claims no authenticated tests, Windows builds or production-loop reconnect results; see the Windows and live production recovery record above. All Windows and Discord records below refer to earlier versions. See [how to verify recovery](STUDIO.md).
+
+
 ## 0.8.0 preview candidate · Windows x86-64 (review verification)
 
 Blood 0.0.22, Windows x64, branch `review/0.8.0`. Check passed, zero lint findings, 206 native

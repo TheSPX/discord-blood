@@ -40,7 +40,7 @@ pub fn Cache.get(c: Cache, key: str, now_ms: u64) -> Option<str> {
 /// evicts the oldest entry when the cache is full. A disabled cache stores nothing.
 pub fn Cache.put(mut c: Cache, key: str, value: str, now_ms: u64) {
     if c.cap == 0u64 || key.len() == 0u64 { return }
-    let expires: u64 = if c.ttl_ms == 0u64 { 0u64 } else { now_ms + c.ttl_ms }
+    let expires: u64 = if c.ttl_ms == 0u64 { 0u64 } else if c.ttl_ms > std.u64.MAX - now_ms { std.u64.MAX } else { now_ms + c.ttl_ms }
     let next: Vec<CacheEntry> = Vec.with_capacity(c.entries.len() + 1u64)
     for e in c.entries.view_of() {
         if e.key == key { continue }
@@ -60,4 +60,21 @@ pub fn Cache.put(mut c: Cache, key: str, value: str, now_ms: u64) {
         next = trimmed
     }
     c.entries = next
+}
+
+/// Reclaim expired snapshots even while there are no new writes.
+pub fn Cache.prune(mut c: Cache,now_ms: u64) -> u64 {
+    let before = c.entries.len()
+    let stale = for e in c.entries.view_of() { if e.expires_ms != 0 && now_ms >= e.expires_ms {break true} } else {false}
+    if !stale {return 0}
+    let keep: Vec<CacheEntry> = []
+    for item in c.entries.view_of() {
+        if item.expires_ms == 0 || now_ms < item.expires_ms {keep.push(item.clone())}
+    }
+    c.entries = keep
+    before-c.entries.len()
+}
+
+pub fn Rest.prune_cache(mut api: Rest,now_ms: u64) -> u64 {
+    api.cache.prune(now_ms)
 }

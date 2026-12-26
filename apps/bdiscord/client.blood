@@ -16,6 +16,7 @@ pub struct Event {
     /// Discord component type, empty on events constructed without wire metadata.
     pub component_type: str = "",
     pub source_message: str = "",
+    pub origin_id: str = "",
     pub subcommand: str = "",
     pub focused: str = "",
     pub collection_complete: bool = false,
@@ -35,6 +36,7 @@ pub fn Event.option(e: Event, key: str) -> str {
 /// Callback type 4 replies, 7 edits the button's source, 9 opens a modal.
 /// For non-interaction events, set channel to send an announcement.
 pub struct Reply {
+    pub pager: Option<Pager> = .None,
     pub data: str = "",
     pub kind: u64 = 4,
     pub channel: str = "",
@@ -69,6 +71,10 @@ pub struct Route {
 }
 
 pub struct Client {
+    /// Optional inbound interaction boundary. Both ids must match when configured.
+    pub interaction_scope: Option<InteractionScope> = .None,
+    /// Diagnostic only. Abort one socket after two acknowledged heartbeats.
+    pub probe_resume: bool = false,
     pub schedule: Schedule = Schedule {},
     pub failure_handler: Option<fn(CommandFailure) -> str> = .None,
     pub next_subscription: u64 = 1,
@@ -117,7 +123,7 @@ pub fn Client.commands(bot: Client) -> Result<str, str> {
     for route in bot.routes.view_of() {
         if route.kind != "slash" { continue }
         let key = route.key.clone()
-        if !valid_key(key) || route.description.len() == 0 || route.description.len() > 100 { return .Err("invalid command metadata") }
+        if !valid_key(key) || std.text.char_count(route.description) == 0 || std.text.char_count(route.description) > 100 { return .Err("invalid command metadata") }
         for prev in names.view_of() {
             if prev == key { return .Err("duplicate slash command") }
         }
@@ -204,7 +210,11 @@ pub fn event_from(t: str, d: std.json.Value, prefix: str) -> Option<Event> {
         }
         e.permissions = member_permissions(d)
         let k = json_number(d, "type")
-        if json_field(d,"message") is .Some(source) { e.source_message = json_str(source,"id") }
+        if json_field(d,"message") is .Some(source) {
+            e.source_message = json_str(source,"id")
+            if json_field(source,"interaction_metadata") is .Some(meta) {e.origin_id = json_str(meta,"id")}
+            else if json_field(source,"interaction") is .Some(old) {e.origin_id = json_str(old,"id")}
+        }
         if k == "2" || k == "4" {
             e.kind = if k == "4" { "autocomplete" } else { "slash" }
             e.name = json_str(data,"name")
@@ -288,4 +298,13 @@ pub fn Client.slash(mut bot: Client, spec: SlashBuilder, handler: fn(Event) -> R
     bot.routes.push(Route { kind:"slash", key:spec.name.clone(), description:spec.description.clone(),
         permission:spec.permission, schema:schema.clone(), handle:handler })
     .Ok(())
+}
+
+pub struct InteractionScope {pub guild:str, pub channel:str}
+
+pub fn Client.accepts_interaction(bot: Client,guild: str,channel: str) -> bool {
+    if bot.interaction_scope is .Some(s) {
+        return valid_id(s.guild) && valid_id(s.channel) && guild == s.guild && channel == s.channel
+    }
+    true
 }

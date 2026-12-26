@@ -39,7 +39,11 @@ pub fn RateBook.wait_ms(book: RateBook,method: str,path: str,now: u64) -> u64 {
     let key = route_key(method,path)
     let bucket = book.routes.get(key,now) ?? key
     let deadline = strict_decimal(book.deadlines.get(bucket,now) ?? "0")
-    let until = if deadline > book.global_until { deadline } else { book.global_until }
+    // A late in-flight success can reveal the bucket after a headerless 429.
+    // Honor both limits until the original route-specific deadline has passed.
+    let direct = if bucket == key { 0u64 } else { strict_decimal(book.deadlines.get(key,now) ?? "0") }
+    let route_until = if direct > deadline { direct } else { deadline }
+    let until = if route_until > book.global_until { route_until } else { book.global_until }
     if until > now { until - now } else { 0 }
 }
 

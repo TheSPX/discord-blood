@@ -1,4 +1,23 @@
-# API reference (0.8.0 preview candidate)
+# API reference (0.9.0 preview candidate)
+
+## Framework additions in 0.9
+
+| API | Usage |
+| --- | --- |
+| Pager.open(event) | Return a caller-bound paged reply from a slash handler. |
+| DispatchState.prune_views(now_ms) | Remove expired pages and return the count. StreamState.sweep calls it automatically. |
+| Event.required_text, Event.uint, Event.boolean | Read one named field and reject missing or ambiguous values. |
+| TextForm.new, field, open, accepts | Declare a modal and validate submissions with the same schema. |
+| Client.interaction_scope | Set Some(InteractionScope {guild, channel}) to drop other interactions before ingestion. This does not filter other event types, message sends or registration. |
+| CommandModule.remind, Client.replace_module | Stage routes and timers together before startup. |
+| Cache.prune, Rest.prune_cache | Reclaim expired entries using the caller's monotonic millisecond clock. Cached reads also prune. |
+| RunReport.metrics, RunReport.resume_verified() | Inspect production loop counters and verify a controlled recovery. |
+| RunReport.delivery | Bounded delivery counters for one run: acknowledgements, deliveries, local rate-limit suppression, saturation, expiry and duplicates. |
+| `local_command(name)` | Check exact membership in the local slash allowlist. |
+| `slash_dry_run(token, call)` | Return an error before dispatch for any name outside the [CLI allowlist](../apps/bdiscord/README.md). |
+| slash_answer(token, call) | Standalone built-in slash answer with the 0.8.0 signature and its own worker book. Gateway workers use the shared run book. |
+
+[Examples and limitations](STUDIO.md)
 
 ## Modules and runtime state
 
@@ -18,6 +37,23 @@ See the [workshop](WORKSHOP.md) for complete usage, registration modes and limit
 | `client.sync_guild(mut api,app,guild,apply)` | Return CommandChanges with create/update lists and unchanged/written counts. False previews changes. |
 | `client.schedule.add(reminder)` | Configure a timed message. Remove by name with `cancel`. |
 | `embed.author(name,link)` and `embed.url(link)` | Set an author, optional author link and clickable title. |
+
+## Delivery diagnostics (0.9)
+
+`RunReport.delivery` is a `DeliveryMetrics` snapshot of the run's two HTTP workers. It holds eight `u64` counters and nothing else: no interaction ids, tokens, request bodies or paths are stored, and the snapshot is plain text without any of them.
+
+| Counter | Counted once when |
+| --- | --- |
+| `acknowledgements_succeeded` | an interaction callback POST was accepted (200 or 204) |
+| `acknowledgements_failed` | a callback POST was rejected, failed in transport, or was suppressed locally |
+| `deliveries_succeeded` | a deferred original-response edit or a channel message POST was accepted (2xx) |
+| `deliveries_failed` | such a request was rejected, failed in transport, or was suppressed locally |
+| `rate_limited` | a request was not sent because the run's rate book already knew a wait |
+| `queue_saturated` | a job was dropped because its bounded queue was full |
+| `expired_jobs` | a queued job was dropped or downgraded because its deadline had passed |
+| `duplicate_interactions` | an interaction was ignored because its id was already seen |
+
+A callback and its later edit have separate outcomes. If the work queue fills after a successful deferral, the worker counts the saturation and the outcome of its “Busy” edit. Diagnostic counters can overlap. A known wait increments `rate_limited` when it prevents a request. A suppressed lookup can still lead to a successful error edit. An actual HTTP 429 on an edit counts as a failed delivery and updates the rate book. The workers release the counter lock before HTTP and snapshot the totals after joining, including on worker failure.
 
 ## Earlier APIs
 
@@ -61,7 +97,8 @@ See the [workshop](WORKSHOP.md) for complete usage, registration modes and limit
 - `rest_call(RestRequest)` (429 retry, bounded), `rest_call_nowait`, `rate_limit_of`, `retry_after_ms`, `seconds_to_ms`, `backoff_ms`, `jitter_offset`
 
 ## Cache (`cache.blood`)
-- `Cache.new(cap, ttl_ms)`, `Cache.get(c, key, now_ms)`, `Cache.put(mut c, key, value, now_ms)`
+- `Cache.new(cap, ttl_ms)`, `Cache.get(c, key, now_ms)`, `Cache.put(mut c, key, value, now_ms)`, `Cache.prune(mut c, now_ms)`
+- `Cache.put` saturates expiry arithmetic at `std.u64.MAX`; `Rest.get_cached` prunes expired entries before lookup and `Rest.prune_cache(now_ms)` exposes explicit reclamation.
 
 ## Permissions (`permissions.blood`)
 - `PERM_ADMINISTRATOR`, `PERM_MANAGE_CHANNELS`, `PERM_MANAGE_MESSAGES`, `PERM_MANAGE_ROLES`
@@ -106,6 +143,8 @@ This example echoes a number privately. It does not connect to a ticket database
 
 Use one responding route per key. The first matching responder wins. Multiple Client.listen observers can inspect the same event in registration order. Each takes one Event and returns a string. Nonempty strings append to Event.notes in order, so the next listener and the responder can use them. The Verify example labels the context as server or private. They run synchronously, cannot reply, and must stay fast. A denied route returns a private error before observers run. Unmatched events can still reach observers. These callbacks are pure Blood functions with no network provider.
 
+Pager button clicks (`db:p:` custom IDs) are handled by the SDK before module routes, permission checks, cooldowns and observers. They never reach a component route and no observer is notified for them, even when one is subscribed to the exact button key. Every other event keeps the observer order above.
+
 Event.actor() identifies the person interacting. Event.selected_user() requires one valid snowflake. For events decoded from Discord, it also checks that Event.component_type is "5" (User Select). Manually constructed events with no component type preserve the previous behavior. Event.guild_ref(), Event.channel_ref() and Event.message_ref() return typed refs (GuildRef, ChannelRef, MessageRef) or None for a missing or malformed snowflake. Use it only for a known user-select route. The helper does not fetch a Discord member or verify guild membership. Verify is a private acknowledgement demo and grants no role.
 
 ## Boundaries
@@ -137,7 +176,7 @@ The live check requires View Channel, Send Messages and Read Message History. Ma
 ## New API
 
 - `Event.message_ref()` distinguishes a component's nested message ID from the interaction ID. Message events, reactions and prefixes retain the direct message reference. Without a source, it returns None.
-- `SlashBuilder.sub(child)` accepts one level of subcommands with parent permissions. `suggest_text` enables string autocomplete. Use `client.on("autocomplete","guide",topics)` and `suggestions(items)`. See apps/hello/main.blood for /guide find and /guide context. Values are decoded as strings. Type 8 responses take up to 25 nonempty suggestions, limited conservatively to 100 bytes each.
+- `SlashBuilder.sub(child)` accepts one level of subcommands with parent permissions. `suggest_text` enables string autocomplete. Use `client.on("autocomplete","guide",topics)` and `suggestions(items)`. See apps/hello/main.blood for /guide find and /guide context. Values are decoded as strings. Type 8 responses take up to 25 nonempty suggestions, limited to 100 characters each.
 - `Guild.parse`, `Channel.parse`, `Message.parse`, `Member.parse` and roles from `Guild.role` produce snapshots. Inspect names, IDs, nicknames, message content and timestamps. Use `Member.display`, `Member.has_role`, `Role.has`, `Channel.send`, `Message.edit` and `Message.link`. Role.has checks one role, without channel overrides or effective member resolution. The preview models cover selected fields.
 - `Rest.checked` returns ApiError with kind, HTTP status, Discord code and retry milliseconds. Transport failures have status zero. Older REST methods retain their string errors.
 - `Channel.history(mut api, before, limit)` accepts an empty first cursor and a limit of 1–100. Pass the returned page.before to the next call. Stop on an empty cursor. A completely full final page can require one extra empty request.
@@ -175,6 +214,9 @@ Known limitations:
 - `Rest.sync_epoch` requires the caller to pass the stream epoch; collectors release their retained
   data on `StreamState.sweep` but keep their entry.
 - `pkg/tls` is unaudited.
+- The WebSocket close handshake is unverified: `http.WsConn.close` returns no status, so a graceful run records only that a 1000 close frame was requested.
+- Studio live testing (`--studio`, `--studio-plan`) is pending; only the offline Studio modes are verified.
+- The [reviewed source](TESTING.md) passed 250 native tests on Linux and Windows x86-64. Live production recovery passed at `a5824e4` and remains pending on `3d391c6`. The F-001 modal-validation and F-002 Unicode-limit fixes add 27 tests: 277 native tests pass on Windows x86-64. Discord text limits count Unicode characters; explicit byte budgets (`TextForm`/`Event.required_text` input, upload filenames, URLs and truncation) remain bytes.
 
 ## 0.7.0 reliability details
 
@@ -232,7 +274,7 @@ Known limitations:
   `Rest.adopt(api, book)` merges the book into the client's own limits and needs `std.sys.Clock`.
   Coordinated across merged books: global 429 deadline, per-bucket deadlines, missing route-bucket
   mappings. Independent per client until merged: everything else; merging is a snapshot, not a
-  lock, and gateway worker REST calls (`rest_call_nowait`) keep no book.
+  lock. From 0.9 onward, Gateway workers share a separate per-run provider.
 
 ## 0.7.0 second review pass
 
@@ -332,3 +374,25 @@ dispatch.
 
 Still unverified live: production-loop reconnection and RESUME, multi-sharding, the repository
 showcase registration path (`--workshop-register`), moderation and upload paths.
+
+## Live verification (0.9.0)
+
+Windows x86-64, Blood 0.0.22, isolated test bot with no other listener, local hidden-input
+launcher running `showcase.exe --resume-check` (shipped `listen_loop`, commit `a5824e4`).
+Sanitized counters:
+
+```
+connections=2 ready=1 acks=4 interrupted=true resume_sent=1 resumed=1 recovery_acks=2 close=close_requested completion=completed
+exit=0
+```
+
+- Production Gateway loop: READY, four acknowledged heartbeats, the diagnostic interrupted its own
+  socket once, the RESUME frame was written, `RESUMED` was received on that connection (not a fresh
+  READY), two post-recovery heartbeat acknowledgements followed and the run completed. Exit 0.
+- This is the production loop, not the separate reconnection test loop used in 0.8.0 (that loop
+  drove `GatewaySession` + `http.WsConn` directly and applies to 0.8.0 only).
+- UNVERIFIED: the WebSocket close handshake. `close=close_requested` means a 1000 close frame was
+  requested; `http.WsConn.close` returns no status.
+
+Still unverified live in 0.9: multi-sharding, live worker rate limits, the Studio live modes
+(`--studio`, `--studio-plan`) and moderation paths.

@@ -1,0 +1,122 @@
+/// Two routes in one extension. No network or registration in the demo.
+namespace hello;
+
+priv fn handbook(e: bdiscord.Event) -> Result<bdiscord.Reply,str> {
+    if e.option("brief").len() > 0 {
+        let .Ok(brief) = e.boolean("brief") else {return .Err("brief")}
+        if brief {return .Ok(bdiscord.ephemeral("Meet up, pick roles and leave feedback."))}
+    }
+    let pages = bdiscord.Pager {
+        title:"Night Shift  /  Session guide",
+        pages:[
+            "**01   Meet up**\nJoin the lobby ten minutes before the round. Only you can turn these pages.",
+            "**02   Pick a role**\nChoose a driver, a navigator and a reserve. Switch roles between rounds.",
+            "**03   Debrief**\nUse /feedback to leave a score and one suggestion."
+        ],
+    }
+    pages.open(e)
+}
+
+priv fn feedback_form() -> bdiscord.TextForm {
+    let f = bdiscord.TextForm.new("session:review","How was the session?")
+    f.field("score","Score from 1 to 5",1,false)
+    f.field("note","One thing to improve",300,true)
+    f
+}
+
+priv fn show_feedback(e: bdiscord.Event) -> Result<bdiscord.Reply,str> {
+    let f = feedback_form()
+    f.open()
+}
+
+priv fn submit_feedback(e: bdiscord.Event) -> bdiscord.Reply {
+    let f = feedback_form()
+    if !f.accepts(e) {return bdiscord.ephemeral("Check your answers and try again.")}
+    let .Ok(score) = e.uint("score",1,5) else {return bdiscord.ephemeral("Enter a score from 1 to 5.")}
+    bdiscord.ephemeral("Score: ${score}/5. Demo only. No feedback was stored.")
+}
+
+priv fn studio_client() -> Result<bdiscord.Client,str> {
+    let bot = bdiscord.Client {}
+    let m = bdiscord.CommandModule.new("studio")
+    let guide = bdiscord.SlashBuilder.new("handbook","Open the session guide")
+    guide.bool_option("brief","Show a short private summary",false)
+    if m.command(guide,bdiscord.Cooldown {ms:5000},handbook).is_err() {return .Err("handbook")}
+    if m.command(bdiscord.SlashBuilder.new("feedback","Rate the session"),bdiscord.Cooldown {},show_feedback).is_err() {return .Err("feedback")}
+    m.component("modal","session:review",submit_feedback)
+    if bot.mount(m).is_err() {return .Err("mount")}
+    .Ok(bot)
+}
+
+priv fn studio_demo() -> u8 needs {std.sys.Stdio} {
+    let .Ok(bot) = studio_client() else {return 1}
+    let state = bdiscord.DispatchState.new()
+    let e = bdiscord.Event {kind:"slash",name:"handbook",guild:"1",user_id:"2",channel:"3",id:"4"}
+    let .Some(first) = bot.dispatch_at(mut state,e,0) else {return 1}
+    let click = bdiscord.Event {kind:"button",name:"db:p:4:1",guild:"1",user_id:"2",channel:"3",origin_id:"4",source_message:"5"}
+    let .Some(next) = bot.dispatch_at(mut state,click,1) else {return 1}
+    click.user_id = "6"
+    let .Some(denied) = bot.dispatch_at(mut state,click,2) else {return 1}
+    e.name = "feedback"
+    let .Some(form) = bot.dispatch_at(mut state,e,3) else {return 1}
+    let submitted = bdiscord.Event {kind:"modal",name:"session:review",keys:["score","note"],values:["5","More rounds"]}
+    let .Some(thanks) = bot.dispatch_at(mut state,submitted,4) else {return 1}
+    if next.kind != 7 || form.kind != 9 || !thanks.data.contains("5/5") {return 1}
+    let output = "{\"first\":${first.data},\"next\":${next.data},\"denied\":${denied.data},\"form\":${form.data},\"thanks\":${thanks.data}}"
+    let _ = try { std.sys.Stdio.write_out_or_broken_pipe("${output}\n")? } catch { std.sys.IoError { .. } => return 1 }
+    0
+}
+
+test "studio handles real label inputs and validates the numeric score" {
+    let .Ok(bot) = studio_client() else {assert false;return}
+    let .Ok(d) = bdiscord.decode_json(r#"{"type":5,"data":{"custom_id":"session:review","components":[{"type":18,"component":{"type":4,"custom_id":"score","value":"4"}},{"type":18,"component":{"type":4,"custom_id":"note","value":"Try again"}}]}}"#) else {assert false;return}
+    let .Some(e) = bdiscord.event_from("INTERACTION_CREATE",d,"!") else {assert false;return}
+    let .Some(r) = bot.dispatch(e) else {assert false;return}
+    assert r.data.contains("4/5") && !r.data.contains("Try again")
+    e.values = ["7","ok"]
+    let .Some(invalid) = bot.dispatch(e) else {assert false;return}
+    assert invalid.data.contains("1 to 5")
+}
+
+/// Replace a scheduled announcement before starting the Gateway, using a virtual clock.
+priv fn extension_demo() -> u8 needs {std.sys.Stdio} {
+    let bot = bdiscord.Client {}
+    let old = bdiscord.CommandModule.new("agenda")
+    old.component("modal","session:review",submit_feedback)
+    let timer = bdiscord.Reminder {name:"round",channel:"1",due_ms:1000,repeat_ms:60000,text:"Old schedule"}
+    if !old.remind(timer) || bot.mount(old).is_err() {return 1}
+    let current = bdiscord.CommandModule.new("agenda")
+    current.component("modal","session:review",submit_feedback)
+    timer.text = "Round starts in five minutes. Pick your roles."
+    if !current.remind(timer) || bot.replace_module(current).is_err() {return 1}
+    let q = std.sync.Channel.new<bdiscord.Delivery>(2)
+    let count = bot.schedule.tick(1_000_000_000,q)
+    let jobs = std.sync.Channel.into_vec(move q)
+    if count != 1 || jobs.len() != 1 || !bot.unmount("agenda") || bot.schedule.items.len() != 0 {return 1}
+    let _ = try { std.sys.Stdio.write_out_or_broken_pipe("${jobs[0].body}\n")? } catch { std.sys.IoError { .. } => return 1 }
+    0
+}
+
+test "studio optional boolean opens a private summary instead of a pager" {
+    let .Ok(bot) = studio_client() else {assert false;return}
+    let s = bdiscord.DispatchState.new()
+    let e = bdiscord.Event {kind:"slash",name:"handbook",guild:"1",user_id:"2",channel:"3",id:"4",keys:["brief"],values:["true"]}
+    let .Some(summary) = bot.dispatch_at(mut s,e,0) else {assert false;return}
+    assert summary.data.contains("feedback") && summary.data.contains("\"flags\":64")
+    e.values = ["false"]
+    let .Some(deck) = bot.dispatch_at(mut s,e,5000) else {assert false;return}
+    assert deck.data.contains("db:p:4:1")
+}
+
+test "public slash_answer works from another package with only the v0.8.0 providers" {
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact,[("BDISCORD_CATEGORY_ID","")])?
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.Env.Fixed(move env), std.sys.SystemStdio } {
+        http.ClientStubCtrl.on_get("/api/v10/guilds/2/members/1",200,"{\"user\":{\"username\":\"a\",\"id\":\"1\"},\"nick\":\"\",\"joined_at\":\"2020\"}")
+        let .Ok(pong) = bdiscord.slash_answer("stub", bdiscord.SlashCall { name:"ping" }) else {assert false;return}
+        assert pong.contains("pong from Blood") && http.ClientStubCtrl.request_count() == 0
+        let call = bdiscord.SlashCall { name:"member", option:"1", guild:"2", channel:"3" }
+        let .Ok(member) = bdiscord.slash_answer("stub", call) else {assert false;return}
+        assert member.contains("member a") && http.ClientStubCtrl.request_count() == 1
+    }
+}

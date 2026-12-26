@@ -2,7 +2,7 @@
 /// and a gateway WebSocket loop that identifies, heartbeats and answers messages.
 namespace bdiscord;
 
-pub const VERSION_TRIPLE: str = "0.8.0"
+pub const VERSION_TRIPLE: str = "0.9.0"
 priv const BDISCORD_VERSION: str = "bdiscord ${VERSION_TRIPLE}"
 
 /// `bdiscord`: control a Discord bot from the command line.
@@ -210,6 +210,17 @@ pub enum Cmd {
     Listen {
         @cli.Command(long: "seconds", value_name: "N", help: "How long to listen (default 60)")
         seconds: Option<u64>,
+    },
+    @cli.Command(help: "Print the built-in answer for a local slash command (dry run, no gateway, no HTTP)")
+    Slash {
+        @cli.Command(positional: true, value_name: "NAME", help: "Built-in command name")
+        name: str,
+        @cli.Command(long: "option", value_name: "VALUE", help: "Command option value")
+        option: Option<str>,
+        @cli.Command(long: "guild", value_name: "ID", help: "Guild id for server commands")
+        guild: Option<str>,
+        @cli.Command(long: "channel", value_name: "ID", help: "Channel id for server commands")
+        channel: Option<str>,
     },
 }
 
@@ -843,6 +854,19 @@ pub fn exec_words(words: Vec<str>) -> u8 needs {
                     print_out(text)
                     0u8
                 },
+                .Err(m) => {
+                    std.sys.Stdio.eprintln("bdiscord: ${m}")
+                    1u8
+                },
+            }
+        },
+        Cmd.Slash { name, option, guild, channel } => {
+            let opt: str = match option { Option.Some(v) => v, Option.None => "" }
+            let gid: str = match guild { Option.Some(v) => v, Option.None => "" }
+            let cid: str = match channel { Option.Some(v) => v, Option.None => "" }
+            let call = SlashCall { name: name, option: opt, guild: gid, channel: cid }
+            match slash_dry_run(token, call) {
+                .Ok(body) => write_stdout_or_err("${body}\n", 0u8),
                 .Err(m) => {
                     std.sys.Stdio.eprintln("bdiscord: ${m}")
                     1u8
