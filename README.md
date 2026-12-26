@@ -21,7 +21,7 @@ blood build --dev apps/hello -o showcase
 
 All three commands run offline. The first shows what the reader sees, including a private denial for a different user. The second prints the two command definitions. The third shows how replacing a module changes its scheduled reminder.
 
-The reviewed source passed **250 native tests on both Linux and Windows x86-64**. The public probe returned HTTP 200 on Windows and stopped at DNS resolution on Linux. The live recovery test used an earlier build (`a5824e4`). See [test results](docs/TESTING.md) for details.
+The reviewed source passed **250 native tests on Linux and Windows x86-64**; with the F-001 modal fix and F-002 Unicode limits, **277 native tests pass on Windows x86-64**. The public probe returned HTTP 200 on Windows and stopped at DNS resolution on Linux. The live recovery test used an earlier build (`a5824e4`). See [test results](docs/TESTING.md) for details.
 
 For a smaller example, try the [community notice board](docs/WORKSHOP.md).
 

@@ -176,7 +176,7 @@ The live check requires View Channel, Send Messages and Read Message History. Ma
 ## New API
 
 - `Event.message_ref()` distinguishes a component's nested message ID from the interaction ID. Message events, reactions and prefixes retain the direct message reference. Without a source, it returns None.
-- `SlashBuilder.sub(child)` accepts one level of subcommands with parent permissions. `suggest_text` enables string autocomplete. Use `client.on("autocomplete","guide",topics)` and `suggestions(items)`. See apps/hello/main.blood for /guide find and /guide context. Values are decoded as strings. Type 8 responses take up to 25 nonempty suggestions, limited conservatively to 100 bytes each.
+- `SlashBuilder.sub(child)` accepts one level of subcommands with parent permissions. `suggest_text` enables string autocomplete. Use `client.on("autocomplete","guide",topics)` and `suggestions(items)`. See apps/hello/main.blood for /guide find and /guide context. Values are decoded as strings. Type 8 responses take up to 25 nonempty suggestions, limited to 100 characters each.
 - `Guild.parse`, `Channel.parse`, `Message.parse`, `Member.parse` and roles from `Guild.role` produce snapshots. Inspect names, IDs, nicknames, message content and timestamps. Use `Member.display`, `Member.has_role`, `Role.has`, `Channel.send`, `Message.edit` and `Message.link`. Role.has checks one role, without channel overrides or effective member resolution. The preview models cover selected fields.
 - `Rest.checked` returns ApiError with kind, HTTP status, Discord code and retry milliseconds. Transport failures have status zero. Older REST methods retain their string errors.
 - `Channel.history(mut api, before, limit)` accepts an empty first cursor and a limit of 1–100. Pass the returned page.before to the next call. Stop on an empty cursor. A completely full final page can require one extra empty request.
@@ -216,7 +216,7 @@ Known limitations:
 - `pkg/tls` is unaudited.
 - The WebSocket close handshake is unverified: `http.WsConn.close` returns no status, so a graceful run records only that a 1000 close frame was requested.
 - Studio live testing (`--studio`, `--studio-plan`) is pending; only the offline Studio modes are verified.
-- The [reviewed source](TESTING.md) passed 250 native tests on Linux and Windows x86-64. Live production recovery passed at `a5824e4` and remains pending on `3d391c6`.
+- The [reviewed source](TESTING.md) passed 250 native tests on Linux and Windows x86-64. Live production recovery passed at `a5824e4` and remains pending on `3d391c6`. The F-001 modal-validation and F-002 Unicode-limit fixes add 27 tests: 277 native tests pass on Windows x86-64. Discord text limits count Unicode characters; explicit byte budgets (`TextForm`/`Event.required_text` input, upload filenames, URLs and truncation) remain bytes.
 
 ## 0.7.0 reliability details
 

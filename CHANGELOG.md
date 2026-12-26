@@ -12,7 +12,8 @@
 - Define pager observer behaviour: `db:p:` clicks are handled before module routes and observers are not notified; panels live in the dispatch state and outlive module removal and RESUMED, and expired slots are recycled.
 - Limit `bdiscord slash` to eight local commands. Reject unknown and network-capable names before dispatch.
 - Count the outcome of queue-full fallback edits, retain active route cooldowns when late responses reveal a bucket, and avoid overflow when checking deferred deadlines.
-- All 250 native tests passed on Linux and Windows x86-64 at `3d391c6`, up from 206 tests in 0.8.0. The earlier Windows run at `5f4f94e` passed 245. Live recovery passed at `a5824e4`. See [verification and limitations](docs/TESTING.md).
+- **F-001/F-002 audit fixes:** raw type 9 modal replies are structurally validated before a cooldown slot is committed; Discord text limits count Unicode characters via `std.text.char_count` (`Card.button`, `Card.select`, `Card.build`, `modal()`, builders including the 6,000-character embed aggregate, autocomplete choices, component route keys, command descriptions, message text, reminders and pagers). Intentional byte budgets remain bytes: `Event.required_text` / `TextForm` input, upload filenames, URLs and `truncate_chars`. 17 new Unicode regression tests cover boundaries and preserved byte budgets.
+- All 277 native tests passed on Windows x86-64 after the F-001/F-002 fixes (260 after F-001, 250 in the reviewed tree at `3d391c6`, up from 206 in 0.8.0). The earlier Windows run at `5f4f94e` passed 245. Live recovery passed at `a5824e4`. See [verification and limitations](docs/TESTING.md).
 
 ## 0.8.0 preview — Developer experience
 

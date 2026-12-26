@@ -10,7 +10,7 @@ dependency.
 ## Highlights
 
 - **Interactive pagination and view lifecycle** — `Pager` (`apps/bdiscord/views.blood`) renders
-  2–12 text pages (titles up to 200 bytes, pages up to 2,000 UTF-8 bytes, lifetime up to
+  2–12 text pages (titles up to 200 Unicode characters, pages up to 2,000 Unicode characters, lifetime up to
   900,000 ms) with Previous, Next and Close controls using the reserved `db:p:` prefix. Controls
   encode an absolute page destination, so repeated clicks on the same rendered button are
   idempotent. Every click must match the opener's actor, guild, channel, original interaction ID
@@ -23,7 +23,7 @@ dependency.
   fields (`field(key, label, max_bytes, paragraph)`, 1–4,000 bytes each), produces the modal with
   `open()` and validates submissions with `accepts(e)`. `Event.required_text`, `Event.uint` and
   `Event.boolean` read one named field and reject missing, duplicate, malformed or out-of-range
-  values. Limits are UTF-8 byte budgets enforced by the server; these helpers validate the
+  values. Field input limits are UTF-8 byte budgets enforced by the server; these helpers validate the
   normalized payload shape and do not replace actor, permission or one-use session checks.
 - **Module replacement and reminder ownership** — `CommandModule.remind(reminder)` attaches an
   in-memory reminder to a module and sets `Reminder.owner`; leave the owner at its default when
@@ -77,9 +77,17 @@ dependency.
 
 Queue-full edits now contribute to delivery outcomes. Late responses that reveal a bucket respect any remaining direct cooldown. Deferred expiry checks avoid adding a grace period to an already large timestamp.
 
+### Audit fixes F-001 and F-002
+
+- **F-001 — raw modal replies:** a type 9 callback returned by a custom handler is structurally validated (custom id, title, 1–5 components, supported label/control shapes and choices) before a cooldown slot is committed. A malformed modal gets one private fallback and leaves the next attempt available. Valid builder forms, deferrals and update clearing keep working.
+- **F-002 — Unicode limits:** Discord text limits count Unicode characters, not UTF-8 bytes. `Card.button`, `Card.select`, `Card.build`, `modal()`, `RowBuilder`, `ModalBuilder`, `PanelBuilder`, `EmbedBuilder` (including the 6,000-character aggregate), `SlashBuilder`, autocomplete choices, component route keys, command descriptions, message text, reminders and pagers now use `std.text.char_count`. Intentional byte budgets remain bytes: `TextForm` / `Event.required_text` input, upload filenames, URLs and `truncate_chars`.
+- 17 new Unicode regression tests cover modal and builder boundaries, interaction dispatch, the embed aggregate and byte-budget preservation.
+
 ## Verification
 
 Blood 0.0.22 passed check, lint, 250 native tests and both development builds on Linux and Windows x86-64 at `3d391c6`. Seven JSON modes, three shard plans and 25 CLI cases passed on both platforms. The public probe returned HTTP 200 on Windows and stopped at DNS resolution on Linux. The earlier Windows run at `5f4f94e` covered 245 tests.
+
+After the F-001 and F-002 fixes, Windows x86-64 passed check, zero lint findings, **277/277 native tests** and both development builds. The Linux record remains the reviewed tree at `3d391c6`.
 
 On Windows, `a5824e4` recovered a live session in the production Gateway loop. The diagnostic saw one READY, one RESUMED and two heartbeat acknowledgements after recovery. A normal close was requested. Peer confirmation remains unknown.
 

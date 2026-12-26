@@ -1,5 +1,24 @@
 # Testing
 
+## 0.9.0 preview candidate · F-001/F-002 fixes (Windows x86-64)
+
+Windows x86-64, Blood 0.0.22, branch `review/0.9.0` worktree on top of `dbfc66f` (reviewed tree `25a6abcec41eccb4728305fc9cbd19b028e5f33d`). This pass applies the F-001 raw modal reply validation and the F-002 Unicode character-limit fixes, plus 17 focused Unicode regression tests in `apps/bdiscord/unicode_limits_tests.blood` (27 tests added in total since the reviewed tree).
+
+| Check | Result |
+| --- | --- |
+| `blood check apps/bdiscord apps/hello` | `ok: check` |
+| `blood lint apps/bdiscord apps/hello` | `ok: 0 lint findings` |
+| `blood test --engine native apps/bdiscord apps/hello` | `picked=277 executed=277 passed=277 failed=0 skipped=0 refused=0` |
+| `blood build --dev apps/bdiscord -o bdiscord` | ok (`bdiscord.exe` 5,052,416 B) |
+| `blood build --dev apps/hello -o showcase` | ok (`showcase.exe` 4,367,360 B) |
+| `./bdiscord.exe --version` | `bdiscord 0.9.0` |
+| `./showcase.exe --probe` | `Gateway probe HTTP 200` |
+| CLI dry runs | Eight local names returned JSON (exit 0); `channel` and `CHANNEL` exited 1; eight credential-requiring showcase modes exited 2 |
+| Offline examples | Seven demo and schema outputs parsed as JSON |
+| Shard plans | `4 2 2`, `4 2 4` and `2 1 1` produced 2, 4 and 1 rows |
+
+The F-001/F-002 changes are covered by `callback_audit_tests.blood` (4 tests), `modal_validation_tests.blood` (6 tests) and `unicode_limits_tests.blood` (17 tests). Character limits use `std.text.char_count`; intentional byte budgets (`Event.required_text` / `TextForm`, upload filenames, URLs, `truncate_chars`) remain byte-based and are asserted as such.
+
 ## 0.9.0 reviewed source · Linux x86-64
 
 The uploaded workspace based on `5f4f94e` passed 245 native tests before this review. Four additional assertions failed on that implementation. Two exposed missing outcomes for queue-full edits, one reproduced a late bucket assignment hiding 980 ms of remaining cooldown, and one caught a deferred deadline wrapping near the clock ceiling. A fifth test checks HTTP 429 accounting.

@@ -2,6 +2,8 @@
 
 Rebuild both apps using Blood 0.0.22. The new fields have defaults. Leave Reminder.owner unset and reserve the db:p: component namespace for the SDK. Use a retained DispatchState for pagers. Client.interaction_scope is opt-in and affects only inbound interaction handling. Keep probe_resume disabled for normal runs.
 
+Discord text limits now count Unicode characters, not UTF-8 bytes: `Card.button`, `Card.select`, `Card.build`, `modal()`, the builders (including the 6,000-character embed aggregate), autocomplete choices, component route keys, command descriptions, message text, reminders and pagers accept multi-byte text up to Discord's character limits. Intentional byte budgets are unchanged: `Event.required_text` and `TextForm` field input, upload filenames, URLs and `truncate_chars` remain byte-based. Raw type 9 modal replies are now structurally validated before a cooldown is committed; malformed modals receive one private fallback. No public signature changed.
+
 Gateway workers now reject requests during observed cooldowns within one run. Delivery is best effort. Retained Rest clients still manage their own books. See the [Studio guide](STUDIO.md) for limits, examples and the dedicated recovery check.
 
 For local previews use `slash_dry_run(token, call)`. The standalone `slash_answer` can issue HTTP requests. When charting delivery totals, include queue-full edits and keep diagnostic counts separate from outcome totals.

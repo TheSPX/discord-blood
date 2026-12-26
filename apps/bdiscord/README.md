@@ -56,7 +56,7 @@ Keep handlers fast. Blood functions here are synchronous and cannot capture loca
 
 ## Sending messages
 
-`Rest.new(token)` provides `send`, `edit`, `delete_message`, `react` and `request` inside a scope with `http.Client` and `std.sys.Clock`. Check both the Result and HTTP status. Avoid invoking blocking operations from event callbacks. Card supports one embed, five buttons and one string selector. Labels are also select values. Limits use conservative UTF-8 byte lengths. All built-in message builders disable automatic mentions. Raw payloads are the caller's responsibility.
+`Rest.new(token)` provides `send`, `edit`, `delete_message`, `react` and `request` inside a scope with `http.Client` and `std.sys.Clock`. Check both the Result and HTTP status. Avoid invoking blocking operations from event callbacks. Card supports one embed, five buttons and one string selector. Labels are also select values. Discord text limits count Unicode characters (including `Card` buttons, selects, modals and embeds); explicit byte budgets such as `TextForm` fields, URLs and upload filenames remain bytes. All built-in message builders disable automatic mentions. Raw payloads are the caller's responsibility.
 
 ## CLI reference
 
