@@ -1,3 +1,13 @@
+# Migrating to 0.12.1 (preview hotfix)
+
+0.12.1 is a focused Gateway reliability hotfix and is source-compatible with 0.12.0.
+
+- `GatewayTransportError` gained `kind: GatewayTransportErrorKind = GatewayTransportErrorKind.Transport`. Existing `GatewayTransportError { detail: ... }` literals remain valid and default to `Transport`.
+- New `GatewayTransportErrorKind` variants: `Timeout`, `Closed`, `Transport`, `Protocol`, `Fatal`. New helpers: `GatewayTransportError.is_timeout`, `is_closed`, `is_transport`, `is_protocol`, `is_fatal`.
+- `GatewayTransport.Live.next_event` now reports ordinary read timeouts as `Timeout` with redacted detail `"gateway read timeout"`; the production loop continues without reconnecting. Write/connect timeouts remain `Transport`; cancelled connections are `Closed`; protocol failures are `Protocol`; fatal transport errors stop the loop.
+- Fatal Gateway close codes remain `GatewayEvent.Closed` and are classified by `GatewaySession.on_close`.
+- No other public API changes; all 435 v0.12.0 tests remain present and 6 Gateway regression tests were added.
+
 # Migrating to 0.12.0 (preview)
 
 0.12.0 is additive for 0.11.0 applications. Existing calls keep working; new struct fields have defaults and new REST functions are additive. Blood 0.0.24 is required.

@@ -1,10 +1,21 @@
-# Discord Blood Roadmap — v0.12.0 Platform & Scale
+# Discord Blood Roadmap — v0.12.1 Gateway Reliability Hotfix
 
-**Status:** `v0.11.0-preview` published at `c62ad6042b7962c41b9926c817c9385c77670738` (393 passing native tests); `v0.12.0-preview` release candidate prepared on branch `develop/0.12.0`. No push, tag or publication has been made for v0.12.0.
-**Published baseline:** `v0.11.0-preview` at `c62ad6042b7962c41b9926c817c9385c77670738` (393 passing native tests, Blood 0.0.22).
-**Target:** `v0.12.0-preview` (Blood 0.0.24).
+**Status:** `v0.12.0-preview` published at `b41192a395d3c021d53d526b97250522f778d5b1` (435 passing native tests); `v0.12.1-preview` hotfix published as a GitHub pre-release from branch `hotfix/0.12.1`.
+**Published baseline:** `v0.12.0-preview` at `b41192a395d3c021d53d526b97250522f778d5b1` (435 passing native tests, Blood 0.0.24).
+**Target:** `v0.12.1-preview` (Blood 0.0.24).
 **Prepared:** 2026-12-27.
-**Scope:** Discord Blood SDK and its Blood regression tests only. No standalone Studio application, no external runtime dependencies, no unrelated refactoring.
+**Scope:** Focused Gateway reliability hotfix only. No unrelated feature development, no standalone Studio application, no external runtime dependencies.
+
+## v0.12.1 progress record
+
+- **Branch:** `hotfix/0.12.1`, created from `v0.12.0-preview` (`b41192a395d3c021d53d526b97250522f778d5b1`).
+- **Confirmed v0.12.0 defect:** redacted read timeouts no longer matched the production loop's `"timed out"` check, causing reconnect/resume loops or startup failure on live Gateway sessions.
+- **Correction:** added `GatewayTransportErrorKind` (`Timeout`, `Closed`, `Transport`, `Protocol`, `Fatal`), a defaulted `kind` field on `GatewayTransportError`, classification helpers, structured timeout handling in `GatewayTransport.Live.next_event`, and production-loop continuation on `Timeout` / stop on `Fatal`. Redaction preserved.
+- **Regression tests:** 6 new deterministic Blood-native tests; all 435 v0.12.0 tests preserved (0 missing); total **441/441**.
+- **Live verification (Windows x86-64, Blood 0.0.24):** uninterrupted 5-minute Gateway session PASS (`connections=1 ready=1 acks=7`); controlled RESUME diagnostic PASS (`connections=2 ready=1 acks=4 interrupted=true resume_sent=1 resumed=1 recovery_acks=2`); guided button/select/modal interactions PASS; temporary channel cleaned up.
+- **Live Linux:** not verified here; independent Linux review confirmed 435/435 tests, zero lint findings, Linux builds, 23 benchmarks and authenticated REST HTTP 200, but DNS resolution failed for native live networking.
+- **Verification:** check ok; lint 0 findings; 441/441 tests; Gateway benchmarks re-run; CLI/showcase builds; independent consumer verification; archives and SHA-256 checksums prepared.
+- **Deferred / separate feasibility milestones:** OAuth2 command permissions, HTTP interaction signature verification and voice/DAVE remain separate security-sensitive feasibility milestones and are not claimed as supported.
 
 ## v0.12.0 progress record
 

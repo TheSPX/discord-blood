@@ -1,5 +1,29 @@
 # Testing
 
+## 0.12.1 preview candidate — Gateway Reliability Hotfix (Windows x86-64)
+
+Windows x86-64, Blood 0.0.24, branch `hotfix/0.12.1` from `v0.12.0-preview` (`b41192a395d3c021d53d526b97250522f778d5b1`). This focused hotfix corrects the published v0.12.0 Gateway timeout-classification defect: read timeouts are now structured `GatewayTransportErrorKind.Timeout` errors and never trigger reconnects.
+
+| Check | Result |
+| --- | --- |
+| `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: check` |
+| `blood lint apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: 0 lint findings` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=441 executed=441 passed=441 failed=0 skipped=0 refused=0` |
+| Gateway benchmarks (`-k gateway`) | `bench_gateway_backoff` 0.42 ns, `bench_gateway_due` 0.41 ns, 0 allocations |
+| `blood build --dev apps/bdiscord-cli -o bdiscord` | ok; `bdiscord 0.12.1` |
+| `blood build --dev apps/hello -o showcase` | ok; `showcase --demo` exit 0 |
+| Independent Git-package consumer | local candidate tag; 6 verified dependencies; check ok; lint 0 findings; tests 4/4; build ok; run without token exits 2 |
+| Live Windows 5-minute Gateway session | PASS — `connections=1 ready=1 acks=7 interrupted=false resume_sent=0 resumed=0 close=close_requested completion=completed` |
+| Live Windows controlled RESUME diagnostic | PASS — `connections=2 ready=1 acks=4 interrupted=true resume_sent=1 resumed=1 recovery_acks=2 close=close_requested completion=completed` |
+| Live Windows guided interactions | PASS — button click, select menu, modal open, modal submission; temporary channel cleaned up |
+| Source and Windows archives | fresh extraction verified; SHA-256 checksums verified |
+
+The 435 v0.12.0 tests remain present (0 missing); 6 new deterministic Gateway regression tests bring the total to 441. The new tests cover repeated healthy read timeouts, timeout followed by READY, timeout followed by heartbeat acknowledgement, transport failure reconnect + RESUME, controlled probe-resume recovery acknowledgements, startup deadline exhaustion, fatal transport errors and sensitive error-detail redaction.
+
+**Offline vs live:** Offline checks/tests/builds/benchmarks passed on Windows x86-64. Live Windows verification passed for the 5-minute production Gateway session, controlled RESUME diagnostic and guided button/select/modal interactions. Live Linux networking remains unverified (independent Linux review confirmed 435/435 tests, zero lint findings, Linux builds, 23 benchmarks and authenticated REST HTTP 200, but DNS resolution failed for native live networking). GitHub Actions remains blocked by the billing restriction.
+
+**Not verified:** live Linux networking, GitHub Actions, live voice/DAVE (unsupported), OAuth2 command permissions, HTTP interaction signature verification and upstream TLS/crypto audit. No live Discord operations outside the isolated test category were performed.
+
 ## 0.12.0 preview candidate — Platform & Scale (Windows x86-64)
 
 Windows x86-64, Blood 0.0.24, branch `develop/0.12.0` from `c62ad6042b7962c41b9926c817c9385c77670738` (`v0.11.0-preview`). This pass adds Blood 0.0.24 compatibility, an injectable Gateway transport, AutoModeration, advanced guild settings, stage instances/soundboard, application expressions, entitlements/SKUs/subscriptions, File Upload modal components, message forwards/stickers/themes, remaining message/channel API coverage and performance work.
