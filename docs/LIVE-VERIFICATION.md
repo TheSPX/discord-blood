@@ -1,10 +1,8 @@
 # Live verification checklist — 60-minute Gateway soak
 
-**Status: COMPLETED for v0.13.0-preview (Windows x86-64, Blood 0.0.24).** The authorized 60-minute soak and separate controlled RESUME diagnostic passed. One performance target was missed: callback request-start latency p95 was **718 ms** versus the original **500 ms** target. See the [historical record](history/live-verification-0.13.0.md). This checklist remains for future re-verification; do not run it against production credentials, production guilds, or real moderation/reward data.
+**Status: COMPLETED for v0.13.1-preview (Windows x86-64, Blood 0.0.24).** The authorized 15-minute Gateway stability session, separate controlled RESUME diagnostic and focused component authorization checks passed. See the recorded results below. The historical v0.13.0-preview 60-minute soak record remains in [docs/history/live-verification-0.13.0.md](history/live-verification-0.13.0.md). Do not run these checks against production credentials, production guilds or real moderation/reward data.
 
-**v0.13.1-preview focused live verification: PREPARED, NOT RUN.** Requires separate authorization. See the focused checklist below; no authenticated Discord operations have been performed for the 0.13.1 hotfix.
-
-## v0.13.1-preview focused live verification checklist (prepared, not run)
+## v0.13.1-preview focused live verification checklist (recorded results below)
 
 Scope: focused verification of the 0.13.1 security hotfix on an isolated test application and private test guild. Cover Gateway stability, controlled RESUME, authorized versus unauthorized component interactions, cleanup and evidence capture. Do not use production credentials, production guilds or real moderation/reward data.
 
@@ -78,10 +76,32 @@ Stop the run and preserve only sanitized counters if any of these occur:
 - [ ] Record sanitized results in `docs/TESTING.md` (no token, guild id, channel id or user id).
 - [ ] Record any limitations or follow-up issues without publishing a release.
 
-### 8. Current status
+### 8. Recorded v0.13.1-preview results
+
+Windows x86-64, Blood 0.0.24, candidate package content hash `blake3:52527d13d19392e09c5b8b50b57bc2a66d6074920dfbd4710e666ee8cf948389`. The authorized test guild was the bot's only guild; no other server was used. No existing member roles were changed and no rate limits were intentionally triggered.
+
+| Check | Result |
+| --- | --- |
+| 15-minute Gateway stability | `connections=1 ready=1 acks=22 interrupted=false resume_sent=0 resumed=0 close=close_requested completion=stopped` |
+| Unexpected reconnections | 0 |
+| Delivery counters | `acknowledgements_succeeded=19 acknowledgements_failed=0 deliveries_succeeded=22 deliveries_failed=0 rate_limited=0 queue_saturated=0 expired_jobs=0 duplicate_interactions=0` |
+| Unfinished work | `unfinished_jobs=0 unfinished_acks=0` |
+| Task counters | `due=15 enqueued=15 skipped=0 saturated=0 cancelled=1 finished=0 timed_out=0` |
+| RSS (31 samples, 30 s) | first 9.71 MiB; max 12.72 MiB; at 10 min 12.70 MiB; final 12.71 MiB; 10 min to final +16 KiB; last 5 min -8 KiB |
+| Controlled RESUME | `connections=2 ready=1 acks=5 interrupted=true resume_sent=1 resumed=1 recovery_acks=3 close=close_requested completion=completed` — PASS |
+| Authorized component interactions | AUTH button, AUTH select (Alpha), modal open and submit, PERM check (Manage Guild), PERM admin (Administrator) and `/bloodverify note:hello` each ran once; protected REST actions executed once each; no duplicate interactions |
+| Unauthorized component interactions | OWNER deny (ownership), MW deny (module middleware), GUARD deny (module guard), ROUTE MW (route middleware), ROUTE GUARD (route guard), EXACT deny (exact route module guard) and DM PERM deny (permission check) were rejected before handlers; handler runs 0; protected REST actions 0; failure handler messages observed |
+| Autocomplete authorization | Authorized `/bloodauto_ok` returned `alpha`/`beta` suggestions and ran the handler once; `/bloodauto_deny` returned no choices with `CHECK_DENY`; `/bloodauto_mw` returned no choices with `MW_BLOCK`; denied handlers ran 0 times |
+| Cleanup | temporary channel and temporary commands deleted; DM test message deleted; DM channel remains empty (Discord did not allow bot deletion); token hits in live logs: 0 |
+
+**Live permission-denial note:** the authorized human user is the test guild owner and therefore has administrator permissions. Permission denial was verified in a temporary DM with the same authorized user, where `member.permissions` is 0; no roles were changed. The DM test message was deleted and the DM channel remains empty.
+
+**Not live-verified:** live Linux networking, GitHub Actions, voice/DAVE, OAuth2 command permissions, HTTP interaction signature verification, TLS/crypto audit and live mid-run per-task cancellation. The 0.13.0-preview live record remains historical.
+
+### 9. Current status
 
 - Offline verification: complete for the 0.13.1 candidate (see [TESTING.md](TESTING.md)).
-- Focused live verification: **not run**; requires separate authorization.
+- Focused live verification: **completed** for v0.13.1-preview; see recorded results above.
 - Live Linux networking, GitHub Actions, voice/DAVE, OAuth2 command permissions, HTTP interaction signature verification and TLS/crypto audit remain separate/unverified.
 
 ## Historical record

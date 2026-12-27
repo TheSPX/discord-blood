@@ -2,7 +2,7 @@
 
 ## v0.13.1-preview — security and repository quality hotfix (Windows x86-64)
 
-Windows x86-64, Blood 0.0.24, branch `hotfix/0.13.1-preview` from the published `v0.13.0-preview` commit (`994db5047b5d31a2521bdf562dfb47188ba02a83`). This hotfix is offline-verified only; no new live Discord verification, pushed tag, release or publication was performed. Local candidate archives and a temporary local clone tag were prepared for verification.
+Windows x86-64, Blood 0.0.24, branch `hotfix/0.13.1-preview` from the published `v0.13.0-preview` commit (`994db5047b5d31a2521bdf562dfb47188ba02a83`). This hotfix is offline-verified and focused live-verified; no pushed tag, release or publication was performed. Local candidate archives and a temporary local clone tag were prepared for verification.
 
 | Check | Result |
 | --- | --- |
@@ -19,11 +19,33 @@ Windows x86-64, Blood 0.0.24, branch `hotfix/0.13.1-preview` from the published 
 | README presentation | GitHub GFM render reviewed in a browser at 1280×900; relative links, logo path and external badge URLs checked |
 | Documentation hygiene | Valid UTF-8, no mojibake or broken relative links; historical reports organized under `docs/history/` |
 | Credential hygiene | Current tree and release artifacts scanned for tokens, private identifiers, personal paths and local stores; none found |
-| Live verification | Not run; focused 0.13.1 checklist prepared in [LIVE-VERIFICATION.md](LIVE-VERIFICATION.md); requires separate authorization |
+| Live verification | Completed for v0.13.1-preview: 15-minute Gateway stability, controlled RESUME, authorized/unauthorized component interactions, module permission checks, ownership, middleware and autocomplete; see below |
 
 The 15 security regression tests cover: module guards on component routes; module middleware and failure handlers on component routes (including preservation of route-level guards and middleware); autocomplete parent checks; autocomplete parent middleware; sticker multipart CR/LF and boundary injection rejection; sticker audit reason header; structured log redaction for key/session/bearer/auth/webhook fields; `RestReply` Show body redaction and bucket sanitization; terminal sanitizer C1/bidi/zero-width/format handling; compacted live transport slot lookup; REST path traversal/control validation (including C1 controls); webhook token character validation; `Rest.get_cached` token-path bypass; bounded collector registration; and observation of every REST rate-limit attempt.
 
-**Not verified for 0.13.1:** live Discord Gateway/REST/interaction behavior, live Linux networking, GitHub Actions execution, voice/DAVE, OAuth2 command permissions, HTTP interaction signature verification and TLS/crypto audit. The 0.13.0-preview live verification record below remains historical; the focused 0.13.1 live verification checklist is prepared in [LIVE-VERIFICATION.md](LIVE-VERIFICATION.md) and requires separate authorization.
+**Not verified for 0.13.1:** live Linux networking, GitHub Actions execution, voice/DAVE, OAuth2 command permissions, HTTP interaction signature verification, TLS/crypto audit and live mid-run per-task cancellation. The 0.13.0-preview live verification record below remains historical; the focused 0.13.1 live verification checklist and recorded results are in [LIVE-VERIFICATION.md](LIVE-VERIFICATION.md).
+
+## v0.13.1-preview — authorized live verification (Windows x86-64)
+
+Windows x86-64, Blood 0.0.24, candidate package content hash `blake3:52527d13d19392e09c5b8b50b57bc2a66d6074920dfbd4710e666ee8cf948389`. The authorized test guild was the bot's only guild; no other server was used. No existing member roles were changed and no rate limits were intentionally triggered.
+
+| Check | Result |
+| --- | --- |
+| 15-minute Gateway stability | `connections=1 ready=1 acks=22 interrupted=false resume_sent=0 resumed=0 close=close_requested completion=stopped` |
+| Unexpected reconnections | 0 |
+| Delivery counters | `acknowledgements_succeeded=19 acknowledgements_failed=0 deliveries_succeeded=22 deliveries_failed=0 rate_limited=0 queue_saturated=0 expired_jobs=0 duplicate_interactions=0` |
+| Unfinished work | `unfinished_jobs=0 unfinished_acks=0` |
+| Task counters | `due=15 enqueued=15 skipped=0 saturated=0 cancelled=1 finished=0 timed_out=0` |
+| RSS (31 samples, 30 s) | first 9.71 MiB; max 12.72 MiB; at 10 min 12.70 MiB; final 12.71 MiB; 10 min to final +16 KiB; last 5 min -8 KiB |
+| Controlled RESUME | `connections=2 ready=1 acks=5 interrupted=true resume_sent=1 resumed=1 recovery_acks=3 close=close_requested completion=completed` — PASS |
+| Authorized component interactions | AUTH button, AUTH select (Alpha), modal open and submit, PERM check (Manage Guild), PERM admin (Administrator) and `/bloodverify note:hello` each ran once; protected REST actions executed once each; no duplicate interactions |
+| Unauthorized component interactions | OWNER deny (ownership), MW deny (module middleware), GUARD deny (module guard), ROUTE MW (route middleware), ROUTE GUARD (route guard), EXACT deny (exact route module guard) and DM PERM deny (permission check) were rejected before handlers; handler runs 0; protected REST actions 0; failure handler messages observed |
+| Autocomplete authorization | Authorized `/bloodauto_ok` returned `alpha`/`beta` suggestions and ran the handler once; `/bloodauto_deny` returned no choices with `CHECK_DENY`; `/bloodauto_mw` returned no choices with `MW_BLOCK`; denied handlers ran 0 times |
+| Cleanup | temporary channel and temporary commands deleted; DM test message deleted; DM channel remains empty (Discord did not allow bot deletion); token hits in live logs: 0 |
+
+**Live permission-denial note:** the authorized human user is the test guild owner and therefore has administrator permissions. Permission denial was verified in a temporary DM with the same authorized user, where `member.permissions` is 0; no roles were changed. The DM test message was deleted and the DM channel remains empty.
+
+**Not live-verified:** live Linux networking, GitHub Actions, voice/DAVE, OAuth2 command permissions, HTTP interaction signature verification, TLS/crypto audit and live mid-run per-task cancellation.
 
 ## v0.13.0-preview — authorized live verification (Windows x86-64)
 
