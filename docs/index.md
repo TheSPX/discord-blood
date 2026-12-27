@@ -2,14 +2,15 @@
 
 **0.13.1 preview candidate — security and repository quality hotfix**
 
-[Install](INSTALL.md) · [Quickstart](QUICKSTART.md) · [API](API.md) · [Architecture](ARCHITECTURE.md) · [Compatibility](COMPATIBILITY.md) · [Roadmap](ROADMAP.md) · [Upgrade](MIGRATION.md) · [Tests](TESTING.md) · [Performance](PERFORMANCE.md) · [Live verification](LIVE-VERIFICATION.md) · [Security](../SECURITY.md) · [Contributing](../CONTRIBUTING.md) · [Changelog](../CHANGELOG.md)
+[Overview](../README.md) · [Install](INSTALL.md) · [Quickstart](QUICKSTART.md) · [API](API.md) · [Architecture](ARCHITECTURE.md) · [Compatibility](COMPATIBILITY.md) · [Roadmap](ROADMAP.md) · [Upgrade](MIGRATION.md) · [Tests](TESTING.md) · [Performance](PERFORMANCE.md) · [Live verification](LIVE-VERIFICATION.md) · [Security](../SECURITY.md) · [Contributing](../CONTRIBUTING.md) · [Changelog](../CHANGELOG.md)
 
-> **Status:** `v0.13.1-preview` is a prepared hotfix candidate on top of the published `v0.13.0-preview` pre-release. It has not been tagged, packaged or published. The published `v0.13.0-preview` release remains available.
+> **Status:** `v0.13.1-preview` is a prepared hotfix candidate on top of the published `v0.13.0-preview` pre-release. It has not been tagged, packaged or published. The published `v0.13.0-preview` release remains available. See the [project overview](../README.md) and [0.13.1 release notes](release-notes-0.13.1-preview.md).
 
 ## Choose a starting point
 
 | Goal | Guide |
 | --- | --- |
+| Read the project overview | [README](../README.md) |
 | Install the SDK in an independent project | [Installation](INSTALL.md) |
 | Learn the 0.13 SDK features | [Quickstart](QUICKSTART.md) |
 | Try the 0.13 features offline | [Developer-experience tour](../examples/dx-tour/main.blood) |
@@ -23,6 +24,7 @@
 | Review the 0.13.1 hotfix changes | [Changelog](../CHANGELOG.md) · [0.13.1-preview release notes](release-notes-0.13.1-preview.md) |
 | Try management, moderation and attachments offline | [Management tour](../examples/management-tour/main.blood) |
 | Build a paged guide and a feedback form | [Studio](STUDIO.md) |
+| Review GitHub presentation notes | [GitHub presentation](GITHUB-PRESENTATION.md) |
 | Report a security issue | [Security policy](../SECURITY.md) |
 
 ## Run your first example

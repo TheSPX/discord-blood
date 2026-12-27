@@ -13,6 +13,7 @@ Windows x86-64, Blood 0.0.24, branch `hotfix/0.13.1-preview` from the published 
 | `blood build --dev apps/hello -o showcase` | `ok`; `showcase --demo` exit 0; `showcase --plan 4 2 4` printed four shard rows |
 | Baseline preservation | All 492 v0.13.0-preview tests remain present; 14 new Blood-native security regression tests added |
 | CI configuration | Workflow updated to Blood 0.0.24 and pinned action commits; GitHub Actions remains blocked by the billing restriction and was not run |
+| README presentation | GitHub GFM render reviewed in a browser at 1280×900; relative links, logo path and external badge URLs checked |
 
 The 14 security regression tests cover: module guards on component routes; module middleware and failure handlers on component routes; autocomplete parent checks; autocomplete parent middleware; sticker multipart CR/LF and boundary injection rejection; sticker audit reason header; structured log redaction for key/session/bearer/auth/webhook fields; `RestReply` Show body redaction; terminal sanitizer C1/bidi/zero-width handling; compacted live transport slot lookup; REST path traversal/control validation; webhook token character validation; `Rest.get_cached` token-path bypass; and bounded collector registration.
 

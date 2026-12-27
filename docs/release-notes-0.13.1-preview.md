@@ -20,6 +20,8 @@ Discord Blood is a Discord SDK and bot CLI written entirely in Blood. Version 0.
 - Repaired mixed UTF-8/CP1252 encoding in six documentation files without changing valid Unicode.
 - Redacted a private test category identifier from current documentation.
 - Updated current version references, installation commands, architecture, performance, compatibility, migration, security and contributing documentation.
+- Redesigned the README for a clean GitHub presentation: centered logo, accurate badges, feature overview, installation, practical Blood example, examples, CLI, documentation navigation, repository layout and concise security limitations. Detailed development reports and historical verification logs remain in the changelog, testing record and release notes.
+- Prepared an improved GitHub repository description and topics in [GITHUB-PRESENTATION.md](GITHUB-PRESENTATION.md); the rendered README was verified through the GitHub Markdown API and reviewed in a browser.
 - Added issue/PR templates, community files, `.gitignore` coverage and Dependabot configuration for GitHub Actions.
 - Updated the CI workflow to Blood 0.0.24 with pinned action commits; billing settings were not changed and GitHub Actions remains blocked by the billing restriction.
 
@@ -28,6 +30,7 @@ Discord Blood is a Discord SDK and bot CLI written entirely in Blood. Version 0.
 - All 492 v0.13.0-preview tests remain present; 14 new Blood-native security regression tests bring the suite to **506/506** passing.
 - Public API changes are additive; Blood 0.0.24 remains required; no dependency changes.
 - Windows x86-64, Blood 0.0.24: `blood check` ok; `blood lint` 0 findings; `blood test --engine native` 506/506; CLI build ok (`bdiscord 0.13.1`); showcase build ok (`showcase --demo` exit 0; `showcase --plan 4 2 4` printed four shard rows).
+- README rendered through the GitHub Markdown API and reviewed in a browser; relative links, logo path and external badge URLs checked.
 - No new live Discord verification, packaging, tag or publication was performed for this hotfix. The 0.13.0-preview live verification record remains historical.
 
 ## Known limitations
