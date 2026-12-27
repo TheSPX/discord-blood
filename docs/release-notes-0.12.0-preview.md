@@ -2,7 +2,7 @@
 
 Discord Blood is a Discord SDK and bot CLI written entirely in Blood. Version 0.12.0-preview builds on the published 0.11.0-preview release with Blood 0.0.24 compatibility, an injectable Gateway transport, AutoModeration, advanced guild settings, stage instances and soundboard, application emojis and sticker packs, entitlements/SKUs/subscriptions, message forwards/stickers/themes, File Upload modal components, remaining message/channel API coverage, and performance work.
 
-> **Status:** release candidate prepared for approval. No commit, tag, push or publication has been made for this candidate. Windows x86-64 verification passed; Linux and GitHub Actions verification remain pending because the GitHub Actions billing restriction is unresolved. Live Discord verification was not performed. TLS/crypto remain unaudited.
+> **Status:** published as a GitHub pre-release (`v0.12.0-preview`). Windows x86-64 verification passed; Linux and GitHub Actions verification remain pending because the GitHub Actions billing restriction is unresolved. Live Discord verification was not performed. TLS/crypto remain unaudited.
 
 ## Highlights
 
