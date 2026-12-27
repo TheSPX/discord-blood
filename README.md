@@ -50,7 +50,7 @@ Discord Blood is a Blood-native SDK for building Discord bots and tools. It prov
 | **Messages & components** | Classic embeds and cards, Components V2 panels, action rows, modals, collectors, message builders, attachments and multipart uploads. |
 | **Guild management** | Channels, threads, forums, roles, members, permissions, overwrites, invites, scheduled events, audit logs, AutoModeration, guild settings, entitlements and subscriptions. |
 | **Runtime** | Bounded worker queues, in-memory `StateStore`, declarative scheduled tasks, structured logging with credential-key redaction, diagnostics and cooperative stop. |
-| **Safety & limits** | Redacted `RestReply` Show output, terminal sanitization, REST path and webhook-token validation, bounded caches/collectors and zeroed cleared state rows. |
+| **Safety & limits** | Redacted `RestReply` Show output with sanitized bucket, terminal sanitization, REST path and webhook-token validation, bounded caches/collectors and zeroed cleared state rows. |
 | **Tooling** | `bdiscord` CLI, offline showcase demos, native benchmarks and 507 deterministic Blood-native tests. |
 
 ## Requirements
@@ -201,7 +201,7 @@ DISCORD_BOT_TOKEN=offline-placeholder ./bdiscord slash echo --option hello
 ## Security and limitations
 
 - The bot token is read from the process environment and is sent only in the `Authorization` header and Gateway IDENTIFY/RESUME frames over TLS. The SDK does not write it to files or logs.
-- `LogRecord.redacted()` redacts credential-like field keys, but caller-provided `message` text and raw payload helpers are the caller's responsibility. `RestReply` Show output redacts the response body.
+- `LogRecord.redacted()` redacts credential-like field keys, but caller-provided `message` text and raw payload helpers are the caller's responsibility. `RestReply` Show output redacts the response body and sanitizes the bucket.
 - Blood's `pkg/tls` implementation is unaudited. Use an isolated development application and guild; do not use production credentials, administrator grants or real moderation data in tests.
 - No HTTP interaction signature verification, OAuth2 command permissions, voice/DAVE support or live Linux networking verification is claimed.
 - The 0.13.1 hotfix is offline-verified only; local candidate archives and checksums are prepared and verified. The 0.13.0-preview live verification record remains historical. See [SECURITY.md](SECURITY.md) and [docs/TESTING.md](docs/TESTING.md) for details.
