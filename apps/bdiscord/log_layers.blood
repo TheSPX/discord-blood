@@ -216,6 +216,10 @@ priv fn log_file_write(config: LogFileConfig, line: str, mut st: LogLayerState) 
 /// active file rotates at `max_bytes` and at most `max_files` files are retained. Invalid
 /// configuration, malformed existing files and filesystem failures drop the record and report a
 /// short error code instead of crashing or silently truncating.
+///
+/// Integration note (M5): writes are synchronous and hold the layer mutex during file I/O. Do
+/// not call this layer from Gateway heartbeat or acknowledgement paths; route logs through a
+/// bounded worker or non-blocking sink so filesystem latency cannot delay heartbeats or acks.
 pub layer Log.File(config: LogFileConfig): std.Log, LogControl needs { std.sys.Fs, std.sys.Clock } {
     let state: std.sync.Shared<std.sync.Mutex<LogLayerState>> = std.sync.Shared.new_mutex<LogLayerState>(LogLayerState {})
 

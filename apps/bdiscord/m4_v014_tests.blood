@@ -1,0 +1,228 @@
+namespace bdiscord;
+
+priv fn m4_cleanup(path: str) needs { std.sys.Fs } {
+    let _ = try { std.sys.Fs.remove(path)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+test "state backend default config targets four mebibytes" {
+    let cfg = StateBackendConfig.default()
+    assert cfg.max_total_bytes == 4_194_304u64 && STATE_BACKEND_DEFAULT_BYTES == 4_194_304u64
+    assert StateBackendConfig.validate(cfg).is_ok()
+    assert StateBackendConfig.validate(StateBackendConfig { max_total_bytes: 255u64 }).is_err()
+    assert StateBackendConfig.validate(StateBackendConfig { max_total_bytes: 67_108_865u64 }).is_err()
+    assert StateBackendConfig.validate(StateBackendConfig { max_entries: 0u64 }).is_err()
+    assert StateBackendConfig.validate(StateBackendConfig { max_key_bytes: 0u64 }).is_err()
+    assert StateBackendConfig.validate(StateBackendConfig { max_value_bytes: 0u64 }).is_err()
+}
+
+test "state backend memory supports bounds ttl conditional writes and overflow" {
+    let cfg = StateBackendConfig { max_entries: 2u64, max_key_bytes: 8u64, max_value_bytes: 32u64, max_total_bytes: 512u64, default_ttl_ms: 100u64 }
+    provide { StateBackend.Memory(cfg) } {
+        assert StateBackend.get("a", 0).is_err()
+        let .Ok(h) = StateBackend.hydrate(0) else { assert false; return }
+        assert h.entries == 0u64 && h.version == STATE_BACKEND_VERSION
+        assert StateBackend.put("a", "1", 0, 0).is_ok()
+        assert StateBackend.put("b", "2", 0, 0).is_ok()
+        assert StateBackend.put("c", "3", 0, 0).is_err()
+        assert StateBackend.put("toolongkey", "1", 0, 0).is_err()
+        let too_long = std.text.repeat("x", 40u64)
+        assert StateBackend.put("a", too_long, 0, 0).is_err()
+        assert StateBackend.put_if_absent("a", "x", 0, 0) == .Ok(false)
+        assert StateBackend.put_if_absent("c", "3", 0, 0).is_err()
+        assert StateBackend.get("a", 50) == .Ok(.Some("1"))
+        assert StateBackend.get("a", 100) == .Ok(.None)
+        assert StateBackend.put_if_absent("a", "new", 100, 0) == .Ok(true)
+        assert StateBackend.get("a", 100) == .Ok(.Some("new"))
+        assert StateBackend.take("a", 100) == .Ok(.Some("new"))
+        assert StateBackend.get("a", 100) == .Ok(.None)
+        assert StateBackend.increment("n", 100, 5, 0) == .Ok(5u64)
+        assert StateBackend.increment("n", 100, 7, 0) == .Ok(12u64)
+        assert StateBackend.put("max", "18446744073709551615", 100, 0).is_ok()
+        assert StateBackend.increment("max", 100, 1, 0) == .Ok(std.u64.MAX)
+        assert StateBackend.remove("n") == .Ok(true)
+        assert StateBackend.put("near", "18446744073709551610", 100, 0).is_ok()
+        assert StateBackend.increment("near", 100, 10, 0) == .Ok(std.u64.MAX)
+        assert StateBackend.remove("n") == .Ok(false)
+        assert StateBackend.clear().is_ok()
+        assert StateBackend.len() == .Ok(0u64)
+    }
+}
+
+test "state backend enforces total serialized size bound" {
+    let cfg = StateBackendConfig { max_entries: 8u64, max_key_bytes: 32u64, max_value_bytes: 200u64, max_total_bytes: 256u64 }
+    provide { StateBackend.Memory(cfg) } {
+        let .Ok(_) = StateBackend.hydrate(0) else { assert false; return }
+        let big = std.text.repeat("x", 200u64)
+        assert StateBackend.put("big", big, 0, 0).is_err()
+        assert StateBackend.len() == .Ok(0u64)
+        assert StateBackend.put("small", "ok", 0, 0).is_ok()
+        assert StateBackend.bytes().is_ok()
+    }
+}
+
+test "state backend file persists and recovers across restarts with ttl expiry" {
+    let path = "C:\\Users\\PC\\AppData\\Local\\Temp\\blood-0.14-experiments\\m4-persist.json"
+    provide { std.sys.SystemFs } { m4_cleanup(path) }
+    let cfg = StateBackendConfig { path: path.clone(), max_entries: 16u64, max_key_bytes: 32u64, max_value_bytes: 128u64, max_total_bytes: 4096u64 }
+    provide { StateBackend.File(cfg.clone()), std.sys.SystemFs } {
+        let .Ok(h) = StateBackend.hydrate(0) else { assert false; return }
+        assert h.entries == 0u64
+        assert StateBackend.put("a", "1", 0, 0).is_ok()
+        assert StateBackend.put("b", "2", 0, 1000).is_ok()
+        assert StateBackend.increment("count", 0, 5, 0) == .Ok(5u64)
+        assert StateBackend.put_if_absent("claim", "yes", 0, 0) == .Ok(true)
+        assert StateBackend.flush().is_ok()
+        let text = std.sys.Fs.read_text(path)?
+        assert text.contains("\"version\":1") && text.contains("\"entries\"")
+        assert StateBackend.bytes().is_ok()
+    }
+    provide { StateBackend.File(cfg.clone()), std.sys.SystemFs } {
+        let .Ok(h) = StateBackend.hydrate(500) else { assert false; return }
+        assert h.entries == 4u64 && h.expired == 0u64 && h.version == STATE_BACKEND_VERSION
+        assert StateBackend.get("a", 500) == .Ok(.Some("1"))
+        assert StateBackend.get("b", 500) == .Ok(.Some("2"))
+        assert StateBackend.get("count", 500) == .Ok(.Some("5"))
+        assert StateBackend.get("claim", 500) == .Ok(.Some("yes"))
+        assert StateBackend.get("b", 1000) == .Ok(.None)
+        assert StateBackend.prune(1000) == .Ok(1u64)
+        assert StateBackend.len() == .Ok(3u64)
+    }
+    provide { StateBackend.File(cfg), std.sys.SystemFs } {
+        let .Ok(h) = StateBackend.hydrate(1000) else { assert false; return }
+        assert h.entries == 3u64 && h.expired == 0u64
+        assert StateBackend.get("b", 1000) == .Ok(.None)
+        assert StateBackend.get("a", 1000) == .Ok(.Some("1"))
+        assert StateBackend.get("count", 1000) == .Ok(.Some("5"))
+    }
+}
+
+test "state backend file fails closed on corrupt or incompatible storage" {
+    let path = "C:\\Users\\PC\\AppData\\Local\\Temp\\blood-0.14-experiments\\m4-corrupt.json"
+    let cfg = StateBackendConfig { path: path.clone(), max_entries: 16u64, max_key_bytes: 32u64, max_value_bytes: 128u64, max_total_bytes: 4096u64 }
+    provide { std.sys.SystemFs } {
+        m4_cleanup(path)
+        std.sys.Fs.write_atomic(path, std.bytes.of_str("{\"version\":2,\"entries\":[]}"))?
+    }
+    provide { StateBackend.File(cfg.clone()), std.sys.SystemFs } {
+        let .Err(e) = StateBackend.hydrate(0) else { assert false; return }
+        assert e.kind == "incompatible_version"
+        assert StateBackend.put("a", "1", 0, 0).is_err()
+        assert StateBackend.get("a", 0).is_err()
+        let text = std.sys.Fs.read_text(path)?
+        assert text == "{\"version\":2,\"entries\":[]}"
+    }
+    provide { std.sys.SystemFs } {
+        std.sys.Fs.write_atomic(path, std.bytes.of_str("not json"))?
+    }
+    provide { StateBackend.File(cfg.clone()), std.sys.SystemFs } {
+        let .Err(e) = StateBackend.hydrate(0) else { assert false; return }
+        assert e.kind == "corrupt"
+        assert StateBackend.put("a", "1", 0, 0).is_err()
+        let text = std.sys.Fs.read_text(path)?
+        assert text == "not json"
+    }
+    provide { std.sys.SystemFs } {
+        std.sys.Fs.write_atomic(path, std.bytes.of_str("{\"version\":1,\"entries\":[{\"key\":\"a\",\"value\":\"1\",\"expires_ms\":0},{\"key\":\"a\",\"value\":\"2\",\"expires_ms\":0}]}"))?
+    }
+    provide { StateBackend.File(cfg), std.sys.SystemFs } {
+        let .Err(e) = StateBackend.hydrate(0) else { assert false; return }
+        assert e.kind == "corrupt"
+        assert StateBackend.put("a", "1", 0, 0).is_err()
+    }
+}
+
+test "state backend file enforces bounds and capacity without truncation" {
+    let path = "C:\\Users\\PC\\AppData\\Local\\Temp\\blood-0.14-experiments\\m4-bounds.json"
+    provide { std.sys.SystemFs } { m4_cleanup(path) }
+    let cfg = StateBackendConfig { path: path.clone(), max_entries: 2u64, max_key_bytes: 4u64, max_value_bytes: 8u64, max_total_bytes: 256u64 }
+    provide { StateBackend.File(cfg.clone()), std.sys.SystemFs } {
+        let .Ok(_) = StateBackend.hydrate(0) else { assert false; return }
+        assert StateBackend.put("a", "1", 0, 0).is_ok()
+        assert StateBackend.put("b", "2", 0, 0).is_ok()
+        assert StateBackend.put("c", "3", 0, 0).is_err()
+        assert StateBackend.put("toolong", "1", 0, 0).is_err()
+        assert StateBackend.put("a", "123456789", 0, 0).is_err()
+        assert StateBackend.len() == .Ok(2u64)
+        let text = std.sys.Fs.read_text(path)?
+        assert text.contains("\"a\"") && text.contains("\"b\"") && !text.contains("\"c\"")
+    }
+    provide { std.sys.SystemFs } {
+        let big = std.text.repeat("x", 300u64)
+        std.sys.Fs.write_atomic(path, std.bytes.of_str(big))?
+    }
+    provide { StateBackend.File(cfg), std.sys.SystemFs } {
+        let .Err(e) = StateBackend.hydrate(0) else { assert false; return }
+        assert e.kind == "bounds"
+        assert StateBackend.put("a", "1", 0, 0).is_err()
+    }
+}
+
+test "state backend file write failure leaves memory unchanged" {
+    let cfg = StateBackendConfig { path: "C:\\Users\\PC\\AppData\\Local\\Temp\\blood-0.14-experiments\\m4-fail.json", max_entries: 8u64, max_key_bytes: 16u64, max_value_bytes: 32u64, max_total_bytes: 512u64 }
+    provide { StateBackend.File(cfg), std.sys.Fs.Empty } {
+        let .Ok(_) = StateBackend.hydrate(0) else { assert false; return }
+        assert StateBackend.put("a", "1", 0, 0).is_err()
+        assert StateBackend.len() == .Ok(0u64)
+        assert StateBackend.get("a", 0) == .Ok(.None)
+        assert StateBackend.flush().is_err()
+    }
+}
+
+test "state backend file handles concurrent increments and claims" {
+    let path = "C:\\Users\\PC\\AppData\\Local\\Temp\\blood-0.14-experiments\\m4-concurrent.json"
+    provide { std.sys.SystemFs } { m4_cleanup(path) }
+    let cfg = StateBackendConfig { path: path.clone(), max_entries: 16u64, max_key_bytes: 32u64, max_value_bytes: 64u64, max_total_bytes: 4096u64 }
+    provide { StateBackend.File(cfg.clone()), std.sys.SystemFs, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let .Ok(_) = StateBackend.hydrate(0) else { assert false; return }
+        scope {
+            let t1 = fork { for i in 0..10u64 { let _ = StateBackend.increment("counter", 0, 1, 0) } }
+            let t2 = fork { for i in 0..10u64 { let _ = StateBackend.increment("counter", 0, 1, 0) } }
+            let t3 = fork { for i in 0..10u64 { let _ = StateBackend.increment("counter", 0, 1, 0) } }
+            let t4 = fork { for i in 0..10u64 { let _ = StateBackend.increment("counter", 0, 1, 0) } }
+            let _ = std.tasks.Task.join(move t1)
+            let _ = std.tasks.Task.join(move t2)
+            let _ = std.tasks.Task.join(move t3)
+            let _ = std.tasks.Task.join(move t4)
+        }
+        assert StateBackend.get("counter", 0) == .Ok(.Some("40"))
+        let claims = StateStore.new(4u64, 0u64)
+        scope {
+            let c1 = fork { if StateBackend.put_if_absent("claim", "x", 0, 0) == .Ok(true) { let _ = claims.increment("n", 0, 1, 0) } }
+            let c2 = fork { if StateBackend.put_if_absent("claim", "x", 0, 0) == .Ok(true) { let _ = claims.increment("n", 0, 1, 0) } }
+            let c3 = fork { if StateBackend.put_if_absent("claim", "x", 0, 0) == .Ok(true) { let _ = claims.increment("n", 0, 1, 0) } }
+            let c4 = fork { if StateBackend.put_if_absent("claim", "x", 0, 0) == .Ok(true) { let _ = claims.increment("n", 0, 1, 0) } }
+            let _ = std.tasks.Task.join(move c1)
+            let _ = std.tasks.Task.join(move c2)
+            let _ = std.tasks.Task.join(move c3)
+            let _ = std.tasks.Task.join(move c4)
+        }
+        assert claims.get("n", 0) == .Some("1")
+        assert StateBackend.get("claim", 0) == .Ok(.Some("x"))
+    }
+    provide { StateBackend.File(cfg), std.sys.SystemFs } {
+        let .Ok(h) = StateBackend.hydrate(0) else { assert false; return }
+        assert h.entries == 2u64
+        assert StateBackend.get("counter", 0) == .Ok(.Some("40"))
+        assert StateBackend.get("claim", 0) == .Ok(.Some("x"))
+    }
+}
+
+test "state backend rejects invalid config and unhydrated access" {
+    let cfg = StateBackendConfig { path: "x", max_entries: 0u64 }
+    provide { StateBackend.Memory(cfg.clone()) } {
+        assert StateBackend.get("a", 0).is_err()
+        let .Err(e) = StateBackend.hydrate(0) else { assert false; return }
+        assert e.kind == "invalid_config"
+        assert StateBackend.put("a", "1", 0, 0).is_err()
+    }
+    provide { StateBackend.File(cfg), std.sys.SystemFs } {
+        let .Err(e) = StateBackend.hydrate(0) else { assert false; return }
+        assert e.kind == "invalid_config"
+        assert StateBackend.put("a", "1", 0, 0).is_err()
+    }
+    let empty_path = StateBackendConfig { path: "", max_entries: 4u64 }
+    provide { StateBackend.File(empty_path), std.sys.SystemFs } {
+        let .Err(e) = StateBackend.hydrate(0) else { assert false; return }
+        assert e.kind == "invalid_config"
+    }
+}

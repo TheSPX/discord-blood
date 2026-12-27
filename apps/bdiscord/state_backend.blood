@@ -1,0 +1,684 @@
+namespace bdiscord;
+
+/// Version written into durable state files. A file with any other version is rejected as
+/// incompatible and is never overwritten.
+pub const STATE_BACKEND_VERSION: u64 = 1u64;
+
+/// Initial 4 MiB target for the reference file backend.
+pub const STATE_BACKEND_DEFAULT_BYTES: u64 = 4_194_304u64;
+
+pub const STATE_BACKEND_MAX_BYTES_LIMIT: u64 = 67_108_864u64;
+pub const STATE_BACKEND_MAX_ENTRIES_LIMIT: u64 = 1_000_000u64;
+pub const STATE_BACKEND_MAX_KEY_BYTES_LIMIT: u64 = 1_024u64;
+pub const STATE_BACKEND_MAX_VALUE_BYTES_LIMIT: u64 = 1_048_576u64;
+
+/// Configurable bounds for a [[StateBackend]]. `max_total_bytes` is the serialized JSON size of
+/// the whole state document, including its version envelope.
+@derive(std.Eq, std.Show)
+pub struct StateBackendConfig {
+    pub path: str = "",
+    pub max_entries: u64 = 4_096u64,
+    pub max_key_bytes: u64 = 128u64,
+    pub max_value_bytes: u64 = 16_384u64,
+    pub max_total_bytes: u64 = STATE_BACKEND_DEFAULT_BYTES,
+    pub default_ttl_ms: u64 = 0u64,
+}
+
+pub fn StateBackendConfig.default() -> StateBackendConfig { StateBackendConfig {} }
+
+pub fn StateBackendConfig.validate(c: StateBackendConfig) -> Result<(), str> {
+    if c.max_entries == 0u64 || c.max_entries > STATE_BACKEND_MAX_ENTRIES_LIMIT { return .Err("max_entries out of range") }
+    if c.max_key_bytes == 0u64 || c.max_key_bytes > STATE_BACKEND_MAX_KEY_BYTES_LIMIT { return .Err("max_key_bytes out of range") }
+    if c.max_value_bytes == 0u64 || c.max_value_bytes > STATE_BACKEND_MAX_VALUE_BYTES_LIMIT { return .Err("max_value_bytes out of range") }
+    if c.max_total_bytes < 256u64 || c.max_total_bytes > STATE_BACKEND_MAX_BYTES_LIMIT { return .Err("max_total_bytes out of range") }
+    .Ok(())
+}
+
+@derive(std.Eq, std.Show)
+pub struct StateError {
+    pub kind: str = "",
+    pub detail: str = "",
+}
+
+@derive(Copy, std.Eq, std.Show)
+pub struct HydrationReport {
+    pub entries: u64 = 0u64,
+    pub bytes: u64 = 0u64,
+    pub version: u64 = 0u64,
+    /// Entries already expired at the supplied `now_ms`; they remain stored until pruned or
+    /// overwritten, but reads treat them as absent.
+    pub expired: u64 = 0u64,
+}
+
+/// Application-owned durable state service. Call [[StateBackend.hydrate]] explicitly at startup
+/// before any other operation. The reference file backend is single-file, single-owner: one
+/// process must own the file. There is no cross-process lock; concurrent processes can overwrite
+/// each other's updates even though each write is atomic. Use one writer or external coordination.
+/// No SQL backend is implemented.
+pub shareable service StateBackend {
+    fn hydrate(now_ms: u64) -> Result<HydrationReport, StateError>;
+    fn get(key: str, now_ms: u64) -> Result<Option<str>, StateError>;
+    fn put(key: str, value: str, now_ms: u64, ttl_ms: u64) -> Result<(), StateError>;
+    fn put_if_absent(key: str, value: str, now_ms: u64, ttl_ms: u64) -> Result<bool, StateError>;
+    fn take(key: str, now_ms: u64) -> Result<Option<str>, StateError>;
+    fn increment(key: str, now_ms: u64, delta: u64, ttl_ms: u64) -> Result<u64, StateError>;
+    fn remove(key: str) -> Result<bool, StateError>;
+    fn prune(now_ms: u64) -> Result<u64, StateError>;
+    fn clear() -> Result<(), StateError>;
+    fn len() -> Result<u64, StateError>;
+    fn bytes() -> Result<u64, StateError>;
+    fn flush() -> Result<(), StateError>;
+}
+
+priv struct StateEntry {
+    pub value: str = "",
+    pub expires_ms: u64 = 0u64,
+}
+
+priv struct StateData {
+    pub entries: Map<str, StateEntry> = Map.new<str, StateEntry>(),
+    pub hydrated: bool = false,
+    pub healthy: bool = true,
+    pub failed_kind: str = "",
+    pub failed_detail: str = "",
+    pub bytes: u64 = 0u64,
+}
+
+priv struct StateCandidate {
+    pub data: StateData = StateData {},
+    pub body: str = "",
+    pub value: u64 = 0u64,
+    pub taken: Option<str> = .None,
+}
+
+priv struct ParsedState {
+    pub entries: Map<str, StateEntry> = Map.new<str, StateEntry>(),
+    pub expired: u64 = 0u64,
+}
+
+priv fn sb_error(kind: str, detail: str) -> StateError {
+    StateError { kind: kind.clone(), detail: detail.clone() }
+}
+
+priv fn sb_require(data: StateData) -> Result<(), StateError> {
+    if !data.hydrated { return .Err(sb_error("not_hydrated", "hydrate first")) }
+    if !data.healthy { return .Err(sb_error(data.failed_kind, data.failed_detail)) }
+    .Ok(())
+}
+
+priv fn sb_validate_key(config: StateBackendConfig, key: str) -> Result<(), StateError> {
+    if key.len() == 0u64 { return .Err(sb_error("bounds", "empty key")) }
+    if key.len() > config.max_key_bytes { return .Err(sb_error("bounds", "key too large")) }
+    .Ok(())
+}
+
+priv fn sb_validate_value(config: StateBackendConfig, value: str) -> Result<(), StateError> {
+    if value.len() > config.max_value_bytes { return .Err(sb_error("bounds", "value too large")) }
+    .Ok(())
+}
+
+priv fn sb_expiry(now_ms: u64, ttl_ms: u64) -> u64 {
+    if ttl_ms == 0u64 { return 0u64 }
+    if ttl_ms > std.u64.MAX - now_ms { return std.u64.MAX }
+    now_ms + ttl_ms
+}
+
+priv fn sb_ttl(config: StateBackendConfig, ttl_ms: u64) -> u64 {
+    if ttl_ms == 0u64 { config.default_ttl_ms } else { ttl_ms }
+}
+
+priv fn sb_entry_live(e: StateEntry, now_ms: u64) -> bool {
+    e.expires_ms == 0u64 || now_ms < e.expires_ms
+}
+
+priv fn sb_count_expired(entries: Map<str, StateEntry>, now_ms: u64) -> u64 {
+    let n: u64 = 0u64
+    for e in entries.entries() {
+        if e.1.expires_ms != 0u64 && e.1.expires_ms <= now_ms { n += 1u64 }
+    }
+    n
+}
+
+priv fn sb_prune_map(mut entries: Map<str, StateEntry>, now_ms: u64) -> u64 {
+    let removed: u64 = 0u64
+    for key in entries.keys() {
+        if entries.lookup(key.clone()) is .Some(e) {
+            if e.expires_ms != 0u64 && e.expires_ms <= now_ms {
+                let _ = entries.remove(key.clone())
+                removed += 1u64
+            }
+        }
+    }
+    removed
+}
+
+priv fn sb_serialize(entries: Map<str, StateEntry>) -> str {
+    let out = std.text.with_capacity(64u64)
+    out.push("{\"version\":${STATE_BACKEND_VERSION},\"entries\":[")
+    let first = true
+    for e in entries.entries() {
+        if !first { out.push(",") }
+        first = false
+        out.push("{\"key\":")
+        out.push(std.json.Value.Str { value: e.0.clone() }.encode())
+        out.push(",\"value\":")
+        out.push(std.json.Value.Str { value: e.1.value.clone() }.encode())
+        out.push(",\"expires_ms\":${e.1.expires_ms}}")
+    }
+    out.push("]}")
+    out
+}
+
+priv fn sb_parse(text: str, config: StateBackendConfig, now_ms: u64) -> Result<ParsedState, StateError> {
+    let .Ok(v) = decode_json(text) else { return .Err(sb_error("corrupt", "malformed state")) }
+    if !(v is .Object) { return .Err(sb_error("corrupt", "state is not an object")) }
+    let .Object { keys, values } = v else { return .Err(sb_error("corrupt", "state is not an object")) }
+    let has_version = false
+    let has_entries = false
+    for i in 0..keys.len() {
+        let k = keys.get(i).clone()
+        if k == "version" { has_version = true }
+        else if k == "entries" { has_entries = true }
+        else { return .Err(sb_error("corrupt", "unknown state field")) }
+    }
+    if !has_version || !has_entries { return .Err(sb_error("corrupt", "missing state field")) }
+    let raw_version = json_number(v, "version")
+    let version = strict_decimal(raw_version)
+    if raw_version != "${version}" { return .Err(sb_error("corrupt", "invalid version")) }
+    if version != STATE_BACKEND_VERSION { return .Err(sb_error("incompatible_version", "unsupported state version")) }
+    let .Some(entries_v) = json_field(v, "entries") else { return .Err(sb_error("corrupt", "missing entries")) }
+    let .List { items } = entries_v else { return .Err(sb_error("corrupt", "entries is not a list")) }
+    if items.len() > config.max_entries { return .Err(sb_error("bounds", "too many entries")) }
+    let entries = Map.new<str, StateEntry>()
+    let expired: u64 = 0u64
+    for i in 0..items.len() {
+        let item = items.get(i).clone()
+        if !(item is .Object) { return .Err(sb_error("corrupt", "entry is not an object")) }
+        let .Object { keys: ekeys, values: evals } = item else { return .Err(sb_error("corrupt", "entry is not an object")) }
+        let has_key = false
+        let has_value = false
+        let has_exp = false
+        for j in 0..ekeys.len() {
+            let k = ekeys.get(j).clone()
+            if k == "key" { has_key = true }
+            else if k == "value" { has_value = true }
+            else if k == "expires_ms" { has_exp = true }
+            else { return .Err(sb_error("corrupt", "unknown entry field")) }
+        }
+        if !has_key || !has_value || !has_exp { return .Err(sb_error("corrupt", "missing entry field")) }
+        let .Some(kv) = json_field(item, "key") else { return .Err(sb_error("corrupt", "missing key")) }
+        let .Some(vv) = json_field(item, "value") else { return .Err(sb_error("corrupt", "missing value")) }
+        let .Str { value: key } = kv else { return .Err(sb_error("corrupt", "key is not a string")) }
+        let .Str { value: val } = vv else { return .Err(sb_error("corrupt", "value is not a string")) }
+        let raw_exp = json_number(item, "expires_ms")
+        let exp = strict_decimal(raw_exp)
+        if raw_exp != "${exp}" { return .Err(sb_error("corrupt", "invalid expires_ms")) }
+        if key.len() == 0u64 || key.len() > config.max_key_bytes { return .Err(sb_error("bounds", "key too large")) }
+        if val.len() > config.max_value_bytes { return .Err(sb_error("bounds", "value too large")) }
+        if entries.contains(key.clone()) { return .Err(sb_error("corrupt", "duplicate key")) }
+        entries.insert(key.clone(), StateEntry { value: val.clone(), expires_ms: exp })
+        if exp != 0u64 && exp <= now_ms { expired += 1u64 }
+    }
+    .Ok(ParsedState { entries: entries, expired: expired })
+}
+
+priv fn sb_candidate_put(data: StateData, config: StateBackendConfig, key: str, value: str, now_ms: u64, ttl_ms: u64) -> Result<StateCandidate, StateError> {
+    if sb_require(data) is .Err(e) { return .Err(e) }
+    if sb_validate_key(config, key) is .Err(e) { return .Err(e) }
+    if sb_validate_value(config, value) is .Err(e) { return .Err(e) }
+    let next = data.clone()
+    let _ = sb_prune_map(mut next.entries, now_ms)
+    if !next.entries.contains(key.clone()) && next.entries.len() >= config.max_entries {
+        return .Err(sb_error("capacity", "too many entries"))
+    }
+    let expires = sb_expiry(now_ms, sb_ttl(config, ttl_ms))
+    next.entries.insert(key.clone(), StateEntry { value: value.clone(), expires_ms: expires })
+    let body = sb_serialize(next.entries)
+    if body.len() > config.max_total_bytes { return .Err(sb_error("bounds", "state too large")) }
+    next.bytes = body.len()
+    .Ok(StateCandidate { data: next, body: body })
+}
+
+priv fn sb_candidate_put_if_absent(data: StateData, config: StateBackendConfig, key: str, value: str, now_ms: u64, ttl_ms: u64) -> Result<Option<StateCandidate>, StateError> {
+    if sb_require(data) is .Err(e) { return .Err(e) }
+    if sb_validate_key(config, key) is .Err(e) { return .Err(e) }
+    if sb_validate_value(config, value) is .Err(e) { return .Err(e) }
+    let next = data.clone()
+    let _ = sb_prune_map(mut next.entries, now_ms)
+    if next.entries.contains(key.clone()) { return .Ok(.None) }
+    if next.entries.len() >= config.max_entries { return .Err(sb_error("capacity", "too many entries")) }
+    let expires = sb_expiry(now_ms, sb_ttl(config, ttl_ms))
+    next.entries.insert(key.clone(), StateEntry { value: value.clone(), expires_ms: expires })
+    let body = sb_serialize(next.entries)
+    if body.len() > config.max_total_bytes { return .Err(sb_error("bounds", "state too large")) }
+    next.bytes = body.len()
+    .Ok(.Some(StateCandidate { data: next, body: body }))
+}
+
+priv fn sb_candidate_take(data: StateData, config: StateBackendConfig, key: str, now_ms: u64) -> Result<Option<StateCandidate>, StateError> {
+    if sb_require(data) is .Err(e) { return .Err(e) }
+    if sb_validate_key(config, key) is .Err(e) { return .Err(e) }
+    let .Some(entry) = data.entries.lookup(key.clone()) else { return .Ok(.None) }
+    if !sb_entry_live(entry, now_ms) { return .Ok(.None) }
+    let next = data.clone()
+    let _ = next.entries.remove(key.clone())
+    let body = sb_serialize(next.entries)
+    if body.len() > config.max_total_bytes { return .Err(sb_error("bounds", "state too large")) }
+    next.bytes = body.len()
+    .Ok(.Some(StateCandidate { data: next, body: body, taken: .Some(entry.value.clone()) }))
+}
+
+priv fn sb_candidate_increment(data: StateData, config: StateBackendConfig, key: str, now_ms: u64, delta: u64, ttl_ms: u64) -> Result<StateCandidate, StateError> {
+    if sb_require(data) is .Err(e) { return .Err(e) }
+    if sb_validate_key(config, key) is .Err(e) { return .Err(e) }
+    let next = data.clone()
+    let _ = sb_prune_map(mut next.entries, now_ms)
+    let existing = next.entries.lookup(key.clone())
+    if existing is .None && next.entries.len() >= config.max_entries {
+        return .Err(sb_error("capacity", "too many entries"))
+    }
+    let old: u64 = match existing {
+        .Some(e) => strict_decimal(e.value),
+        .None => 0u64,
+    }
+    let value = if old > std.u64.MAX - delta { std.u64.MAX } else { old + delta }
+    let text = "${value}"
+    if sb_validate_value(config, text) is .Err(e) { return .Err(e) }
+    let expires = sb_expiry(now_ms, sb_ttl(config, ttl_ms))
+    next.entries.insert(key.clone(), StateEntry { value: text.clone(), expires_ms: expires })
+    let body = sb_serialize(next.entries)
+    if body.len() > config.max_total_bytes { return .Err(sb_error("bounds", "state too large")) }
+    next.bytes = body.len()
+    .Ok(StateCandidate { data: next, body: body, value: value })
+}
+
+priv fn sb_candidate_remove(data: StateData, config: StateBackendConfig, key: str) -> Result<Option<StateCandidate>, StateError> {
+    if sb_require(data) is .Err(e) { return .Err(e) }
+    if sb_validate_key(config, key) is .Err(e) { return .Err(e) }
+    if !data.entries.contains(key.clone()) { return .Ok(.None) }
+    let next = data.clone()
+    let _ = next.entries.remove(key.clone())
+    let body = sb_serialize(next.entries)
+    if body.len() > config.max_total_bytes { return .Err(sb_error("bounds", "state too large")) }
+    next.bytes = body.len()
+    .Ok(.Some(StateCandidate { data: next, body: body }))
+}
+
+priv fn sb_candidate_prune(data: StateData, config: StateBackendConfig, now_ms: u64) -> Result<Option<StateCandidate>, StateError> {
+    if sb_require(data) is .Err(e) { return .Err(e) }
+    let next = data.clone()
+    let removed = sb_prune_map(mut next.entries, now_ms)
+    if removed == 0u64 { return .Ok(.None) }
+    let body = sb_serialize(next.entries)
+    if body.len() > config.max_total_bytes { return .Err(sb_error("bounds", "state too large")) }
+    next.bytes = body.len()
+    .Ok(.Some(StateCandidate { data: next, body: body }))
+}
+
+priv fn sb_candidate_clear(data: StateData, config: StateBackendConfig) -> Result<Option<StateCandidate>, StateError> {
+    if sb_require(data) is .Err(e) { return .Err(e) }
+    if data.entries.len() == 0u64 { return .Ok(.None) }
+    let next = data.clone()
+    next.entries = Map.new<str, StateEntry>()
+    let body = sb_serialize(next.entries)
+    if body.len() > config.max_total_bytes { return .Err(sb_error("bounds", "state too large")) }
+    next.bytes = body.len()
+    .Ok(.Some(StateCandidate { data: next, body: body }))
+}
+
+priv fn sb_candidate_flush(data: StateData, config: StateBackendConfig) -> Result<StateCandidate, StateError> {
+    if sb_require(data) is .Err(e) { return .Err(e) }
+    let next = data.clone()
+    let body = sb_serialize(next.entries)
+    if body.len() > config.max_total_bytes { return .Err(sb_error("bounds", "state too large")) }
+    next.bytes = body.len()
+    .Ok(StateCandidate { data: next, body: body })
+}
+
+priv fn sb_fs_exists(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn sb_write_file(path: str, body: str) -> Result<(), StateError> needs { std.sys.Fs } {
+    let wrote = try { std.sys.Fs.write_atomic(path, std.bytes.of_str(body))?; true } catch { std.sys.IoError { .. } => false }
+    if !wrote { return .Err(sb_error("io", "write failed")) }
+    .Ok(())
+}
+
+/// Reference in-memory backend with configurable bounds. It does not persist across restarts;
+/// use [[StateBackend.File]] for durable storage.
+pub layer StateBackend.Memory(config: StateBackendConfig): StateBackend {
+    let state: std.sync.Shared<std.sync.Mutex<StateData>> = std.sync.Shared.new_mutex<StateData>(StateData {})
+
+    fn hydrate(now_ms: u64) -> Result<HydrationReport, StateError> {
+        std.sync.Shared.with_mutex<StateData, Result<HydrationReport, StateError>>(state, |mut d: StateData| -> Result<HydrationReport, StateError> {
+            if StateBackendConfig.validate(config) is .Err(reason) {
+                d.hydrated = true
+                d.healthy = false
+                d.failed_kind = "invalid_config"
+                d.failed_detail = reason.clone()
+                return .Err(sb_error("invalid_config", reason))
+            }
+            if d.hydrated {
+                if !d.healthy { return .Err(sb_error(d.failed_kind, d.failed_detail)) }
+                return .Ok(HydrationReport { entries: d.entries.len(), bytes: d.bytes, version: STATE_BACKEND_VERSION, expired: sb_count_expired(d.entries, now_ms) })
+            }
+            d.hydrated = true
+            d.healthy = true
+            d.entries = Map.new<str, StateEntry>()
+            d.bytes = sb_serialize(d.entries).len()
+            .Ok(HydrationReport { entries: 0u64, bytes: d.bytes, version: STATE_BACKEND_VERSION, expired: 0u64 })
+        })
+    }
+
+    fn get(key: str, now_ms: u64) -> Result<Option<str>, StateError> {
+        std.sync.Shared.with_mutex<StateData, Result<Option<str>, StateError>>(state, |mut d: StateData| -> Result<Option<str>, StateError> {
+            if sb_require(d) is .Err(e) { return .Err(e) }
+            if sb_validate_key(config, key) is .Err(e) { return .Err(e) }
+            match d.entries.lookup(key) {
+                .Some(entry) => if sb_entry_live(entry, now_ms) { .Ok(.Some(entry.value.clone())) } else { .Ok(.None) },
+                .None => .Ok(.None),
+            }
+        })
+    }
+
+    fn put(key: str, value: str, now_ms: u64, ttl_ms: u64) -> Result<(), StateError> {
+        std.sync.Shared.with_mutex<StateData, Result<(), StateError>>(state, |mut d: StateData| -> Result<(), StateError> {
+            match sb_candidate_put(d, config, key, value, now_ms, ttl_ms) {
+                .Ok(c) => { d = c.data; .Ok(()) },
+                .Err(e) => .Err(e),
+            }
+        })
+    }
+
+    fn put_if_absent(key: str, value: str, now_ms: u64, ttl_ms: u64) -> Result<bool, StateError> {
+        std.sync.Shared.with_mutex<StateData, Result<bool, StateError>>(state, |mut d: StateData| -> Result<bool, StateError> {
+            match sb_candidate_put_if_absent(d, config, key, value, now_ms, ttl_ms) {
+                .Ok(.Some(c)) => { d = c.data; .Ok(true) },
+                .Ok(.None) => .Ok(false),
+                .Err(e) => .Err(e),
+            }
+        })
+    }
+
+    fn take(key: str, now_ms: u64) -> Result<Option<str>, StateError> {
+        std.sync.Shared.with_mutex<StateData, Result<Option<str>, StateError>>(state, |mut d: StateData| -> Result<Option<str>, StateError> {
+            match sb_candidate_take(d, config, key, now_ms) {
+                .Ok(.Some(c)) => { let taken = c.taken.clone(); d = c.data; .Ok(taken) },
+                .Ok(.None) => .Ok(.None),
+                .Err(e) => .Err(e),
+            }
+        })
+    }
+
+    fn increment(key: str, now_ms: u64, delta: u64, ttl_ms: u64) -> Result<u64, StateError> {
+        std.sync.Shared.with_mutex<StateData, Result<u64, StateError>>(state, |mut d: StateData| -> Result<u64, StateError> {
+            match sb_candidate_increment(d, config, key, now_ms, delta, ttl_ms) {
+                .Ok(c) => { let value = c.value; d = c.data; .Ok(value) },
+                .Err(e) => .Err(e),
+            }
+        })
+    }
+
+    fn remove(key: str) -> Result<bool, StateError> {
+        std.sync.Shared.with_mutex<StateData, Result<bool, StateError>>(state, |mut d: StateData| -> Result<bool, StateError> {
+            match sb_candidate_remove(d, config, key) {
+                .Ok(.Some(c)) => { d = c.data; .Ok(true) },
+                .Ok(.None) => .Ok(false),
+                .Err(e) => .Err(e),
+            }
+        })
+    }
+
+    fn prune(now_ms: u64) -> Result<u64, StateError> {
+        std.sync.Shared.with_mutex<StateData, Result<u64, StateError>>(state, |mut d: StateData| -> Result<u64, StateError> {
+            let before = d.entries.len()
+            match sb_candidate_prune(d, config, now_ms) {
+                .Ok(.Some(c)) => { let removed = before - c.data.entries.len(); d = c.data; .Ok(removed) },
+                .Ok(.None) => .Ok(0u64),
+                .Err(e) => .Err(e),
+            }
+        })
+    }
+
+    fn clear() -> Result<(), StateError> {
+        std.sync.Shared.with_mutex<StateData, Result<(), StateError>>(state, |mut d: StateData| -> Result<(), StateError> {
+            match sb_candidate_clear(d, config) {
+                .Ok(.Some(c)) => { d = c.data; .Ok(()) },
+                .Ok(.None) => .Ok(()),
+                .Err(e) => .Err(e),
+            }
+        })
+    }
+
+    fn len() -> Result<u64, StateError> {
+        std.sync.Shared.with_mutex<StateData, Result<u64, StateError>>(state, |mut d: StateData| -> Result<u64, StateError> {
+            if sb_require(d) is .Err(e) { return .Err(e) }
+            .Ok(d.entries.len())
+        })
+    }
+
+    fn bytes() -> Result<u64, StateError> {
+        std.sync.Shared.with_mutex<StateData, Result<u64, StateError>>(state, |mut d: StateData| -> Result<u64, StateError> {
+            if sb_require(d) is .Err(e) { return .Err(e) }
+            .Ok(d.bytes)
+        })
+    }
+
+    fn flush() -> Result<(), StateError> {
+        std.sync.Shared.with_mutex<StateData, Result<(), StateError>>(state, |mut d: StateData| -> Result<(), StateError> {
+            match sb_candidate_flush(d, config) {
+                .Ok(c) => { d = c.data; .Ok(()) },
+                .Err(e) => .Err(e),
+            }
+        })
+    }
+}
+
+/// Reference single-file durable backend. Writes are versioned JSON documents written with
+/// `std.sys.Fs.write_atomic`; a failed write leaves the in-memory state unchanged. The file is
+/// owned by one process: there is no cross-process lock, so multiple writers can lose updates.
+pub layer StateBackend.File(config: StateBackendConfig): StateBackend needs { std.sys.Fs } {
+    let state: std.sync.Shared<std.sync.Mutex<StateData>> = std.sync.Shared.new_mutex<StateData>(StateData {})
+
+    fn hydrate(now_ms: u64) -> Result<HydrationReport, StateError> {
+        std.sync.Shared.with_mutex<StateData, Result<HydrationReport, StateError>>(state, |mut d: StateData| -> Result<HydrationReport, StateError> {
+            if config.path.len() == 0u64 {
+                d.hydrated = true
+                d.healthy = false
+                d.failed_kind = "invalid_config"
+                d.failed_detail = "path is empty"
+                return .Err(sb_error("invalid_config", "path is empty"))
+            }
+            if StateBackendConfig.validate(config) is .Err(reason) {
+                d.hydrated = true
+                d.healthy = false
+                d.failed_kind = "invalid_config"
+                d.failed_detail = reason.clone()
+                return .Err(sb_error("invalid_config", reason))
+            }
+            if d.hydrated {
+                if !d.healthy { return .Err(sb_error(d.failed_kind, d.failed_detail)) }
+                return .Ok(HydrationReport { entries: d.entries.len(), bytes: d.bytes, version: STATE_BACKEND_VERSION, expired: sb_count_expired(d.entries, now_ms) })
+            }
+            d.hydrated = true
+            if !sb_fs_exists(config.path) {
+                d.entries = Map.new<str, StateEntry>()
+                d.bytes = sb_serialize(d.entries).len()
+                d.healthy = true
+                return .Ok(HydrationReport { entries: 0u64, bytes: d.bytes, version: STATE_BACKEND_VERSION, expired: 0u64 })
+            }
+            let read: Result<str, StateError> = try {
+                .Ok(std.sys.Fs.read_text(config.path)?)
+            } catch {
+                std.sys.IoError { .. } => .Err(sb_error("io", "read failed")),
+                std.Malformed { .. } => .Err(sb_error("corrupt", "malformed state")),
+            }
+            let .Ok(text) = read else {
+                let e = match read { .Err(err) => err, .Ok(_) => sb_error("corrupt", "malformed state") }
+                d.healthy = false
+                d.failed_kind = e.kind.clone()
+                d.failed_detail = e.detail.clone()
+                return .Err(e)
+            }
+            if text.len() > config.max_total_bytes {
+                let e = sb_error("bounds", "state file too large")
+                d.healthy = false
+                d.failed_kind = e.kind.clone()
+                d.failed_detail = e.detail.clone()
+                return .Err(e)
+            }
+            let parsed = sb_parse(text, config, now_ms)
+            let .Ok(p) = parsed else {
+                let e = match parsed { .Err(err) => err, .Ok(_) => sb_error("corrupt", "malformed state") }
+                d.healthy = false
+                d.failed_kind = e.kind.clone()
+                d.failed_detail = e.detail.clone()
+                return .Err(e)
+            }
+            d.entries = p.entries.clone()
+            d.bytes = text.len()
+            d.healthy = true
+            let expired = p.expired
+            .Ok(HydrationReport { entries: d.entries.len(), bytes: d.bytes, version: STATE_BACKEND_VERSION, expired: expired })
+        })
+    }
+
+    fn get(key: str, now_ms: u64) -> Result<Option<str>, StateError> {
+        std.sync.Shared.with_mutex<StateData, Result<Option<str>, StateError>>(state, |mut d: StateData| -> Result<Option<str>, StateError> {
+            if sb_require(d) is .Err(e) { return .Err(e) }
+            if sb_validate_key(config, key) is .Err(e) { return .Err(e) }
+            match d.entries.lookup(key) {
+                .Some(entry) => if sb_entry_live(entry, now_ms) { .Ok(.Some(entry.value.clone())) } else { .Ok(.None) },
+                .None => .Ok(.None),
+            }
+        })
+    }
+
+    fn put(key: str, value: str, now_ms: u64, ttl_ms: u64) -> Result<(), StateError> {
+        std.sync.Shared.with_mutex<StateData, Result<(), StateError>>(state, |mut d: StateData| -> Result<(), StateError> {
+            match sb_candidate_put(d, config, key, value, now_ms, ttl_ms) {
+                .Ok(c) => {
+                    if sb_write_file(config.path, c.body) is .Err(e) { return .Err(e) }
+                    d = c.data
+                    .Ok(())
+                },
+                .Err(e) => .Err(e),
+            }
+        })
+    }
+
+    fn put_if_absent(key: str, value: str, now_ms: u64, ttl_ms: u64) -> Result<bool, StateError> {
+        std.sync.Shared.with_mutex<StateData, Result<bool, StateError>>(state, |mut d: StateData| -> Result<bool, StateError> {
+            match sb_candidate_put_if_absent(d, config, key, value, now_ms, ttl_ms) {
+                .Ok(.Some(c)) => {
+                    if sb_write_file(config.path, c.body) is .Err(e) { return .Err(e) }
+                    d = c.data
+                    .Ok(true)
+                },
+                .Ok(.None) => .Ok(false),
+                .Err(e) => .Err(e),
+            }
+        })
+    }
+
+    fn take(key: str, now_ms: u64) -> Result<Option<str>, StateError> {
+        std.sync.Shared.with_mutex<StateData, Result<Option<str>, StateError>>(state, |mut d: StateData| -> Result<Option<str>, StateError> {
+            match sb_candidate_take(d, config, key, now_ms) {
+                .Ok(.Some(c)) => {
+                    if sb_write_file(config.path, c.body) is .Err(e) { return .Err(e) }
+                    let taken = c.taken.clone()
+                    d = c.data
+                    .Ok(taken)
+                },
+                .Ok(.None) => .Ok(.None),
+                .Err(e) => .Err(e),
+            }
+        })
+    }
+
+    fn increment(key: str, now_ms: u64, delta: u64, ttl_ms: u64) -> Result<u64, StateError> {
+        std.sync.Shared.with_mutex<StateData, Result<u64, StateError>>(state, |mut d: StateData| -> Result<u64, StateError> {
+            match sb_candidate_increment(d, config, key, now_ms, delta, ttl_ms) {
+                .Ok(c) => {
+                    if sb_write_file(config.path, c.body) is .Err(e) { return .Err(e) }
+                    let value = c.value
+                    d = c.data
+                    .Ok(value)
+                },
+                .Err(e) => .Err(e),
+            }
+        })
+    }
+
+    fn remove(key: str) -> Result<bool, StateError> {
+        std.sync.Shared.with_mutex<StateData, Result<bool, StateError>>(state, |mut d: StateData| -> Result<bool, StateError> {
+            match sb_candidate_remove(d, config, key) {
+                .Ok(.Some(c)) => {
+                    if sb_write_file(config.path, c.body) is .Err(e) { return .Err(e) }
+                    d = c.data
+                    .Ok(true)
+                },
+                .Ok(.None) => .Ok(false),
+                .Err(e) => .Err(e),
+            }
+        })
+    }
+
+    fn prune(now_ms: u64) -> Result<u64, StateError> {
+        std.sync.Shared.with_mutex<StateData, Result<u64, StateError>>(state, |mut d: StateData| -> Result<u64, StateError> {
+            let before = d.entries.len()
+            match sb_candidate_prune(d, config, now_ms) {
+                .Ok(.Some(c)) => {
+                    if sb_write_file(config.path, c.body) is .Err(e) { return .Err(e) }
+                    let removed = before - c.data.entries.len()
+                    d = c.data
+                    .Ok(removed)
+                },
+                .Ok(.None) => .Ok(0u64),
+                .Err(e) => .Err(e),
+            }
+        })
+    }
+
+    fn clear() -> Result<(), StateError> {
+        std.sync.Shared.with_mutex<StateData, Result<(), StateError>>(state, |mut d: StateData| -> Result<(), StateError> {
+            match sb_candidate_clear(d, config) {
+                .Ok(.Some(c)) => {
+                    if sb_write_file(config.path, c.body) is .Err(e) { return .Err(e) }
+                    d = c.data
+                    .Ok(())
+                },
+                .Ok(.None) => .Ok(()),
+                .Err(e) => .Err(e),
+            }
+        })
+    }
+
+    fn len() -> Result<u64, StateError> {
+        std.sync.Shared.with_mutex<StateData, Result<u64, StateError>>(state, |mut d: StateData| -> Result<u64, StateError> {
+            if sb_require(d) is .Err(e) { return .Err(e) }
+            .Ok(d.entries.len())
+        })
+    }
+
+    fn bytes() -> Result<u64, StateError> {
+        std.sync.Shared.with_mutex<StateData, Result<u64, StateError>>(state, |mut d: StateData| -> Result<u64, StateError> {
+            if sb_require(d) is .Err(e) { return .Err(e) }
+            .Ok(d.bytes)
+        })
+    }
+
+    fn flush() -> Result<(), StateError> {
+        std.sync.Shared.with_mutex<StateData, Result<(), StateError>>(state, |mut d: StateData| -> Result<(), StateError> {
+            match sb_candidate_flush(d, config) {
+                .Ok(c) => {
+                    if sb_write_file(config.path, c.body) is .Err(e) { return .Err(e) }
+                    d = c.data
+                    .Ok(())
+                },
+                .Err(e) => .Err(e),
+            }
+        })
+    }
+}

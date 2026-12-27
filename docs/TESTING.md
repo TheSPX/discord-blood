@@ -1,5 +1,28 @@
 # Testing
 
+## Unreleased 0.14.0 M4 checkpoint (Windows x86-64, Blood 0.0.25)
+
+Branch `develop/0.14.0`; M4 commit on top of the M3 checkpoint. No publication, no authenticated Discord operations and no upstream compiler changes.
+
+| Check | Result |
+| --- | --- |
+| `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: check` |
+| `blood lint apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: 0 lint findings` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=548 executed=548 passed=548 failed=0 skipped=0 refused=0` (539 preserved + 9 new M4 tests; full suite run 3 times) |
+| `blood build --dev apps/bdiscord-cli -o bdiscord` | ok |
+| `blood build --dev apps/hello -o showcase` | ok |
+| Benchmarks | 35 benchmarks, exit 0; median of 3 full-suite runs vs 0.13.2 baseline: median delta -1.84% (23 faster, 12 slower), allocations unchanged; raw run in `docs/performance-baseline-0.14.0-m4.json` |
+
+**M4 scope delivered:** public `StateBackend` service with explicit `hydrate(now_ms)`; `StateBackendConfig` bounds (entries, key, value, total serialized size, default TTL) with a 4 MiB default file target; `StateBackend.Memory(config)` and `StateBackend.File(config)` reference layers; versioned JSON storage (`version: 1`); atomic writes via `std.sys.Fs.write_atomic`; fail-closed corruption/version/size/config handling; in-memory consistency on write failure; atomic increments with `u64.MAX` saturation; atomic conditional writes; TTL persistence across restarts; `StateStore` and all existing public APIs unchanged.
+
+**M4 tests cover:** default 4 MiB config and validation; memory bounds/TTL/conditional writes/overflow/capacity; total serialized-size bound; file persistence and restart recovery with TTL expiry and prune; incompatible version and corrupt/duplicate-key files failing closed without overwrite; file bounds/capacity without truncation and oversized-file rejection; write failure via `std.sys.Fs.Empty` leaving memory unchanged; 4-task concurrent increments (40 total) and 4-task conditional claims (exactly one winner) persisted across restart; invalid config and unhydrated access.
+
+**M4 limitations:** the file backend is single-file, single-owner; there is no cross-process lock, so multiple processes can overwrite each other's updates even though each write is atomic. Each mutation serializes the whole state document and rewrites the file atomically, so throughput is bounded by `max_total_bytes` and filesystem speed. The layer mutex is held during file I/O. No SQL backend is implemented or claimed. `hydrate` does not prune expired entries from disk; reads treat them as absent and `prune(now_ms)` removes and persists them.
+
+**M5 integration concern (recorded, not changed in M4):** M3 `Log.File` writes synchronously and holds its layer mutex during file I/O. M5 must not call filesystem logging from Gateway heartbeat or acknowledgement paths; route logs through a bounded worker or non-blocking sink so filesystem latency cannot delay heartbeats or acknowledgements.
+
+**Not verified for M4:** live Discord operations, publication, fresh consumer from a tag, Linux networking, GitHub Actions, and M5–M7 effectful handler/scheduler SDK implementation.
+
 ## Unreleased 0.14.0 M3 checkpoint (Windows x86-64, Blood 0.0.25)
 
 Branch `develop/0.14.0`; M3 commit on top of the M2 checkpoint. No publication, no authenticated Discord operations and no upstream compiler changes.

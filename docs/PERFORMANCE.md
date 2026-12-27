@@ -2,6 +2,14 @@
 
 This document records reproducible native Blood measurements for the SDK hot paths. It is a baseline, not a cross-machine comparison. Re-run on the same machine and compiler before comparing changes.
 
+## Unreleased 0.14.0 M4 checkpoint (35 benchmarks)
+
+Raw results: [`docs/performance-baseline-0.14.0-m4.json`](performance-baseline-0.14.0-m4.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench apps/bdiscord-bench --samples 10 --min-ms 200 --json`, three full-suite runs; values below are per-benchmark medians compared with the 0.13.2-preview baseline.
+
+- 35 benchmarks, exit 0; median delta **-1.84%** (23 faster, 12 slower); allocations unchanged for all 35.
+- Largest slower deltas: `bench_cache_get_hit` +4.17%, `bench_permission_calc` +3.62%, `bench_dispatch_button` +3.12%, `bench_cache_put` +2.53%, `bench_cache_get_miss` +2.00%.
+- The M4 changes add a new `StateBackend` service and layers; no benchmarked hot path changed its allocation count. Run-to-run variance is visible on this host; no improvement is claimed.
+
 ## Unreleased 0.14.0 M3 checkpoint (35 benchmarks)
 
 Raw results: [`docs/performance-baseline-0.14.0-m3.json`](performance-baseline-0.14.0-m3.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench apps/bdiscord-bench --samples 10 --min-ms 200 --json`, three full-suite runs; values below are per-benchmark medians compared with the 0.13.2-preview baseline.

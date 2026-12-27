@@ -23,6 +23,15 @@ All additions are additive; existing public APIs and the 507 v0.13.2 baseline te
 - **Bounded JSON Lines file logging:** synchronous writes serialized by a short mutex; active file rotates at `max_bytes`; at most `max_files` files (active + `path.1` ... `path.(max_files-1)`) are retained; invalid configuration, oversized records, malformed existing files and filesystem failures drop the record and report a short error code without crashing or truncating.
 - **Stdio logging:** `Log.Stdio` writes redacted JSON Lines to stderr and reports write failures through `LogControl`.
 - **Effectful helpers:** `LogRecord.emit()` and `Client.log_effectful(...)` emit redacted records through `std.Log`; without a provided layer the standard `std.Log.Null` default keeps existing silent behaviour. Existing pure `Logger`, `LogRecord`, `Client.log`, `Client.on_log` and `Client.diagnostics` APIs are unchanged. Caller-provided message text is not auto-sanitized (same contract as `LogRecord.redacted`); credential-like field keys are redacted.
+- **M5 integration note:** `Log.File` writes synchronously and holds its layer mutex during file I/O. Do not call it from Gateway heartbeat or acknowledgement paths; route logs through a bounded worker or non-blocking sink so filesystem latency cannot delay heartbeats or acknowledgements.
+
+### M4
+
+- **Durable state service:** `StateBackend` (`hydrate`, `get`, `put`, `put_if_absent`, `take`, `increment`, `remove`, `prune`, `clear`, `len`, `bytes`, `flush`), `StateBackendConfig` (`path`, `max_entries`, `max_key_bytes`, `max_value_bytes`, `max_total_bytes`, `default_ttl_ms`), `StateBackendConfig.default`, `StateBackendConfig.validate`, `StateError`, `HydrationReport`, `STATE_BACKEND_VERSION`, `STATE_BACKEND_DEFAULT_BYTES` (4 MiB target), and bound constants.
+- **Reference backends:** `StateBackend.Memory(config)` and `StateBackend.File(config)`. Both enforce configurable entry, key, value and total serialized-size bounds; `File` stores a versioned JSON document written with `std.sys.Fs.write_atomic`.
+- **Startup hydration and fail-closed behaviour:** call `StateBackend.hydrate(now_ms)` explicitly before other operations. Missing files start empty; corrupt files, incompatible versions, oversized files and invalid configuration fail closed and are never overwritten or silently discarded. Failed writes leave in-memory state unchanged. TTLs are absolute `expires_ms` values and survive restarts; `increment` saturates at `u64.MAX`; `put_if_absent` is atomic under the backend lock.
+- **Ownership limits:** the file backend is single-file, single-owner. There is no cross-process lock; concurrent processes can overwrite each other's updates even though each write is atomic. Use one writer or external coordination. No SQL backend is implemented or claimed.
+- Existing `StateStore` and all its public APIs are unchanged.
 
 ## Toolchain compatibility in 0.13.2
 
