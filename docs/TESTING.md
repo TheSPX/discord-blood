@@ -14,7 +14,7 @@ Windows x86-64, Blood 0.0.25 (`#02fef4fd`, store vintage `#e480e909`), branch `r
 | CLI demonstrations | 12 offline commands produced identical output to Blood 0.0.24 |
 | Benchmarks | 35 benchmarks; median delta +0.02% vs Blood 0.0.24 (17 faster, 18 slower); allocations unchanged; see [PERFORMANCE.md](PERFORMANCE.md) |
 | Fresh consumer from local candidate tag | 6 verified dependencies; check ok; lint 0 findings; tests 5/5; build ok; run without token exits 2 |
-| Fresh consumer lock | `bdiscord 0.13.2`, tag `v0.13.2-preview`, content hash `blake3:5d815b24d358803e90f142668fcb170641cae3b69ad8f5161d2b7e1f3b177f50` |
+| Fresh consumer lock | `bdiscord 0.13.2`, tag `v0.13.2-preview`, content hash `blake3:3da14194c903a925c7a188e9711fa4d1d4669c8c636fadf85364ccbd9f014860` |
 | Toolchain | Blood 0.0.25 Windows x86-64 archive SHA-256 `5a1b0c39c73243f5371d05e60f9f9880255f1d8e3b5069a86c4c77f4bf81b914` verified; Blood 0.0.24 retained |
 | Dependency lock | `blood pkg update` updated 6 commits and 2 refs to v0.0.25 commit `427981f4d5a53da52eaa1f70b75170bd23c2de46`; all package content hashes unchanged |
 | Public API | No changes; 507 existing tests preserved |
