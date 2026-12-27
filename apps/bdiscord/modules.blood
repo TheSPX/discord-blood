@@ -139,6 +139,7 @@ pub fn CommandModule.policy(mut m: CommandModule, command: str, policy: CommandP
             m.routes[i].checks = policy.checks.clone()
             m.routes[i].middleware = policy.middleware.clone()
             m.routes[i].cooldown = policy.cooldown.clone()
+            m.routes[i].ack = policy.ack
             return .Ok(())
         }
     }
@@ -224,6 +225,7 @@ pub fn CommandModule.context_menu_typed(mut m: CommandModule, spec: ContextMenuB
         checks: policy.checks.clone(),
         middleware: policy.middleware.clone(),
         cooldown: policy.cooldown.clone(),
+        ack: policy.ack,
     })
     .Ok(())
 }
@@ -241,6 +243,7 @@ pub fn CommandModule.context_menu_policy(mut m: CommandModule, name: str, kind: 
             m.routes[i].checks = policy.checks.clone()
             m.routes[i].middleware = policy.middleware.clone()
             m.routes[i].cooldown = policy.cooldown.clone()
+            m.routes[i].ack = policy.ack
             return .Ok(())
         }
     }
@@ -1137,9 +1140,9 @@ pub fn prepare_effectful(bot: Client, mut state: DispatchState, e: Event, now_ms
         if auto is .Some(a) {
             let ap = effect_policy(bot, mut state, e, now_ms, a.permission, a.checks, a.guards, a.middleware, a.failure_handler, a.cooldown, "", "")
             if !ap.allowed { return PreparedEffect { allowed: false, reason: ap.reason, reply: ap.reply } }
-            return PreparedEffect { allowed: true, route_kind: "autocomplete", cooldown_key: ap.cooldown_key }
+            return PreparedEffect { allowed: true, route_kind: "autocomplete", cooldown_key: ap.cooldown_key, ack: AckStrategy.Autocomplete }
         }
-        return PreparedEffect { allowed: true, route_kind: "autocomplete" }
+        return PreparedEffect { allowed: true, route_kind: "autocomplete", ack: AckStrategy.Autocomplete }
     }
     if e.kind == "slash" || e.kind == "user_command" || e.kind == "message_command" {
         let found: Option<Route> = .None
@@ -1152,7 +1155,7 @@ pub fn prepare_effectful(bot: Client, mut state: DispatchState, e: Event, now_ms
         let p = effect_policy(bot, mut state, e, now_ms, route.permission, route.checks, route.guards, route.middleware, route.failure_handler, route.cooldown, "", "")
         if !p.allowed { return PreparedEffect { allowed: false, reason: p.reason, reply: p.reply } }
         let route_kind = if e.kind == "slash" { "slash" } else { "context_menu" }
-        return PreparedEffect { allowed: true, route_kind: route_kind, cooldown_key: p.cooldown_key }
+        return PreparedEffect { allowed: true, route_kind: route_kind, cooldown_key: p.cooldown_key, ack: route.ack }
     }
     if e.kind == "button" || e.kind == "select" || e.kind == "modal" {
         let exact: Option<Route> = .None
@@ -1163,7 +1166,7 @@ pub fn prepare_effectful(bot: Client, mut state: DispatchState, e: Event, now_ms
             let p = effect_policy(bot, mut state, e, now_ms, route.permission, route.checks, route.guards, route.middleware, route.failure_handler, route.cooldown, "", "")
             if !p.allowed { return PreparedEffect { allowed: false, reason: p.reason, reply: p.reply } }
             let route_kind = if e.kind == "modal" { "modal" } else { "component" }
-            return PreparedEffect { allowed: true, route_kind: route_kind, cooldown_key: p.cooldown_key }
+            return PreparedEffect { allowed: true, route_kind: route_kind, cooldown_key: p.cooldown_key, ack: route.ack }
         }
         if component_best_match(bot, e) is .Some(matched) {
             let route = bot.component_routes[matched.index].clone()
@@ -1171,7 +1174,7 @@ pub fn prepare_effectful(bot: Client, mut state: DispatchState, e: Event, now_ms
             let p = effect_policy(bot, mut state, e, now_ms, route.require_permission, route.checks, route.guards, route.middleware, route.failure_handler, route.cooldown, route.owner_param, owner_value)
             if !p.allowed { return PreparedEffect { allowed: false, reason: p.reason, reply: p.reply } }
             let route_kind = if e.kind == "modal" { "modal" } else { "component" }
-            return PreparedEffect { allowed: true, route_kind: route_kind, pattern: route.pattern.clone(), params: matched.params.clone(), owner_param: route.owner_param.clone(), cooldown_key: p.cooldown_key }
+            return PreparedEffect { allowed: true, route_kind: route_kind, pattern: route.pattern.clone(), params: matched.params.clone(), owner_param: route.owner_param.clone(), cooldown_key: p.cooldown_key, ack: route.ack }
         }
         return PreparedEffect { allowed: false, reason: "not_found", reply: rejected_with(bot, .None, e, "guard", "", 0) }
     }

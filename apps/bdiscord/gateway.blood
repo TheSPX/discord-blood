@@ -791,8 +791,8 @@ priv fn listen_loop_controlled(bot: Client, token: str, seconds: u64, urgent: st
 
 
 
-priv fn listen_loop_effectful_controlled(bot: Client, token: str, seconds: u64, urgent: std.sync.Channel<Delivery>, jobs: std.sync.Channel<Delivery>, effect_jobs: std.sync.Channel<EffectJob>, effect_state: std.sync.Shared<std.sync.Mutex<DispatchState>>, config: RuntimeConfig, gate: std.sync.Channel<StartGate>, control: RunControl) -> RunReport needs {
-    std.sys.Clock, std.sys.Env, RateLimits, DeliveryCount, EffectCount, std.sys.Stdio, http.Client, GatewayTransport
+priv fn listen_loop_effectful_controlled(bot: Client, token: str, seconds: u64, urgent: std.sync.Channel<Delivery>, jobs: std.sync.Channel<Delivery>, effect_jobs: std.sync.Channel<EffectJob>, autocomplete_jobs: std.sync.Channel<EffectJob>, effect_state: std.sync.Shared<std.sync.Mutex<DispatchState>>, config: RuntimeConfig, gate: std.sync.Channel<StartGate>, control: RunControl) -> RunReport needs {
+    std.sys.Clock, std.sys.Env, RateLimits, DeliveryCount, EffectCount, EffectAckGate, std.sys.Stdio, http.Client, GatewayTransport
 } {
     let out: str = std.text.with_capacity(1024u64)
     let deadline: u64 = std.sys.Clock.now() + seconds * 1_000_000_000u64
@@ -950,7 +950,7 @@ priv fn listen_loop_effectful_controlled(bot: Client, token: str, seconds: u64, 
                             if emit_lifecycle(bot, resumed_event) is .Err(_) { out.push("lifecycle resumed hook failed\n") }
                         }
                         let .Some(d) = json_field(root, "d") else { continue }
-                        enqueue_effectful(bot, token, machine.dispatch_t, d, machine.app_id, urgent, jobs, effect_jobs, effect_state, config, mut seen, mut stream)
+                        enqueue_effectful(bot, token, machine.dispatch_t, d, machine.app_id, urgent, jobs, effect_jobs, autocomplete_jobs, effect_state, config, mut seen, mut stream)
                     } else if step == "send" {
                         let err: Option<str> = try {
                             GatewayTransport.send_text(conn, machine.frame, std.sys.Clock.now() + 5_000_000_000u64)?

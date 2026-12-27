@@ -63,6 +63,14 @@ priv layer M5App: AppHandlers needs { HandlerRuntime, StateBackend, std.Log, std
         } else if ctx.command == "log" {
             HandlerRuntime.log(LogLevel.Info, "m5", "hello", [("token", "secret-m5"), ("safe", "ok")])
             .Ok(reply("logged"))
+        } else if ctx.command == "ambigcool" {
+            let res = HandlerRuntime.request("GET", "/channels/3/messages", "")
+            if res.outcome is .ConfirmedSuccess { return .Ok(reply("ok")) }
+            .Err(CommandError.internal())
+        } else if ctx.command == "modalopen" {
+            let modal = ModalBuilder.new("form", "Form")
+            modal.input("name", "Name", 1u64, true, 100u64)
+            .Ok(modal.reply())
         } else if ctx.command == "concurrent" {
             let inc = StateBackend.increment("count", ctx.now_ms, 1u64, 0u64)
             match inc {
@@ -140,6 +148,9 @@ priv fn m5_bot() -> Client {
     let _ = m.command(SlashBuilder.new("mw", "MW"), Cooldown {}, m5_pure_checked)
     let _ = m.command(SlashBuilder.new("cool", "Cool"), Cooldown { ms: 500u64, scope: "user" }, m5_pure_checked)
     let _ = m.command(SlashBuilder.new("failcool", "FailCool"), Cooldown { ms: 500u64, scope: "user" }, m5_pure_checked)
+    let _ = m.command(SlashBuilder.new("ambigcool", "AmbigCool"), Cooldown { ms: 500u64, scope: "user" }, m5_pure_checked)
+    let _ = m.command(SlashBuilder.new("modalopen", "ModalOpen"), Cooldown {}, m5_pure_checked)
+    let _ = m.policy("modalopen", CommandPolicy { ack: AckStrategy.Immediate })
     let _ = bot.mount(m)
     bot
 }
@@ -576,5 +587,122 @@ test "effectful cooperative stop cancels active work and reports unfinished jobs
         assert report.effect.jobs_cancelled >= 1u64
         assert report.unfinished_effect_jobs >= 1u64
         assert report.unfinished_effect_jobs + report.effect.jobs_cancelled == 5u64
+    }
+}
+
+test "effectful failed acknowledgement blocks protected handler" {
+    let steps = m5_steps([m5_slash_json("1", "ping", "5", 0u64)], 12u64)
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    let state_cfg = StateBackendConfig { max_entries: 32u64, max_key_bytes: 32u64, max_value_bytes: 256u64, max_total_bytes: 4096u64 }
+    provide { std.sim.SimClockStore, std.sim.SimClock, ScriptedGateway(move steps, 100_000_000u64), RateLimits.Local, http.Client.Stub(move cfg), http.LiteralLookup, std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Fixed, std.sys.TlsRoots.Empty, std.tasks.Tasks = std.tasks.PoolTasks, M5App, HandlerRuntime.Live("fixture", m5_config(1u64, 8u64, 60_000u64, 2_500u64)), StateBackend.Memory(state_cfg), std.Log.Null } {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/1/tok/callback", 403, "{}")
+        let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+        let bot = m5_bot()
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let control = RunControl.new()
+        let report = bot.run_report_controlled_effectful_with_transport("fixture", 1u64, gate, control)
+        let _ = std.sync.Channel.into_vec(move gate)
+        assert report.effect.ack_failed == 1u64 && report.effect.jobs_failed == 1u64
+        assert report.effect.jobs_completed == 0u64 && report.effect.rest_confirmed_success == 0u64
+        assert StateBackend.get("ping_cmd", 0u64) == .Ok(.None)
+        let requests = http.ClientStubCtrl.requests()
+        assert requests.len() == 1u64
+        assert requests[0].url.contains("/api/v10/interactions/1/tok/callback")
+    }
+}
+
+test "effectful ambiguous REST failure keeps cooldown against repeated destructive work" {
+    let steps = m5_steps([
+        m5_slash_json("1", "ambigcool", "5", 0u64),
+        m5_slash_json("2", "ambigcool", "5", 0u64),
+    ], 14u64)
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    let state_cfg = StateBackendConfig { max_entries: 32u64, max_key_bytes: 32u64, max_value_bytes: 256u64, max_total_bytes: 4096u64 }
+    provide { std.sim.SimClockStore, std.sim.SimClock, ScriptedGateway(move steps, 100_000_000u64), RateLimits.Local, http.Client.Stub(move cfg), http.LiteralLookup, std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Fixed, std.sys.TlsRoots.Empty, std.tasks.Tasks = std.tasks.PoolTasks, M5App, HandlerRuntime.Live("fixture", m5_config(1u64, 8u64, 60_000u64, 2_500u64)), StateBackend.Memory(state_cfg), std.Log.Null } {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/1/tok/callback", 204, "")
+        http.ClientStubCtrl.on_post("/api/v10/interactions/2/tok/callback", 204, "")
+        http.ClientStubCtrl.set_default_reply(.Some(http.StubReply.Err { kind: http.RequestError.Transport { detail: "reset" } }))
+        http.ClientStubCtrl.on_patch("/api/v10/webhooks/9/tok/messages/@original", 200, "{}")
+        let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+        let bot = m5_bot()
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let control = RunControl.new()
+        let report = bot.run_report_controlled_effectful_with_transport("fixture", 1u64, gate, control)
+        let _ = std.sync.Channel.into_vec(move gate)
+        assert report.effect.rest_ambiguous == 1u64 && report.effect.jobs_failed == 1u64
+        assert report.effect.cooldown_denied == 1u64 && report.effect.jobs_enqueued == 1u64
+        let requests = http.ClientStubCtrl.requests()
+        let ambiguous_hits = 0u64
+        for req in requests.view_of() {
+            if req.url.contains("/channels/3/messages") { ambiguous_hits += 1u64 }
+        }
+        assert ambiguous_hits == 1u64
+    }
+}
+
+test "effectful immediate modal fast path opens a modal without deferral" {
+    let steps = m5_steps([m5_slash_json("1", "modalopen", "5", 0u64)], 12u64)
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    let state_cfg = StateBackendConfig { max_entries: 32u64, max_key_bytes: 32u64, max_value_bytes: 256u64, max_total_bytes: 4096u64 }
+    provide { std.sim.SimClockStore, std.sim.SimClock, ScriptedGateway(move steps, 100_000_000u64), RateLimits.Local, http.Client.Stub(move cfg), http.LiteralLookup, std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Fixed, std.sys.TlsRoots.Empty, std.tasks.Tasks = std.tasks.PoolTasks, M5App, HandlerRuntime.Live("fixture", m5_config(1u64, 8u64, 60_000u64, 2_500u64)), StateBackend.Memory(state_cfg), std.Log.Null } {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/1/tok/callback", 204, "")
+        let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+        let bot = m5_bot()
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let control = RunControl.new()
+        let report = bot.run_report_controlled_effectful_with_transport("fixture", 1u64, gate, control)
+        let _ = std.sync.Channel.into_vec(move gate)
+        assert report.effect.ack_immediate == 1u64 && report.effect.ack_deferred == 0u64
+        assert report.effect.jobs_completed == 1u64
+        let requests = http.ClientStubCtrl.requests()
+        assert requests.len() == 1u64
+        let .Json { data: body } = requests[0].body else { assert false; return }
+        assert body.contains("\"type\":9") && body.contains("\"custom_id\":\"form\"")
+        assert !body.contains("\"type\":5")
+    }
+}
+
+test "effectful autocomplete stays responsive while interaction workers are saturated" {
+    let auto_json = "{\"id\":\"4\",\"type\":4,\"data\":{\"name\":\"auto\",\"options\":[{\"name\":\"q\",\"type\":3,\"value\":\"a\",\"focused\":true}]},\"token\":\"tok\",\"guild_id\":\"7\",\"channel_id\":\"4\",\"member\":{\"user\":{\"id\":\"5\"}}}"
+    let steps = m5_steps([
+        m5_slash_json("1", "slow", "5", 0u64),
+        m5_slash_json("2", "slow", "6", 0u64),
+        m5_slash_json("3", "slow", "7", 0u64),
+        auto_json,
+    ], 14u64)
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    let state_cfg = StateBackendConfig { max_entries: 32u64, max_key_bytes: 32u64, max_value_bytes: 256u64, max_total_bytes: 4096u64 }
+    provide { std.sim.SimClockStore, std.sim.SimClock, ScriptedGateway(move steps, 100_000_000u64), RateLimits.Local, http.Client.Stub(move cfg), http.LiteralLookup, std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Fixed, std.sys.TlsRoots.Empty, std.tasks.Tasks = std.tasks.PoolTasks, M5App, HandlerRuntime.Live("fixture", m5_config(1u64, 1u64, 60_000u64, 2_500u64)), StateBackend.Memory(state_cfg), std.Log.Null } {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/1/tok/callback", 204, "")
+        http.ClientStubCtrl.on_post("/api/v10/interactions/2/tok/callback", 204, "")
+        http.ClientStubCtrl.on_post("/api/v10/interactions/3/tok/callback", 204, "")
+        http.ClientStubCtrl.on_post("/api/v10/interactions/4/tok/callback", 204, "")
+        http.ClientStubCtrl.on_post("/api/v10/channels/4/messages", 200, "{\"id\":\"1\"}")
+        http.ClientStubCtrl.on_patch("/api/v10/webhooks/9/tok/messages/@original", 200, "{}")
+        let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+        let bot = m5_bot()
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let control = RunControl.new()
+        let report = bot.run_report_controlled_effectful_with_transport("fixture", 1u64, gate, control)
+        let _ = std.sync.Channel.into_vec(move gate)
+        assert report.effect.queue_saturated >= 1u64
+        assert report.effect.ack_immediate == 1u64
+        let requests = http.ClientStubCtrl.requests()
+        let auto_ok = false
+        for req in requests.view_of() {
+            if req.url.contains("/interactions/4/tok/callback") {
+                let .Json { data } = req.body else { continue }
+                if data.contains("\"type\":8") && data.contains("alpha") { auto_ok = true }
+            }
+        }
+        assert auto_ok
     }
 }

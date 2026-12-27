@@ -402,6 +402,8 @@ pub struct CommandPolicy {
     pub cooldown: Cooldown = Cooldown {},
     pub checks: Vec<Check> = [],
     pub middleware: Vec<Middleware> = [],
+    /// Effectful acknowledgement strategy; pure dispatch ignores it.
+    pub ack: AckStrategy = AckStrategy.Defer,
 }
 
 /// Parameterized persistent component route. `pattern` is colon-delimited; `{name}` captures
@@ -421,6 +423,8 @@ pub struct ComponentRoute {
     pub middleware: Vec<Middleware> = [],
     /// Optional route cooldown used by the effectful runtime; pure dispatch ignores it.
     pub cooldown: Cooldown = Cooldown {},
+    /// Effectful acknowledgement strategy; pure dispatch ignores it.
+    pub ack: AckStrategy = AckStrategy.Defer,
     /// Module failure renderer copied by `Client.mount`; `.None` falls back to the client handler.
     pub failure_handler: Option<fn(CommandFailure) -> str> = .None,
 }

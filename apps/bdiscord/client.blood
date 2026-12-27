@@ -288,6 +288,8 @@ pub struct Route {
     pub permission: u64 = 0,
     pub argument: str = "",
     pub schema: str = "",
+    /// Effectful acknowledgement strategy; pure dispatch ignores it.
+    pub ack: AckStrategy = AckStrategy.Defer,
 }
 
 pub struct Client {

@@ -15,6 +15,8 @@ pub struct RuntimeConfig {
     pub effect_workers: u64 = 2u64,
     pub effect_timeout_ms: u64 = 5_000u64,
     pub autocomplete_timeout_ms: u64 = 2_500u64,
+    pub background_queue_capacity: u64 = 16u64,
+    pub background_workers: u64 = 1u64,
 }
 
 pub fn RuntimeConfig.default() -> RuntimeConfig { RuntimeConfig {} }
@@ -29,6 +31,8 @@ pub fn RuntimeConfig.validate(c: RuntimeConfig) -> Result<(), str> {
     if c.effect_workers == 0u64 || c.effect_workers > 4u64 { return .Err("effect_workers out of range") }
     if c.effect_timeout_ms < 100u64 || c.effect_timeout_ms > 60_000u64 { return .Err("effect_timeout_ms out of range") }
     if c.autocomplete_timeout_ms < 100u64 || c.autocomplete_timeout_ms > 3_000u64 { return .Err("autocomplete_timeout_ms out of range") }
+    if c.background_queue_capacity == 0u64 || c.background_queue_capacity > 256u64 { return .Err("background_queue_capacity out of range") }
+    if c.background_workers == 0u64 || c.background_workers > 4u64 { return .Err("background_workers out of range") }
     .Ok(())
 }
 
@@ -60,6 +64,7 @@ impl std.Show for RestResult {
 
 @derive(Copy, std.Eq, std.Show)
 pub struct HandlerMetrics {
+    pub rest_attempts: u64 = 0u64,
     pub rest_confirmed_success: u64 = 0u64,
     pub rest_confirmed_failure: u64 = 0u64,
     pub rest_ambiguous: u64 = 0u64,
@@ -117,6 +122,7 @@ pub layer HandlerRuntime.Live(token: str, config: RuntimeConfig): HandlerRuntime
 
 priv fn record_handler_metric(state: std.sync.Shared<std.sync.Mutex<HandlerMetrics>>, outcome: RestOutcome) {
     std.sync.Shared.with_mutex<HandlerMetrics, ()>(state, |mut m: HandlerMetrics| {
+        m.rest_attempts += 1u64
         if outcome is .ConfirmedSuccess { m.rest_confirmed_success += 1u64 }
         else if outcome is .ConfirmedFailure { m.rest_confirmed_failure += 1u64 }
         else if outcome is .Ambiguous { m.rest_ambiguous += 1u64 }
@@ -158,12 +164,17 @@ pub service AppHandlers {
     fn modal(ctx: CommandContext) -> Result<Reply, CommandError> { let _ = ctx; .Err(CommandError.internal()) }
     fn autocomplete(ctx: CommandContext) -> Result<Reply, CommandError> { let _ = ctx; .Err(CommandError.internal()) }
     fn event(ctx: EventContext) -> Result<Reply, CommandError> { let _ = ctx; .Err(CommandError.internal()) }
+    fn job(job: BackgroundJobInvocation, cancel: Option<std.tasks.CancelToken>) -> BackgroundJobOutcome {
+        let _ = job
+        let _ = cancel
+        .Failed { reason: "no job handler" }
+    }
 }
 
 /// Explicit acknowledgement strategy for an interaction. Autocomplete is never deferred; modal
 /// and component interactions use a deferred update only when they carry a source message.
 @derive(Copy, std.Eq, std.Show)
-pub enum AckStrategy { Defer, DeferUpdate, Autocomplete }
+pub enum AckStrategy { Defer, DeferUpdate, Autocomplete, Immediate }
 
 pub fn effect_ack_strategy(e: Event) -> AckStrategy {
     if e.kind == "autocomplete" { return AckStrategy.Autocomplete }
@@ -184,6 +195,7 @@ pub struct EffectMetrics {
     pub queue_saturated: u64 = 0u64,
     pub ack_deferred: u64 = 0u64,
     pub ack_immediate: u64 = 0u64,
+    pub ack_failed: u64 = 0u64,
     pub authorization_denied: u64 = 0u64,
     pub cooldown_denied: u64 = 0u64,
     pub ownership_denied: u64 = 0u64,
@@ -203,6 +215,7 @@ priv shareable service EffectCount {
     fn queue_saturated();
     fn ack_deferred();
     fn ack_immediate();
+    fn ack_failed();
     fn authorization_denied();
     fn cooldown_denied();
     fn ownership_denied();
@@ -212,9 +225,17 @@ priv shareable service EffectCount {
     fn unfinished_snapshot() -> u64;
 }
 
-priv layer RunEffect: EffectCount {
+priv shareable service EffectAckGate {
+    fn reset(id: str);
+    fn mark(id: str, status: u64);
+    fn status(id: str) -> u64;
+    fn clear(id: str);
+}
+
+priv layer RunEffect: EffectCount, EffectAckGate {
     let state: std.sync.Shared<std.sync.Mutex<EffectMetrics>> = std.sync.Shared.new_mutex<EffectMetrics>(EffectMetrics {})
     let unfinished: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0u64)
+    let ack_state: std.sync.Shared<std.sync.Mutex<Map<str, u64>>> = std.sync.Shared.new_mutex<Map<str, u64>>(Map.new<str, u64>())
 
     fn job_enqueued() { std.sync.Shared.with_mutex<EffectMetrics, ()>(state, |mut m: EffectMetrics| { m.jobs_enqueued += 1u64 }) }
     fn job_completed() { std.sync.Shared.with_mutex<EffectMetrics, ()>(state, |mut m: EffectMetrics| { m.jobs_completed += 1u64 }) }
@@ -224,6 +245,7 @@ priv layer RunEffect: EffectCount {
     fn queue_saturated() { std.sync.Shared.with_mutex<EffectMetrics, ()>(state, |mut m: EffectMetrics| { m.queue_saturated += 1u64 }) }
     fn ack_deferred() { std.sync.Shared.with_mutex<EffectMetrics, ()>(state, |mut m: EffectMetrics| { m.ack_deferred += 1u64 }) }
     fn ack_immediate() { std.sync.Shared.with_mutex<EffectMetrics, ()>(state, |mut m: EffectMetrics| { m.ack_immediate += 1u64 }) }
+    fn ack_failed() { std.sync.Shared.with_mutex<EffectMetrics, ()>(state, |mut m: EffectMetrics| { m.ack_failed += 1u64 }) }
     fn authorization_denied() { std.sync.Shared.with_mutex<EffectMetrics, ()>(state, |mut m: EffectMetrics| { m.authorization_denied += 1u64 }) }
     fn cooldown_denied() { std.sync.Shared.with_mutex<EffectMetrics, ()>(state, |mut m: EffectMetrics| { m.cooldown_denied += 1u64 }) }
     fn ownership_denied() { std.sync.Shared.with_mutex<EffectMetrics, ()>(state, |mut m: EffectMetrics| { m.ownership_denied += 1u64 }) }
@@ -231,6 +253,22 @@ priv layer RunEffect: EffectCount {
     fn unfinished_effect_jobs(n: u64) { std.sync.Shared.with_mutex<u64, ()>(unfinished, |mut v: u64| { v = n }) }
     fn snapshot() -> EffectMetrics { std.sync.Shared.with_mutex<EffectMetrics, EffectMetrics>(state, |mut m: EffectMetrics| -> EffectMetrics { m }) }
     fn unfinished_snapshot() -> u64 { std.sync.Shared.with_mutex<u64, u64>(unfinished, |mut v: u64| -> u64 { v }) }
+    fn reset(id: str) {
+        std.sync.Shared.with_mutex<Map<str, u64>, ()>(ack_state, |mut m: Map<str, u64>| { m.insert(id.clone(), 0u64) })
+    }
+    fn mark(id: str, status: u64) {
+        std.sync.Shared.with_mutex<Map<str, u64>, ()>(ack_state, |mut m: Map<str, u64>| {
+            if m.contains(id.clone()) { m.insert(id.clone(), status) }
+        })
+    }
+    fn status(id: str) -> u64 {
+        std.sync.Shared.with_mutex<Map<str, u64>, u64>(ack_state, |mut m: Map<str, u64>| -> u64 {
+            match m.lookup(id) { .Some(v) => v, .None => 0u64 }
+        })
+    }
+    fn clear(id: str) {
+        std.sync.Shared.with_mutex<Map<str, u64>, ()>(ack_state, |mut m: Map<str, u64>| { let _ = m.remove(id.clone()) })
+    }
 }
 
 pub struct PreparedEffect {
@@ -242,6 +280,7 @@ pub struct PreparedEffect {
     pub params: Vec<(str, str)> = [],
     pub owner_param: str = "",
     pub cooldown_key: str = "",
+    pub ack: AckStrategy = AckStrategy.Defer,
 }
 
 pub struct EffectJob {
@@ -254,6 +293,7 @@ pub struct EffectJob {
     pub owner_param: str = "",
     pub delivery: Delivery = Delivery {},
     pub cooldown_key: str = "",
+    pub ack: AckStrategy = AckStrategy.Defer,
 }
 
 priv fn effect_delivery_for_reply(e: Event, r: Reply, app: str, secret: str, now: u64) -> Option<Delivery> {
@@ -353,6 +393,34 @@ priv fn effect_autocomplete_reply_delivery(job: EffectJob, r: Reply) -> Delivery
     effect_autocomplete_empty_delivery(job)
 }
 
+priv fn effect_immediate_reply_delivery(job: EffectJob, r: Reply) -> Option<Delivery> {
+    if !reply_valid_for(job.event, r) { return .None }
+    let task = Delivery { path: job.delivery.path.clone(), expires: job.delivery.expires }
+    task.actions = r.actions.clone()
+    if r.data.len() == 0u64 {
+        task.body = "{\"type\":${r.kind}}"
+    } else {
+        task.body = "{\"type\":${r.kind},\"data\":${r.data}}"
+    }
+    let has_post = r.followups.len() > 0u64 || r.edit_original is .Some(_) || r.delete_original || r.deferred_plan is .Some(_)
+    if has_post && job.delivery.edit.len() > 0u64 {
+        task.post = true
+        task.deferred = r.kind == 5u64 || r.kind == 6u64
+        task.post_expires = job.delivery.post_expires
+        task.edit = job.delivery.edit.clone()
+        task.followup_path = job.delivery.followup_path.clone()
+        if r.edit_original is .Some(data) { task.edit_original = .Some(data.clone()) }
+        if r.delete_original { task.delete_original = true }
+        if r.followups.len() > 0u64 { task.followups = r.followups.clone() }
+        if r.deferred_plan is .Some(plan) { task.deferred_plan = .Some(plan.clone()) }
+    }
+    .Some(task)
+}
+
+priv fn effect_immediate_failure_delivery(job: EffectJob, text: str) -> Option<Delivery> {
+    effect_immediate_reply_delivery(job, ephemeral(text))
+}
+
 priv fn effect_release_cooldown(effect_state: std.sync.Shared<std.sync.Mutex<DispatchState>>, key: str) {
     if key.len() == 0u64 { return }
     std.sync.Shared.with_mutex<DispatchState, ()>(effect_state, |mut st: DispatchState| {
@@ -367,7 +435,7 @@ priv fn effect_denial_counter(reason: str) needs { EffectCount } {
     else if reason == "middleware" { EffectCount.middleware_denied() }
 }
 
-priv fn enqueue_effectful(bot: Client, token: str, t: str, d: std.json.Value, app: str, urgent: std.sync.Channel<Delivery>, jobs: std.sync.Channel<Delivery>, effect_jobs: std.sync.Channel<EffectJob>, effect_state: std.sync.Shared<std.sync.Mutex<DispatchState>>, config: RuntimeConfig, mut seen: InteractionSeen, mut stream: StreamState) needs { std.sys.Clock, std.sys.Env, RateLimits, DeliveryCount, EffectCount, http.Client, std.sys.Stdio } {
+priv fn enqueue_effectful(bot: Client, token: str, t: str, d: std.json.Value, app: str, urgent: std.sync.Channel<Delivery>, jobs: std.sync.Channel<Delivery>, effect_jobs: std.sync.Channel<EffectJob>, autocomplete_jobs: std.sync.Channel<EffectJob>, effect_state: std.sync.Shared<std.sync.Mutex<DispatchState>>, config: RuntimeConfig, mut seen: InteractionSeen, mut stream: StreamState) needs { std.sys.Clock, std.sys.Env, RateLimits, DeliveryCount, EffectCount, EffectAckGate, http.Client, std.sys.Stdio } {
     if t != "INTERACTION_CREATE" {
         enqueue(bot, token, t, d, app, urgent, jobs, mut seen, mut stream)
         return
@@ -400,7 +468,7 @@ priv fn enqueue_effectful(bot: Client, token: str, t: str, d: std.json.Value, ap
         }
         return
     }
-    let strategy = effect_ack_strategy(e)
+    let strategy = if e.kind == "autocomplete" { AckStrategy.Autocomplete } else if prepared.ack is .Immediate { AckStrategy.Immediate } else { effect_ack_strategy(e) }
     let delivery = Delivery {
         path: "/interactions/${e.id}/${secret}/callback",
         expires: now + 2_800_000_000u64,
@@ -419,13 +487,28 @@ priv fn enqueue_effectful(bot: Client, token: str, t: str, d: std.json.Value, ap
         owner_param: prepared.owner_param.clone(),
         delivery: delivery.clone(),
         cooldown_key: prepared.cooldown_key.clone(),
+        ack: strategy,
     }
     if strategy is .Autocomplete {
-        if effect_jobs.try_send(job.clone()).is_err() {
+        if autocomplete_jobs.try_send(job.clone()).is_err() {
             EffectCount.queue_saturated()
             DeliveryCount.queue_saturated()
             effect_release_cooldown(effect_state, job.cooldown_key)
             if urgent.try_send(effect_autocomplete_empty_delivery(job)).is_err() { DeliveryCount.queue_saturated() }
+            EffectCount.ack_immediate()
+            return
+        }
+        EffectCount.job_enqueued()
+        return
+    }
+    if strategy is .Immediate {
+        if effect_jobs.try_send(job.clone()).is_err() {
+            EffectCount.queue_saturated()
+            DeliveryCount.queue_saturated()
+            effect_release_cooldown(effect_state, job.cooldown_key)
+            if effect_delivery_for_reply(e, ephemeral("Busy. Try again shortly."), app, secret, now) is .Some(task) {
+                if urgent.try_send(task).is_err() { DeliveryCount.queue_saturated() }
+            }
             EffectCount.ack_immediate()
             return
         }
@@ -440,9 +523,13 @@ priv fn enqueue_effectful(bot: Client, token: str, t: str, d: std.json.Value, ap
         return
     }
     let ack_kind: u64 = if strategy is .DeferUpdate { 6u64 } else { 5u64 }
-    if urgent.try_send(effect_ack_delivery(job, ack_kind)).is_err() {
+    EffectAckGate.reset(e.id)
+    let ack = effect_ack_delivery(job, ack_kind)
+    ack.effect_id = e.id.clone()
+    if urgent.try_send(ack).is_err() {
         DeliveryCount.queue_saturated()
         EffectCount.queue_saturated()
+        EffectAckGate.clear(e.id)
         effect_release_cooldown(effect_state, job.cooldown_key)
         return
     }
@@ -450,13 +537,13 @@ priv fn enqueue_effectful(bot: Client, token: str, t: str, d: std.json.Value, ap
     if effect_jobs.try_send(job.clone()).is_err() {
         EffectCount.queue_saturated()
         DeliveryCount.queue_saturated()
+        EffectAckGate.clear(e.id)
         effect_release_cooldown(effect_state, job.cooldown_key)
         if jobs.try_send(effect_failure_delivery(job, "Busy. No action taken.")).is_err() { DeliveryCount.queue_saturated() }
         return
     }
     EffectCount.job_enqueued()
 }
-
 priv fn call_app_handler(job: EffectJob, token: std.tasks.CancelToken) -> Result<Reply, CommandError> needs { AppHandlers } {
     if job.route_kind == "slash" || job.route_kind == "modal" || job.route_kind == "autocomplete" {
         let ctx = CommandContext {
@@ -502,7 +589,62 @@ priv fn call_app_handler(job: EffectJob, token: std.tasks.CancelToken) -> Result
     AppHandlers.event(ctx)
 }
 
-priv fn effect_send_result(job: EffectJob, result: Result<Reply, CommandError>, jobs: std.sync.Channel<Delivery>, urgent: std.sync.Channel<Delivery>, effect_state: std.sync.Shared<std.sync.Mutex<DispatchState>>) needs { EffectCount, DeliveryCount } {
+priv fn respond_effectful(token: str, job: Delivery, jobs: std.sync.Channel<Delivery>) needs { RateLimits, DeliveryCount, EffectAckGate, http.Client, std.sys.Clock, std.sys.Stdio } {
+    if std.sys.Clock.now() >= job.expires {
+        DeliveryCount.expired_job()
+        if job.effect_id.len() > 0u64 { EffectAckGate.mark(job.effect_id, 2u64) }
+        std.sys.Stdio.eprintln("interaction expired in queue")
+        return
+    }
+    if !accepted(post_json(token, job.path, job.body)) {
+        DeliveryCount.acknowledgement_failed()
+        if job.effect_id.len() > 0u64 { EffectAckGate.mark(job.effect_id, 2u64) }
+        std.sys.Stdio.eprintln("interaction acknowledgement failed")
+        return
+    }
+    DeliveryCount.acknowledgement_ok()
+    if job.effect_id.len() > 0u64 { EffectAckGate.mark(job.effect_id, 1u64) }
+    if job.post {
+        if jobs.try_send(job.clone()).is_err() {
+            DeliveryCount.queue_saturated()
+            if job.deferred && job.edit.len() > 0u64 {
+                deliver_edit(token, job.edit, message_data_text("Busy. No action taken."))
+            } else {
+                std.sys.Stdio.eprintln("work queue full, follow-ups skipped")
+            }
+        }
+        return
+    }
+    if job.edit.len() > 0u64 || job.actions.len() > 0u64 {
+        if jobs.try_send(job.clone()).is_err() {
+            DeliveryCount.queue_saturated()
+            std.sys.Stdio.eprintln("work queue full, command skipped")
+            if job.edit.len() > 0u64 { deliver_edit(token, job.edit, message_data_text("Busy. No action taken.")) }
+        }
+    }
+}
+
+priv fn callbacks_effectful(token: str, urgent: std.sync.Channel<Delivery>, jobs: std.sync.Channel<Delivery>) needs { RateLimits, DeliveryCount, EffectAckGate, http.Client, std.sys.Clock, std.sys.Stdio } {
+    while true {
+        let job = try { urgent.recv()? } catch { std.sync.ChannelClosed {} => break }
+        respond_effectful(token, job, jobs)
+    }
+}
+
+priv fn wait_effect_ack(id: str, control: RunControl) -> u64 needs { EffectAckGate, std.tasks.Tasks } {
+    let attempts: u64 = 0u64
+    while attempts < 560u64 {
+        let st = EffectAckGate.status(id)
+        if st == 1u64 { return 1u64 }
+        if st == 2u64 { return 2u64 }
+        if control.is_stopping() { return 3u64 }
+        let _ = try { std.tasks.sleep(std.time.millis(5))?; true } catch { std.tasks.Cancelled { .. } => false }
+        attempts += 1u64
+    }
+    4u64
+}
+
+priv fn effect_send_result(job: EffectJob, result: Result<Reply, CommandError>, jobs: std.sync.Channel<Delivery>, urgent: std.sync.Channel<Delivery>, effect_state: std.sync.Shared<std.sync.Mutex<DispatchState>>, unsafe: bool) needs { EffectCount, DeliveryCount } {
     if job.route_kind == "autocomplete" {
         match result {
             .Ok(r) => {
@@ -518,19 +660,47 @@ priv fn effect_send_result(job: EffectJob, result: Result<Reply, CommandError>, 
         }
         return
     }
+    if job.ack is .Immediate {
+        match result {
+            .Ok(r) => {
+                if effect_immediate_reply_delivery(job, r) is .Some(task) {
+                    if urgent.try_send(task).is_err() { DeliveryCount.queue_saturated() }
+                    EffectCount.ack_immediate()
+                    EffectCount.job_completed()
+                } else {
+                    if !unsafe { effect_release_cooldown(effect_state, job.cooldown_key) }
+                    if effect_immediate_failure_delivery(job, "Command unavailable.") is .Some(task) {
+                        if urgent.try_send(task).is_err() { DeliveryCount.queue_saturated() }
+                    }
+                    EffectCount.ack_immediate()
+                    EffectCount.job_failed()
+                }
+            },
+            .Err(err) => {
+                if !unsafe { effect_release_cooldown(effect_state, job.cooldown_key) }
+                let safe = default_failure(err.to_failure(job.event.name))
+                if effect_immediate_failure_delivery(job, safe) is .Some(task) {
+                    if urgent.try_send(task).is_err() { DeliveryCount.queue_saturated() }
+                }
+                EffectCount.ack_immediate()
+                EffectCount.job_failed()
+            },
+        }
+        return
+    }
     match result {
         .Ok(r) => {
             if effect_result_delivery(job, r) is .Some(task) {
                 if jobs.try_send(task).is_err() { DeliveryCount.queue_saturated(); EffectCount.queue_saturated() }
                 EffectCount.job_completed()
             } else {
-                effect_release_cooldown(effect_state, job.cooldown_key)
+                if !unsafe { effect_release_cooldown(effect_state, job.cooldown_key) }
                 if jobs.try_send(effect_failure_delivery(job, "Command unavailable.")).is_err() { DeliveryCount.queue_saturated() }
                 EffectCount.job_failed()
             }
         },
         .Err(err) => {
-            effect_release_cooldown(effect_state, job.cooldown_key)
+            if !unsafe { effect_release_cooldown(effect_state, job.cooldown_key) }
             let safe = default_failure(err.to_failure(job.event.name))
             if jobs.try_send(effect_failure_delivery(job, safe)).is_err() { DeliveryCount.queue_saturated() }
             EffectCount.job_failed()
@@ -538,7 +708,30 @@ priv fn effect_send_result(job: EffectJob, result: Result<Reply, CommandError>, 
     }
 }
 
-priv fn process_effect_job(job: EffectJob, jobs: std.sync.Channel<Delivery>, urgent: std.sync.Channel<Delivery>, effect_state: std.sync.Shared<std.sync.Mutex<DispatchState>>, control: RunControl) needs { AppHandlers, EffectCount, DeliveryCount, std.tasks.Tasks, std.sys.Clock } {
+priv fn process_effect_job(job: EffectJob, jobs: std.sync.Channel<Delivery>, urgent: std.sync.Channel<Delivery>, effect_state: std.sync.Shared<std.sync.Mutex<DispatchState>>, control: RunControl) needs { AppHandlers, EffectCount, DeliveryCount, EffectAckGate, HandlerRuntime, std.tasks.Tasks, std.sys.Clock } {
+    if job.ack is .Defer || job.ack is .DeferUpdate {
+        let ack_status = wait_effect_ack(job.event.id, control)
+        if ack_status == 2u64 {
+            EffectCount.ack_failed()
+            EffectCount.job_failed()
+            effect_release_cooldown(effect_state, job.cooldown_key)
+            EffectAckGate.clear(job.event.id)
+            return
+        }
+        if ack_status == 3u64 {
+            EffectCount.job_cancelled()
+            effect_release_cooldown(effect_state, job.cooldown_key)
+            EffectAckGate.clear(job.event.id)
+            return
+        }
+        if ack_status == 4u64 {
+            EffectCount.job_timed_out()
+            effect_release_cooldown(effect_state, job.cooldown_key)
+            EffectAckGate.clear(job.event.id)
+            return
+        }
+    }
+    let before = HandlerRuntime.metrics()
     let source = std.tasks.CancelSource.new()
     let shared = source.share()
     let result_ch = std.sync.Channel.new<Result<Reply, CommandError>>(1)
@@ -582,11 +775,19 @@ priv fn process_effect_job(job: EffectJob, jobs: std.sync.Channel<Delivery>, urg
     let _ = std.sync.Channel.into_vec(move result_ch)
     shared.close()
     source.close()
+    let after = HandlerRuntime.metrics()
+    let unsafe = after.rest_attempts > before.rest_attempts
+    if job.ack is .Defer || job.ack is .DeferUpdate { EffectAckGate.clear(job.event.id) }
     if timed_out {
         EffectCount.job_timed_out()
-        effect_release_cooldown(effect_state, job.cooldown_key)
+        if !unsafe { effect_release_cooldown(effect_state, job.cooldown_key) }
         if job.route_kind == "autocomplete" {
             if urgent.try_send(effect_autocomplete_empty_delivery(job)).is_err() { DeliveryCount.queue_saturated() }
+            EffectCount.ack_immediate()
+        } else if job.ack is .Immediate {
+            if effect_immediate_failure_delivery(job, "Request timed out. Check the result before retrying.") is .Some(task) {
+                if urgent.try_send(task).is_err() { DeliveryCount.queue_saturated() }
+            }
             EffectCount.ack_immediate()
         } else {
             if jobs.try_send(effect_failure_delivery(job, "Request timed out. Check the result before retrying.")).is_err() { DeliveryCount.queue_saturated() }
@@ -595,20 +796,30 @@ priv fn process_effect_job(job: EffectJob, jobs: std.sync.Channel<Delivery>, urg
     }
     if cancelled {
         EffectCount.job_cancelled()
-        effect_release_cooldown(effect_state, job.cooldown_key)
+        if !unsafe { effect_release_cooldown(effect_state, job.cooldown_key) }
         if job.route_kind == "autocomplete" {
             if urgent.try_send(effect_autocomplete_empty_delivery(job)).is_err() { DeliveryCount.queue_saturated() }
+            EffectCount.ack_immediate()
+        } else if job.ack is .Immediate {
+            if effect_immediate_failure_delivery(job, "Request cancelled.") is .Some(task) {
+                if urgent.try_send(task).is_err() { DeliveryCount.queue_saturated() }
+            }
             EffectCount.ack_immediate()
         }
         return
     }
     match outcome {
-        .Some(result) => effect_send_result(job, result, jobs, urgent, effect_state),
+        .Some(result) => effect_send_result(job, result, jobs, urgent, effect_state, unsafe),
         .None => {
             EffectCount.job_failed()
-            effect_release_cooldown(effect_state, job.cooldown_key)
+            if !unsafe { effect_release_cooldown(effect_state, job.cooldown_key) }
             if job.route_kind == "autocomplete" {
                 if urgent.try_send(effect_autocomplete_empty_delivery(job)).is_err() { DeliveryCount.queue_saturated() }
+                EffectCount.ack_immediate()
+            } else if job.ack is .Immediate {
+                if effect_immediate_failure_delivery(job, "Command unavailable.") is .Some(task) {
+                    if urgent.try_send(task).is_err() { DeliveryCount.queue_saturated() }
+                }
                 EffectCount.ack_immediate()
             } else {
                 if jobs.try_send(effect_failure_delivery(job, "Command unavailable.")).is_err() { DeliveryCount.queue_saturated() }
@@ -617,7 +828,7 @@ priv fn process_effect_job(job: EffectJob, jobs: std.sync.Channel<Delivery>, urg
     }
 }
 
-priv fn effect_worker_loop(effect_jobs: std.sync.Channel<EffectJob>, jobs: std.sync.Channel<Delivery>, urgent: std.sync.Channel<Delivery>, effect_state: std.sync.Shared<std.sync.Mutex<DispatchState>>, control: RunControl, config: RuntimeConfig) needs { AppHandlers, EffectCount, DeliveryCount, std.tasks.Tasks, std.sys.Clock } {
+priv fn effect_worker_loop(effect_jobs: std.sync.Channel<EffectJob>, jobs: std.sync.Channel<Delivery>, urgent: std.sync.Channel<Delivery>, effect_state: std.sync.Shared<std.sync.Mutex<DispatchState>>, control: RunControl, config: RuntimeConfig) needs { AppHandlers, EffectCount, DeliveryCount, EffectAckGate, HandlerRuntime, std.tasks.Tasks, std.sys.Clock } {
     let _ = config
     while true {
         if control.is_stopping() { break }
@@ -625,6 +836,7 @@ priv fn effect_worker_loop(effect_jobs: std.sync.Channel<EffectJob>, jobs: std.s
             .Ok(job) => {
                 if control.is_stopping() {
                     EffectCount.job_cancelled()
+                    if job.ack is .Defer || job.ack is .DeferUpdate { EffectAckGate.clear(job.event.id) }
                     effect_release_cooldown(effect_state, job.cooldown_key)
                     continue
                 }
