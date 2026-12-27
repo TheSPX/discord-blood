@@ -24,15 +24,22 @@
   <a href="docs/ARCHITECTURE.md">Architecture</a> ·
   <a href="docs/COMPATIBILITY.md">Compatibility</a> ·
   <a href="docs/TESTING.md">Testing</a> ·
+  <a href="docs/history/README.md">History</a> ·
   <a href="SECURITY.md">Security</a> ·
   <a href="CONTRIBUTING.md">Contributing</a> ·
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
 > [!NOTE]
-> **Preview status:** `v0.13.1-preview` is a prepared security and repository quality hotfix on top of the published `v0.13.0-preview` pre-release. It has not been tagged, packaged or published yet; the published `v0.13.0-preview` release remains available. See the [0.13.1 release notes](docs/release-notes-0.13.1-preview.md) for verification results and known limitations.
+> **Preview status:** `v0.13.1-preview` is a prepared local security and repository quality hotfix on top of the published `v0.13.0-preview` pre-release. Local candidate archives and checksums are prepared and verified; it has not been tagged in the source repository, published or released. The published `v0.13.0-preview` release remains available. The hotfix keeps all 492 v0.13.0-preview baseline tests and adds 15 Blood-native security regression tests (507 total). See the [0.13.1 release notes](docs/release-notes-0.13.1-preview.md) for verification results and known limitations.
 
 Discord Blood is a Blood-native SDK for building Discord bots and tools. It provides typed slash commands, Components V2 panels, modals, collectors, REST and Gateway clients, bounded workers, structured logging, scheduled tasks and management/moderation helpers — with deterministic offline tests and no external language runtime.
+
+## Why Discord Blood?
+
+- **Blood-native:** the SDK, examples and tests are Blood; no external language runtime is required.
+- **Batteries included:** REST, Gateway, slash commands, components, modals, collectors, management, moderation, AutoModeration and structured logging in one library.
+- **Safe by default:** bounded queues, state and collectors; credential-key redaction; terminal sanitization; REST path and webhook-token validation; deterministic offline tests.
 
 ## Features
 
@@ -175,7 +182,7 @@ DISCORD_BOT_TOKEN=offline-placeholder ./bdiscord slash echo --option hello
 | [Examples](examples/) | [Compatibility](docs/COMPATIBILITY.md) | [Code of Conduct](CODE_OF_CONDUCT.md) |
 | [Studio guide](docs/STUDIO.md) | [Migration](docs/MIGRATION.md) | [Support](SUPPORT.md) |
 | [Workshop](docs/WORKSHOP.md) | [Live verification](docs/LIVE-VERIFICATION.md) | [Testing](docs/TESTING.md) |
-| [Documentation index](docs/index.md) | [Roadmap](docs/ROADMAP.md) | [Performance](docs/PERFORMANCE.md) |
+| [Documentation index](docs/index.md) | [Roadmap](docs/ROADMAP.md) · [History](docs/history/README.md) | [Performance](docs/PERFORMANCE.md) |
 | [Changelog](CHANGELOG.md) | [0.13.1 release notes](docs/release-notes-0.13.1-preview.md) | [License](LICENSE) |
 
 ## Repository layout
@@ -188,6 +195,7 @@ DISCORD_BOT_TOKEN=offline-placeholder ./bdiscord slash echo --option hello
 | `apps/hello/` | Example bot, offline demos and Studio/workshop examples |
 | `examples/` | Independent-project templates: minimal bot, feature tour, management tour and developer-experience tour |
 | `docs/` | Guides, API reference, architecture, compatibility, testing, performance and release records |
+| `docs/history/` | Archived historical reports and older verification records |
 | `vendor/blood-6e78ffe/` | Preserved historical `std`/`pkg` snapshot (not used by the build) |
 
 ## Security and limitations
@@ -196,7 +204,7 @@ DISCORD_BOT_TOKEN=offline-placeholder ./bdiscord slash echo --option hello
 - `LogRecord.redacted()` redacts credential-like field keys, but caller-provided `message` text and raw payload helpers are the caller's responsibility. `RestReply` Show output redacts the response body.
 - Blood's `pkg/tls` implementation is unaudited. Use an isolated development application and guild; do not use production credentials, administrator grants or real moderation data in tests.
 - No HTTP interaction signature verification, OAuth2 command permissions, voice/DAVE support or live Linux networking verification is claimed.
-- The 0.13.1 hotfix is offline-verified only; the 0.13.0-preview live verification record remains historical. See [SECURITY.md](SECURITY.md) and [docs/TESTING.md](docs/TESTING.md) for details.
+- The 0.13.1 hotfix is offline-verified only; local candidate archives and checksums are prepared and verified. The 0.13.0-preview live verification record remains historical. See [SECURITY.md](SECURITY.md) and [docs/TESTING.md](docs/TESTING.md) for details.
 
 ## Contributing
 
