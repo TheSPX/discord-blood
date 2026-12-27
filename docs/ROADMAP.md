@@ -1,12 +1,25 @@
 # Discord Blood v0.10.0 Roadmap — Developer Experience & API Expansion
 
-**Status:** Release candidate prepared for approval on branch `develop/0.10.0` (uncommitted working tree). No commits, pushes, tags or publication have been made for v0.10.0.
-**Published baseline:** `v0.9.0-preview` at `c0ced2836e74793aa77954c91db1d0f523afe70a` (277 passing native tests).
-**Target:** `v0.10.0` (release channel naming to be confirmed; the repository currently uses `-preview` tags).
+**Status:** `v0.10.0-preview` published; `v0.11.0-preview` release candidate prepared on branch `develop/0.11.0` (uncommitted working tree). No commits, pushes, tags or publication have been made for v0.11.0.
+**Published baseline:** `v0.10.0-preview` at `741e28dbab3924e29b8c471fe17984b1a2c7253b` (344 passing native tests).
+**Target:** `v0.11.0-preview` (release channel naming to be confirmed).
 **Prepared:** 2026-12-27.
 **Scope:** Discord Blood SDK and its Blood regression tests only. No standalone Studio application, no external runtime dependencies, no unrelated refactoring.
 
+## v0.11.0 progress record
+
+- **Branch:** `develop/0.11.0`, created from `main` at `741e28dbab3924e29b8c471fe17984b1a2c7253b`.
+- **M0 — Shared plumbing: completed.** Added `RestRequest.reason`, `Rest.request_reason`/`checked_reason` with `X-Audit-Log-Reason` encoding and validation, complete Discord `PERM_*` constants, `permission_name`/`permission_bit_label`, and shared validators.
+- **M1 — Guild, channel, member, role management and permissions: completed.** Added extended models, `GuildEdit`/`ChannelEdit`/`MemberEdit`/`RoleEdit`/`RolePosition`/`GuildPreview`, guild/channel/member/role CRUD endpoints, overwrite endpoints, `Channel.effective_permissions`/`effective_permissions_in_thread`, timeout handling, thread-specific permissions, hierarchy helpers and managed-role checks.
+- **M2 — Moderation and audit logs: completed.** Added bans, bulk bans, timeouts, pruning, bulk message deletion (preserving 2–100 and 14-day rules), typed `AuditLog`/`AuditEntry`/`AuditChange` and `Rest.audit_log`.
+- **M3 — Scheduled events, expanded events and collectors: completed.** Added `ScheduledEvent`/builder/edit/user models, CRUD/status/users endpoints, `VoiceState`/`Presence`, expanded `Event` snapshots and `event_from` coverage, and reaction collectors with remove/readd-safe deduplication.
+- **M4 — Attachments and additional coverage: completed.** Added `Attachment`, `FileUpload`, multi-file multipart, `MessageBuilder.attach`, `Rest.send_message`, webhook files, invites, emojis, stickers, channel/message reads, pins, typing, crossposting and thread members. Upload limits follow current Discord defaults: 20 MiB per file, 25 MiB per request, up to 10 files.
+- **M5 — Docs, example, benchmarks and release candidate: completed.** Added `examples/management-tour/`, 7 new native benchmarks (23 total) with `black_box` guards, updated API/MIGRATION/TESTING/PERFORMANCE/README/CHANGELOG/release notes, and prepared local release archives.
+- **Verification (Windows x86-64, Blood 0.0.22):** `blood check` ok; `blood lint` 0 findings; **386/386 native tests passed** (344 baseline + 42 new); 23 benchmarks; CLI and showcase builds; independent consumer verification. Linux and GitHub Actions remain unverified because the GitHub Actions billing restriction is unresolved.
+- **Deferred:** scheduled-event recurrence rules, File Upload modal component, AutoMod, advanced guild settings, soundboard, stage instances, entitlements, voice/DAVE, HTTP interaction servers and command permissions requiring Bearer/OAuth2.
+
 **How to read this document**
+
 
 | Label | Meaning |
 | --- | --- |

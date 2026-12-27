@@ -56,6 +56,8 @@ pub struct RestRequest {
     pub method: str = "GET",
     pub path: str = "",
     pub body: str = "",
+    /// Optional audit-log reason, sent as X-Audit-Log-Reason (URL-encoded).
+    pub reason: str = "",
 }
 
 /// The timeout of every Discord REST call: bounded, so a hung socket cannot stall the caller
@@ -124,10 +126,19 @@ priv fn rest_attempt(call: RestRequest) -> Result<RestReply, str> needs { http.C
     } else {
         http.ClientRequest.put(url)
     }
+    let with_reason: http.ClientRequest = if call.reason.len() > 0u64 {
+        let encoded = match audit_reason_header(call.reason) {
+            .Ok(v) => v,
+            .Err(m) => return .Err(m),
+        }
+        try { base.with_header("X-Audit-Log-Reason", encoded)? } catch {
+            _ => return .Err("bad audit reason header"),
+        }
+    } else { base }
     let signed: http.ClientRequest = if call.path.starts_with("/interactions/") || webhook_token_path(call.path) {
-        base
+        with_reason
     } else {
-        try { base.with_header("Authorization", auth_header(call.token))? } catch {
+        try { with_reason.with_header("Authorization", auth_header(call.token))? } catch {
             _ => return .Err("bad authorization header"),
         }
     }
@@ -319,6 +330,12 @@ pub fn parse_hex_color(s: str) -> u64 {
 /// The ASCII code of the upper-case hex digit `n` (0..15).
 priv fn hex_code(n: u64) -> u32 {
     if n < 10u64 { 48u32 + n.to_u32() } else { 55u32 + n.to_u32() }
+}
+
+/// Validates and URL-encodes an audit-log reason for X-Audit-Log-Reason.
+pub fn audit_reason_header(reason: str) -> Result<str, str> {
+    if std.text.char_count(reason) > 512u64 { return .Err("audit reason too long") }
+    .Ok(percent_encode(reason))
 }
 
 /// Percent-encodes `s` for a URL path segment (keeps `A-Za-z0-9-_.~:`).

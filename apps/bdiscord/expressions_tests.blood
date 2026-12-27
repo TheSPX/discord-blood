@@ -1,0 +1,102 @@
+namespace bdiscord;
+
+priv fn exp_emoji_json() -> str {
+    r#"{"id":"10","name":"wave","roles":["2"],"user_id":"3","require_colons":true,"managed":false,"animated":true,"available":true}"#
+}
+
+priv fn exp_sticker_json() -> str {
+    r#"{"id":"20","pack_id":"30","name":"Wave","description":"A wave","tags":"wave","type":2,"format_type":1,"available":true,"guild_id":"1","user_id":"3","sort_value":4}"#
+}
+
+test "emoji and sticker models parse fields" {
+    let .Ok(ed) = decode_json(exp_emoji_json()) else { assert false; return }
+    let .Some(e) = Emoji.parse(ed) else { assert false; return }
+    assert e.id == "10" && e.name == "wave" && e.roles.len() == 1u64 && e.roles[0] == "2"
+    assert e.user_id == "3" && e.require_colons && !e.managed && e.animated && e.available
+    let .Ok(sd) = decode_json(exp_sticker_json()) else { assert false; return }
+    let .Some(s) = Sticker.parse(sd) else { assert false; return }
+    assert s.id == "20" && s.pack_id == "30" && s.name == "Wave" && s.description == "A wave" && s.tags == "wave"
+    assert s.kind == 2u64 && s.format_type == 1u64 && s.available && s.guild == "1" && s.user_id == "3" && s.sort_value == 4u64
+}
+
+test "emoji endpoints use exact routes and bodies" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_get("/api/v10/guilds/1/emojis",200,"[${exp_emoji_json()}]")
+        http.ClientStubCtrl.on_get("/api/v10/guilds/1/emojis/10",200,exp_emoji_json())
+        http.ClientStubCtrl.on_post("/api/v10/guilds/1/emojis",201,exp_emoji_json())
+        http.ClientStubCtrl.on_patch("/api/v10/guilds/1/emojis/10",200,exp_emoji_json())
+        http.ClientStubCtrl.on_delete("/api/v10/guilds/1/emojis/10",204,"")
+        let api = Rest.new("stub")
+        let .Ok(list) = api.guild_emojis("1") else { assert false; return }
+        assert list.len() == 1u64 && list[0].name == "wave"
+        let .Ok(one) = api.emoji("1", "10") else { assert false; return }
+        assert one.id == "10"
+        let .Ok(created) = api.create_emoji("1", "wave", "data:image/png;base64,abc", ["2"], "Add emoji") else { assert false; return }
+        assert created.id == "10"
+        let .Ok(edited) = api.modify_emoji("1", "10", EmojiEdit { name:.Some("wave2"), roles:.Some(["2","3"]), reason:"Edit emoji" }) else { assert false; return }
+        assert edited.id == "10"
+        assert api.delete_emoji("1", "10", "Delete emoji").is_ok()
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 5u64
+        let .Json { data: create_body } = sent[2].body else { assert false; return }
+        assert create_body.contains("\"name\":\"wave\"") && create_body.contains("\"image\":\"data:image/png;base64,abc\"") && create_body.contains("\"roles\":[\"2\"]")
+        let .Json { data: edit_body } = sent[3].body else { assert false; return }
+        assert edit_body.contains("\"name\":\"wave2\"") && edit_body.contains("\"roles\":[\"2\",\"3\"]")
+        assert sent[2].headers.get("x-audit-log-reason") == .Some("Add%20emoji")
+        assert sent[3].headers.get("x-audit-log-reason") == .Some("Edit%20emoji")
+        assert api.guild_emojis("bad").is_err()
+        assert api.emoji("1", "bad").is_err()
+        assert api.create_emoji("1", "x", "data:image/png;base64,abc", [], "").is_err()
+        assert api.create_emoji("1", "wave", "not a data uri", [], "").is_err()
+        assert api.create_emoji("1", "wave", "data:image/png;base64,abc", ["bad"], "").is_err()
+        assert api.modify_emoji("1", "10", EmojiEdit {}).is_err()
+        assert api.modify_emoji("1", "10", EmojiEdit { name:.Some("x") }).is_err()
+        assert api.delete_emoji("1", "bad", "").is_err()
+    }
+}
+
+test "sticker endpoints use exact routes and multipart creation" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_get("/api/v10/stickers/20",200,exp_sticker_json())
+        http.ClientStubCtrl.on_get("/api/v10/guilds/1/stickers",200,"[${exp_sticker_json()}]")
+        http.ClientStubCtrl.on_get("/api/v10/guilds/1/stickers/20",200,exp_sticker_json())
+        http.ClientStubCtrl.on_post("/api/v10/guilds/1/stickers",201,exp_sticker_json())
+        http.ClientStubCtrl.on_patch("/api/v10/guilds/1/stickers/20",200,exp_sticker_json())
+        http.ClientStubCtrl.on_delete("/api/v10/guilds/1/stickers/20",204,"")
+        let api = Rest.new("stub")
+        let .Ok(one) = api.sticker("20") else { assert false; return }
+        assert one.id == "20"
+        let .Ok(list) = api.guild_stickers("1") else { assert false; return }
+        assert list.len() == 1u64
+        let .Ok(gone) = api.guild_sticker("1", "20") else { assert false; return }
+        assert gone.id == "20"
+        let file = FileUpload.new("wave.png", b"\x89PNG\r\n")
+        file.content_type("image/png")
+        let .Ok(created) = api.create_sticker("1", StickerCreate { name:"Wave", description:"A wave", tags:"wave", file:file, reason:"Add sticker" }) else { assert false; return }
+        assert created.id == "20"
+        let .Ok(edited) = api.modify_sticker("1", "20", StickerEdit { name:"Wave2", description:"A wave", tags:"wave", reason:"Edit sticker" }) else { assert false; return }
+        assert edited.id == "20"
+        assert api.delete_sticker("1", "20", "Delete sticker").is_ok()
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 6u64
+        let .Bytes { data } = sent[3].body else { assert false; return }
+        let text = std.text.from_utf8_lossy(data.view_of())
+        assert text.contains("name=\"name\"") && text.contains("Wave")
+        assert text.contains("name=\"description\"") && text.contains("A wave")
+        assert text.contains("name=\"tags\"") && text.contains("wave")
+        assert text.contains("name=\"file\"; filename=\"wave.png\"") && std.bytes.rfind(data.view_of(), b"\x89PNG\r\n") is .Some(_)
+        let .Json { data: edit_body } = sent[4].body else { assert false; return }
+        assert edit_body.contains("\"name\":\"Wave2\"") && edit_body.contains("\"description\":\"A wave\"") && edit_body.contains("\"tags\":\"wave\"")
+        assert api.sticker("bad").is_err()
+        assert api.guild_stickers("bad").is_err()
+        assert api.guild_sticker("1", "bad").is_err()
+        assert api.create_sticker("1", StickerCreate { name:"x", description:"A wave", tags:"wave", file:FileUpload.new("wave.png", b"x") }).is_err()
+        assert api.create_sticker("1", StickerCreate { name:"Wave", description:"x", tags:"wave", file:FileUpload.new("wave.png", b"x") }).is_err()
+        assert api.create_sticker("1", StickerCreate { name:"Wave", description:"A wave", tags:"", file:FileUpload.new("wave.png", b"x") }).is_err()
+        assert api.create_sticker("1", StickerCreate { name:"Wave", description:"A wave", tags:"wave", file:FileUpload.new("../bad", b"x") }).is_err()
+        assert api.modify_sticker("1", "20", StickerEdit { name:"x", description:"A wave", tags:"wave" }).is_err()
+        assert api.delete_sticker("1", "bad", "").is_err()
+    }
+}

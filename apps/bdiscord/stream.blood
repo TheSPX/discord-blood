@@ -13,8 +13,12 @@ pub struct Collector {
     pub custom_id: str = "",
     pub source_message: str = "",
     pub origin_id: str = "",
+    pub message_id: str = "",
+    pub emoji: str = "",
+    pub include_remove: bool = false,
     pub ids: Vec<str> = [],
     pub texts: Vec<str> = [],
+    pub keys: Vec<str> = [],
     pub cancelled: bool = false,
     pub complete: bool = false,
 }
@@ -30,11 +34,24 @@ pub fn Collector.new(kind: str, key: str, scope: CollectorScope, until_ms: u64, 
     Collector { kind: kind.clone(), custom_id: key.clone(), channel: scope.channel.clone(), author: scope.author.clone(), until_ms: until_ms, limit: limit }
 }
 
+/// A message collector scoped to one author and channel.
+pub fn Collector.messages(scope: CollectorScope, until_ms: u64, limit: u64) -> Collector {
+    Collector { channel: scope.channel.clone(), author: scope.author.clone(), until_ms: until_ms, limit: limit }
+}
+
+/// A reaction collector for one message and emoji, scoped to one author and channel.
+/// Set `include_remove` to also collect MESSAGE_REACTION_REMOVE events.
+pub fn Collector.reaction(scope: CollectorScope, message: str, emoji: str, until_ms: u64, limit: u64) -> Collector {
+    Collector { kind:"reaction", channel:scope.channel.clone(), author:scope.author.clone(), message_id:message.clone(), emoji:emoji.clone(), until_ms:until_ms, limit:limit }
+}
+
 /// Register a validated collector on this client before starting. Returns false for invalid input.
 pub fn Client.collect(mut bot: Client, c: Collector) -> bool {
     if !valid_id(c.channel) || !valid_id(c.author) || c.until_ms == 0u64 || c.limit == 0u64 || c.limit > 100u64 { return false }
-    if c.kind != "" && c.kind != "button" && c.kind != "select" && c.kind != "modal" { return false }
-    if c.kind != "" && (c.custom_id.len() == 0u64 || std.text.char_count(c.custom_id) > 100u64) { return false }
+    if c.kind != "" && c.kind != "button" && c.kind != "select" && c.kind != "modal" && c.kind != "reaction" { return false }
+    if c.kind == "reaction" {
+        if !valid_id(c.message_id) || c.emoji.len() == 0u64 || std.text.char_count(c.emoji) > 100u64 { return false }
+    } else if c.kind != "" && (c.custom_id.len() == 0u64 || std.text.char_count(c.custom_id) > 100u64) { return false }
     if (c.kind == "button" || c.kind == "select") && !valid_id(c.source_message) { return false }
     bot.collectors.push(c.clone())
     true
@@ -48,10 +65,31 @@ pub fn Collector.cancel(mut c: Collector) {
     c.cancelled = true
     c.ids = []
     c.texts = []
+    c.keys = []
 }
 
 pub fn Collector.accept(mut c: Collector,e: Event,now: u64) -> bool {
-    if c.cancelled || c.complete || now >= c.until_ms || c.limit > 100 || c.ids.len() >= c.limit { return false }
+    if c.cancelled || c.complete || now >= c.until_ms || c.limit > 100 { return false }
+    if c.kind == "reaction" {
+        if c.texts.len() >= c.limit { return false }
+        if e.kind != "MESSAGE_REACTION_ADD" && e.kind != "MESSAGE_REACTION_REMOVE" { return false }
+        if !valid_id(c.channel) || !valid_id(c.author) || !valid_id(c.message_id) || c.emoji.len() == 0u64 { return false }
+        if e.channel != c.channel || e.user_id != c.author || e.id != c.message_id || e.text != c.emoji { return false }
+        let base = "${e.id}:${e.user_id}:${e.text}"
+        let key = "${base}:${e.kind}"
+        let last = ""
+        for k in c.keys.view_of() {
+            if k.starts_with("${base}:") { last = k.clone() }
+        }
+        if last == key { return false }
+        c.keys.push(key)
+        if e.kind == "MESSAGE_REACTION_REMOVE" && !c.include_remove { return false }
+        c.ids.push(e.id.clone())
+        c.texts.push(truncate_chars(e.text, 2000))
+        if c.texts.len() >= c.limit { c.complete = true }
+        return true
+    }
+    if c.ids.len() >= c.limit { return false }
     if c.kind.len() == 0 {
         if e.kind != "MESSAGE_CREATE" && e.kind != "prefix" { return false }
     } else if c.kind == "modal" {
@@ -98,10 +136,11 @@ pub fn StreamState.sweep(mut state: StreamState, now: u64) -> u64 {
     let cleared: u64 = 0u64
     for i in 0..state.collectors.len() {
         if !state.collectors[i].ended(now) { continue }
-        if state.collectors[i].ids.len() == 0 && state.collectors[i].texts.len() == 0 { continue }
+        if state.collectors[i].ids.len() == 0 && state.collectors[i].texts.len() == 0 && state.collectors[i].keys.len() == 0 { continue }
         let done = state.collectors[i].clone()
         done.ids = []
         done.texts = []
+        done.keys = []
         state.collectors[i] = done
         cleared += 1u64
     }
@@ -121,6 +160,11 @@ pub fn invalidates_rest_cache(t: str) -> bool {
         || t == "GUILD_MEMBER_UPDATE" || t == "GUILD_MEMBER_REMOVE"
         || t == "MESSAGE_UPDATE" || t == "MESSAGE_DELETE" || t == "MESSAGE_DELETE_BULK"
         || t == "THREAD_CREATE" || t == "THREAD_UPDATE" || t == "THREAD_DELETE"
+        || t == "CHANNEL_PINS_UPDATE"
+        || t == "GUILD_BAN_ADD" || t == "GUILD_BAN_REMOVE"
+        || t == "GUILD_SCHEDULED_EVENT_CREATE" || t == "GUILD_SCHEDULED_EVENT_UPDATE" || t == "GUILD_SCHEDULED_EVENT_DELETE"
+        || t == "GUILD_SCHEDULED_EVENT_USER_ADD" || t == "GUILD_SCHEDULED_EVENT_USER_REMOVE"
+        || t == "GUILD_INTEGRATIONS_UPDATE" || t == "WEBHOOKS_UPDATE"
 }
 
 /// Per connection. Cache only display names and never message bodies or credentials.
@@ -158,12 +202,13 @@ pub fn StreamState.ingest(mut state: StreamState,t: str,d: std.json.Value,prefix
     let _ = state.sweep(now)
     for i in 0..state.collectors.len() {
         if state.collectors[i].ended(now) { continue }
-        if (t != "MESSAGE_CREATE" && t != "INTERACTION_CREATE") || state.collectors[i].author != e.user_id || state.collectors[i].channel != e.channel { continue }
+        if (t != "MESSAGE_CREATE" && t != "INTERACTION_CREATE" && t != "MESSAGE_REACTION_ADD" && t != "MESSAGE_REACTION_REMOVE") || state.collectors[i].author != e.user_id || state.collectors[i].channel != e.channel { continue }
         let c = state.collectors[i].clone()
-        if c.accept(e,now) {
-            e.collected = c.texts.clone()
-            e.collection_complete = c.complete
-            state.collectors[i] = c
+        let accepted = c.accept(e,now)
+        state.collectors[i] = c
+        if accepted {
+            e.collected = state.collectors[i].texts.clone()
+            e.collection_complete = state.collectors[i].complete
         }
     }
     e.guild_name = state.names.get("g:${e.guild}",now) ?? ""

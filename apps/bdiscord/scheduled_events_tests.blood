@@ -1,0 +1,105 @@
+namespace bdiscord;
+
+priv fn se_event_json() -> str {
+    r#"{"id":"10","guild_id":"1","channel_id":"2","name":"Community night","description":"Fun","scheduled_start_time":"2026-12-30T20:00:00Z","scheduled_end_time":"2026-12-30T21:00:00Z","privacy_level":2,"status":1,"entity_type":2,"entity_id":"","entity_metadata":null,"creator_id":"3","user_count":5,"image":"data:image/png;base64,abc","recurrence_rule":null}"#
+}
+
+priv fn se_user_json() -> str {
+    r#"[{"user":{"id":"4","username":"alice"},"member":{"user":{"id":"4","username":"alice"},"nick":"Ali","roles":[]}}]"#
+}
+
+test "scheduled event model and builder validate fields" {
+    let .Ok(d) = decode_json(se_event_json()) else { assert false; return }
+    let .Some(e) = ScheduledEvent.parse(d) else { assert false; return }
+    assert e.id == "10" && e.guild == "1" && e.channel == "2" && e.name == "Community night"
+    assert e.description == "Fun" && e.scheduled_start_time == "2026-12-30T20:00:00Z" && e.scheduled_end_time == "2026-12-30T21:00:00Z"
+    assert e.privacy_level == 2u64 && e.status == 1u64 && e.entity_type == 2u64 && e.creator_id == "3" && e.user_count == 5u64
+    assert e.image.starts_with("data:")
+    let b = ScheduledEventBuilder.new("Community night", "2026-12-30T20:00:00Z", "external")
+    b.description("Voice lounge")
+    b.end("2026-12-30T21:00:00Z")
+    b.location("Voice lounge")
+    b.image("data:image/png;base64,abc")
+    b.status(1u64)
+    b.reason("Create event")
+    let .Ok(body) = b.build() else { assert false; return }
+    assert body.contains("\"name\":\"Community night\"") && body.contains("\"entity_type\":3")
+    assert body.contains("\"entity_metadata\":{\"location\":\"Voice lounge\"}")
+    assert body.contains("\"privacy_level\":2") && body.contains("\"status\":1")
+    let bad = ScheduledEventBuilder.new("", "2026-12-30T20:00:00Z", "external")
+    assert bad.build().is_err()
+    let bad2 = ScheduledEventBuilder.new("x", "not a time", "external")
+    assert bad2.build().is_err()
+    let bad3 = ScheduledEventBuilder.new("x", "2026-12-30T20:00:00Z", "forum")
+    assert bad3.build().is_err()
+    let bad4 = ScheduledEventBuilder.new("x", "2026-12-30T20:00:00Z", "external")
+    bad4.location("Place")
+    bad4.end("2026-12-30T19:00:00Z")
+    assert bad4.build().is_err()
+    let bad5 = ScheduledEventBuilder.new("x", "2026-12-30T20:00:00Z", "voice")
+    assert bad5.build().is_err()
+    let bad6 = ScheduledEventBuilder.new("x", "2026-12-30T20:00:00Z", "external")
+    bad6.location("Place")
+    bad6.privacy(1u64)
+    assert bad6.build().is_err()
+}
+
+test "scheduled event endpoints use exact routes and bodies" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on(http.Method.Get,http.StubMatch.Target { target:"/api/v10/guilds/1/scheduled-events?with_user_count=true" },200,"[${se_event_json()}]")
+        http.ClientStubCtrl.on(http.Method.Get,http.StubMatch.Target { target:"/api/v10/guilds/1/scheduled-events/10?with_user_count=true" },200,se_event_json())
+        http.ClientStubCtrl.on_post("/api/v10/guilds/1/scheduled-events",201,se_event_json())
+        http.ClientStubCtrl.on_patch("/api/v10/guilds/1/scheduled-events/10",200,se_event_json())
+        http.ClientStubCtrl.on_delete("/api/v10/guilds/1/scheduled-events/10",204,"")
+        http.ClientStubCtrl.on(http.Method.Get,http.StubMatch.Target { target:"/api/v10/guilds/1/scheduled-events/10/users?limit=10&with_member=true" },200,se_user_json())
+        let api = Rest.new("stub")
+        let g = Guild { id:"1", name:"Guild", owner:"9" }
+        let .Ok(events) = g.scheduled_events(mut api, true) else { assert false; return }
+        assert events.len() == 1u64 && events[0].id == "10"
+        let .Ok(one) = g.scheduled_event(mut api, "10", true) else { assert false; return }
+        assert one.name == "Community night"
+        let b = ScheduledEventBuilder.new("Community night", "2026-12-30T20:00:00Z", "voice")
+        b.channel("2")
+        b.end("2026-12-30T21:00:00Z")
+        b.reason("Create event")
+        let .Ok(created) = g.create_event(mut api, b) else { assert false; return }
+        assert created.id == "10"
+        let .Ok(edited) = created.edit(mut api, ScheduledEventEdit { name:.Some("Renamed"), status:.Some(2u64), reason:"Start event" }) else { assert false; return }
+        assert edited.id == "10"
+        assert created.delete(mut api, "Delete event").is_ok()
+        let .Ok(users) = created.users(mut api, 10u64, true, "", "") else { assert false; return }
+        assert users.len() == 1u64 && users[0].user_id == "4"
+        let .Some(member) = users[0].member else { assert false; return }
+        assert member.nick == "Ali"
+        let .Ok(started) = created.start(mut api, "Start") else { assert false; return }
+        assert started.id == "10"
+        let .Ok(ended) = created.end(mut api, "End") else { assert false; return }
+        assert ended.id == "10"
+        let .Ok(cancelled) = created.cancel(mut api, "Cancel") else { assert false; return }
+        assert cancelled.id == "10"
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 9u64
+        let .Json { data: create_body } = sent[2].body else { assert false; return }
+        assert create_body.contains("\"name\":\"Community night\"") && create_body.contains("\"channel_id\":\"2\"") && create_body.contains("\"entity_type\":2")
+        assert sent[2].headers.get("x-audit-log-reason") == .Some("Create%20event")
+        let .Json { data: edit_body } = sent[3].body else { assert false; return }
+        assert edit_body.contains("\"name\":\"Renamed\"") && edit_body.contains("\"status\":2")
+        assert sent[3].headers.get("x-audit-log-reason") == .Some("Start%20event")
+        let .Json { data: start_body } = sent[6].body else { assert false; return }
+        assert start_body == "{\"status\":2}"
+        let .Json { data: end_body } = sent[7].body else { assert false; return }
+        assert end_body == "{\"status\":3}"
+        let .Json { data: cancel_body } = sent[8].body else { assert false; return }
+        assert cancel_body == "{\"status\":4}"
+        assert g.scheduled_events(mut api, true).is_ok()
+        assert g.scheduled_event(mut api, "bad", true).is_err()
+        assert g.create_event(mut api, ScheduledEventBuilder.new("", "2026-12-30T20:00:00Z", "external")).is_err()
+        assert created.edit(mut api, ScheduledEventEdit {}).is_err()
+        assert created.edit(mut api, ScheduledEventEdit { status:.Some(9u64) }).is_err()
+        assert created.users(mut api, 0u64, true, "", "").is_err()
+        assert created.users(mut api, 10u64, true, "bad", "").is_err()
+        assert created.users(mut api, 10u64, true, "", "bad").is_err()
+        assert created.delete(mut api, "").is_ok()
+    }
+}

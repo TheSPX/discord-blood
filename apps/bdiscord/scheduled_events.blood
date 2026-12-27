@@ -1,0 +1,413 @@
+/// Guild scheduled events: models, builder, CRUD, subscribed users and status transitions.
+namespace bdiscord;
+
+priv struct SeBuf {
+    out: str = "",
+    first: bool = true,
+}
+
+priv fn SeBuf.str(mut b: SeBuf, key: str, value: str) {
+    if !b.first { b.out.push(",") }
+    b.out.push("\"${key}\":${json_string(value)}")
+    b.first = false
+}
+
+priv fn SeBuf.opt_str(mut b: SeBuf, key: str, value: Option<str>) {
+    if value is .Some(v) { b.str(key, v) }
+}
+
+priv fn SeBuf.u64(mut b: SeBuf, key: str, value: u64) {
+    if !b.first { b.out.push(",") }
+    b.out.push("\"${key}\":${value}")
+    b.first = false
+}
+
+priv fn SeBuf.opt_u64(mut b: SeBuf, key: str, value: Option<u64>) {
+    if value is .Some(v) { b.u64(key, v) }
+}
+
+priv fn SeBuf.raw(mut b: SeBuf, key: str, value: str) {
+    if !b.first { b.out.push(",") }
+    b.out.push("\"${key}\":${value}")
+    b.first = false
+}
+
+priv fn SeBuf.finish(b: SeBuf) -> str {
+    let out = std.text.with_capacity(b.out.len() + 2u64)
+    out.push("{")
+    out.push(b.out)
+    out.push("}")
+    out
+}
+
+@derive(std.Eq, std.Show)
+pub struct ScheduledEvent {
+    pub id: str,
+    pub guild: str,
+    pub channel: str = "",
+    pub name: str,
+    pub description: str = "",
+    pub scheduled_start_time: str = "",
+    pub scheduled_end_time: str = "",
+    pub privacy_level: u64 = 2u64,
+    pub status: u64 = 1u64,
+    pub entity_type: u64 = 3u64,
+    pub entity_id: str = "",
+    pub entity_metadata: str = "",
+    pub creator_id: str = "",
+    pub user_count: u64 = 0u64,
+    pub image: str = "",
+    pub recurrence_rule: str = "",
+}
+
+pub fn ScheduledEvent.parse(d: std.json.Value) -> Option<ScheduledEvent> {
+    let id = json_str(d,"id")
+    let guild = json_str(d,"guild_id")
+    if !valid_id(id) || !valid_id(guild) { return .None }
+    let entity_metadata = if json_field(d,"entity_metadata") is .Some(v) { v.encode() } else { "" }
+    let recurrence_rule = if json_field(d,"recurrence_rule") is .Some(v) { v.encode() } else { "" }
+    .Some(ScheduledEvent {
+        id:id,
+        guild:guild,
+        channel:json_str(d,"channel_id"),
+        name:json_str(d,"name"),
+        description:json_str(d,"description"),
+        scheduled_start_time:json_str(d,"scheduled_start_time"),
+        scheduled_end_time:json_str(d,"scheduled_end_time"),
+        privacy_level:strict_decimal(json_number(d,"privacy_level")),
+        status:strict_decimal(json_number(d,"status")),
+        entity_type:strict_decimal(json_number(d,"entity_type")),
+        entity_id:json_str(d,"entity_id"),
+        entity_metadata:entity_metadata,
+        creator_id:json_str(d,"creator_id"),
+        user_count:strict_decimal(json_number(d,"user_count")),
+        image:json_str(d,"image"),
+        recurrence_rule:recurrence_rule,
+    })
+}
+
+pub struct ScheduledEventUser {
+    pub user_id: str,
+    pub guild: str,
+    pub member: Option<Member> = .None,
+}
+
+pub fn ScheduledEventUser.parse(guild: str, d: std.json.Value) -> Option<ScheduledEventUser> {
+    let .Some(user) = json_field(d,"user") else { return .None }
+    let id = json_str(user,"id")
+    if !valid_id(id) || !valid_id(guild) { return .None }
+    let member: Option<Member> = if json_field(d,"member") is .Some(m) { Member.parse(guild, m) } else { Option.None }
+    .Some(ScheduledEventUser { user_id:id, guild:guild.clone(), member:member })
+}
+
+priv fn se_parse_iso(iso: str) -> Option<std.time.Timestamp> {
+    let t: Option<std.time.Timestamp> = try {
+        .Some(std.time.parse_rfc3339(iso)?)
+    } catch {
+        std.Malformed { .. } => .None
+    }
+    t
+}
+
+priv fn se_entity_type(kind: str) -> u64 {
+    if kind == "stage" { 1u64 } else if kind == "voice" { 2u64 } else if kind == "external" { 3u64 } else { 0u64 }
+}
+
+priv fn se_valid_entity_type(kind: u64) -> bool { kind >= 1u64 && kind <= 3u64 }
+
+priv fn se_valid_status(status: u64) -> bool { status >= 1u64 && status <= 4u64 }
+
+@derive(std.Eq, std.Show)
+pub struct ScheduledEventBuilder {
+    pub name: str,
+    pub start: str,
+    pub entity_type: str,
+    pub description: str = "",
+    pub end: str = "",
+    pub channel: str = "",
+    pub location: str = "",
+    pub image: str = "",
+    pub privacy_level: u64 = 2u64,
+    pub status: u64 = 0u64,
+    pub reason: str = "",
+    pub invalid: bool = false,
+    pub error: str = "",
+}
+
+pub fn ScheduledEventBuilder.new(name: str, start_iso: str, entity_type: str) -> ScheduledEventBuilder {
+    let b = ScheduledEventBuilder { name:name.clone(), start:start_iso.clone(), entity_type:entity_type.clone() }
+    if std.text.char_count(name) == 0u64 || std.text.char_count(name) > 100u64 {
+        b.invalid = true
+        b.error = "event name must be 1..=100 characters"
+    } else if se_parse_iso(start_iso) is .None {
+        b.invalid = true
+        b.error = "invalid event start time"
+    } else if se_entity_type(entity_type) == 0u64 {
+        b.invalid = true
+        b.error = "event entity type must be stage, voice or external"
+    }
+    b
+}
+
+pub fn ScheduledEventBuilder.description(mut b: ScheduledEventBuilder, text: str) {
+    if b.invalid { return }
+    if std.text.char_count(text) > 1000u64 {
+        b.invalid = true
+        b.error = "event description exceeds 1000 characters"
+        return
+    }
+    b.description = text.clone()
+}
+
+pub fn ScheduledEventBuilder.end(mut b: ScheduledEventBuilder, iso: str) {
+    if b.invalid { return }
+    if se_parse_iso(iso) is .None {
+        b.invalid = true
+        b.error = "invalid event end time"
+        return
+    }
+    b.end = iso.clone()
+}
+
+pub fn ScheduledEventBuilder.channel(mut b: ScheduledEventBuilder, id: str) {
+    if b.invalid { return }
+    if !valid_id(id) {
+        b.invalid = true
+        b.error = "invalid event channel"
+        return
+    }
+    b.channel = id.clone()
+}
+
+pub fn ScheduledEventBuilder.location(mut b: ScheduledEventBuilder, text: str) {
+    if b.invalid { return }
+    if std.text.char_count(text) == 0u64 || std.text.char_count(text) > 100u64 {
+        b.invalid = true
+        b.error = "event location must be 1..=100 characters"
+        return
+    }
+    b.location = text.clone()
+}
+
+pub fn ScheduledEventBuilder.image(mut b: ScheduledEventBuilder, data_uri: str) {
+    if b.invalid { return }
+    if !data_uri.starts_with("data:") {
+        b.invalid = true
+        b.error = "event image must be a data URI"
+        return
+    }
+    b.image = data_uri.clone()
+}
+
+pub fn ScheduledEventBuilder.privacy(mut b: ScheduledEventBuilder, level: u64) {
+    if b.invalid { return }
+    if level != 2u64 {
+        b.invalid = true
+        b.error = "scheduled events currently support GUILD_ONLY privacy"
+        return
+    }
+    b.privacy_level = level
+}
+
+pub fn ScheduledEventBuilder.status(mut b: ScheduledEventBuilder, status: u64) {
+    if b.invalid { return }
+    if !se_valid_status(status) {
+        b.invalid = true
+        b.error = "invalid event status"
+        return
+    }
+    b.status = status
+}
+
+pub fn ScheduledEventBuilder.reason(mut b: ScheduledEventBuilder, text: str) {
+    b.reason = text.clone()
+}
+
+pub fn ScheduledEventBuilder.build(b: ScheduledEventBuilder) -> Result<str, str> {
+    if b.invalid { return .Err(b.error.clone()) }
+    if std.text.char_count(b.name) == 0u64 || std.text.char_count(b.name) > 100u64 { return .Err("event name must be 1..=100 characters") }
+    let start = match se_parse_iso(b.start) { .Some(v) => v, .None => return .Err("invalid event start time") }
+    if b.end.len() > 0u64 {
+        let end = match se_parse_iso(b.end) { .Some(v) => v, .None => return .Err("invalid event end time") }
+        if !(end > start) { return .Err("event end must be after start") }
+    }
+    let kind = se_entity_type(b.entity_type)
+    if kind == 0u64 { return .Err("event entity type must be stage, voice or external") }
+    if kind == 3u64 {
+        if b.channel.len() > 0u64 { return .Err("external events cannot have a channel") }
+        if std.text.char_count(b.location) == 0u64 || std.text.char_count(b.location) > 100u64 { return .Err("external events need a 1..=100 character location") }
+    } else {
+        if !valid_id(b.channel) { return .Err("stage and voice events need a valid channel") }
+        if b.location.len() > 0u64 { return .Err("stage and voice events cannot have a location") }
+    }
+    if b.privacy_level != 2u64 { return .Err("scheduled events currently support GUILD_ONLY privacy") }
+    if b.status != 0u64 && !se_valid_status(b.status) { return .Err("invalid event status") }
+    let out = SeBuf {}
+    out.str("name", b.name)
+    if b.description.len() > 0u64 { out.str("description", b.description) }
+    if b.channel.len() > 0u64 { out.str("channel_id", b.channel) }
+    out.str("scheduled_start_time", b.start)
+    if b.end.len() > 0u64 { out.str("scheduled_end_time", b.end) }
+    out.u64("privacy_level", b.privacy_level)
+    out.u64("entity_type", kind)
+    if kind == 3u64 {
+        let meta = SeBuf {}
+        meta.str("location", b.location)
+        out.raw("entity_metadata", meta.finish())
+    }
+    if b.image.len() > 0u64 { out.str("image", b.image) }
+    if b.status != 0u64 { out.u64("status", b.status) }
+    .Ok(out.finish())
+}
+
+@derive(std.Eq, std.Show)
+pub struct ScheduledEventEdit {
+    pub name: Option<str> = .None,
+    pub description: Option<str> = .None,
+    pub channel: Option<str> = .None,
+    pub scheduled_start_time: Option<str> = .None,
+    pub scheduled_end_time: Option<str> = .None,
+    pub privacy_level: Option<u64> = .None,
+    pub entity_type: Option<u64> = .None,
+    pub location: Option<str> = .None,
+    pub image: Option<str> = .None,
+    pub status: Option<u64> = .None,
+    pub reason: str = "",
+}
+
+pub fn ScheduledEventEdit.new() -> ScheduledEventEdit { ScheduledEventEdit {} }
+
+priv fn se_valid_edit(spec: ScheduledEventEdit) -> bool {
+    if spec.name is .Some(v) { if std.text.char_count(v) == 0u64 || std.text.char_count(v) > 100u64 { return false } }
+    if spec.description is .Some(v) { if std.text.char_count(v) > 1000u64 { return false } }
+    if spec.channel is .Some(v) { if v.len() > 0u64 && !valid_id(v) { return false } }
+    if spec.scheduled_start_time is .Some(v) { if se_parse_iso(v) is .None { return false } }
+    if spec.scheduled_end_time is .Some(v) { if se_parse_iso(v) is .None { return false } }
+    if spec.privacy_level is .Some(v) { if v != 2u64 { return false } }
+    if spec.entity_type is .Some(v) { if !se_valid_entity_type(v) { return false } }
+    if spec.location is .Some(v) { if std.text.char_count(v) == 0u64 || std.text.char_count(v) > 100u64 { return false } }
+    if spec.image is .Some(v) { if v.len() > 0u64 && !v.starts_with("data:") { return false } }
+    if spec.status is .Some(v) { if !se_valid_status(v) { return false } }
+    true
+}
+
+priv fn se_edit_body(spec: ScheduledEventEdit) -> SeBuf {
+    let out = SeBuf {}
+    out.opt_str("name", spec.name)
+    out.opt_str("description", spec.description)
+    out.opt_str("channel_id", spec.channel)
+    out.opt_str("scheduled_start_time", spec.scheduled_start_time)
+    out.opt_str("scheduled_end_time", spec.scheduled_end_time)
+    out.opt_u64("privacy_level", spec.privacy_level)
+    out.opt_u64("entity_type", spec.entity_type)
+    if spec.location is .Some(v) {
+        let meta = SeBuf {}
+        meta.str("location", v)
+        out.raw("entity_metadata", meta.finish())
+    }
+    out.opt_str("image", spec.image)
+    out.opt_u64("status", spec.status)
+    out
+}
+
+priv fn parse_event_reply(r: RestReply) -> Result<ScheduledEvent, ApiError> {
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind:"parse" }) }
+    match ScheduledEvent.parse(v) {
+        .Some(e) => .Ok(e),
+        .None => .Err(ApiError { kind:"parse" }),
+    }
+}
+
+priv fn parse_event_list(r: RestReply) -> Result<Vec<ScheduledEvent>, ApiError> {
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind:"parse" }) }
+    let .List { items } = v else { return .Err(ApiError { kind:"parse" }) }
+    let out: Vec<ScheduledEvent> = []
+    for i in 0..items.len() {
+        let .Some(e) = ScheduledEvent.parse(items.get(i).clone()) else { return .Err(ApiError { kind:"parse" }) }
+        out.push(e)
+    }
+    .Ok(out)
+}
+
+pub fn Guild.scheduled_events(mut g: Guild, mut api: Rest, with_user_count: bool) -> Result<Vec<ScheduledEvent>, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(g.id) { return .Err(ApiError { kind:"validation" }) }
+    let path = "/guilds/${g.id}/scheduled-events?with_user_count=${if with_user_count { "true" } else { "false" }}"
+    let r = match api.checked("GET", path, "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    parse_event_list(r)
+}
+
+pub fn Guild.scheduled_event(mut g: Guild, mut api: Rest, event: str, with_user_count: bool) -> Result<ScheduledEvent, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(g.id) || !valid_id(event) { return .Err(ApiError { kind:"validation" }) }
+    let path = "/guilds/${g.id}/scheduled-events/${event}?with_user_count=${if with_user_count { "true" } else { "false" }}"
+    let r = match api.checked("GET", path, "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    parse_event_reply(r)
+}
+
+pub fn Guild.create_event(mut g: Guild, mut api: Rest, spec: ScheduledEventBuilder) -> Result<ScheduledEvent, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(g.id) { return .Err(ApiError { kind:"validation" }) }
+    let body = match spec.build() {
+        .Ok(v) => v,
+        .Err(_) => return .Err(ApiError { kind:"validation" }),
+    }
+    let r = match api.checked_reason("POST", "/guilds/${g.id}/scheduled-events", body, optional_reason(spec.reason)) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    parse_event_reply(r)
+}
+
+pub fn ScheduledEvent.edit(mut e: ScheduledEvent, mut api: Rest, spec: ScheduledEventEdit) -> Result<ScheduledEvent, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(e.guild) || !valid_id(e.id) || !se_valid_edit(spec) { return .Err(ApiError { kind:"validation" }) }
+    let b = se_edit_body(spec)
+    if b.first { return .Err(ApiError { kind:"validation" }) }
+    let r = match api.checked_reason("PATCH", "/guilds/${e.guild}/scheduled-events/${e.id}", b.finish(), optional_reason(spec.reason)) {
+        .Ok(r) => r,
+        .Err(err) => return .Err(err),
+    }
+    parse_event_reply(r)
+}
+
+pub fn ScheduledEvent.delete(mut e: ScheduledEvent, mut api: Rest, reason: str) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(e.guild) || !valid_id(e.id) { return .Err(ApiError { kind:"validation" }) }
+    api.checked_reason("DELETE", "/guilds/${e.guild}/scheduled-events/${e.id}", "", optional_reason(reason))
+}
+
+pub fn ScheduledEvent.users(mut e: ScheduledEvent, mut api: Rest, limit: u64, with_member: bool, before: str, after: str) -> Result<Vec<ScheduledEventUser>, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(e.guild) || !valid_id(e.id) || limit == 0u64 || limit > 100u64 { return .Err(ApiError { kind:"validation" }) }
+    if before.len() > 0u64 && !valid_id(before) { return .Err(ApiError { kind:"validation" }) }
+    if after.len() > 0u64 && !valid_id(after) { return .Err(ApiError { kind:"validation" }) }
+    let path = std.text.with_capacity(160u64)
+    path.push("/guilds/${e.guild}/scheduled-events/${e.id}/users?limit=${limit}&with_member=${if with_member { "true" } else { "false" }}")
+    if before.len() > 0u64 { path.push("&before=${before}") }
+    if after.len() > 0u64 { path.push("&after=${after}") }
+    let r = match api.checked("GET", path, "") {
+        .Ok(r) => r,
+        .Err(err) => return .Err(err),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind:"parse" }) }
+    let .List { items } = v else { return .Err(ApiError { kind:"parse" }) }
+    let out: Vec<ScheduledEventUser> = []
+    for i in 0..items.len() {
+        let .Some(u) = ScheduledEventUser.parse(e.guild, items.get(i).clone()) else { return .Err(ApiError { kind:"parse" }) }
+        out.push(u)
+    }
+    .Ok(out)
+}
+
+pub fn ScheduledEvent.start(mut e: ScheduledEvent, mut api: Rest, reason: str) -> Result<ScheduledEvent, ApiError> needs { http.Client, std.sys.Clock } {
+    e.edit(mut api, ScheduledEventEdit { status:.Some(2u64), reason:reason.clone() })
+}
+
+pub fn ScheduledEvent.end(mut e: ScheduledEvent, mut api: Rest, reason: str) -> Result<ScheduledEvent, ApiError> needs { http.Client, std.sys.Clock } {
+    e.edit(mut api, ScheduledEventEdit { status:.Some(3u64), reason:reason.clone() })
+}
+
+pub fn ScheduledEvent.cancel(mut e: ScheduledEvent, mut api: Rest, reason: str) -> Result<ScheduledEvent, ApiError> needs { http.Client, std.sys.Clock } {
+    e.edit(mut api, ScheduledEventEdit { status:.Some(4u64), reason:reason.clone() })
+}

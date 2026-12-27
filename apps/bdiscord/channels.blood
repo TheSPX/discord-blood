@@ -1,0 +1,139 @@
+/// Channel and message read utilities, pins, typing, crossposting and thread members.
+namespace bdiscord;
+
+@derive(std.Eq, std.Show)
+pub struct ThreadMember {
+    pub id: str = "",
+    pub user_id: str = "",
+    pub join_timestamp: str = "",
+    pub flags: u64 = 0u64,
+}
+
+pub fn ThreadMember.parse(d: std.json.Value) -> Option<ThreadMember> {
+    let user_id = json_str(d,"user_id")
+    if !valid_id(user_id) { return .None }
+    .Some(ThreadMember {
+        id:json_str(d,"id"),
+        user_id:user_id,
+        join_timestamp:json_str(d,"join_timestamp"),
+        flags:strict_decimal(json_number(d,"flags")),
+    })
+}
+
+priv fn parse_message_reply(r: RestReply) -> Result<Message, ApiError> {
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind:"parse" }) }
+    match Message.parse(v) {
+        .Some(m) => .Ok(m),
+        .None => .Err(ApiError { kind:"parse" }),
+    }
+}
+
+priv fn parse_message_list(r: RestReply) -> Result<Vec<Message>, ApiError> {
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind:"parse" }) }
+    let .List { items } = v else { return .Err(ApiError { kind:"parse" }) }
+    let out: Vec<Message> = []
+    for i in 0..items.len() {
+        let .Some(m) = Message.parse(items.get(i).clone()) else { return .Err(ApiError { kind:"parse" }) }
+        out.push(m)
+    }
+    .Ok(out)
+}
+
+pub fn Rest.channel(mut api: Rest, channel: str) -> Result<Channel, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(channel) { return .Err(ApiError { kind:"validation" }) }
+    let r = match api.checked("GET", "/channels/${channel}", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    parse_channel_reply(r)
+}
+
+pub fn Rest.message(mut api: Rest, channel: str, message: str) -> Result<Message, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(channel) || !valid_id(message) { return .Err(ApiError { kind:"validation" }) }
+    let r = match api.checked("GET", "/channels/${channel}/messages/${message}", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    parse_message_reply(r)
+}
+
+pub fn Rest.messages(mut api: Rest, channel: str, limit: u64, before: str, after: str, around: str) -> Result<Vec<Message>, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(channel) || limit == 0u64 || limit > 100u64 { return .Err(ApiError { kind:"validation" }) }
+    let cursors: u64 = (if before.len() > 0u64 { 1u64 } else { 0u64 }) + (if after.len() > 0u64 { 1u64 } else { 0u64 }) + (if around.len() > 0u64 { 1u64 } else { 0u64 })
+    if cursors > 1u64 { return .Err(ApiError { kind:"validation" }) }
+    if before.len() > 0u64 && !valid_id(before) { return .Err(ApiError { kind:"validation" }) }
+    if after.len() > 0u64 && !valid_id(after) { return .Err(ApiError { kind:"validation" }) }
+    if around.len() > 0u64 && !valid_id(around) { return .Err(ApiError { kind:"validation" }) }
+    let path = std.text.with_capacity(160u64)
+    path.push("/channels/${channel}/messages?limit=${limit}")
+    if before.len() > 0u64 { path.push("&before=${before}") }
+    if after.len() > 0u64 { path.push("&after=${after}") }
+    if around.len() > 0u64 { path.push("&around=${around}") }
+    let r = match api.checked("GET", path, "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    parse_message_list(r)
+}
+
+pub fn Rest.pin_message(mut api: Rest, channel: str, message: str, reason: str) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(channel) || !valid_id(message) { return .Err(ApiError { kind:"validation" }) }
+    api.checked_reason("PUT", "/channels/${channel}/pins/${message}", "", optional_reason(reason))
+}
+
+pub fn Rest.unpin_message(mut api: Rest, channel: str, message: str, reason: str) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(channel) || !valid_id(message) { return .Err(ApiError { kind:"validation" }) }
+    api.checked_reason("DELETE", "/channels/${channel}/pins/${message}", "", optional_reason(reason))
+}
+
+pub fn Rest.channel_pins(mut api: Rest, channel: str) -> Result<Vec<Message>, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(channel) { return .Err(ApiError { kind:"validation" }) }
+    let r = match api.checked("GET", "/channels/${channel}/pins", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    parse_message_list(r)
+}
+
+pub fn Rest.typing(mut api: Rest, channel: str) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(channel) { return .Err(ApiError { kind:"validation" }) }
+    api.checked("POST", "/channels/${channel}/typing", "")
+}
+
+pub fn Rest.crosspost_message(mut api: Rest, channel: str, message: str) -> Result<Message, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(channel) || !valid_id(message) { return .Err(ApiError { kind:"validation" }) }
+    let r = match api.checked("POST", "/channels/${channel}/messages/${message}/crosspost", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    parse_message_reply(r)
+}
+
+pub fn Thread.members(mut t: Thread, mut api: Rest) -> Result<Vec<ThreadMember>, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(t.id) { return .Err(ApiError { kind:"validation" }) }
+    let r = match api.checked("GET", "/channels/${t.id}/thread-members", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind:"parse" }) }
+    let .List { items } = v else { return .Err(ApiError { kind:"parse" }) }
+    let out: Vec<ThreadMember> = []
+    for i in 0..items.len() {
+        let .Some(m) = ThreadMember.parse(items.get(i).clone()) else { return .Err(ApiError { kind:"parse" }) }
+        out.push(m)
+    }
+    .Ok(out)
+}
+
+pub fn Thread.member(mut t: Thread, mut api: Rest, user: str) -> Result<ThreadMember, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(t.id) || !valid_id(user) { return .Err(ApiError { kind:"validation" }) }
+    let r = match api.checked("GET", "/channels/${t.id}/thread-members/${user}", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind:"parse" }) }
+    match ThreadMember.parse(v) {
+        .Some(m) => .Ok(m),
+        .None => .Err(ApiError { kind:"parse" }),
+    }
+}

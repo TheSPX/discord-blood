@@ -1,0 +1,214 @@
+/// Moderation endpoints: bans, bulk bans, timeouts, pruning and bulk message deletion.
+/// Destructive operations are never executed automatically; callers invoke them explicitly.
+namespace bdiscord;
+
+@derive(std.Eq, std.Show)
+pub struct Ban {
+    pub user_id: str,
+    pub username: str = "",
+    pub avatar: str = "",
+    pub reason: str = "",
+}
+
+pub fn Ban.parse(d: std.json.Value) -> Option<Ban> {
+    let .Some(user) = json_field(d,"user") else { return .None }
+    let id = json_str(user,"id")
+    if !valid_id(id) { return .None }
+    .Some(Ban {
+        user_id:id,
+        username:json_str(user,"username"),
+        avatar:json_str(user,"avatar"),
+        reason:json_str(d,"reason"),
+    })
+}
+
+@derive(std.Eq, std.Show)
+pub struct BanOptions {
+    pub delete_message_seconds: u64 = 0u64,
+    pub reason: str = "",
+}
+
+@derive(std.Eq, std.Show)
+pub struct BulkBanResult {
+    pub banned_users: Vec<str> = [],
+    pub failed_users: Vec<str> = [],
+}
+
+pub fn BulkBanResult.parse(d: std.json.Value) -> BulkBanResult {
+    BulkBanResult {
+        banned_users:json_str_list(d,"banned_users"),
+        failed_users:json_str_list(d,"failed_users"),
+    }
+}
+
+@derive(std.Eq, std.Show)
+pub struct PruneOptions {
+    pub days: u64 = 7u64,
+    pub compute_prune_count: bool = true,
+    pub include_roles: Vec<str> = [],
+    pub reason: str = "",
+}
+
+@derive(Copy, std.Eq, std.Show)
+pub struct PruneResult {
+    pub pruned: u64 = 0u64,
+}
+
+pub fn PruneResult.parse(d: std.json.Value) -> PruneResult {
+    PruneResult { pruned:strict_decimal(json_number(d,"pruned")) }
+}
+
+priv fn valid_delete_seconds(seconds: u64) -> bool { seconds <= 604800u64 }
+
+priv fn valid_prune_days(days: u64) -> bool { days >= 1u64 && days <= 30u64 }
+
+priv fn valid_include_roles(roles: Vec<str>) -> bool {
+    if roles.len() > 100u64 { return false }
+    for i in 0..roles.len() {
+        if !valid_id(roles[i]) { return false }
+        for j in 0..i {
+            if roles[i] == roles[j] { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_bulk_users(users: Vec<str>) -> bool {
+    if users.len() == 0u64 || users.len() > 200u64 { return false }
+    for i in 0..users.len() {
+        if !valid_id(users[i]) { return false }
+        for j in 0..i {
+            if users[i] == users[j] { return false }
+        }
+    }
+    true
+}
+
+pub fn Guild.ban(mut g: Guild, mut api: Rest, user: str, options: BanOptions) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(g.id) || !valid_id(user) || !valid_delete_seconds(options.delete_message_seconds) { return .Err(ApiError { kind:"validation" }) }
+    let body = if options.delete_message_seconds > 0u64 {
+        "{\"delete_message_seconds\":${options.delete_message_seconds}}"
+    } else {
+        "{}"
+    }
+    api.checked_reason("PUT", "/guilds/${g.id}/bans/${user}", body, optional_reason(options.reason))
+}
+
+pub fn Guild.unban(mut g: Guild, mut api: Rest, user: str, reason: str) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(g.id) || !valid_id(user) { return .Err(ApiError { kind:"validation" }) }
+    api.checked_reason("DELETE", "/guilds/${g.id}/bans/${user}", "", optional_reason(reason))
+}
+
+pub fn Guild.bans(mut g: Guild, mut api: Rest, limit: u64, before: str) -> Result<Vec<Ban>, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(g.id) || limit == 0u64 || limit > 1000u64 || (before.len() > 0u64 && !valid_id(before)) { return .Err(ApiError { kind:"validation" }) }
+    let path = if before.len() > 0u64 {
+        "/guilds/${g.id}/bans?limit=${limit}&before=${before}"
+    } else {
+        "/guilds/${g.id}/bans?limit=${limit}"
+    }
+    let r = match api.checked("GET", path, "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind:"parse" }) }
+    let .List { items } = v else { return .Err(ApiError { kind:"parse" }) }
+    let out: Vec<Ban> = []
+    for i in 0..items.len() {
+        let .Some(b) = Ban.parse(items.get(i).clone()) else { return .Err(ApiError { kind:"parse" }) }
+        out.push(b)
+    }
+    .Ok(out)
+}
+
+pub fn Guild.ban_info(mut g: Guild, mut api: Rest, user: str) -> Result<Ban, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(g.id) || !valid_id(user) { return .Err(ApiError { kind:"validation" }) }
+    let r = match api.checked("GET", "/guilds/${g.id}/bans/${user}", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind:"parse" }) }
+    match Ban.parse(v) {
+        .Some(b) => .Ok(b),
+        .None => .Err(ApiError { kind:"parse" }),
+    }
+}
+
+pub fn Guild.bulk_ban(mut g: Guild, mut api: Rest, users: Vec<str>, delete_message_seconds: u64, reason: str) -> Result<BulkBanResult, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(g.id) || !valid_bulk_users(users) || !valid_delete_seconds(delete_message_seconds) { return .Err(ApiError { kind:"validation" }) }
+    let body = std.text.with_capacity(users.len() * 24u64 + 64u64)
+    body.push("{\"user_ids\":[")
+    for i in 0..users.len() {
+        if i > 0u64 { body.push(",") }
+        body.push(json_string(users[i]))
+    }
+    body.push("],\"delete_message_seconds\":${delete_message_seconds}}")
+    let r = match api.checked_reason("POST", "/guilds/${g.id}/bulk-ban", body, optional_reason(reason)) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind:"parse" }) }
+    .Ok(BulkBanResult.parse(v))
+}
+
+pub fn Member.timeout(mut m: Member, mut api: Rest, until_iso: str, reason: str) -> Result<Member, ApiError> needs { http.Client, std.sys.Clock } {
+    if until_iso.len() == 0u64 || !valid_timeout(until_iso) { return .Err(ApiError { kind:"validation" }) }
+    m.edit(mut api, MemberEdit { communication_disabled_until:.Some(until_iso.clone()), reason:reason.clone() })
+}
+
+pub fn Member.remove_timeout(mut m: Member, mut api: Rest, reason: str) -> Result<Member, ApiError> needs { http.Client, std.sys.Clock } {
+    m.edit(mut api, MemberEdit { communication_disabled_until:.Some(""), reason:reason.clone() })
+}
+
+pub fn Guild.prune_members(mut g: Guild, mut api: Rest, options: PruneOptions) -> Result<PruneResult, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(g.id) || !valid_prune_days(options.days) || !valid_include_roles(options.include_roles) { return .Err(ApiError { kind:"validation" }) }
+    let body = std.text.with_capacity(options.include_roles.len() * 24u64 + 96u64)
+    body.push("{\"days\":${options.days},\"compute_prune_count\":${if options.compute_prune_count { "true" } else { "false" }}")
+    if options.include_roles.len() > 0u64 {
+        body.push(",\"include_roles\":[")
+        for i in 0..options.include_roles.len() {
+            if i > 0u64 { body.push(",") }
+            body.push(json_string(options.include_roles[i]))
+        }
+        body.push("]")
+    }
+    body.push("}")
+    let r = match api.checked_reason("POST", "/guilds/${g.id}/prune", body, optional_reason(options.reason)) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind:"parse" }) }
+    .Ok(PruneResult.parse(v))
+}
+
+pub fn Guild.prune_count(mut g: Guild, mut api: Rest, days: u64, include_roles: Vec<str>) -> Result<PruneResult, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(g.id) || !valid_prune_days(days) || !valid_include_roles(include_roles) { return .Err(ApiError { kind:"validation" }) }
+    let path = std.text.with_capacity(96u64 + include_roles.len() * 24u64)
+    path.push("/guilds/${g.id}/prune?days=${days}")
+    if include_roles.len() > 0u64 {
+        path.push("&include_roles=")
+        for i in 0..include_roles.len() {
+            if i > 0u64 { path.push(",") }
+            path.push(include_roles[i])
+        }
+    }
+    let r = match api.checked("GET", path, "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind:"parse" }) }
+    .Ok(PruneResult.parse(v))
+}
+
+pub fn Rest.bulk_delete_messages(mut api: Rest, channel: str, ids: Vec<str>, reason: str) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(channel) || ids.len() < 2u64 || ids.len() > 100u64 { return .Err(ApiError { kind:"validation" }) }
+    let plan = plan_purge(ids, now_ms())
+    if plan.bulk_count != ids.len() || plan.skipped_old != 0u64 || plan.skipped_invalid != 0u64 || plan.skipped_duplicate != 0u64 {
+        return .Err(ApiError { kind:"validation" })
+    }
+    api.checked_reason("POST", "/channels/${channel}/messages/bulk-delete", plan.bulk_json, optional_reason(reason))
+}
+
+pub fn Message.delete(mut m: Message, mut api: Rest, reason: str) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(m.channel) || !valid_id(m.id) { return .Err(ApiError { kind:"validation" }) }
+    api.checked_reason("DELETE", "/channels/${m.channel}/messages/${m.id}", "", optional_reason(reason))
+}

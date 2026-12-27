@@ -116,13 +116,33 @@ pub struct ThreadEdit {
     pub archived: bool = false,
     pub locked: bool = false,
     pub auto_archive_duration: u64 = 1440u64,
+    pub rate_limit_per_user: Option<u64> = .None,
+    pub applied_tags: Option<Vec<str>> = .None,
 }
 
 pub fn Thread.edit(mut t: Thread, mut api: Rest, spec: ThreadEdit) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
     if !valid_id(t.id) || std.text.char_count(spec.name) == 0u64 || std.text.char_count(spec.name) > 100u64 || !valid_auto_archive(spec.auto_archive_duration) {
         return .Err(ApiError { kind: "validation" })
     }
-    let body = "{\"name\":${json_string(spec.name)},\"archived\":${if spec.archived { "true" } else { "false" }},\"locked\":${if spec.locked { "true" } else { "false" }},\"auto_archive_duration\":${spec.auto_archive_duration}}"
+    if spec.rate_limit_per_user is .Some(v) { if v > 21600u64 { return .Err(ApiError { kind:"validation" }) } }
+    if spec.applied_tags is .Some(tags) {
+        for i in 0..tags.len() {
+            if !valid_id(tags[i]) { return .Err(ApiError { kind:"validation" }) }
+            for j in 0..i { if tags[i] == tags[j] { return .Err(ApiError { kind:"validation" }) } }
+        }
+    }
+    let body = std.text.with_capacity(256u64)
+    body.push("{\"name\":${json_string(spec.name)},\"archived\":${if spec.archived { "true" } else { "false" }},\"locked\":${if spec.locked { "true" } else { "false" }},\"auto_archive_duration\":${spec.auto_archive_duration}")
+    if spec.rate_limit_per_user is .Some(v) { body.push(",\"rate_limit_per_user\":${v}") }
+    if spec.applied_tags is .Some(tags) {
+        body.push(",\"applied_tags\":[")
+        for i in 0..tags.len() {
+            if i > 0u64 { body.push(",") }
+            body.push(json_string(tags[i]))
+        }
+        body.push("]")
+    }
+    body.push("}")
     api.checked("PATCH", "/channels/${t.id}", body)
 }
 

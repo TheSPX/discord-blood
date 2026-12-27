@@ -1,0 +1,71 @@
+namespace bdiscord;
+
+priv fn rc_scope() -> CollectorScope { CollectorScope { channel:"20", author:"30" } }
+
+priv fn rc_event(kind: str, message: str, emoji: str) -> Event {
+    Event { kind:kind.clone(), id:message.clone(), channel:"20", user_id:"30", text:emoji.clone(), guild:"1" }
+}
+
+test "reaction collector validates and accepts matching events" {
+    let bot = Client {}
+    let c = Collector.reaction(rc_scope(), "10", "👍", 100u64, 2u64)
+    assert bot.collect(c.clone())
+    assert !bot.collect(Collector.reaction(rc_scope(), "bad", "👍", 100u64, 1u64))
+    assert !bot.collect(Collector.reaction(rc_scope(), "10", "", 100u64, 1u64))
+    assert !bot.collect(Collector.reaction(rc_scope(), "10", "👍", 0u64, 1u64))
+    assert !bot.collect(Collector.reaction(rc_scope(), "10", "👍", 100u64, 101u64))
+    let c = c
+    assert c.accept(rc_event("MESSAGE_REACTION_ADD", "10", "👍"), 1u64)
+    assert c.ids.len() == 1u64 && c.texts.len() == 1u64 && c.texts[0] == "👍" && c.keys.len() == 1u64
+    assert !c.accept(rc_event("MESSAGE_REACTION_ADD", "10", "👍"), 2u64)
+    assert !c.accept(rc_event("MESSAGE_REACTION_ADD", "11", "👍"), 3u64)
+    assert !c.accept(rc_event("MESSAGE_REACTION_ADD", "10", "🔥"), 4u64)
+    assert !c.accept(rc_event("MESSAGE_REACTION_REMOVE", "10", "👍"), 5u64)
+    assert c.accept(rc_event("MESSAGE_REACTION_ADD", "10", "👍"), 6u64)
+    assert c.complete && c.texts.len() == 2u64 && c.keys.len() == 3u64
+    assert !c.accept(rc_event("MESSAGE_REACTION_ADD", "10", "👍"), 7u64)
+}
+
+test "reaction collector remove and readd sequences are not suppressed" {
+    let c = Collector.reaction(rc_scope(), "10", "👍", 100u64, 3u64)
+    let c = c
+    c.include_remove = true
+    assert c.accept(rc_event("MESSAGE_REACTION_ADD", "10", "👍"), 1u64)
+    assert c.accept(rc_event("MESSAGE_REACTION_REMOVE", "10", "👍"), 2u64)
+    assert c.accept(rc_event("MESSAGE_REACTION_ADD", "10", "👍"), 3u64)
+    assert c.complete && c.keys.len() == 3u64 && c.texts.len() == 3u64
+    assert !c.accept(rc_event("MESSAGE_REACTION_REMOVE", "10", "👍"), 4u64)
+}
+
+test "stream ingest exposes reaction collector values and sweep releases them" {
+    let state = StreamState {}
+    state.collectors.push(Collector.reaction(rc_scope(), "10", "👍", 100u64, 2u64))
+    let .Ok(add) = decode_json(r#"{"user_id":"30","channel_id":"20","message_id":"10","guild_id":"1","emoji":{"name":"👍"}}"#) else { assert false; return }
+    let .Some(e1) = state.ingest("MESSAGE_REACTION_ADD", add, "!", 1u64) else { assert false; return }
+    assert e1.collected.len() == 1u64 && e1.collected[0] == "👍" && !e1.collection_complete
+    let .Some(e2) = state.ingest("MESSAGE_REACTION_ADD", add, "!", 2u64) else { assert false; return }
+    assert e2.collected.len() == 0u64 && !e2.collection_complete
+    let .Ok(remove) = decode_json(r#"{"user_id":"30","channel_id":"20","message_id":"10","guild_id":"1","emoji":{"name":"👍"}}"#) else { assert false; return }
+    let .Some(e3) = state.ingest("MESSAGE_REACTION_REMOVE", remove, "!", 3u64) else { assert false; return }
+    assert e3.collected.len() == 0u64
+    let .Ok(add2) = decode_json(r#"{"user_id":"30","channel_id":"20","message_id":"10","guild_id":"1","emoji":{"name":"🔥"}}"#) else { assert false; return }
+    let .Some(e4) = state.ingest("MESSAGE_REACTION_ADD", add2, "!", 4u64) else { assert false; return }
+    assert e4.collected.len() == 0u64
+    let .Ok(add3) = decode_json(r#"{"user_id":"30","channel_id":"20","message_id":"10","guild_id":"1","emoji":{"name":"👍"}}"#) else { assert false; return }
+    let .Some(e5) = state.ingest("MESSAGE_REACTION_ADD", add3, "!", 5u64) else { assert false; return }
+    assert e5.collected.len() == 2u64 && e5.collection_complete
+    assert state.sweep(6u64) == 1u64
+    assert state.collectors[0].keys.len() == 0u64 && state.collectors[0].texts.len() == 0u64 && state.collectors[0].ids.len() == 0u64
+}
+
+test "message collector convenience and cancellation release state" {
+    let bot = Client {}
+    let c = Collector.messages(rc_scope(), 100u64, 2u64)
+    assert bot.collect(c.clone())
+    let c = c
+    assert c.accept(Event { kind:"MESSAGE_CREATE", id:"10", channel:"20", user_id:"30", text:"hi" }, 1u64)
+    assert c.ids.len() == 1u64 && c.texts[0] == "hi"
+    c.cancel()
+    assert c.cancelled && c.ids.len() == 0u64 && c.texts.len() == 0u64 && c.keys.len() == 0u64
+    assert !c.accept(Event { kind:"MESSAGE_CREATE", id:"11", channel:"20", user_id:"30", text:"hi" }, 2u64)
+}

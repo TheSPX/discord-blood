@@ -1,0 +1,77 @@
+namespace bdiscord;
+
+test "guild channel and message delete events expose typed snapshots" {
+    let .Ok(gd) = decode_json(r#"{"id":"1","name":"Guild","owner_id":"9","roles":[{"id":"1","name":"@everyone","permissions":"1024","position":0}]}"#) else { assert false; return }
+    let .Some(ge) = event_from("GUILD_CREATE", gd, "!") else { assert false; return }
+    assert ge.guild == "1" && ge.guild_snapshot() is .Some(_)
+    let .Some(gs) = ge.guild_snapshot() else { assert false; return }
+    assert gs.name == "Guild" && gs.roles.len() == 1u64
+    let .Ok(cd) = decode_json(r#"{"id":"2","guild_id":"1","name":"general","type":0,"position":3,"nsfw":true}"#) else { assert false; return }
+    let .Some(ce) = event_from("CHANNEL_UPDATE", cd, "!") else { assert false; return }
+    assert ce.channel == "2" && ce.guild == "1" && ce.channel_snapshot() is .Some(_)
+    let .Some(cs) = ce.channel_snapshot() else { assert false; return }
+    assert cs.name == "general" && cs.position == 3u64 && cs.nsfw
+    let .Ok(pd) = decode_json(r#"{"channel_id":"2","guild_id":"1","last_pin_timestamp":"2026-01-01T00:00:00Z"}"#) else { assert false; return }
+    let .Some(pe) = event_from("CHANNEL_PINS_UPDATE", pd, "!") else { assert false; return }
+    assert pe.channel == "2" && pe.guild == "1" && pe.text == "2026-01-01T00:00:00Z"
+    let .Ok(md) = decode_json(r#"{"id":"5","channel_id":"2","guild_id":"1"}"#) else { assert false; return }
+    let .Some(me) = event_from("MESSAGE_DELETE", md, "!") else { assert false; return }
+    assert me.id == "5" && me.channel == "2" && me.guild == "1"
+    let .Ok(bd) = decode_json(r#"{"ids":["5","6"],"channel_id":"2","guild_id":"1"}"#) else { assert false; return }
+    let .Some(be) = event_from("MESSAGE_DELETE_BULK", bd, "!") else { assert false; return }
+    assert be.channel == "2" && be.guild == "1" && be.values.len() == 2u64 && be.values[0] == "5"
+    let .Ok(mrd) = decode_json(r#"{"guild_id":"1","user":{"id":"7","username":"bob"}}"#) else { assert false; return }
+    let .Some(mre) = event_from("GUILD_MEMBER_REMOVE", mrd, "!") else { assert false; return }
+    assert mre.guild == "1" && mre.user_id == "7" && mre.member() is .Some(_)
+}
+
+test "ban and scheduled event events expose typed models" {
+    let .Ok(bd) = decode_json(r#"{"guild_id":"1","user":{"id":"2","username":"alice"},"reason":"Spam"}"#) else { assert false; return }
+    let .Some(be) = event_from("GUILD_BAN_ADD", bd, "!") else { assert false; return }
+    assert be.guild == "1" && be.user_id == "2" && be.ban() is .Some(_)
+    let .Some(ban) = be.ban() else { assert false; return }
+    assert ban.user_id == "2" && ban.reason == "Spam"
+    let .Ok(ed) = decode_json(r#"{"id":"10","guild_id":"1","name":"Night","scheduled_start_time":"2026-12-30T20:00:00Z","privacy_level":2,"status":1,"entity_type":3,"entity_metadata":{"location":"Lounge"}}"#) else { assert false; return }
+    let .Some(ee) = event_from("GUILD_SCHEDULED_EVENT_CREATE", ed, "!") else { assert false; return }
+    assert ee.guild == "1" && ee.id == "10" && ee.scheduled_event() is .Some(_)
+    let .Some(se) = ee.scheduled_event() else { assert false; return }
+    assert se.name == "Night" && se.entity_type == 3u64 && se.entity_metadata.contains("Lounge")
+    let .Ok(ud) = decode_json(r#"{"guild_id":"1","guild_scheduled_event_id":"10","user_id":"4"}"#) else { assert false; return }
+    let .Some(ue) = event_from("GUILD_SCHEDULED_EVENT_USER_ADD", ud, "!") else { assert false; return }
+    assert ue.guild == "1" && ue.id == "10" && ue.user_id == "4"
+    let .Ok(dd) = decode_json(r#"{"id":"10","guild_id":"1"}"#) else { assert false; return }
+    let .Some(de) = event_from("GUILD_SCHEDULED_EVENT_DELETE", dd, "!") else { assert false; return }
+    assert de.id == "10" && de.guild == "1" && de.scheduled_event() is .Some(_)
+}
+
+test "voice presence typing and webhook events expose optional fields" {
+    let .Ok(vd) = decode_json(r#"{"guild_id":"1","channel_id":"2","user_id":"3","session_id":"s","deaf":false,"mute":true,"self_deaf":true,"self_mute":false,"self_stream":true,"self_video":false,"suppress":false,"request_to_speak_timestamp":"2026-01-01T00:00:00Z"}"#) else { assert false; return }
+    let .Some(ve) = event_from("VOICE_STATE_UPDATE", vd, "!") else { assert false; return }
+    assert ve.guild == "1" && ve.channel == "2" && ve.user_id == "3" && ve.voice_state() is .Some(_)
+    let .Some(vs) = ve.voice_state() else { assert false; return }
+    assert vs.session_id == "s" && vs.mute && vs.self_deaf && vs.self_stream && vs.member is .None
+    let .Ok(pd) = decode_json(r#"{"guild_id":"1","user":{"id":"4","username":"alice"},"status":"online","activities":[{"name":"Game"}],"client_status":{"desktop":"online"}}"#) else { assert false; return }
+    let .Some(pe) = event_from("PRESENCE_UPDATE", pd, "!") else { assert false; return }
+    assert pe.guild == "1" && pe.user_id == "4" && pe.user == "alice" && pe.presence() is .Some(_)
+    let .Some(ps) = pe.presence() else { assert false; return }
+    assert ps.status == "online" && ps.activities.contains("Game") && ps.client_status.contains("desktop")
+    let .Ok(td) = decode_json(r#"{"channel_id":"2","guild_id":"1","user_id":"5"}"#) else { assert false; return }
+    let .Some(te) = event_from("TYPING_START", td, "!") else { assert false; return }
+    assert te.channel == "2" && te.guild == "1" && te.user_id == "5"
+    let .Ok(wd) = decode_json(r#"{"channel_id":"2","guild_id":"1"}"#) else { assert false; return }
+    let .Some(we) = event_from("WEBHOOKS_UPDATE", wd, "!") else { assert false; return }
+    assert we.channel == "2" && we.guild == "1"
+    let .Ok(id) = decode_json(r#"{"guild_id":"1"}"#) else { assert false; return }
+    let .Some(ie) = event_from("GUILD_INTEGRATIONS_UPDATE", id, "!") else { assert false; return }
+    assert ie.guild == "1"
+}
+
+test "new mutating events invalidate the rest cache" {
+    for t in ["CHANNEL_PINS_UPDATE","GUILD_BAN_ADD","GUILD_BAN_REMOVE","GUILD_SCHEDULED_EVENT_CREATE","GUILD_SCHEDULED_EVENT_UPDATE","GUILD_SCHEDULED_EVENT_DELETE","GUILD_SCHEDULED_EVENT_USER_ADD","GUILD_SCHEDULED_EVENT_USER_REMOVE","GUILD_INTEGRATIONS_UPDATE","WEBHOOKS_UPDATE"] {
+        assert invalidates_rest_cache(t)
+    }
+    let state = StreamState {}
+    let .Ok(d) = decode_json(r#"{"guild_id":"1","user":{"id":"2","username":"alice"}}"#) else { assert false; return }
+    let _ = state.ingest("GUILD_BAN_ADD", d, "!", 1)
+    assert state.rest_epoch == 1u64
+}
