@@ -4,7 +4,7 @@
 
 [Overview](../README.md) · [Install](INSTALL.md) · [Quickstart](QUICKSTART.md) · [API](API.md) · [Architecture](ARCHITECTURE.md) · [Compatibility](COMPATIBILITY.md) · [Roadmap](ROADMAP.md) · [Upgrade](MIGRATION.md) · [Tests](TESTING.md) · [Performance](PERFORMANCE.md) · [Live verification](LIVE-VERIFICATION.md) · [History](history/README.md) · [Security](../SECURITY.md) · [Contributing](../CONTRIBUTING.md) · [Changelog](../CHANGELOG.md)
 
-> **Status:** `v0.13.2-preview` is a prepared Blood 0.0.25 toolchain compatibility candidate on top of the published `v0.13.1-preview` pre-release. Not yet published. See the [project overview](../README.md) and [0.13.2 release notes](release-notes-0.13.2-preview.md).
+> **Status:** `v0.13.2-preview` is the current published Blood 0.0.25 toolchain compatibility pre-release on top of `v0.13.1-preview`. See the [project overview](../README.md) and [0.13.2 release notes](release-notes-0.13.2-preview.md).
 
 ## Choose a starting point
 

@@ -51,3 +51,4 @@ Historical release notes remain separate files in `docs/`.
 - [x] Review and approve the README and hotfix commits.
 - [x] Set the repository description and topics in GitHub repository settings.
 - [x] Tag and publish `v0.13.1-preview` after approval; source and Windows archives and `SHA256SUMS` are published with the release.
+- [x] Tag and publish `v0.13.2-preview` after approval; source and Windows archives and `SHA256SUMS` are published with the release.

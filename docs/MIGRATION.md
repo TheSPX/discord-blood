@@ -8,7 +8,7 @@
 - Run `blood pkg update` in the workspace. `package.lock` updates six commits and two refs to the v0.0.25 release commit `427981f4d5a53da52eaa1f70b75170bd23c2de46`; all official package content hashes are unchanged.
 - All 507 tests remain present and pass under Blood 0.0.25.
 - Known function-pointer limitations remain: stored handlers cannot carry `needs`/`fails`, and function pointers are not `Portable`/`Shareable`.
-- No new live Discord verification was performed for 0.13.2-preview; the 0.13.1-preview live verification record remains historical.
+- Focused live verification passed for 0.13.2-preview on Windows x86-64 with Blood 0.0.25: 5-minute Gateway stability, controlled RESUME and representative slash command, button, select menu and modal interactions. The 0.13.1-preview live verification record remains historical.
 
 ## Migrating to 0.13.1 (preview hotfix)
 

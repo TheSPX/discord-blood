@@ -4,7 +4,7 @@
 
 **v0.13.1-preview hotfix baseline:** `v0.13.0-preview`, commit `994db5047b5d31a2521bdf562dfb47188ba02a83`, 492 native tests. The 0.13.1 hotfix keeps all 492 tests and adds 15 Blood-native security regression tests (507 total). Public API changes are additive: `ComponentRoute` gains defaulted `guards`, `middleware` and `failure_handler` fields; `Rest.request_multipart_reason` and `MAX_COLLECTORS` are new; `RestReply` keeps `std.Show` but redacts its body and sanitizes the bucket.
 
-**v0.13.2-preview toolchain compatibility baseline:** `v0.13.1-preview`, merge commit `f9fdedc874a6b03fd1635327798a683070e01133`, 507 native tests. The 0.13.2-preview candidate migrates the workspace dependency lock to Blood 0.0.25 without public API changes; all 507 tests remain present.
+**v0.13.2-preview toolchain compatibility baseline:** `v0.13.1-preview`, merge commit `f9fdedc874a6b03fd1635327798a683070e01133`, 507 native tests. The 0.13.2-preview release migrates the workspace dependency lock to Blood 0.0.25 without public API changes; all 507 tests remain present.
 
 ## Rules for v0.13.0
 
@@ -74,11 +74,11 @@ Blood 0.0.25 function pointers are neither `Shareable` nor `Portable`; they cann
 
 ## Verification
 
-- `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` - **507/507** passing for the 0.13.2-preview candidate with Blood 0.0.25 (492 v0.13.0-preview baseline tests preserved + 15 security regression tests).
+- `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` - **507/507** passing for the 0.13.2-preview release with Blood 0.0.25 (492 v0.13.0-preview baseline tests preserved + 15 security regression tests).
 - `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` - ok.
 - `blood lint apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` - 0 findings.
 - `blood bench apps/bdiscord-bench` - 35 benchmarks; see [PERFORMANCE.md](PERFORMANCE.md).
-- Fresh consumer install from the local candidate tag with Blood 0.0.25, both builds, package integrity and example checks are recorded in [TESTING.md](TESTING.md).
-- 0.13.2-preview is offline-verified only; no new live Discord verification was performed. The 0.13.1-preview live verification record remains historical.
-- Focused live verification: **completed** for v0.13.1-preview; 15-minute Gateway stability, controlled RESUME, component authorization, module permission checks, ownership, middleware and autocomplete; see [LIVE-VERIFICATION.md](LIVE-VERIFICATION.md) and [TESTING.md](TESTING.md).
+- Fresh consumer install from the published tag with Blood 0.0.25, both builds, package integrity and example checks are recorded in [TESTING.md](TESTING.md).
+- Focused live verification: **completed** for v0.13.2-preview; 5-minute Gateway stability, controlled RESUME and representative slash command, button, select menu and modal interactions; see [LIVE-VERIFICATION.md](LIVE-VERIFICATION.md) and [TESTING.md](TESTING.md).
+- Focused live verification (0.13.1-preview): **completed** for v0.13.1-preview; 15-minute Gateway stability, controlled RESUME, component authorization, module permission checks, ownership, middleware and autocomplete; see [LIVE-VERIFICATION.md](LIVE-VERIFICATION.md) and [TESTING.md](TESTING.md).
 - Live 60-minute soak: **completed** for v0.13.0-preview; Gateway/delivery/tasks/RESUME passed, but p95 callback request-start latency was **718 ms** versus the original **500 ms** target. See [LIVE-VERIFICATION.md](LIVE-VERIFICATION.md) and [TESTING.md](TESTING.md).

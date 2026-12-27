@@ -1,8 +1,28 @@
 # Live verification checklist — 60-minute Gateway soak
 
-**Status: COMPLETED for v0.13.1-preview (Windows x86-64, Blood 0.0.24).** The authorized 15-minute Gateway stability session, separate controlled RESUME diagnostic and focused component authorization checks passed. See the recorded results below. The historical v0.13.0-preview 60-minute soak record remains in [docs/history/live-verification-0.13.0.md](history/live-verification-0.13.0.md). Do not run these checks against production credentials, production guilds or real moderation/reward data.
+**Status: COMPLETED for v0.13.2-preview (Windows x86-64, Blood 0.0.25) and v0.13.1-preview (Windows x86-64, Blood 0.0.24).** The authorized v0.13.2 focused run covered a 5-minute Gateway stability session, separate controlled RESUME diagnostic and representative slash command, button, select menu and modal interactions. The v0.13.1 run covered 15-minute Gateway stability, controlled RESUME and focused component authorization checks. See the recorded results below. The historical v0.13.0-preview 60-minute soak record remains in [docs/history/live-verification-0.13.0.md](history/live-verification-0.13.0.md). Do not run these checks against production credentials, production guilds or real moderation/reward data.
 
-**v0.13.2-preview toolchain compatibility: OFFLINE-ONLY, NOT LIVE-TESTED.** This release migrates to Blood 0.0.25 and preserves the 0.13.1-preview live verification record below; no new authenticated live testing was performed.
+## v0.13.2-preview focused live verification (recorded results below)
+
+Scope: focused verification of the Blood 0.0.25 toolchain compatibility release on the previously authorized isolated test application and private test guild. Cover a 5-minute Gateway stability session, separate controlled RESUME diagnostic, representative slash command, button, select menu and modal interactions, cleanup and credential hygiene. No production credentials, production guilds or real moderation/reward data were used.
+
+Windows x86-64, Blood 0.0.25, package content hash `blake3:3da14194c903a925c7a188e9711fa4d1d4669c8c636fadf85364ccbd9f014860`. The authorized test guild was the bot's only guild; no other server was used. No existing member roles were changed and no rate limits were intentionally triggered.
+
+| Check | Result |
+| --- | --- |
+| 5-minute Gateway stability | `connections=1 ready=1 acks=7 interrupted=false resume_sent=0 resumed=0 close=close_requested completion=stopped` |
+| Unexpected reconnections | 0 |
+| Delivery counters | `acknowledgements_succeeded=5 acknowledgements_failed=0 deliveries_succeeded=10 deliveries_failed=0 rate_limited=0 queue_saturated=0 expired_jobs=0 duplicate_interactions=0` |
+| Unfinished work | `unfinished_jobs=0 unfinished_acks=0` |
+| Task counters | `due=5 enqueued=5 skipped=0 saturated=0 cancelled=1 finished=0 timed_out=0` |
+| Controlled RESUME | `connections=2 ready=1 acks=4 interrupted=true resume_sent=1 resumed=1 recovery_acks=2 close=close_requested completion=completed` — PASS |
+| RESUME transcript | identify sent, ready, heartbeat ack, interrupt, reconnect, resume sent, resumed, two heartbeat acks |
+| Representative interactions | AUTH button, AUTH select (`Alpha`), modal open and submit, and `/bloodverify note:hello` each ran once; protected REST actions executed once each; no duplicate interactions |
+| Cleanup | temporary channel and temporary commands deleted; DM test message deleted; DM channel deletion attempted (Discord did not allow bot deletion); token hits in live logs: 0; no leftover live processes |
+
+**Live permission-denial note:** the 0.13.2 focused run did not repeat unauthorized/permission-denial, autocomplete or module authorization checks; those were last live-verified for 0.13.1-preview. The 0.13.2 DM test message was deleted; the DM channel retains pre-existing unrelated messages and could not be deleted by the bot.
+
+**Not live-verified for 0.13.2:** unauthorized/permission-denial, autocomplete and module authorization checks, live Linux networking, GitHub Actions, voice/DAVE, OAuth2 command permissions, HTTP interaction signature verification, TLS/crypto audit and live mid-run per-task cancellation. The 0.13.1-preview live verification record below remains historical.
 
 ## v0.13.1-preview focused live verification checklist (recorded results below)
 
@@ -102,8 +122,8 @@ Windows x86-64, Blood 0.0.24, package content hash `blake3:52527d13d19392e09c5b8
 
 ### 9. Current status
 
-- Offline verification: complete for the 0.13.1 hotfix (see [TESTING.md](TESTING.md)).
-- Focused live verification: **completed** for v0.13.1-preview; see recorded results above.
+- Offline verification: complete for the 0.13.2-preview toolchain compatibility release and the 0.13.1 hotfix (see [TESTING.md](TESTING.md)).
+- Focused live verification: **completed** for v0.13.2-preview and v0.13.1-preview; see recorded results above.
 - Live Linux networking, GitHub Actions, voice/DAVE, OAuth2 command permissions, HTTP interaction signature verification and TLS/crypto audit remain separate/unverified.
 
 ## Historical record

@@ -31,7 +31,7 @@
 </p>
 
 > [!NOTE]
-> **Release status:** `v0.13.2-preview` is a prepared toolchain compatibility candidate on top of the published `v0.13.1-preview` pre-release. It keeps all 492 v0.13.0-preview baseline tests and 15 Blood-native security regression tests (507 total) and migrates the workspace to Blood 0.0.25. Not yet published. See the [0.13.2 release notes](docs/release-notes-0.13.2-preview.md) for verification results and known limitations.
+> **Release status:** `v0.13.2-preview` is the current published pre-release, a focused Blood 0.0.25 toolchain compatibility release on top of `v0.13.1-preview`. It keeps all 492 v0.13.0-preview baseline tests and 15 Blood-native security regression tests (507 total) and migrates the workspace to Blood 0.0.25. Focused live verification passed on Windows x86-64 with Blood 0.0.25 (5-minute Gateway stability, controlled RESUME, representative slash/button/select/modal interactions). See the [0.13.2 release notes](docs/release-notes-0.13.2-preview.md) for verification results and known limitations.
 
 Discord Blood is a Blood-native SDK for building Discord bots and tools. It provides typed slash commands, Components V2 panels, modals, collectors, REST and Gateway clients, bounded workers, structured logging, scheduled tasks and management/moderation helpers — with deterministic offline tests and no external language runtime.
 
@@ -94,7 +94,7 @@ Dep {
 }
 ```
 
-> `v0.13.2-preview` is the prepared candidate; `v0.13.1-preview` remains the current published pre-release. See [docs/INSTALL.md](docs/INSTALL.md) for the full manifest, grants and troubleshooting.
+> `v0.13.2-preview` is the current published pre-release. See [docs/INSTALL.md](docs/INSTALL.md) for the full manifest, grants and troubleshooting.
 
 ### Build the workspace and CLI
 
@@ -183,7 +183,7 @@ DISCORD_BOT_TOKEN=offline-placeholder ./bdiscord slash echo --option hello
 | [Studio guide](docs/STUDIO.md) | [Migration](docs/MIGRATION.md) | [Support](SUPPORT.md) |
 | [Workshop](docs/WORKSHOP.md) | [Live verification](docs/LIVE-VERIFICATION.md) | [Testing](docs/TESTING.md) |
 | [Documentation index](docs/index.md) | [Roadmap](docs/ROADMAP.md) · [History](docs/history/README.md) | [Performance](docs/PERFORMANCE.md) |
-| [Changelog](CHANGELOG.md) | [0.13.1 release notes](docs/release-notes-0.13.1-preview.md) | [License](LICENSE) |
+| [Changelog](CHANGELOG.md) | [0.13.2 release notes](docs/release-notes-0.13.2-preview.md) | [License](LICENSE) |
 
 ## Repository layout
 
@@ -204,7 +204,7 @@ DISCORD_BOT_TOKEN=offline-placeholder ./bdiscord slash echo --option hello
 - `LogRecord.redacted()` redacts credential-like field keys, but caller-provided `message` text and raw payload helpers are the caller's responsibility. `RestReply` Show output redacts the response body and sanitizes the bucket.
 - Blood's `pkg/tls` implementation is unaudited. Use an isolated development application and guild; do not use production credentials, administrator grants or real moderation data in tests.
 - No HTTP interaction signature verification, OAuth2 command permissions, voice/DAVE support or live Linux networking verification is claimed.
-- The 0.13.2-preview toolchain compatibility release is verified by the checks recorded in [docs/TESTING.md](docs/TESTING.md); the 0.13.1-preview focused live verification record remains in [docs/LIVE-VERIFICATION.md](docs/LIVE-VERIFICATION.md). See [SECURITY.md](SECURITY.md) for limitations.
+- The 0.13.2-preview toolchain compatibility release is verified by the checks recorded in [docs/TESTING.md](docs/TESTING.md) and the focused live verification recorded in [docs/LIVE-VERIFICATION.md](docs/LIVE-VERIFICATION.md); the 0.13.1-preview live verification record remains historical. See [SECURITY.md](SECURITY.md) for limitations.
 
 ## Contributing
 
