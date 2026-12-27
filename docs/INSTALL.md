@@ -1,4 +1,4 @@
-﻿# Install Discord Blood in an independent project
+# Install Discord Blood in an independent project
 
 This guide installs the `bdiscord` library from the repository tag into a new Blood project. It does not clone the development workspace and does not use workspace or local-path dependencies.
 

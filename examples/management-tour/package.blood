@@ -1,4 +1,4 @@
-﻿Package {
+Package {
     name: "management_tour"
     version: "0.1.0"
     entry: "management_tour.main"

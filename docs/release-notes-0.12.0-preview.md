@@ -1,4 +1,4 @@
-﻿# Discord Blood v0.12.0-preview â€” Platform & Scale
+# Discord Blood v0.12.0-preview — Platform & Scale
 
 Discord Blood is a Discord SDK and bot CLI written entirely in Blood. Version 0.12.0-preview builds on the published 0.11.0-preview release with Blood 0.0.24 compatibility, an injectable Gateway transport, AutoModeration, advanced guild settings, stage instances and soundboard, application emojis and sticker packs, entitlements/SKUs/subscriptions, message forwards/stickers/themes, File Upload modal components, remaining message/channel API coverage, and performance work.
 
@@ -60,7 +60,7 @@ Discord Blood is a Discord SDK and bot CLI written entirely in Blood. Version 0.
 - Gateway event `VOICE_CHANNEL_STATUS_UPDATE` populates `Event.channel`/`guild`/`text` and invalidates the REST cache.
 
 ### Performance investigation and optimization
-- `AuditLog.parse`/`AuditEntry.parse`/`AuditChange.parse` now read JSON fields through borrowed views instead of cloning values: `bench_audit_parse` dropped from ~1.49 Âµs / 48 allocations to ~0.26 Âµs / 7 allocations on the same machine.
+- `AuditLog.parse`/`AuditEntry.parse`/`AuditChange.parse` now read JSON fields through borrowed views instead of cloning values: `bench_audit_parse` dropped from ~1.49 µs / 48 allocations to ~0.26 µs / 7 allocations on the same machine.
 - Large 0.12 `Event` snapshots (AutoModeration rule/execution, stage instance, soundboard sound, entitlement, subscription) are stored as raw JSON strings and parsed lazily by the existing accessors, keeping `Event` small for dispatch and preserving `Event.clone()`.
 - All 23 benchmarks were re-run on Blood 0.0.24 and compared with the published 0.11.0 baseline; results are recorded in `docs/PERFORMANCE.md` and `docs/performance-baseline.json` (the 0.11.0 raw baseline is preserved as `docs/performance-baseline-0.11.0.json`).
 

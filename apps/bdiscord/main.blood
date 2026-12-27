@@ -1,4 +1,4 @@
-﻿/// `bdiscord`: a Discord bot client in Blood - REST calls with a bot token (`DISCORD_BOT_TOKEN`)
+/// `bdiscord`: a Discord bot client in Blood - REST calls with a bot token (`DISCORD_BOT_TOKEN`)
 /// and a gateway WebSocket loop that identifies, heartbeats and answers messages.
 namespace bdiscord;
 
