@@ -1,12 +1,12 @@
 # Discord Blood Roadmap
 
-> **Current status:** `v0.13.1-preview` is a prepared local security and repository quality hotfix on top of the published `v0.13.0-preview` pre-release. Local candidate archives and checksums are prepared and verified; it has not been tagged in the source repository, published or released. No v0.14.0 work has started.
+> **Current status:** `v0.13.1-preview` is the current published security and repository quality hotfix pre-release on top of `v0.13.0-preview`. Source and Windows archives and SHA-256 checksums are published with the release. No v0.14.0 work has started.
 
 ## Current release line
 
 | Version | Focus | Status |
 | --- | --- | --- |
-| `v0.13.1-preview` | Security and repository quality hotfix | Prepared local candidate; publication pending review |
+| `v0.13.1-preview` | Security and repository quality hotfix | Published pre-release |
 | `v0.13.0-preview` | Developer experience and reliability | Published pre-release |
 | `v0.12.1-preview` | Gateway reliability hotfix | Published pre-release |
 | `v0.12.0-preview` | Platform and scale | Published pre-release |
@@ -15,7 +15,7 @@
 
 ## What is next
 
-No v0.14.0 work is planned or started in this hotfix. The 0.13.1 candidate focuses on confirmed security fixes, repository presentation, documentation quality and release verification. Focused live verification for 0.13.1 is prepared in [LIVE-VERIFICATION.md](LIVE-VERIFICATION.md) and requires separate authorization.
+No v0.14.0 work is planned or started in this hotfix. The 0.13.1 hotfix focuses on confirmed security fixes, repository presentation, documentation quality and release verification. Focused live verification for 0.13.1 is recorded in [LIVE-VERIFICATION.md](LIVE-VERIFICATION.md).
 
 ## Historical records
 

@@ -20,9 +20,9 @@ Scope: focused verification of the 0.13.1 security hotfix on an isolated test ap
 
 - [ ] Blood 0.0.24 and a native linker are installed.
 - [ ] Fresh consumer project is created outside the workspace.
-- [ ] Candidate package is installed from the local candidate tag (or the published tag once available).
+- [ ] Package is installed from the published tag.
 - [ ] `blood pkg lock`, `blood check`, `blood lint`, `blood test` and `blood build --dev` pass in the consumer.
-- [ ] The lock file pins the expected candidate commit and content hash.
+- [ ] The lock file pins the expected published commit and content hash.
 
 ### 3. Gateway stability session
 
@@ -78,7 +78,7 @@ Stop the run and preserve only sanitized counters if any of these occur:
 
 ### 8. Recorded v0.13.1-preview results
 
-Windows x86-64, Blood 0.0.24, candidate package content hash `blake3:52527d13d19392e09c5b8b50b57bc2a66d6074920dfbd4710e666ee8cf948389`. The authorized test guild was the bot's only guild; no other server was used. No existing member roles were changed and no rate limits were intentionally triggered.
+Windows x86-64, Blood 0.0.24, package content hash `blake3:52527d13d19392e09c5b8b50b57bc2a66d6074920dfbd4710e666ee8cf948389`. The authorized test guild was the bot's only guild; no other server was used. No existing member roles were changed and no rate limits were intentionally triggered.
 
 | Check | Result |
 | --- | --- |
@@ -100,7 +100,7 @@ Windows x86-64, Blood 0.0.24, candidate package content hash `blake3:52527d13d19
 
 ### 9. Current status
 
-- Offline verification: complete for the 0.13.1 candidate (see [TESTING.md](TESTING.md)).
+- Offline verification: complete for the 0.13.1 hotfix (see [TESTING.md](TESTING.md)).
 - Focused live verification: **completed** for v0.13.1-preview; see recorded results above.
 - Live Linux networking, GitHub Actions, voice/DAVE, OAuth2 command permissions, HTTP interaction signature verification and TLS/crypto audit remain separate/unverified.
 

@@ -2,7 +2,7 @@
 
 ## v0.13.1-preview — security and repository quality hotfix (Windows x86-64)
 
-Windows x86-64, Blood 0.0.24, branch `hotfix/0.13.1-preview` from the published `v0.13.0-preview` commit (`994db5047b5d31a2521bdf562dfb47188ba02a83`). This hotfix is offline-verified and focused live-verified; no pushed tag, release or publication was performed. Local candidate archives and a temporary local clone tag were prepared for verification.
+Windows x86-64, Blood 0.0.24, branch `hotfix/0.13.1-preview` from the published `v0.13.0-preview` commit (`994db5047b5d31a2521bdf562dfb47188ba02a83`). This hotfix is offline-verified and focused live-verified. It is published as the `v0.13.1-preview` pre-release; source and Windows archives and SHA-256 checksums are published with the release.
 
 | Check | Result |
 | --- | --- |
@@ -12,9 +12,10 @@ Windows x86-64, Blood 0.0.24, branch `hotfix/0.13.1-preview` from the published 
 | `blood build --dev apps/bdiscord-cli -o bdiscord` | `ok`; `bdiscord --version` → `bdiscord 0.13.1` |
 | `blood build --dev apps/hello -o showcase` | `ok`; `showcase --demo` exit 0; `showcase --plan 4 2 4` printed four shard rows |
 | Baseline preservation | All 492 v0.13.0-preview tests remain present; 15 new Blood-native security regression tests added |
-| Fresh consumer from local candidate tag | 6 verified dependencies; check ok; lint 0 findings; tests 5/5; build ok; run without token exits 2 |
+| Fresh consumer from published tag | 6 verified dependencies; check ok; lint 0 findings; tests 5/5; build ok; run without token exits 2 |
 | Fresh consumer lock | `bdiscord 0.13.1`, tag `v0.13.1-preview`, content hash `blake3:52527d13d19392e09c5b8b50b57bc2a66d6074920dfbd4710e666ee8cf948389` |
-| Source and Windows archives | fresh extraction verified; SHA-256 checksums verified |
+| Published source and Windows archives | downloaded and verified; fresh extraction and SHA-256 checksums verified |
+| Published assets | downloaded and SHA-256 verified; fresh consumer from public tag verified |
 | CI configuration | Workflow updated to Blood 0.0.24 and pinned action commits; GitHub Actions is not currently running for this repository and was not run |
 | README presentation | GitHub GFM render reviewed in a browser at 1280×900; relative links, logo path and external badge URLs checked |
 | Documentation hygiene | Valid UTF-8, no mojibake or broken relative links; historical reports organized under `docs/history/` |
@@ -27,7 +28,7 @@ The 15 security regression tests cover: module guards on component routes; modul
 
 ## v0.13.1-preview — authorized live verification (Windows x86-64)
 
-Windows x86-64, Blood 0.0.24, candidate package content hash `blake3:52527d13d19392e09c5b8b50b57bc2a66d6074920dfbd4710e666ee8cf948389`. The authorized test guild was the bot's only guild; no other server was used. No existing member roles were changed and no rate limits were intentionally triggered.
+Windows x86-64, Blood 0.0.24, package content hash `blake3:52527d13d19392e09c5b8b50b57bc2a66d6074920dfbd4710e666ee8cf948389`. The authorized test guild was the bot's only guild; no other server was used. No existing member roles were changed and no rate limits were intentionally triggered.
 
 | Check | Result |
 | --- | --- |

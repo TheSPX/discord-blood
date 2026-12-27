@@ -31,7 +31,7 @@
 </p>
 
 > [!NOTE]
-> **Preview status:** `v0.13.1-preview` is a prepared local security and repository quality hotfix on top of the published `v0.13.0-preview` pre-release. Local candidate archives and checksums are prepared and verified; it has not been tagged in the source repository, published or released. The published `v0.13.0-preview` release remains available. The hotfix keeps all 492 v0.13.0-preview baseline tests and adds 15 Blood-native security regression tests (507 total). See the [0.13.1 release notes](docs/release-notes-0.13.1-preview.md) for verification results and known limitations.
+> **Release status:** `v0.13.1-preview` is a published security and repository quality hotfix on top of `v0.13.0-preview`. It keeps all 492 v0.13.0-preview baseline tests and adds 15 Blood-native security regression tests (507 total). See the [0.13.1 release notes](docs/release-notes-0.13.1-preview.md) for verification results and known limitations.
 
 Discord Blood is a Blood-native SDK for building Discord bots and tools. It provides typed slash commands, Components V2 panels, modals, collectors, REST and Gateway clients, bounded workers, structured logging, scheduled tasks and management/moderation helpers — with deterministic offline tests and no external language runtime.
 
@@ -39,7 +39,7 @@ Discord Blood is a Blood-native SDK for building Discord bots and tools. It prov
 
 - **Blood-native:** the SDK, examples and tests are Blood; no external language runtime is required.
 - **Batteries included:** REST, Gateway, slash commands, components, modals, collectors, management, moderation, AutoModeration and structured logging in one library.
-- **Safe by default:** bounded queues, state and collectors; credential-key redaction; terminal sanitization; REST path and webhook-token validation; deterministic offline tests.
+- **Safety-focused defaults:** bounded queues, state and collectors; credential-key redaction; terminal sanitization; REST path and webhook-token validation; deterministic offline tests.
 
 ## Features
 
@@ -94,7 +94,7 @@ Dep {
 }
 ```
 
-> Until `v0.13.1-preview` is published, use the published `v0.13.0-preview` tag or the workspace. See [docs/INSTALL.md](docs/INSTALL.md) for the full manifest, grants and troubleshooting.
+> `v0.13.1-preview` is the current published pre-release; `v0.13.0-preview` remains available as the previous pre-release. See [docs/INSTALL.md](docs/INSTALL.md) for the full manifest, grants and troubleshooting.
 
 ### Build the workspace and CLI
 
@@ -204,7 +204,7 @@ DISCORD_BOT_TOKEN=offline-placeholder ./bdiscord slash echo --option hello
 - `LogRecord.redacted()` redacts credential-like field keys, but caller-provided `message` text and raw payload helpers are the caller's responsibility. `RestReply` Show output redacts the response body and sanitizes the bucket.
 - Blood's `pkg/tls` implementation is unaudited. Use an isolated development application and guild; do not use production credentials, administrator grants or real moderation data in tests.
 - No HTTP interaction signature verification, OAuth2 command permissions, voice/DAVE support or live Linux networking verification is claimed.
-- The 0.13.1 hotfix is offline-verified only; local candidate archives and checksums are prepared and verified. The 0.13.0-preview live verification record remains historical. See [SECURITY.md](SECURITY.md) and [docs/TESTING.md](docs/TESTING.md) for details.
+- The 0.13.1 hotfix is verified by the checks recorded in [docs/TESTING.md](docs/TESTING.md) and the focused live verification record in [docs/LIVE-VERIFICATION.md](docs/LIVE-VERIFICATION.md). See [SECURITY.md](SECURITY.md) for limitations.
 
 ## Contributing
 

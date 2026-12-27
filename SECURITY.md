@@ -4,8 +4,8 @@
 
 | Version | Status |
 | --- | --- |
-| `v0.13.1-preview` | Prepared local security and repository quality hotfix candidate (publication pending review) |
-| `v0.13.0-preview` | Current published pre-release |
+| `v0.13.1-preview` | Current published pre-release |
+| `v0.13.0-preview` | Previous published pre-release |
 | Older previews | Unsupported |
 
 The 0.13.1 hotfix is additive on top of `v0.13.0-preview`: all 492 baseline tests remain present and 15 Blood-native security regression tests were added (507 total). Blood 0.0.24 is required.
@@ -25,10 +25,10 @@ Do not test against production credentials, production guilds or real moderation
 
 ## Security verification
 
-- The 0.13.1 candidate is offline-verified on Windows x86-64 with Blood 0.0.24: `blood check` ok, `blood lint` 0 findings, and **507/507** native tests passing (492 v0.13.0-preview baseline tests preserved + 15 security regression tests).
+- The 0.13.1 hotfix is offline-verified and focused live-verified on Windows x86-64 with Blood 0.0.24: `blood check` ok, `blood lint` 0 findings, and **507/507** native tests passing (492 v0.13.0-preview baseline tests preserved + 15 security regression tests).
 - The 15 security regression tests cover component route authorization and route policy preservation, autocomplete parent checks and middleware, sticker multipart injection and audit reasons, structured log redaction, `RestReply` Show redaction and bucket sanitization, terminal sanitization, Gateway transport slot cleanup, REST path and webhook-token validation, cache token-path bypass, bounded collectors and rate-limit attempt observation.
-- Local candidate source and Windows archives and SHA-256 checksums are prepared and verified. No new live Discord verification has been performed for 0.13.1; the focused checklist is in [docs/LIVE-VERIFICATION.md](docs/LIVE-VERIFICATION.md) and requires separate authorization.
-- The 0.13.0-preview live verification record remains historical. See [docs/TESTING.md](docs/TESTING.md) and [docs/history/](docs/history/README.md).
+- Focused live verification: 15-minute Gateway stability PASS (`connections=1 ready=1 acks=22 interrupted=false resume_sent=0 resumed=0 close=close_requested completion=stopped`; delivery failures 0; `rate_limited=0`; unfinished 0/0); controlled RESUME PASS (`connections=2 ready=1 interrupted=true resume_sent=1 resumed=1 recovery_acks=3 completion=completed`); authorized/unauthorized component interactions, module permission checks, ownership, middleware and autocomplete verified; rejected interactions did not run handlers or REST actions; cleanup complete; token hits 0; no existing member roles changed.
+- Published source and Windows archives and SHA-256 checksums are available with the release. The focused live verification record is in [docs/LIVE-VERIFICATION.md](docs/LIVE-VERIFICATION.md); the 0.13.0-preview live record remains historical. See [docs/TESTING.md](docs/TESTING.md) and [docs/history/](docs/history/README.md).
 
 ## Credential handling
 
@@ -67,7 +67,7 @@ Do not test against production credentials, production guilds or real moderation
 - No HTTP interaction signature verification, OAuth2 command permissions or voice/DAVE support is claimed.
 - Live verification is Windows x86-64 only; live Linux networking is unverified. GitHub Actions is not currently running for this repository.
 - Caller-provided log messages and raw payloads are not automatically sanitized or mention-limited.
-- The 0.13.1 hotfix has not been live-verified; it preserves the 0.13.0-preview live verification record and adds offline security regression tests.
+- Live permission denial was verified in a temporary DM with the authorized user because the test guild owner has administrator permissions; no roles were changed and the DM channel remains empty. Live mid-run per-task cancellation was not verified.
 - No arbitrary background callbacks or forced termination are provided; scheduled work is declarative and cancellation is cooperative.
 
 ## Historical privacy note

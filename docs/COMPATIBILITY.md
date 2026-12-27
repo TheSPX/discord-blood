@@ -72,9 +72,10 @@ Blood 0.0.24 function pointers are neither `Shareable` nor `Portable`; they cann
 
 ## Verification
 
-- `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` — **507/507** passing for the 0.13.1 hotfix candidate (492 v0.13.0-preview baseline tests preserved + 15 security regression tests).
+- `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` - **507/507** passing for the 0.13.1 hotfix (492 v0.13.0-preview baseline tests preserved + 15 security regression tests).
 - `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` — ok.
 - `blood lint apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` — 0 findings.
 - `blood bench apps/bdiscord-bench` — 35 benchmarks; see [PERFORMANCE.md](PERFORMANCE.md).
-- Fresh consumer install from the local candidate tag, both builds, package integrity and example checks are recorded in [TESTING.md](TESTING.md).
+- Fresh consumer install from the published tag, both builds, package integrity and example checks are recorded in [TESTING.md](TESTING.md).
+- Focused live verification: **completed** for v0.13.1-preview; 15-minute Gateway stability, controlled RESUME, component authorization, module permission checks, ownership, middleware and autocomplete; see [LIVE-VERIFICATION.md](LIVE-VERIFICATION.md) and [TESTING.md](TESTING.md).
 - Live 60-minute soak: **completed** for v0.13.0-preview; Gateway/delivery/tasks/RESUME passed, but p95 callback request-start latency was **718 ms** versus the original **500 ms** target. See [LIVE-VERIFICATION.md](LIVE-VERIFICATION.md) and [TESTING.md](TESTING.md).

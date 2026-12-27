@@ -1,6 +1,6 @@
 # Discord Blood v0.13.1-preview — Security and Repository Quality Hotfix
 
-> **Status:** prepared local hotfix candidate on top of the published `v0.13.0-preview` pre-release. Local candidate archives and checksums are prepared and verified; focused live verification is complete. Not yet tagged in the source repository, published or released. Publication requires separate review and approval.
+> **Status:** published as the `v0.13.1-preview` GitHub pre-release on top of `v0.13.0-preview`. Focused live verification is complete; source and Windows archives and SHA-256 checksums are published with the release.
 
 Discord Blood is a Discord SDK and bot CLI written entirely in Blood. Version 0.13.1-preview is a focused security and repository quality hotfix on top of `v0.13.0-preview`.
 
@@ -31,13 +31,13 @@ Discord Blood is a Discord SDK and bot CLI written entirely in Blood. Version 0.
 - All 492 v0.13.0-preview tests remain present; 15 new Blood-native security regression tests bring the suite to **507/507** passing.
 - Public API changes are additive; Blood 0.0.24 remains required; no dependency changes.
 - Windows x86-64, Blood 0.0.24: `blood check` ok; `blood lint` 0 findings; `blood test --engine native` 507/507; CLI build ok (`bdiscord 0.13.1`); showcase build ok (`showcase --demo` exit 0; `showcase --plan 4 2 4` printed four shard rows).
-- Fresh consumer from the local candidate tag: 6 verified dependencies; check ok; lint 0 findings; tests 5/5; build ok; run without token exits 2; lock pins `bdiscord 0.13.1`, tag `v0.13.1-preview`, content hash `blake3:52527d13d19392e09c5b8b50b57bc2a66d6074920dfbd4710e666ee8cf948389`.
-- Local source and Windows archives: fresh extraction verified; SHA-256 checksums verified.
+- Fresh consumer from the published tag: 6 verified dependencies; check ok; lint 0 findings; tests 5/5; build ok; run without token exits 2; lock pins `bdiscord 0.13.1`, tag `v0.13.1-preview`, content hash `blake3:52527d13d19392e09c5b8b50b57bc2a66d6074920dfbd4710e666ee8cf948389`.
+- Published source and Windows archives: downloaded and verified; fresh extraction and SHA-256 checksums verified.
 - Focused live verification (Windows x86-64, Blood 0.0.24): 15-minute Gateway stability PASS (`connections=1 ready=1 acks=22 interrupted=false resume_sent=0 resumed=0 close=close_requested completion=stopped`; delivery `acknowledgements_succeeded=19 acknowledgements_failed=0 deliveries_succeeded=22 deliveries_failed=0 rate_limited=0 queue_saturated=0 expired_jobs=0 duplicate_interactions=0`; unfinished 0/0; RSS stable 12.70 to 12.71 MiB from 10 min to final). Controlled RESUME PASS (`connections=2 ready=1 acks=5 interrupted=true resume_sent=1 resumed=1 recovery_acks=3 close=close_requested completion=completed`).
 - Component authorization live checks: authorized button, select, modal, permission checks and slash command ran once with protected REST actions; unauthorized ownership, module middleware, module guard, route middleware, route guard, exact-route guard and DM permission checks were rejected before handlers with zero protected REST actions; autocomplete parent check and middleware denials returned no choices; denied handlers ran 0 times.
 - Cleanup: temporary channel and temporary commands deleted; DM test message deleted; DM channel remains empty; token hits 0; no existing member roles changed; `rate_limited=0`.
 - README rendered through the GitHub Markdown API and reviewed in a browser; relative links, logo path and external badge URLs checked.
-- No pushed tag, release or publication was performed for this hotfix. The 0.13.0-preview live verification record remains historical; the focused 0.13.1 live verification checklist and recorded results are in [LIVE-VERIFICATION.md](LIVE-VERIFICATION.md).
+- Published as the `v0.13.1-preview` GitHub pre-release; no history rewrite, release deletion, billing change or v0.14.0 work was performed. The 0.13.0-preview live verification record remains historical; the focused 0.13.1 live verification checklist and recorded results are in [LIVE-VERIFICATION.md](LIVE-VERIFICATION.md).
 
 ## Known limitations
 

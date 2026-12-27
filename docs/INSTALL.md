@@ -2,7 +2,7 @@
 
 This guide installs the `bdiscord` library from the repository tag into a new Blood project. It does not clone the development workspace and does not use workspace or local-path dependencies.
 
-> **Release tag:** `v0.13.1-preview` is the prepared local 0.13.1 hotfix candidate tag (publication pending review). The published `v0.13.0-preview` pre-release remains available. See [QUICKSTART.md](QUICKSTART.md) for the feature tour, [CHANGELOG.md](../CHANGELOG.md) for the 0.13.1 security and repository quality changes, and [release notes](release-notes-0.13.1-preview.md) for verification results and known limitations.
+> **Release tag:** `v0.13.1-preview` is the current published 0.13.1 hotfix pre-release. The previous `v0.13.0-preview` pre-release remains available. See [QUICKSTART.md](QUICKSTART.md) for the feature tour, [CHANGELOG.md](../CHANGELOG.md) for the 0.13.1 security and repository quality changes, and [release notes](release-notes-0.13.1-preview.md) for verification results and known limitations.
 
 ## Requirements
 
@@ -145,4 +145,4 @@ blood check
 | `Busy. Try again shortly.` | A concurrent dispatch contended on the same `DispatchState`; slow handlers should use `Reply.defer_plan`. |
 | `StateStore` returns false | The store is bounded to 32 entries, 32-byte keys and 128-byte values. |
 | No structured logs | `ClientConfig.log_level` defaults to `Off`; set it to `Info`/`Debug` and install `Client.on_log`. Caller-provided log messages are not auto-sanitized. |
-| Live soak or authenticated checks | Separate authorization is required; see [LIVE-VERIFICATION.md](LIVE-VERIFICATION.md). Do not use production credentials. |
+| Live checks | Use an isolated development application and guild; see [LIVE-VERIFICATION.md](LIVE-VERIFICATION.md). Do not use production credentials. |

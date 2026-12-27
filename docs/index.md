@@ -4,7 +4,7 @@
 
 [Overview](../README.md) · [Install](INSTALL.md) · [Quickstart](QUICKSTART.md) · [API](API.md) · [Architecture](ARCHITECTURE.md) · [Compatibility](COMPATIBILITY.md) · [Roadmap](ROADMAP.md) · [Upgrade](MIGRATION.md) · [Tests](TESTING.md) · [Performance](PERFORMANCE.md) · [Live verification](LIVE-VERIFICATION.md) · [History](history/README.md) · [Security](../SECURITY.md) · [Contributing](../CONTRIBUTING.md) · [Changelog](../CHANGELOG.md)
 
-> **Status:** `v0.13.1-preview` is a prepared local hotfix candidate on top of the published `v0.13.0-preview` pre-release. Local candidate archives and checksums are prepared and verified; it has not been tagged in the source repository, published or released. The published `v0.13.0-preview` release remains available. See the [project overview](../README.md) and [0.13.1 release notes](release-notes-0.13.1-preview.md).
+> **Status:** `v0.13.1-preview` is the current published security and repository quality hotfix pre-release on top of `v0.13.0-preview`. The previous `v0.13.0-preview` release remains available. See the [project overview](../README.md) and [0.13.1 release notes](release-notes-0.13.1-preview.md).
 
 ## Choose a starting point
 

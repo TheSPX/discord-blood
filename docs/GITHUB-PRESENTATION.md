@@ -1,12 +1,12 @@
 # GitHub repository presentation
 
-This document records the GitHub-facing presentation prepared for the `v0.13.1-preview` hotfix. The README redesign, documentation organization and community templates are part of the hotfix; setting the repository description and topics in GitHub requires repository admin access and is intentionally left for publication.
+This document records the GitHub-facing presentation prepared for the `v0.13.1-preview` hotfix. The README redesign, documentation organization and community templates are part of the hotfix; the repository description and topics were applied in GitHub repository settings during publication.
 
-## Proposed repository description
+## Repository description
 
 > A Discord SDK and bot CLI written entirely in Blood — REST, Gateway, slash commands, components, modals, collectors, moderation and deterministic offline tests.
 
-## Proposed topics
+## Topics
 
 `blood`, `blood-language`, `discord`, `discord-api`, `discord-bot`, `discord-sdk`, `discord-blood`, `sdk`, `gateway`, `rest-api`, `slash-commands`, `discord-components`, `modals`, `automoderation`, `bot-framework`
 
@@ -48,6 +48,6 @@ Historical release notes remain separate files in `docs/`.
 
 ## Publication checklist
 
-- [ ] Review and approve the README and hotfix commits.
-- [ ] Set the repository description and topics in GitHub repository settings.
-- [ ] Tag and publish `v0.13.1-preview` only after separate approval; local candidate archives and `SHA256SUMS` are prepared and verified.
+- [x] Review and approve the README and hotfix commits.
+- [x] Set the repository description and topics in GitHub repository settings.
+- [x] Tag and publish `v0.13.1-preview` after approval; source and Windows archives and `SHA256SUMS` are published with the release.
