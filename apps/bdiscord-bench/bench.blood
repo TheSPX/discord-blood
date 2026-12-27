@@ -361,3 +361,52 @@ pub fn bench_deferred_plan(mut b: std.perf.Bencher) -> u64 {
     }
     acc
 }
+
+pub fn bench_task_tick(mut b: std.perf.Bencher) -> u64 {
+    let s = bdiscord.TaskScheduler.new()
+    let spec = bdiscord.TaskSpec.new("tick", 1000u64)
+    spec.action("GET", "/channels/2", "")
+    let _ = s.add(spec)
+    let jobs = std.sync.Channel.new<bdiscord.Delivery>(1024)
+    let now: u64 = 0u64
+    let acc: u64 = 0u64
+    while b.step() {
+        now += 1_000_000_000u64
+        let t = s.tick(now, jobs)
+        acc = acc.wrapping_add(t.enqueued + t.saturated)
+    }
+    let _ = std.sync.Channel.into_vec(move jobs)
+    acc
+}
+
+pub fn bench_log_redacted_json(mut b: std.perf.Bencher) -> u64 {
+    let record = bdiscord.LogRecord {
+        level: bdiscord.LogLevel.Info,
+        target: "gateway",
+        message: "connected",
+        fields: [("token", "secret-token"), ("safe", "ok")],
+    }
+    let acc: u64 = 0u64
+    while b.step() {
+        acc = acc.wrapping_add(record.redacted().json().len())
+    }
+    acc
+}
+
+pub fn bench_log_off(mut b: std.perf.Bencher) -> u64 {
+    let bot = bdiscord.Client {}
+    let acc: u64 = 0u64
+    while b.step() {
+        if bot.log(bdiscord.LogLevel.Info, "test", "hidden", []) { acc = acc.wrapping_add(1u64) }
+    }
+    acc
+}
+
+pub fn bench_client_describe(mut b: std.perf.Bencher) -> u64 {
+    let bot = bdiscord.Client {}
+    let acc: u64 = 0u64
+    while b.step() {
+        acc = acc.wrapping_add(bot.describe().len())
+    }
+    acc
+}

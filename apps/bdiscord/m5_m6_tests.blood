@@ -1,0 +1,179 @@
+namespace bdiscord;
+
+priv fn task_spec(name: str, interval_ms: u64) -> TaskSpec {
+    let spec = TaskSpec.new(name, interval_ms)
+    spec.action("POST", "/channels/2/messages", "{}")
+    spec
+}
+
+priv fn noop_log(r: LogRecord) {
+    let _ = r
+}
+
+test "task specs validate bounds and scheduler rejects duplicates" {
+    let s = TaskScheduler.new()
+    let spec = task_spec("tick", 1000u64)
+    assert s.add(spec)
+    assert !s.add(spec)
+    assert !s.add(TaskSpec.new("bad name", 1000u64))
+    assert !s.add(TaskSpec.new("noaction", 1000u64))
+    let too_fast = task_spec("fast", 999u64)
+    assert !s.add(too_fast)
+    let too_many = TaskSpec.new("many", 1000u64)
+    for i in 0..9u64 { too_many.action("GET", "/channels/2", "") }
+    assert !s.add(too_many)
+    assert s.infos().len() == 1u64
+    assert s.cancel("tick")
+    assert !s.cancel("tick")
+}
+
+test "client task registration and cancellation are bounded" {
+    let bot = Client {}
+    assert bot.task(task_spec("tick", 1000u64)).is_ok()
+    assert bot.tasks().len() == 1u64
+    assert bot.cancel_task("tick")
+    assert !bot.cancel_task("tick")
+    let infos = bot.tasks()
+    assert infos.len() == 1u64 && infos[0].cancelled
+    assert bot.describe().contains("\"tasks\":1")
+}
+
+test "scheduler skips drift by default and supports bounded catch-up" {
+    let s = TaskScheduler.new()
+    let spec = task_spec("tick", 1000u64)
+    assert s.add(spec)
+    let jobs = std.sync.Channel.new<Delivery>(8)
+    let first = s.tick(0u64, jobs)
+    assert first.due == 1u64 && first.enqueued == 1u64 && first.skipped == 0u64
+    let late = s.tick(5_000_000_000u64, jobs)
+    assert late.due == 1u64 && late.enqueued == 1u64 && late.skipped == 4u64
+    let pending = std.sync.Channel.into_vec(move jobs)
+    assert pending.len() == 2u64
+
+    let c = TaskScheduler.new()
+    let catch_spec = task_spec("catch", 1000u64)
+    catch_spec.catch_up(true)
+    assert c.add(catch_spec)
+    let cj = std.sync.Channel.new<Delivery>(8)
+    let a = c.tick(0u64, cj)
+    let b = c.tick(5_000_000_000u64, cj)
+    assert a.enqueued == 1u64 && b.enqueued == 1u64 && b.skipped == 0u64
+    let cp = std.sync.Channel.into_vec(move cj)
+    assert cp.len() == 2u64
+}
+
+test "scheduler reports timeout, cancellation and queue saturation" {
+    let s = TaskScheduler.new()
+    let spec = task_spec("timeout", 1000u64)
+    spec.timeout(500u64)
+    assert s.add(spec)
+    let jobs = std.sync.Channel.new<Delivery>(4)
+    let first = s.tick(0u64, jobs)
+    assert first.enqueued == 1u64
+    let late = s.tick(2_000_000_000u64, jobs)
+    assert late.timed_out == 1u64 && late.skipped == 1u64 && late.enqueued == 0u64
+    let pending = std.sync.Channel.into_vec(move jobs)
+    assert pending.len() == 1u64
+
+    let c = TaskScheduler.new()
+    assert c.add(task_spec("cancel", 1000u64))
+    assert c.cancel("cancel")
+    let cj = std.sync.Channel.new<Delivery>(2)
+    let cancelled = c.tick(0u64, cj)
+    assert cancelled.cancelled == 1u64 && cancelled.enqueued == 0u64
+    let cp = std.sync.Channel.into_vec(move cj)
+    assert cp.len() == 0u64
+
+    let q = TaskScheduler.new()
+    assert q.add(task_spec("saturated", 1000u64))
+    let full = std.sync.Channel.new<Delivery>(1)
+    assert full.try_send(Delivery {}).is_ok()
+    let saturated = q.tick(0u64, full)
+    assert saturated.saturated == 1u64 && saturated.skipped == 1u64 && saturated.enqueued == 0u64
+    let fp = std.sync.Channel.into_vec(move full)
+    assert fp.len() == 1u64
+}
+
+test "scheduled actions execute through the worker and expire on timeout" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Clock.Test, std.sys.SystemStdio } {
+        http.ClientStubCtrl.on_post("/api/v10/channels/2/messages",200,"{}")
+        let s = TaskScheduler.new()
+        assert s.add(task_spec("send", 0u64))
+        let jobs = std.sync.Channel.new<Delivery>(2)
+        let tick = s.tick(0u64, jobs)
+        assert tick.enqueued == 1u64
+        let pending = std.sync.Channel.into_vec(move jobs)
+        work("stub", pending[0].clone())
+        let m = DeliveryCount.snapshot()
+        assert m.deliveries_succeeded == 1u64 && m.expired_jobs == 0u64
+    }
+    let cfg2 = http.ClientStubConfig.empty()
+    provide { RunLimits, RunDelivery, http.Client.Stub(move cfg2), std.sys.Clock.Test, std.sys.SystemStdio } {
+        let s = TaskScheduler.new()
+        let spec = task_spec("expire", 0u64)
+        spec.timeout(1000u64)
+        assert s.add(spec)
+        let jobs = std.sync.Channel.new<Delivery>(2)
+        let tick = s.tick(0u64, jobs)
+        assert tick.enqueued == 1u64
+        let pending = std.sync.Channel.into_vec(move jobs)
+        std.sys.Clock.Test.advance(std.time.seconds(2))
+        work("stub", pending[0].clone())
+        let m = DeliveryCount.snapshot()
+        assert m.expired_jobs == 1u64 && m.deliveries_succeeded == 0u64
+    }
+}
+
+test "run diagnostics include task metrics and preserve them on worker failure" {
+    let report = RunReport {
+        ok: true,
+        established: true,
+        completion: RUN_COMPLETED,
+        tasks: TaskMetrics { due:2u64, enqueued:1u64, skipped:1u64, saturated:1u64, cancelled:1u64, finished:1u64, timed_out:1u64 },
+    }
+    let failed = merge_worker_failure(report, WorkerStatus { sends_failed: true })
+    assert failed.completion == RUN_WORKER_FAILED && failed.tasks.enqueued == 1u64 && failed.tasks.timed_out == 1u64
+    let .Ok(v) = decode_json(failed.diagnostics_json()) else { assert false; return }
+    let .Some(tasks) = json_field(v, "tasks") else { assert false; return }
+    assert json_number(tasks, "due") == "2" && json_number(tasks, "timed_out") == "1"
+}
+
+test "log levels filter and records redact credential fields" {
+    assert LogLevel.allows(LogLevel.Info, LogLevel.Error)
+    assert LogLevel.allows(LogLevel.Info, LogLevel.Info)
+    assert !LogLevel.allows(LogLevel.Info, LogLevel.Debug)
+    assert !LogLevel.allows(LogLevel.Off, LogLevel.Error)
+    let record = LogRecord {
+        level: LogLevel.Info,
+        target: "gateway",
+        message: "connected",
+        fields: [("token", "secret-token"), ("authorization", "Bot secret"), ("url", "wss://secret"), ("safe", "ok")],
+    }
+    let safe = record.redacted()
+    let json = safe.json()
+    assert !json.contains("secret-token") && !json.contains("Bot secret") && !json.contains("wss://secret")
+    assert json.contains("[redacted]") && json.contains("\"safe\":\"ok\"")
+    let .Ok(v) = decode_json(json) else { assert false; return }
+    assert json_str(v, "level") == "info" && json_str(v, "target") == "gateway"
+    let logger = Logger.new(LogLevel.Info)
+    logger.sink(noop_log)
+    assert !logger.log(LogRecord { level: LogLevel.Debug, message: "hidden" })
+    assert logger.log(LogRecord { level: LogLevel.Info, message: "shown" })
+}
+
+test "client logging, describe and diagnostics stay credential-safe" {
+    let config = ClientConfig { log_level: LogLevel.Info }
+    let bot = Client.new(config)
+    assert bot.log_level is .Info
+    assert !bot.log(LogLevel.Debug, "test", "hidden", [])
+    assert bot.log(LogLevel.Info, "test", "shown", [("token", "secret-token"), ("safe", "ok")])
+    bot.on_log(noop_log)
+    assert bot.log(LogLevel.Info, "test", "shown", [])
+    let described = bot.describe()
+    assert described.contains("\"log_level\":\"info\"") && !described.contains("DISCORD_BOT_TOKEN")
+    let diag = bot.diagnostics()
+    assert diag.routes == 0u64 && diag.tasks == 0u64
+    let djson = diag.json()
+    assert djson.contains("\"routes\":0") && !djson.contains("token")
+}

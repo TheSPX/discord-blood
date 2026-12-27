@@ -37,6 +37,7 @@ pub struct ClientConfig {
     pub application_id_env: str = "DISCORD_APPLICATION_ID",
     pub guild_id_env: str = "DISCORD_GUILD_ID",
     pub shutdown_grace_ms: u64 = 5_000u64,
+    pub log_level: LogLevel = LogLevel.Off,
 }
 
 pub fn ClientConfig.default() -> ClientConfig { ClientConfig {} }
@@ -306,11 +307,14 @@ pub struct Client {
     pub routes: Vec<Route> = [],
     pub component_routes: Vec<ComponentRoute> = [],
     pub module_hooks: Vec<ModuleHooks> = [],
+    pub task_scheduler: TaskScheduler = TaskScheduler {},
     pub builtins: bool = false,
     pub token_env: str = "DISCORD_BOT_TOKEN",
     pub application_id_env: str = "DISCORD_APPLICATION_ID",
     pub guild_id_env: str = "DISCORD_GUILD_ID",
     pub shutdown_grace_ms: u64 = 5_000u64,
+    pub log_level: LogLevel = LogLevel.Off,
+    pub log_handler: Option<fn(LogRecord)> = .None,
 }
 
 pub fn Client.new(config: ClientConfig) -> Client {
@@ -326,6 +330,7 @@ pub fn Client.new(config: ClientConfig) -> Client {
         application_id_env: config.application_id_env.clone(),
         guild_id_env: config.guild_id_env.clone(),
         shutdown_grace_ms: config.shutdown_grace_ms,
+        log_level: config.log_level,
     }
 }
 

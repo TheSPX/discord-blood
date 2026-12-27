@@ -175,6 +175,10 @@ priv fn work(token: str, job: Delivery) needs { WorkerLimits, DeliveryCount, htt
         return
     }
     if job.edit.len() == 0u64 && job.actions.len() > 0u64 {
+        if job.expires != 0u64 && std.sys.Clock.now() >= job.expires {
+            DeliveryCount.expired_job()
+            return
+        }
         deliver_actions(token, job.actions)
         return
     }

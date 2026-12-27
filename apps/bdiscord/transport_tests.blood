@@ -138,6 +138,7 @@ priv layer ScriptedGateway(move steps: Vec<ScriptStep>, step_ns: u64): GatewayTr
 
 priv service SignallingCtrl {
     fn wait_ready();
+    fn wait_tick();
     fn release_wait();
 }
 
@@ -146,6 +147,7 @@ priv service SignallingCtrl {
 priv layer SignallingGateway(move steps: Vec<ScriptStep>, step_ns: u64): GatewayTransport, SignallingCtrl needs { std.sim.ClockCtrl } {
     let state: std.sync.Mutex<ScriptedState> = scripted_state_new(move steps, step_ns)
     let ready: std.sync.Latch = std.sync.Latch.new(1u64)
+    let tick_seen: std.sync.Latch = std.sync.Latch.new(1u64)
     let release: std.sync.Latch = std.sync.Latch.new(1u64)
     defer scripted_shutdown(move state)
 
@@ -184,6 +186,7 @@ priv layer SignallingGateway(move steps: Vec<ScriptStep>, step_ns: u64): Gateway
             false
         })
         if wait_release {
+            tick_seen.count_down()
             release.wait()
             return .Ok(Option.Some(GatewayEvent.Other))
         }
@@ -230,6 +233,7 @@ priv layer SignallingGateway(move steps: Vec<ScriptStep>, step_ns: u64): Gateway
     }
 
     fn wait_ready() { ready.wait() }
+    fn wait_tick() { tick_seen.wait() }
     fn release_wait() { release.count_down() }
 }
 
@@ -633,6 +637,7 @@ test "cooperative stop during an active session closes normally and reports stop
         let report = scope {
             let stopper = fork {
                 SignallingCtrl.wait_ready()
+                SignallingCtrl.wait_tick()
                 control.stop()
                 SignallingCtrl.release_wait()
             }
@@ -646,6 +651,42 @@ test "cooperative stop during an active session closes normally and reports stop
         assert report.close == CLOSE_REQUESTED
         let _ = std.sync.Channel.into_vec(move urgent)
         let _ = std.sync.Channel.into_vec(move jobs)
+        let _ = std.sync.Channel.into_vec(move gate)
+    }
+}
+
+test "scheduled task enqueues while online and stops with the gateway" {
+    let steps: Vec<ScriptStep> = [
+        script_hello_interval(2000u64),
+        script_ready(),
+    ]
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    provide { std.sim.SimClockStore, std.sys.Clock.Live, SignallingGateway(move steps, 0u64), RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let urgent = std.sync.Channel.new<Delivery>(4)
+        let jobs = std.sync.Channel.new<Delivery>(4)
+        let control = RunControl.new()
+        let bot = Client {}
+        let spec = TaskSpec.new("tick", 0u64)
+        spec.action("POST", "/channels/2/messages", "{}")
+        assert bot.task(spec).is_ok()
+        let report = scope {
+            let stopper = fork {
+                SignallingCtrl.wait_ready()
+                SignallingCtrl.wait_tick()
+                control.stop()
+                SignallingCtrl.release_wait()
+            }
+            let result = listen_loop_controlled(bot, "token", 4u64, urgent, jobs, gate, control)
+            let _ = std.tasks.Task.join(move stopper)
+            result
+        }
+        assert report.completion == RUN_STOPPED && report.tasks.enqueued == 1u64
+        let pending = std.sync.Channel.into_vec(move jobs)
+        assert pending.len() == 1u64 && pending[0].actions.len() == 1u64
+        let _ = std.sync.Channel.into_vec(move urgent)
         let _ = std.sync.Channel.into_vec(move gate)
     }
 }

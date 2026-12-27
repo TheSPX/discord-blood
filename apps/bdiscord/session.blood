@@ -67,6 +67,8 @@ pub struct RunReport {
     pub metrics: GatewayMetrics = GatewayMetrics {},
     /// What the delivery workers did during this run (counters only, no identifiers).
     pub delivery: DeliveryMetrics = DeliveryMetrics {},
+    /// What the bounded task scheduler did during this run.
+    pub tasks: TaskMetrics = TaskMetrics {},
     pub ok: bool = false,
     pub established: bool = false,
     pub fatal: bool = false,
@@ -103,6 +105,7 @@ pub fn RunReport.diagnostics_json(r: RunReport) -> str {
     out.push(",\"close\":${json_string(r.close)}")
     out.push(",\"gateway\":{\"connections\":${r.metrics.connections},\"ready\":${r.metrics.ready},\"acks\":${r.metrics.acks},\"resume_sent\":${r.metrics.resume_sent},\"resumed\":${r.metrics.resumed},\"interrupted\":${if r.metrics.interrupted { "true" } else { "false" }},\"recovered\":${if r.metrics.recovered { "true" } else { "false" }},\"recovery_acks\":${r.metrics.recovery_acks}}")
     out.push(",\"delivery\":{\"acknowledgements_succeeded\":${r.delivery.acknowledgements_succeeded},\"acknowledgements_failed\":${r.delivery.acknowledgements_failed},\"deliveries_succeeded\":${r.delivery.deliveries_succeeded},\"deliveries_failed\":${r.delivery.deliveries_failed},\"rate_limited\":${r.delivery.rate_limited},\"queue_saturated\":${r.delivery.queue_saturated},\"expired_jobs\":${r.delivery.expired_jobs},\"duplicate_interactions\":${r.delivery.duplicate_interactions}}")
+    out.push(",\"tasks\":{\"due\":${r.tasks.due},\"enqueued\":${r.tasks.enqueued},\"skipped\":${r.tasks.skipped},\"saturated\":${r.tasks.saturated},\"cancelled\":${r.tasks.cancelled},\"finished\":${r.tasks.finished},\"timed_out\":${r.tasks.timed_out}}")
     out.push(",\"unfinished_jobs\":${r.unfinished_jobs},\"unfinished_acks\":${r.unfinished_acks}}")
     out
 }
@@ -175,6 +178,7 @@ pub fn merge_worker_failure(move outcome: RunReport, workers: WorkerStatus) -> R
         unfinished_acks: outcome.unfinished_acks,
         metrics: outcome.metrics,
         delivery: outcome.delivery,
+        tasks: outcome.tasks,
         transcript: transcript,
     }
 }

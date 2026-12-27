@@ -542,6 +542,8 @@ priv fn listen_loop_controlled(bot: Client, token: str, seconds: u64, urgent: st
     let deadline: u64 = std.sys.Clock.now() + seconds * 1_000_000_000u64
     let stream = StreamState { collectors: bot.collectors.clone() }
     let reminders = bot.schedule.clone()
+    let tasks = bot.task_scheduler.clone()
+    let task_metrics = TaskMetrics {}
     let seen = InteractionSeen { cap: 512 }
     // Protocol state lives in GatewaySession (session.blood); this loop only does I/O.
     let machine = GatewaySession.new(bot.shard_id, bot.shard_count, bot.intents)
@@ -552,6 +554,7 @@ priv fn listen_loop_controlled(bot: Client, token: str, seconds: u64, urgent: st
     // How the last socket was released (CLOSE_* in session.blood).
     let metrics = GatewayMetrics {}
     let close_state = "none"
+    let _ = bot.log(LogLevel.Info, "gateway", "starting", [("shard", "${bot.shard_id}")])
     let start_event = LifecycleEvent { phase: LifecyclePhase.Starting, shard_id: bot.shard_id, shard_count: bot.shard_count }
     if emit_lifecycle(bot, start_event) is .Err(_) {
         return RunReport { invalid: true, transcript: "lifecycle starting hook failed\n" }
@@ -625,6 +628,10 @@ priv fn listen_loop_controlled(bot: Client, token: str, seconds: u64, urgent: st
                 if hb_err is .Some(m) { out.push("heartbeat failed: $m\n"); disc = "transport"; break }
             }
             if online && bot.shard_id == 0 && reminders.items.len() > 0 { let _ = reminders.tick(now,jobs) }
+            if online && bot.shard_id == 0 && tasks.items.len() > 0 {
+                let tick = tasks.tick(now, jobs)
+                task_metrics = task_metrics.record(tick)
+            }
             let dl: u64 = std.sys.Clock.now() + 500_000_000u64
             let ev: Result<Option<GatewayEvent>, GatewayTransportError> = try {
                 .Ok(GatewayTransport.next_event(conn, dl)?)
@@ -671,6 +678,7 @@ priv fn listen_loop_controlled(bot: Client, token: str, seconds: u64, urgent: st
                             // Initial READY keeps configured collectors; a replacement session cancels them.
                             if stream.session_ready() { stream.cancel_all() }
                             out.push("${machine.reason}\n")
+                            let _ = bot.log(LogLevel.Info, "gateway", "ready", [("shard", "${bot.shard_id}")])
                             let ready_event = LifecycleEvent { phase: LifecyclePhase.Ready, shard_id: bot.shard_id, shard_count: bot.shard_count }
                             if emit_lifecycle(bot, ready_event) is .Err(_) {
                                 out.push("lifecycle ready hook failed\n")
@@ -760,6 +768,7 @@ priv fn listen_loop_controlled(bot: Client, token: str, seconds: u64, urgent: st
     }
     stream.cancel_all()
     if stopped {
+        let _ = bot.log(LogLevel.Info, "gateway", "stopping", [("shard", "${bot.shard_id}")])
         let stopping_event = LifecycleEvent { phase: LifecyclePhase.Stopping, shard_id: bot.shard_id, shard_count: bot.shard_count }
         if emit_lifecycle(bot, stopping_event) is .Err(_) { out.push("lifecycle stopping hook failed\n") }
     }
@@ -775,6 +784,7 @@ priv fn listen_loop_controlled(bot: Client, token: str, seconds: u64, urgent: st
     let completion = run_completion(signals)
     let report = outcome_report(signals, completion, machine.fatal_code, out)
     report.metrics = metrics
+    report.tasks = task_metrics
     report.close = close_state.clone()
     report
 }

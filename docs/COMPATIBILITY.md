@@ -48,6 +48,26 @@ Blood 0.0.24 function pointers are not `Portable` and cannot cross the bounded w
 
 `ComponentRoute` parameters are routing data only. Ownership (`owner_param`), permission masks (`require_permission`) and `Check`s are evaluated server-side before the handler runs. Handlers must still verify resource ownership and authorization through their own server-side lookups; custom-id parameters never replace those checks.
 
+## Scheduled tasks (M5)
+
+Blood 0.0.24 function pointers are neither `Shareable` nor `Portable`; they cannot be captured by a concurrent task or stored in the bounded worker queues. Scheduled work is therefore a bounded, declarative `TaskSpec` of REST actions executed by the existing delivery worker, not an arbitrary background callback.
+
+- At most 32 tasks per client; at most 8 REST actions per task.
+- `TaskScheduler.tick` is non-blocking: it only uses `try_send` into the bounded delivery queue, so Gateway heartbeats and urgent acknowledgements are not blocked.
+- Default drift policy skips missed intervals; `catch_up` advances from the old deadline one occurrence per tick.
+- `timeout_ms` reports late scheduling as `TaskMetrics.timed_out` and bounds queued action expiry; expired queued actions are counted in `DeliveryMetrics.expired_jobs`.
+- Queue saturation is counted in `TaskMetrics.saturated` and `skipped`; no catch-up burst is generated.
+- Cancellation is cooperative: `Client.cancel_task` marks a task cancelled for the next tick; `RunControl` stops scheduling at shutdown. Forced termination is not supported.
+- `RunReport.tasks` and `diagnostics_json` report task counters; `merge_worker_failure` preserves them.
+
+## Structured logging and diagnostics (M6)
+
+- `LogLevel` (`Off`, `Error`, `Warn`, `Info`, `Debug`, `Trace`), `LogRecord`, `Logger`, `Client.on_log`, `Client.log`.
+- Default `ClientConfig.log_level` is `Off`; disabled logging is a fast path.
+- `LogRecord.redacted()` replaces values for credential-like field keys (`token`, `secret`, `authorization`, `password`, `cookie`, `url`, `credential`) before a sink sees them. SDK-emitted messages never include tokens.
+- `Client.describe()` and `Client.diagnostics()` expose identifier-free static configuration/counts; live run counters remain in `RunReport.diagnostics_json`.
+- Structured logs are emitted for Gateway lifecycle and command rejections. Worker delivery diagnostics remain the existing bounded counters and stderr messages because function-pointer sinks cannot cross the worker queues.
+
 ## Verification
 
 - `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello`

@@ -50,6 +50,7 @@ pub fn Client.on_failure(mut bot: Client, handler: fn(CommandFailure) -> str) {
 priv fn rejected_with(bot: Client,handler: Option<fn(CommandFailure) -> str>,e: Event,kind: str,detail: str,wait: u64) -> Option<Reply> {
     if e.kind == "autocomplete" { return .Some(suggestions([])) }
     let failure = CommandFailure {kind:kind.clone(),command:e.name.clone(),detail:detail.clone(),retry_ms:wait}
+    let _ = bot.log(LogLevel.Warn, "command", "command rejected", [("kind", kind.clone()), ("command", e.name.clone())])
     let message = if handler is .Some(render) {
         render(failure).clone()
     } else if bot.failure_handler is .Some(render) {
@@ -69,6 +70,7 @@ priv fn rejected(bot: Client,e: Event,kind: str,detail: str,wait: u64) -> Option
 priv fn rejected_error(bot: Client,handler: Option<fn(CommandFailure) -> str>,e: Event,err: CommandError) -> Option<Reply> {
     if e.kind == "autocomplete" { return .Some(suggestions([])) }
     let failure = err.to_failure(e.name)
+    let _ = bot.log(LogLevel.Warn, "command", "command rejected", [("kind", failure.kind.clone()), ("command", e.name.clone())])
     let message = if handler is .Some(render) {
         render(failure).clone()
     } else if bot.failure_handler is .Some(render) {
