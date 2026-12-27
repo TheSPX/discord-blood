@@ -45,8 +45,13 @@ pub fn Collector.reaction(scope: CollectorScope, message: str, emoji: str, until
     Collector { kind:"reaction", channel:scope.channel.clone(), author:scope.author.clone(), message_id:message.clone(), emoji:emoji.clone(), until_ms:until_ms, limit:limit }
 }
 
-/// Register a validated collector on this client before starting. Returns false for invalid input.
+/// Maximum collectors registered on one client.
+pub const MAX_COLLECTORS: u64 = 256u64;
+
+/// Register a validated collector on this client before starting. Returns false for invalid input
+/// or when the client already holds [[MAX_COLLECTORS]] collectors.
 pub fn Client.collect(mut bot: Client, c: Collector) -> bool {
+    if bot.collectors.len() >= MAX_COLLECTORS { return false }
     if !valid_id(c.channel) || !valid_id(c.author) || c.until_ms == 0u64 || c.limit == 0u64 || c.limit > 100u64 { return false }
     if c.kind != "" && c.kind != "button" && c.kind != "select" && c.kind != "modal" && c.kind != "reaction" { return false }
     if c.kind == "reaction" {

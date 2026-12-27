@@ -31,6 +31,15 @@ pub fn Webhook.new(id: str, token: str) -> Webhook {
     Webhook { id: id.clone(), token: token.clone() }
 }
 
+priv fn valid_webhook_token(token: str) -> bool {
+    if token.len() == 0u64 || token.len() > 128u64 { return false }
+    for i in 0..token.len() {
+        let c = token.byte(i)
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-') { return false }
+    }
+    true
+}
+
 pub fn Webhook.from_url(url: str) -> Result<Webhook, str> {
     if !url.contains("/webhooks/") { return .Err("invalid webhook url") }
     let at = std.text.find(url, "/webhooks/") ?? 0u64
@@ -39,12 +48,12 @@ pub fn Webhook.from_url(url: str) -> Result<Webhook, str> {
     if parts.len() < 2u64 { return .Err("invalid webhook url") }
     let id = parts.get(0) ?? ""
     let token = parts.get(1) ?? ""
-    if !valid_id(id) || token.len() == 0u64 { return .Err("invalid webhook url") }
+    if !valid_id(id) || !valid_webhook_token(token) { return .Err("invalid webhook url") }
     .Ok(Webhook { id: id.clone(), token: token.clone() })
 }
 
 priv fn valid_webhook(w: Webhook) -> bool {
-    valid_id(w.id) && w.token.len() > 0u64
+    valid_id(w.id) && valid_webhook_token(w.token)
 }
 
 priv fn webhook_message_ok(message: MessageBuilder) -> Result<(), str> {

@@ -120,10 +120,21 @@ priv fn webhook_token_path(path: str) -> bool {
     true
 }
 
+/// Whether `path` is a safe relative Discord REST path: starts with one `/`, has no `//` or
+/// `..` traversal, and contains no control characters or backslashes.
+priv fn valid_rest_path(path: str) -> bool {
+    if !path.starts_with("/") || path.starts_with("//") || path.contains("..") { return false }
+    for i in 0..path.len() {
+        let c = path.byte(i)
+        if c < 0x20u8 || c == 0x7Fu8 || c == '\\' { return false }
+    }
+    true
+}
+
 /// One HTTP attempt: authorized request, [[rest_timeout]], reply read as text with its
 /// rate-limit headers. Never sleeps and never retries.
 priv fn rest_attempt(call: RestRequest) -> Result<RestReply, str> needs { http.Client } {
-    if !call.path.starts_with("/") || call.path.starts_with("//") || call.path.contains("..") { return .Err("invalid REST path") }
+    if !valid_rest_path(call.path) { return .Err("invalid REST path") }
     if call.method != "GET" && call.method != "POST" && call.method != "PATCH" && call.method != "DELETE" && call.method != "PUT" { return .Err("unsupported HTTP method") }
     let url: str = api_url(call.path)
     let base: http.ClientRequest = if call.method == "GET" {

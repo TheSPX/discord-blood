@@ -17,7 +17,7 @@ pub const MAX_REST_ACTIONS: u64 = 8u64;
 
 pub fn rest_action_valid(a: RestAction) -> bool {
     if a.method != "GET" && a.method != "POST" && a.method != "PATCH" && a.method != "PUT" && a.method != "DELETE" { return false }
-    if !a.path.starts_with("/") || a.path.len() > 512u64 { return false }
+    if !valid_rest_path(a.path) || a.path.len() > 512u64 { return false }
     if a.body.len() > 16_384u64 || a.reason.len() > 512u64 { return false }
     true
 }

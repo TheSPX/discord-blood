@@ -138,6 +138,9 @@ pub layer GatewayTransport.Live: GatewayTransport needs { std.sys.Net, std.sys.P
 
     fn connect(url: str, now: u64) -> Result<u64, GatewayTransportError> {
         let _ = now
+        if trusted_resume(url).len() == 0u64 {
+            return .Err(GatewayTransportError { detail: "untrusted gateway url", kind: GatewayTransportErrorKind.Protocol })
+        }
         let cfg: http.WsDialConfig = http.WsDialConfig {}
         let dial: Result<http.WsConn, GatewayTransportError> = try {
             .Ok(http.WsConn.connect(url, [], Option.None, cfg)?)

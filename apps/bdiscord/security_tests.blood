@@ -118,3 +118,42 @@ test "security: live transport slot lookup handles compacted ids" {
     assert live_find_slot(2u64, [1u64,3u64]) is .None
     assert live_find_slot(0u64, [1u64,3u64]) is .None
 }
+
+test "security: REST path validation rejects traversal and control characters" {
+    assert rest_action_valid(RestAction { method:"GET", path:"/channels/2" })
+    assert !rest_action_valid(RestAction { method:"GET", path:"/channels/../users" })
+    assert !rest_action_valid(RestAction { method:"GET", path:"//evil" })
+    assert !rest_action_valid(RestAction { method:"GET", path:"/channels/2\r\nX: y" })
+    assert !rest_action_valid(RestAction { method:"GET", path:"/channels\\2" })
+}
+
+test "security: webhook tokens reject path and query characters" {
+    assert valid_webhook_token("tok")
+    assert valid_webhook_token("secret-token_1")
+    assert !valid_webhook_token("")
+    assert !valid_webhook_token("tok/en")
+    assert !valid_webhook_token("tok?wait=true")
+    assert !valid_webhook_token("tok\n")
+    assert Webhook.from_url("https://discord.com/api/webhooks/123/token").is_ok()
+    assert Webhook.from_url("https://discord.com/api/webhooks/123/tok?wait=true").is_err()
+    assert trusted_resume(GATEWAY_URL) == "wss://gateway.discord.gg"
+}
+
+test "security: get_cached does not cache webhook token paths" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_get("/api/v10/webhooks/1/tok/messages/9",200,"{}")
+        let api = Rest.new("")
+        assert api.get_cached("/webhooks/1/tok/messages/9",1).is_ok()
+        assert api.get_cached("/webhooks/1/tok/messages/9",2).is_ok()
+        assert http.ClientStubCtrl.request_count() == 2u64
+    }
+}
+
+test "security: collector registration is bounded" {
+    let bot = Client {}
+    for i in 0..MAX_COLLECTORS {
+        assert bot.collect(Collector { channel:"1", author:"2", until_ms:100u64, limit:1u64 })
+    }
+    assert !bot.collect(Collector { channel:"1", author:"2", until_ms:100u64, limit:1u64 })
+}
