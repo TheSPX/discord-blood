@@ -205,3 +205,5 @@ Contributions are welcome. Keep the SDK and tests Blood-native, preserve existin
 ## License
 
 Discord Blood is released under the [MIT License](LICENSE). Upstream notices for bundled Blood dependencies are in [licenses/THIRD-PARTY-NOTICES.md](licenses/THIRD-PARTY-NOTICES.md) and [licenses/UNICODE-LICENSE.txt](licenses/UNICODE-LICENSE.txt). The historical `vendor/blood-6e78ffe/` snapshot is preserved for reference and attribution and is not part of the workspace build.
+
+Made with ♥ by Ayouboto.
