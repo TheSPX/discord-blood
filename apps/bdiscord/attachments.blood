@@ -42,13 +42,29 @@ pub fn Attachment.parse(d: std.json.Value) -> Option<Attachment> {
     })
 }
 
-@derive(std.Eq, std.Show)
+@derive(std.Eq)
 pub struct FileUpload {
     pub name: str,
     pub data: Vec<u8> = [],
     pub description: str = "",
     pub content_type: str = "application/octet-stream",
     pub spoiler: bool = false,
+}
+
+impl std.Show for FileUpload {
+    fn show(x: FileUpload, mut s: str) {
+        s.push("FileUpload { name: ")
+        s.push(x.name)
+        s.push(", size: ")
+        s.push("${x.data.len()}")
+        s.push(", description: ")
+        s.push(x.description)
+        s.push(", content_type: ")
+        s.push(x.content_type)
+        s.push(", spoiler: ")
+        s.push(if x.spoiler { "true" } else { "false" })
+        s.push(" }")
+    }
 }
 
 pub fn FileUpload.new(name: str, data: Vec<u8>) -> FileUpload {

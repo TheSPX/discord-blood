@@ -2051,7 +2051,8 @@ pub fn ModalBuilder.color(mut m: ModalBuilder, id: str, label: str, required: bo
 /// Adds a File Upload component (type 19) wrapped in a Label (type 18). `min_values` and
 /// `max_values` are 0..=10; `required` defaults to true on Discord and `min_values` must be at
 /// least 1 when required. `file_types` accepts `image`, `video`, `audio` or dot-prefixed
-/// extensions, at most 10 entries.
+/// extensions, at most 10 entries. `file_types` filters by file extension only; it does not
+/// establish file-content safety or replace server-side validation.
 pub fn ModalBuilder.file_upload(mut m: ModalBuilder, id: str, label: str, min_values: u64, max_values: u64, required: bool, file_types: Vec<str>) {
     if m.invalid { return }
     if !valid_custom_id(id) || min_values > 10u64 || max_values == 0u64 || max_values > 10u64 || min_values > max_values || (required && min_values == 0u64) || file_types.len() > 10u64 {

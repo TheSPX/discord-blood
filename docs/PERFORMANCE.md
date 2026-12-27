@@ -76,6 +76,23 @@ Same machine, same benchmark source. Run-to-run wall-clock variance on this mach
 
 The audit-parse improvement comes from reading JSON fields through borrowed views (`get_view`) instead of cloning values (`json_field`). The dispatch delta is the cost of the larger 0.12 `Event` model: the six large new snapshot fields (AutoModeration rule/execution, stage instance, soundboard sound, entitlement, subscription) are stored as raw JSON strings and parsed lazily by the typed accessors, which removed most of the initial regression (the first 0.12 run measured empty-handler dispatch at ~172 ns and slash_1 at ~318 ns before this change). Allocations are unchanged on every path except audit parsing. All deltas are within the documented 15% wall-clock tolerance.
 
+### Migration-only vs final candidate attribution (Blood 0.0.24)
+
+To separate compiler effects from SDK changes, the migration-only commit `0d3dc01` (0.11.0 code on Blood 0.0.24) and final candidate `15951ff` were benchmarked with the same Blood 0.0.24 binary, fixtures, build settings and three full runs each (`--samples 10 --min-ms 200 --json`). Medians of the three run medians:
+
+| Benchmark | 0.11.0 / Blood 0.0.22 | `0d3dc01` / Blood 0.0.24 | `15951ff` / Blood 0.0.24 | Compiler effect (0.11.0 → `0d3dc01`) | SDK effect (`0d3dc01` → `15951ff`) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `bench_audit_parse` | 1491.04 ns | 1447.38 ns | 260.14 ns | -2.9% | **-82.0%** (48 → 7 allocs) |
+| `bench_dispatch_empty_handler` | 143.61 ns | 135.49 ns | 158.16 ns | -5.7% | +16.7% (0 allocs) |
+| `bench_dispatch_slash_1` | 280.79 ns | 282.62 ns | 304.97 ns | +0.7% | +7.9% (6 allocs) |
+| `bench_dispatch_slash_10` | 334.08 ns | 332.02 ns | 350.49 ns | -0.6% | +5.6% (6 allocs) |
+| `bench_dispatch_slash_100` | 704.19 ns | 726.35 ns | 795.96 ns | +3.1% | +9.6% (6 allocs) |
+| `bench_multipart_build` | 346.67 ns | 299.50 ns | 303.67 ns | -13.6% | +1.4% (14 allocs) |
+| `bench_cache_put` | 2189.19 ns | 2299.22 ns | 2311.86 ns | +5.0% | +0.6% (2 allocs) |
+| `bench_percent_encode` | 47.79 ns | 48.30 ns | 49.40 ns | +1.1% | +2.3% (2 allocs) |
+
+**Conclusion:** Blood 0.0.24 itself is neutral to slightly faster on the 0.11.0 code (dispatch within ±6%, audit parse -2.9%, multipart -13.6%). The remaining dispatch cost is SDK-related `Event` growth from the new 0.12 fields, not the compiler. The 100-command benchmark was investigated specifically: in three full-suite runs it moved from 726.35 ns (`0d3dc01`) to 795.96 ns (`15951ff`), **+9.6%**, and four additional dispatch-only runs measured 735.7–807.0 ns (`0d3dc01`) vs 758.8–784.8 ns (`15951ff`), a median delta of roughly +2–5%. It stays within the documented 15% tolerance; the earlier apparent >15% observation was run-to-run variance, not a reproducible regression. No broad optimization rewrite was started. The empty-handler delta (+16.7% vs migration-only, still 0 allocations) is the constant cost of copying the larger `Event` into handler calls; the lazy raw-JSON snapshots already removed most of the initial growth.
+
 ### Startup (process wall clock)
 
 Ten runs each on the same machine, measured with PowerShell `Measure-Command` around the built executable (includes process creation):

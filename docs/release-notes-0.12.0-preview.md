@@ -55,7 +55,7 @@ Discord Blood is a Discord SDK and bot CLI written entirely in Blood. Version 0.
 - Shared client themes: `SharedClientTheme`, `MessageBuilder.shared_client_theme` with color/angle/mix/base-theme validation.
 - Attachment spoilers: `FileUpload.spoiler`, `MessageBuilder.keep_attachment_spoiler` and `is_spoiler` metadata.
 - Expanded `Message` parsing: `message_reference`, `message_snapshots`, `sticker_items`, `shared_client_theme`, `flags`, `type`, `webhook_id`, `edited_timestamp`, `pinned` and raw `referenced_message`.
-- File Upload modal components: `ModalBuilder.file_upload` builds a type 19 File Upload inside a Label (type 18) with `min_values`, `max_values`, `required` and `file_types` validation; modal submissions resolve uploaded attachments through `Event.values_for` and `Event.attachments`.
+- File Upload modal components: `ModalBuilder.file_upload` builds a type 19 File Upload inside a Label (type 18) with `min_values`, `max_values`, `required` and `file_types` validation; modal submissions resolve uploaded attachments through `Event.values_for` and `Event.attachments`. Discord's `file_types` filters by file extension only and does not establish file-content safety; validate uploaded content server-side. `FileUpload` Show output reports metadata only and excludes uploaded bytes.
 - Channel extras: `Rest.channel_member_permissions`, `Rest.channel_role_permissions`, `Rest.set_voice_status`, `Rest.follow_channel` (`FollowedChannel`), `Rest.add_group_recipient` (`GroupDmRecipient`) and `Rest.remove_group_recipient`.
 - Gateway event `VOICE_CHANNEL_STATUS_UPDATE` populates `Event.channel`/`guild`/`text` and invalidates the REST cache.
 
@@ -66,14 +66,16 @@ Discord Blood is a Discord SDK and bot CLI written entirely in Blood. Version 0.
 
 ### Final engineering review fixes
 - `GroupDmRecipient` Show output now redacts `access_token` (matching `Webhook` token redaction).
+- `FileUpload` Show output now reports metadata (`name`, `size`, `description`, `content_type`, `spoiler`) and excludes uploaded bytes.
+- Discord's File Upload `file_types` filters by file extension only and does not establish file-content safety; validate uploaded content server-side.
 - AutoModeration keyword-preset metadata now parses numeric `presets` correctly; rule edits validate per-action metadata (timeout bounds, alert channel ids, custom message limits).
 - Raw modal validation now enforces File Upload `required`/`min_values` rules and validates `file_types` (max 10, `image`/`video`/`audio` or dot-prefixed extensions).
 - `GatewayTransport.Live` rejects connection id `0` without unsigned underflow and maps WebSocket errors to redacted detail labels (no URL, host or token).
 - `MessageSnapshot.parse` rejects non-object payloads; `Message.referenced_message` stays empty for JSON `null`.
-- Added 5 focused regression tests (434 total).
+- Added 6 focused regression tests (435 total).
 
 ### Examples, benchmarks and docs
-- Added 41 new native tests (434 total), including `automod_tests.blood`, `guild_settings_tests.blood`, `stage_soundboard_tests.blood`, `monetization_tests.blood`, `transport_tests.blood`, `verify_tests.blood`, `message_extras_tests.blood` and `channel_extras_tests.blood`.
+- Added 42 new native tests (435 total), including `automod_tests.blood`, `guild_settings_tests.blood`, `stage_soundboard_tests.blood`, `monetization_tests.blood`, `transport_tests.blood`, `verify_tests.blood`, `message_extras_tests.blood` and `channel_extras_tests.blood`.
 - Updated `docs/API.md`, `docs/MIGRATION.md`, `docs/PERFORMANCE.md`, `docs/TESTING.md`, `docs/ROADMAP.md`, `README.md`, `CHANGELOG.md` and `docs/INSTALL.md`.
 
 ## Verification
@@ -84,7 +86,7 @@ Windows x86-64, Blood 0.0.24:
 | --- | --- |
 | `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: check` |
 | `blood lint apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: 0 lint findings` |
-| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=434 executed=434 passed=434 failed=0 skipped=0 refused=0` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=435 executed=435 passed=435 failed=0 skipped=0 refused=0` |
 | `blood bench apps/bdiscord-bench --samples 10 --min-ms 200 --json` | 23 benchmarks, exit 0 |
 | `blood build --dev apps/bdiscord-cli -o bdiscord` | ok |
 | `blood build --dev apps/hello -o showcase` | ok |
@@ -93,7 +95,7 @@ Windows x86-64, Blood 0.0.24:
 | Independent Git-package consumer | 6 verified dependencies, check ok, lint `ok: 0 lint findings`, tests 4/4, build ok, run without token exits 2 |
 | Management tour | check/build/offline run ok |
 
-The 393 v0.11.0 baseline tests remain present (0 missing); 41 new tests bring the total to 434.
+The 393 v0.11.0 baseline tests remain present (0 missing); 42 new tests bring the total to 435.
 
 **Not verified:** Linux x86-64 and GitHub Actions. The GitHub Actions billing restriction is unresolved; CI workflows were preserved but not executed. Live Discord operations were not performed. Do not treat Windows results as cross-platform verification.
 

@@ -16,6 +16,17 @@ test "attachments parse from messages and resolved interactions" {
     assert e.attachments().len() == 1u64 && e.attachments()[0].filename == "a.txt"
 }
 
+test "file upload show reports metadata without uploaded bytes" {
+    let f = FileUpload.new("secret.txt", b"top-secret-bytes")
+    f.description("notes")
+    f.content_type("text/plain")
+    f.spoiler(true)
+    let text = "${f}"
+    assert text.contains("secret.txt") && text.contains("size: 16") && text.contains("notes")
+    assert text.contains("text/plain") && text.contains("spoiler: true")
+    assert !text.contains("top-secret") && !text.contains("116, 111")
+}
+
 test "message builder attaches files and includes metadata" {
     let m = MessageBuilder.new()
     m.content("Files")

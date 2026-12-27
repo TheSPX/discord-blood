@@ -66,7 +66,7 @@ All additions are additive; existing 0.11 calls keep working.
 | `SharedClientTheme`, `MessageBuilder.shared_client_theme` | Validated shared client theme (up to 5 hex colors, angle ≤ 360, mix ≤ 100, base theme ≤ 4). |
 | `FileUpload.spoiler`, `MessageBuilder.keep_attachment_spoiler` | Spoiler metadata for new and kept attachments. |
 | `MessageReference`, `MessageSnapshot`, `StickerItem`, expanded `Message` | Parsed references, snapshots, sticker items, shared client theme, flags, type, webhook id, edited timestamp, pinned flag and raw referenced message. |
-| `ModalBuilder.file_upload` | File Upload component (type 19) inside a Label (type 18) with `min_values`/`max_values` 0–10, `required` rules and up to 10 `file_types` (`image`, `video`, `audio` or dot-prefixed extensions). |
+| `ModalBuilder.file_upload` | File Upload component (type 19) inside a Label (type 18) with `min_values`/`max_values` 0–10, `required` rules and up to 10 `file_types` (`image`, `video`, `audio` or dot-prefixed extensions). `file_types` filters by file extension only and does **not** establish file-content safety; validate uploaded content server-side. |
 | `Rest.channel_member_permissions`, `Rest.channel_role_permissions` | Computed member/role permissions with `implicit` query flag. |
 | `Rest.set_voice_status` | Set or clear a voice channel status (≤ 500 characters, audit-log reason). |
 | `Rest.follow_channel`, `FollowedChannel` | Follow an announcement channel into a target channel. |
