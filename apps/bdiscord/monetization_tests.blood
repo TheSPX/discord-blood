@@ -1,0 +1,104 @@
+namespace bdiscord;
+
+priv fn mon_entitlement_json() -> str {
+    r#"{"id":"10","sku_id":"20","application_id":"30","user_id":"40","promotion_id":null,"type":8,"deleted":false,"gift_code_flags":0,"consumed":false,"starts_at":"2022-09-14T17:00:18.704163+00:00","ends_at":"2022-10-14T17:00:18.704163+00:00","guild_id":"50","subscription_id":"60"}"#
+}
+
+priv fn mon_sku_json() -> str {
+    r#"{"id":"20","type":5,"dependent_sku_id":null,"application_id":"30","manifest_labels":null,"access_type":1,"name":"Test Premium","features":[],"release_date":null,"premium":false,"slug":"test-premium","flags":128,"show_age_gate":false}"#
+}
+
+priv fn mon_subscription_json() -> str {
+    r#"{"id":"60","user_id":"40","sku_ids":["20"],"entitlement_ids":["10"],"renewal_sku_ids":null,"current_period_start":"2024-08-27T19:48:44.406602+00:00","current_period_end":"2024-09-27T19:48:44.406602+00:00","status":0,"canceled_at":null}"#
+}
+
+test "entitlement SKU and subscription parse from Discord payloads" {
+    let .Ok(ed) = decode_json(mon_entitlement_json()) else { assert false; return }
+    let .Some(e) = Entitlement.parse(ed) else { assert false; return }
+    assert e.id == "10" && e.sku_id == "20" && e.application_id == "30" && e.user_id == "40"
+    assert e.kind == 8u64 && !e.deleted && !e.consumed && e.guild_id == "50" && e.subscription_id == "60"
+    assert e.starts_at == "2022-09-14T17:00:18.704163+00:00" && e.ends_at == "2022-10-14T17:00:18.704163+00:00"
+    let .Ok(sd) = decode_json(mon_sku_json()) else { assert false; return }
+    let .Some(s) = SKU.parse(sd) else { assert false; return }
+    assert s.id == "20" && s.kind == 5u64 && s.application_id == "30" && s.name == "Test Premium"
+    assert s.slug == "test-premium" && s.flags == 128u64 && s.access_type == 1u64 && !s.premium && !s.show_age_gate
+    let .Ok(subd) = decode_json(mon_subscription_json()) else { assert false; return }
+    let .Some(sub) = Subscription.parse(subd) else { assert false; return }
+    assert sub.id == "60" && sub.user_id == "40" && sub.sku_ids.len() == 1u64 && sub.sku_ids[0] == "20"
+    assert sub.entitlement_ids.len() == 1u64 && sub.entitlement_ids[0] == "10"
+    assert sub.renewal_sku_ids.len() == 0u64 && sub.status == 0u64 && sub.canceled_at == ""
+    assert sub.current_period_start == "2024-08-27T19:48:44.406602+00:00"
+}
+
+test "entitlement test create validates owner type and ids" {
+    let c = EntitlementTestCreate.new("20", "40", 2u64)
+    let .Ok(body) = c.build() else { assert false; return }
+    assert body == "{\"sku_id\":\"20\",\"owner_id\":\"40\",\"owner_type\":2}"
+    assert EntitlementTestCreate.new("bad", "40", 1u64).build().is_err()
+    assert EntitlementTestCreate.new("20", "bad", 1u64).build().is_err()
+    assert EntitlementTestCreate.new("20", "40", 3u64).build().is_err()
+    assert EntitlementTestCreate.new("20", "40", 0u64).build().is_err()
+}
+
+test "entitlement SKU and subscription endpoints use documented routes and filters" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/applications/30/entitlements?limit=50&user_id=40&sku_ids=20,21&before=100&after=50&guild_id=70&exclude_ended=true&exclude_deleted=false" }, 200, "[${mon_entitlement_json()}]")
+        http.ClientStubCtrl.on_get("/api/v10/applications/30/entitlements/10", 200, mon_entitlement_json())
+        http.ClientStubCtrl.on_post("/api/v10/applications/30/entitlements/10/consume", 204, "")
+        http.ClientStubCtrl.on_delete("/api/v10/applications/30/entitlements/10", 204, "")
+        http.ClientStubCtrl.on_post("/api/v10/applications/30/entitlements", 200, mon_entitlement_json())
+        http.ClientStubCtrl.on_get("/api/v10/applications/30/skus", 200, "[${mon_sku_json()}]")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/skus/20/subscriptions?limit=25&before=100&after=50&user_id=40" }, 200, "[${mon_subscription_json()}]")
+        http.ClientStubCtrl.on_get("/api/v10/skus/20/subscriptions/60", 200, mon_subscription_json())
+        let api = Rest.new("stub")
+        let opts = EntitlementListOptions { user_id: "40", sku_ids: ["20","21"], before: "100", after: "50", limit: 50u64, guild_id: "70", exclude_ended: true, exclude_deleted: false }
+        let .Ok(entitlements) = api.entitlements("30", opts) else { assert false; return }
+        assert entitlements.len() == 1u64 && entitlements[0].id == "10"
+        let .Ok(entitlement) = api.entitlement("30", "10") else { assert false; return }
+        assert entitlement.sku_id == "20"
+        let .Ok(consumed) = api.consume_entitlement("30", "10") else { assert false; return }
+        assert consumed.status == 204u16
+        let .Ok(deleted) = api.delete_test_entitlement("30", "10") else { assert false; return }
+        assert deleted.status == 204u16
+        let .Ok(created) = api.create_test_entitlement("30", EntitlementTestCreate.new("20", "40", 1u64)) else { assert false; return }
+        assert created.id == "10"
+        let .Ok(skus) = api.skus("30") else { assert false; return }
+        assert skus.len() == 1u64 && skus[0].kind == 5u64
+        let sub_opts = SubscriptionListOptions { before: "100", after: "50", limit: 25u64, user_id: "40" }
+        let .Ok(subs) = api.sku_subscriptions("20", sub_opts) else { assert false; return }
+        assert subs.len() == 1u64 && subs[0].id == "60"
+        let .Ok(sub) = api.sku_subscription("20", "60") else { assert false; return }
+        assert sub.user_id == "40"
+        assert http.ClientStubCtrl.request_count() == 8u64
+        assert api.entitlements("bad", EntitlementListOptions {}).is_err()
+        assert api.entitlements("30", EntitlementListOptions { limit: 0u64 }).is_err()
+        assert api.entitlements("30", EntitlementListOptions { limit: 101u64 }).is_err()
+        assert api.entitlements("30", EntitlementListOptions { user_id: "bad" }).is_err()
+        assert api.entitlements("30", EntitlementListOptions { sku_ids: ["bad"] }).is_err()
+        assert api.entitlement("30", "bad").is_err()
+        assert api.skus("bad").is_err()
+        assert api.sku_subscriptions("20", SubscriptionListOptions { limit: 101u64 }).is_err()
+        assert api.sku_subscription("20", "bad").is_err()
+        assert http.ClientStubCtrl.request_count() == 8u64
+    }
+}
+
+test "entitlement and subscription gateway events populate typed data" {
+    let .Ok(ed) = decode_json(mon_entitlement_json()) else { assert false; return }
+    let .Some(ee) = event_from("ENTITLEMENT_CREATE", ed, "!") else { assert false; return }
+    assert ee.id == "10" && ee.user_id == "40" && ee.guild == "50"
+    let .Some(ent) = ee.entitlement() else { assert false; return }
+    assert ent.sku_id == "20" && ent.kind == 8u64 && ent.subscription_id == "60"
+    let .Ok(subd) = decode_json(mon_subscription_json()) else { assert false; return }
+    let .Some(se) = event_from("SUBSCRIPTION_UPDATE", subd, "!") else { assert false; return }
+    assert se.id == "60" && se.user_id == "40"
+    let .Some(sub) = se.subscription() else { assert false; return }
+    assert sub.status == 0u64 && sub.sku_ids[0] == "20"
+    assert invalidates_rest_cache("ENTITLEMENT_CREATE")
+    assert invalidates_rest_cache("ENTITLEMENT_UPDATE")
+    assert invalidates_rest_cache("ENTITLEMENT_DELETE")
+    assert invalidates_rest_cache("SUBSCRIPTION_CREATE")
+    assert invalidates_rest_cache("SUBSCRIPTION_UPDATE")
+    assert invalidates_rest_cache("SUBSCRIPTION_DELETE")
+}

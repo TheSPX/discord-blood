@@ -70,6 +70,16 @@ test "modal accepts current label controls including radio checkbox and color" {
     assert !audit_label("{\"type\":22,\"custom_id\":\"q\",\"options\":[]}")
 }
 
+test "file upload modal control validates required min values and file types" {
+    assert audit_label("{\"type\":19,\"custom_id\":\"files\",\"min_values\":1,\"max_values\":10,\"required\":true,\"file_types\":[\"image\",\".pdf\"]}")
+    assert audit_label("{\"type\":19,\"custom_id\":\"files\",\"min_values\":0,\"max_values\":1,\"required\":false}")
+    assert !audit_label("{\"type\":19,\"custom_id\":\"files\",\"min_values\":0,\"max_values\":1,\"required\":true}")
+    assert !audit_label("{\"type\":19,\"custom_id\":\"files\",\"min_values\":5,\"max_values\":4}")
+    assert !audit_label("{\"type\":19,\"custom_id\":\"files\",\"file_types\":[\"exe\"]}")
+    assert !audit_label("{\"type\":19,\"custom_id\":\"files\",\"file_types\":[\"image\",\"video\",\"audio\",\".a\",\".b\",\".c\",\".d\",\".e\",\".f\",\".g\",\".h\"]}")
+    assert !audit_label("{\"type\":19,\"custom_id\":\"files\",\"file_types\":\"image\"}")
+}
+
 test "both SDK form builders produce accepted type nine callbacks" {
     let m = ModalBuilder.new("form","Survey")
     m.input("answer","Answer",1,true,100)

@@ -1,6 +1,84 @@
-# API reference (0.11.0 preview candidate)
+# API reference (0.12.0 preview candidate)
 
-> **Packaging note (0.11.0):** the SDK is the `bdiscord` library package in `apps/bdiscord`; the `bdiscord` executable is built from the separate `apps/bdiscord-cli` package. Independent projects install the library with `blood pkg add github:ayoubboto/discord-blood@v0.11.0-preview --path apps/bdiscord`; see [Installation](INSTALL.md). The public `bdiscord` namespace and API are additive from 0.10.0.
+> **Packaging note (0.12.0):** the SDK is the `bdiscord` library package in `apps/bdiscord`; the `bdiscord` executable is built from the separate `apps/bdiscord-cli` package. Independent projects install the library with `blood pkg add github:ayoubboto/discord-blood@v0.12.0-preview --path apps/bdiscord`; see [Installation](INSTALL.md). The public `bdiscord` namespace and API are additive from 0.11.0. Blood 0.0.24 is required.
+
+## Framework additions in 0.12
+
+All additions are additive; existing 0.11 calls keep working.
+
+### Gateway transport, diagnostics and reliability
+
+| API | Usage |
+| --- | --- |
+| `GatewayTransport`, `GatewayEvent`, `GatewayTransportError`, `GatewayTransport.Live` | Injectable Gateway socket service used by the production loop; `Live` wraps `http.WsConn` and holds its mutex only around the connection slot. |
+| `RunReport.diagnostics_json()` | Structured, identifier-free counters and classifications for logs and metrics pipelines. |
+| `verify` test dependency | Property-style tests for backoff, session-start planning, strict decimal parsing, percent encoding and character truncation. |
+
+### AutoModeration
+
+| API | Usage |
+| --- | --- |
+| `AutoModerationRule`, `AutoModerationAction`, `AutoModerationTriggerMetadata`, `AutoModerationActionExecution` | Parsed rule, action, trigger metadata and execution models. |
+| `AutoModerationRuleBuilder`, `AutoModerationRuleEdit` | Validated create/edit payload builders with audit-log reason. |
+| `AUTOMOD_TRIGGER_*`, `AUTOMOD_EVENT_*`, `AUTOMOD_ACTION_*`, `AUTOMOD_PRESET_*` | Discord trigger, event, action and keyword-preset constants. |
+| `Rest.automod_rules`, `Rest.automod_rule`, `Rest.create_automod_rule`, `Rest.modify_automod_rule`, `Rest.delete_automod_rule` | Rule CRUD endpoints. |
+| `Event.automod_rule()`, `Event.automod_execution()` | Typed accessors for AutoModeration gateway events. |
+
+### Advanced guild management
+
+| API | Usage |
+| --- | --- |
+| `WelcomeScreen`, `WelcomeScreenChannel`, `WelcomeScreenEdit`, `Rest.welcome_screen`, `Rest.modify_welcome_screen` | Welcome screen read/edit. |
+| `WidgetSettings`, `WidgetEdit`, `Widget`, `WidgetChannel`, `WidgetMember`, `Rest.widget_settings`, `Rest.modify_widget`, `Rest.widget`, `widget_image_url` | Widget settings, widget JSON and widget image URL. |
+| `VanityURL`, `Rest.vanity_url` | Vanity URL lookup. |
+| `GuildTemplate`, `GuildTemplateEdit`, `Rest.guild_templates`, `Rest.guild_template`, `Rest.create_guild_template`, `Rest.sync_guild_template`, `Rest.modify_guild_template`, `Rest.delete_guild_template` | Guild template CRUD and sync. |
+| `GuildOnboarding`, `OnboardingPrompt`, `OnboardingPromptOption`, `OnboardingEdit`, `Rest.onboarding`, `Rest.modify_onboarding` | Onboarding read/edit. |
+| `Integration`, `Rest.integrations`, `Rest.delete_integration` | Guild integrations. |
+| `IncidentsData`, `IncidentActionsEdit`, `Rest.modify_incident_actions` | Incident actions. |
+
+### Stage instances, soundboard and application expressions
+
+| API | Usage |
+| --- | --- |
+| `StageInstance`, `StageInstanceCreate`, `StageInstanceEdit`, `Rest.create_stage_instance`, `Rest.stage_instance`, `Rest.modify_stage_instance`, `Rest.delete_stage_instance` | Stage instance lifecycle. |
+| `SoundboardSound`, `SoundboardSoundCreate`, `SoundboardSoundEdit`, `Rest.send_soundboard_sound`, `Rest.default_soundboard_sounds`, `Rest.guild_soundboard_sounds`, `Rest.guild_soundboard_sound`, `Rest.create_soundboard_sound`, `Rest.modify_soundboard_sound`, `Rest.delete_soundboard_sound` | Soundboard playback and guild sound CRUD. |
+| `Rest.application_emojis`, `Rest.application_emoji`, `Rest.create_application_emoji`, `Rest.modify_application_emoji`, `Rest.delete_application_emoji` | Application emoji CRUD. |
+| `StickerPack`, `Rest.sticker_packs`, `Rest.sticker_pack` | Sticker pack listing and lookup. |
+| `ChannelEdit.available_tags` | Forum/media channel tag editing (up to 20 tags, 20-character names). |
+| `Event.stage_instance()`, `Event.soundboard_sound()`, `Event.soundboard_sounds()`, `Event.emojis()`, `Event.stickers()` | Typed accessors for stage, soundboard, emoji and sticker gateway events. |
+
+### Entitlements, SKUs and subscriptions
+
+| API | Usage |
+| --- | --- |
+| `Entitlement`, `EntitlementListOptions`, `EntitlementTestCreate` | Entitlement models, list filters and test-entitlement payloads. |
+| `SKU`, `Subscription`, `SubscriptionListOptions` | SKU and subscription models and filters. |
+| `ENTITLEMENT_*`, `SKU_*`, `SUBSCRIPTION_*` | Discord type, flag and status constants. |
+| `Rest.entitlements`, `Rest.entitlement`, `Rest.consume_entitlement`, `Rest.create_test_entitlement`, `Rest.delete_test_entitlement`, `Rest.skus`, `Rest.sku_subscriptions`, `Rest.sku_subscription` | Monetization endpoints. |
+| `Event.entitlement()`, `Event.subscription()` | Typed accessors for monetization gateway events. |
+
+### Messages, modals and channel extras
+
+| API | Usage |
+| --- | --- |
+| `MessageBuilder.forward`, `MessageBuilder.forward_in_guild` | Forward a message with a type 1 `message_reference` (cannot be combined with replies or panels). |
+| `MessageBuilder.sticker` | Add up to 3 unique sticker ids (rejects duplicates and panel mixing). |
+| `SharedClientTheme`, `MessageBuilder.shared_client_theme` | Validated shared client theme (up to 5 hex colors, angle ≤ 360, mix ≤ 100, base theme ≤ 4). |
+| `FileUpload.spoiler`, `MessageBuilder.keep_attachment_spoiler` | Spoiler metadata for new and kept attachments. |
+| `MessageReference`, `MessageSnapshot`, `StickerItem`, expanded `Message` | Parsed references, snapshots, sticker items, shared client theme, flags, type, webhook id, edited timestamp, pinned flag and raw referenced message. |
+| `ModalBuilder.file_upload` | File Upload component (type 19) inside a Label (type 18) with `min_values`/`max_values` 0–10, `required` rules and up to 10 `file_types` (`image`, `video`, `audio` or dot-prefixed extensions). `file_types` filters by file extension only and does **not** establish file-content safety; validate uploaded content server-side. |
+| `Rest.channel_member_permissions`, `Rest.channel_role_permissions` | Computed member/role permissions with `implicit` query flag. |
+| `Rest.set_voice_status` | Set or clear a voice channel status (≤ 500 characters, audit-log reason). |
+| `Rest.follow_channel`, `FollowedChannel` | Follow an announcement channel into a target channel. |
+| `Rest.add_group_recipient`, `Rest.remove_group_recipient`, `GroupDmRecipient` | Group DM recipient management (`GroupDmRecipient { user, access_token, nick }`); Show output redacts `access_token`. |
+| `VOICE_CHANNEL_STATUS_UPDATE` | Populates `Event.channel`/`guild`/`text` and invalidates the REST cache. |
+
+```blood
+let m = bdiscord.MessageBuilder.new()
+m.forward("60", "70")
+let modal = bdiscord.ModalBuilder.new("bug_submit_modal", "Bug Submission")
+modal.file_upload("file_upload", "File Upload", 1u64, 10u64, true, ["image", ".pdf"])
+```
 
 ## Framework additions in 0.11
 

@@ -42,12 +42,29 @@ pub fn Attachment.parse(d: std.json.Value) -> Option<Attachment> {
     })
 }
 
-@derive(std.Eq, std.Show)
+@derive(std.Eq)
 pub struct FileUpload {
     pub name: str,
     pub data: Vec<u8> = [],
     pub description: str = "",
     pub content_type: str = "application/octet-stream",
+    pub spoiler: bool = false,
+}
+
+impl std.Show for FileUpload {
+    fn show(x: FileUpload, mut s: str) {
+        s.push("FileUpload { name: ")
+        s.push(x.name)
+        s.push(", size: ")
+        s.push("${x.data.len()}")
+        s.push(", description: ")
+        s.push(x.description)
+        s.push(", content_type: ")
+        s.push(x.content_type)
+        s.push(", spoiler: ")
+        s.push(if x.spoiler { "true" } else { "false" })
+        s.push(" }")
+    }
 }
 
 pub fn FileUpload.new(name: str, data: Vec<u8>) -> FileUpload {
@@ -60,6 +77,10 @@ pub fn FileUpload.description(mut f: FileUpload, text: str) {
 
 pub fn FileUpload.content_type(mut f: FileUpload, text: str) {
     f.content_type = text.clone()
+}
+
+pub fn FileUpload.spoiler(mut f: FileUpload, on: bool) {
+    f.spoiler = on
 }
 
 priv fn valid_upload_name(name: str) -> bool {
@@ -135,6 +156,7 @@ pub fn Rest.send_message(mut api: Rest, channel: str, message: MessageBuilder) -
 pub struct KeptAttachment {
     pub id: str,
     pub description: str = "",
+    pub is_spoiler: bool = false,
 }
 
 pub fn Rest.edit_message(mut api: Rest, channel: str, message_id: str, message: MessageBuilder) -> Result<RestReply, str> needs { http.Client, std.sys.Clock } {

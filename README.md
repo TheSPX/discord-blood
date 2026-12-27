@@ -2,15 +2,15 @@
 
 # Discord Blood
 
-**0.11.0 preview candidate · Made with ♥ by Ayouboto**
-[Install](docs/INSTALL.md) · [API guide](docs/API.md) · [Roadmap](docs/ROADMAP.md) · [Migration](docs/MIGRATION.md) · [Test results](docs/TESTING.md) · [Studio](docs/STUDIO.md) · [0.11 preview notes](docs/release-notes-0.11.0-preview.md)
+**0.12.0 preview candidate · Made with ♥ by Ayouboto**
+[Install](docs/INSTALL.md) · [API guide](docs/API.md) · [Roadmap](docs/ROADMAP.md) · [Migration](docs/MIGRATION.md) · [Test results](docs/TESTING.md) · [Studio](docs/STUDIO.md) · [0.12 preview notes](docs/release-notes-0.12.0-preview.md)
 
 
 Build a Discord bot in Blood. Start with the [minimal bot](examples/minimal-bot/main.blood) and the [installation guide](docs/INSTALL.md), or read the [sample bot](apps/hello/main.blood) and the [client and CLI guide](apps/bdiscord/README.md). The [management tour](examples/management-tour/main.blood) demonstrates permissions, management, moderation, audit logs, scheduled events, collectors and attachments offline. The [Architecture](docs/ARCHITECTURE.md) covers what changed and what still needs testing.
 
 ## Try the new Studio demo
 
-Install Blood 0.0.22 and a native linker. From the folder containing `workspace.blood`, build a session guide with Next, Previous and Close buttons. Give the reader a short feedback form and validate their score. The [Studio guide](docs/STUDIO.md) explains the [working example](apps/hello/studio.blood), including the owner check and the private summary option.
+Install Blood 0.0.24 and a native linker. From the folder containing `workspace.blood`, build a session guide with Next, Previous and Close buttons. Give the reader a short feedback form and validate their score. The [Studio guide](docs/STUDIO.md) explains the [working example](apps/hello/studio.blood), including the owner check and the private summary option.
 
 ```sh
 blood build --dev apps/hello -o showcase
@@ -21,17 +21,17 @@ blood build --dev apps/hello -o showcase
 
 All three commands run offline. The first shows what the reader sees, including a private denial for a different user. The second prints the two command definitions. The third shows how replacing a module changes its scheduled reminder.
 
-The reviewed 0.9 source passed **250 native tests on Linux and Windows x86-64**; with the F-001 modal fix and F-002 Unicode limits, **277 native tests pass on Windows x86-64**. The 0.10.0 preview passed **344/344 native tests on Windows x86-64** and was published with independent installation from the public GitHub tag. The 0.11.0 preview adds 49 focused management, moderation, audit, scheduled-event, collector, attachment and API tests: **393/393 native tests pass on Windows x86-64**. Native benchmarks and the recorded baseline are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md). Linux and GitHub Actions verification for 0.11.0 have not been run because the GitHub Actions billing restriction is unresolved. See [test results](docs/TESTING.md) for details.
+The reviewed 0.9 source passed **250 native tests on Linux and Windows x86-64**; with the F-001 modal fix and F-002 Unicode limits, **277 native tests pass on Windows x86-64**. The 0.10.0 preview passed **344/344 native tests on Windows x86-64** and was published with independent installation from the public GitHub tag. The 0.11.0 preview passed **393/393 native tests on Windows x86-64**. The 0.12.0 preview adds 42 focused AutoModeration, guild-settings, stage/soundboard, monetization, transport, message/channel-extra and verification tests: **435/435 native tests pass on Windows x86-64** on Blood 0.0.24. Native benchmarks and the recorded baseline are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md). Linux and GitHub Actions verification for 0.12.0 have not been run because the GitHub Actions billing restriction is unresolved. See [test results](docs/TESTING.md) for details.
 
 For a smaller example, try the [community notice board](docs/WORKSHOP.md).
 
 ## Choose a layout
 
-- **Independent project (recommended)** — install the library from the repository tag with `blood pkg add github:ayoubboto/discord-blood@v0.11.0-preview --path apps/bdiscord`. See the [installation guide](docs/INSTALL.md) for the exact manifest, grants and minimal bot.
+- **Independent project (recommended)** — install the library from the repository tag with `blood pkg add github:ayoubboto/discord-blood@v0.12.0-preview --path apps/bdiscord`. See the [installation guide](docs/INSTALL.md) for the exact manifest, grants and minimal bot.
 - **This workspace** — uses official `.Blood` packages pinned by `package.lock`; run the commands below from the directory containing `workspace.blood`. The historical vendored snapshot from [Blood commit 6e78ffe](https://github.com/anomalyco/blood/tree/6e78ffe67d85e5f98313ce158257c69db66a1db1) is preserved under `vendor/blood-6e78ffe/` for reference and is not part of the workspace build.
 - **Apps only** — select the packages under `apps` from the workspace. For an existing Blood checkout, copy the folders under its `apps` directory. Avoid overwriting local changes or keeping two copies of the same namespace. The library package resolves `http` from Blood's official `.Blood` packages, so no vendored `std` or `pkg` checkout is required.
 
-All layouts require [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22) and a working native linker toolchain. The Linux verification used Clang 19; the Windows x86-64 verification used the MSVC linker through Blood 0.0.22. Blood uses the native toolchain at build time. All application, example and test source is Blood. No external language runtime, embedded credentials, compiled binaries or local stores are included.
+All layouts require [Blood 0.0.24](https://github.com/anomalyco/blood/releases/tag/v0.0.24) and a working native linker toolchain. The Linux verification used Clang 19; the Windows x86-64 verification used the MSVC linker through Blood 0.0.24. Blood uses the native toolchain at build time. All application, example and test source is Blood. No external language runtime, embedded credentials, compiled binaries or local stores are included.
 
 ## Try it offline first
 

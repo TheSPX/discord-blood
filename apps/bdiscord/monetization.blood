@@ -1,0 +1,317 @@
+/// Entitlements, SKUs and subscriptions for Discord premium apps.
+namespace bdiscord;
+
+pub const ENTITLEMENT_PURCHASE: u64 = 1u64;
+pub const ENTITLEMENT_PREMIUM_SUBSCRIPTION: u64 = 2u64;
+pub const ENTITLEMENT_DEVELOPER_GIFT: u64 = 3u64;
+pub const ENTITLEMENT_TEST_MODE_PURCHASE: u64 = 4u64;
+pub const ENTITLEMENT_FREE_PURCHASE: u64 = 5u64;
+pub const ENTITLEMENT_USER_GIFT: u64 = 6u64;
+pub const ENTITLEMENT_PREMIUM_PURCHASE: u64 = 7u64;
+pub const ENTITLEMENT_APPLICATION_SUBSCRIPTION: u64 = 8u64;
+
+pub const SKU_DURABLE: u64 = 2u64;
+pub const SKU_CONSUMABLE: u64 = 3u64;
+pub const SKU_SUBSCRIPTION: u64 = 5u64;
+pub const SKU_SUBSCRIPTION_GROUP: u64 = 6u64;
+
+pub const SKU_FLAG_AVAILABLE: u64 = 1u64 << 2;
+pub const SKU_FLAG_GUILD_SUBSCRIPTION: u64 = 1u64 << 7;
+pub const SKU_FLAG_USER_SUBSCRIPTION: u64 = 1u64 << 8;
+
+pub const SUBSCRIPTION_ACTIVE: u64 = 0u64;
+pub const SUBSCRIPTION_INACTIVE: u64 = 1u64;
+pub const SUBSCRIPTION_ENDING: u64 = 2u64;
+
+@derive(std.Eq, std.Show)
+pub struct Entitlement {
+    pub id: str,
+    pub sku_id: str,
+    pub application_id: str,
+    pub user_id: str = "",
+    pub kind: u64 = 0u64,
+    pub deleted: bool = false,
+    pub starts_at: str = "",
+    pub ends_at: str = "",
+    pub guild_id: str = "",
+    pub consumed: bool = false,
+    pub promotion_id: str = "",
+    pub gift_code_flags: u64 = 0u64,
+    pub subscription_id: str = "",
+}
+
+pub fn Entitlement.parse(d: std.json.Value) -> Option<Entitlement> {
+    let id = json_str(d, "id")
+    let sku_id = json_str(d, "sku_id")
+    let application_id = json_str(d, "application_id")
+    if !valid_id(id) || !valid_id(sku_id) || !valid_id(application_id) { return .None }
+    .Some(Entitlement {
+        id: id,
+        sku_id: sku_id,
+        application_id: application_id,
+        user_id: json_str(d, "user_id"),
+        kind: strict_decimal(json_number(d, "type")),
+        deleted: json_bool(d, "deleted"),
+        starts_at: json_str(d, "starts_at"),
+        ends_at: json_str(d, "ends_at"),
+        guild_id: json_str(d, "guild_id"),
+        consumed: json_bool(d, "consumed"),
+        promotion_id: json_str(d, "promotion_id"),
+        gift_code_flags: strict_decimal(json_number(d, "gift_code_flags")),
+        subscription_id: json_str(d, "subscription_id"),
+    })
+}
+
+@derive(std.Eq, std.Show)
+pub struct EntitlementListOptions {
+    pub user_id: str = "",
+    pub sku_ids: Vec<str> = [],
+    pub before: str = "",
+    pub after: str = "",
+    pub limit: u64 = 100u64,
+    pub guild_id: str = "",
+    pub exclude_ended: bool = false,
+    pub exclude_deleted: bool = true,
+}
+
+pub fn EntitlementListOptions.new() -> EntitlementListOptions { EntitlementListOptions {} }
+
+priv fn mon_valid_optional_id(value: str) -> bool {
+    value.len() == 0u64 || valid_id(value)
+}
+
+priv fn mon_valid_id_list(values: Vec<str>, max: u64) -> bool {
+    if values.len() > max { return false }
+    for i in 0..values.len() {
+        if !valid_id(values[i]) { return false }
+        for j in 0..i { if values[i] == values[j] { return false } }
+    }
+    true
+}
+
+pub fn Rest.entitlements(mut api: Rest, app: str, options: EntitlementListOptions) -> Result<Vec<Entitlement>, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(app) || options.limit == 0u64 || options.limit > 100u64 { return .Err(ApiError { kind: "validation" }) }
+    if !mon_valid_optional_id(options.user_id) || !mon_valid_optional_id(options.before) || !mon_valid_optional_id(options.after) || !mon_valid_optional_id(options.guild_id) { return .Err(ApiError { kind: "validation" }) }
+    if !mon_valid_id_list(options.sku_ids, 100u64) { return .Err(ApiError { kind: "validation" }) }
+    let path = std.text.with_capacity(192u64)
+    path.push("/applications/${app}/entitlements?limit=${options.limit}")
+    if options.user_id.len() > 0u64 { path.push("&user_id=${options.user_id}") }
+    if options.sku_ids.len() > 0u64 {
+        path.push("&sku_ids=")
+        for i in 0..options.sku_ids.len() {
+            if i > 0u64 { path.push(",") }
+            path.push(options.sku_ids[i])
+        }
+    }
+    if options.before.len() > 0u64 { path.push("&before=${options.before}") }
+    if options.after.len() > 0u64 { path.push("&after=${options.after}") }
+    if options.guild_id.len() > 0u64 { path.push("&guild_id=${options.guild_id}") }
+    if options.exclude_ended { path.push("&exclude_ended=true") }
+    if !options.exclude_deleted { path.push("&exclude_deleted=false") }
+    let r = match api.checked("GET", path, "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    let .List { items } = v else { return .Err(ApiError { kind: "parse" }) }
+    let out: Vec<Entitlement> = []
+    for i in 0..items.len() {
+        let .Some(e) = Entitlement.parse(items.get(i)) else { return .Err(ApiError { kind: "parse" }) }
+        out.push(e)
+    }
+    .Ok(out)
+}
+
+pub fn Rest.entitlement(mut api: Rest, app: str, entitlement: str) -> Result<Entitlement, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(app) || !valid_id(entitlement) { return .Err(ApiError { kind: "validation" }) }
+    let r = match api.checked("GET", "/applications/${app}/entitlements/${entitlement}", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    match Entitlement.parse(v) {
+        .Some(e) => .Ok(e),
+        .None => .Err(ApiError { kind: "parse" }),
+    }
+}
+
+pub fn Rest.consume_entitlement(mut api: Rest, app: str, entitlement: str) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(app) || !valid_id(entitlement) { return .Err(ApiError { kind: "validation" }) }
+    api.checked("POST", "/applications/${app}/entitlements/${entitlement}/consume", "")
+}
+
+pub fn Rest.delete_test_entitlement(mut api: Rest, app: str, entitlement: str) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(app) || !valid_id(entitlement) { return .Err(ApiError { kind: "validation" }) }
+    api.checked("DELETE", "/applications/${app}/entitlements/${entitlement}", "")
+}
+
+@derive(std.Eq, std.Show)
+pub struct EntitlementTestCreate {
+    pub sku_id: str,
+    pub owner_id: str,
+    pub owner_type: u64 = 1u64,
+}
+
+pub fn EntitlementTestCreate.new(sku_id: str, owner_id: str, owner_type: u64) -> EntitlementTestCreate {
+    EntitlementTestCreate { sku_id: sku_id.clone(), owner_id: owner_id.clone(), owner_type: owner_type }
+}
+
+pub fn EntitlementTestCreate.build(s: EntitlementTestCreate) -> Result<str, str> {
+    if !valid_id(s.sku_id) || !valid_id(s.owner_id) { return .Err("invalid entitlement ids") }
+    if s.owner_type != 1u64 && s.owner_type != 2u64 { return .Err("invalid owner type") }
+    .Ok("{\"sku_id\":${json_string(s.sku_id)},\"owner_id\":${json_string(s.owner_id)},\"owner_type\":${s.owner_type}}")
+}
+
+pub fn Rest.create_test_entitlement(mut api: Rest, app: str, spec: EntitlementTestCreate) -> Result<Entitlement, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(app) { return .Err(ApiError { kind: "validation" }) }
+    let body = match spec.build() {
+        .Ok(body) => body,
+        .Err(_) => return .Err(ApiError { kind: "validation" }),
+    }
+    let r = match api.checked("POST", "/applications/${app}/entitlements", body) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    match Entitlement.parse(v) {
+        .Some(e) => .Ok(e),
+        .None => .Err(ApiError { kind: "parse" }),
+    }
+}
+
+@derive(std.Eq, std.Show)
+pub struct SKU {
+    pub id: str,
+    pub kind: u64 = 0u64,
+    pub application_id: str = "",
+    pub name: str = "",
+    pub slug: str = "",
+    pub flags: u64 = 0u64,
+    pub dependent_sku_id: str = "",
+    pub access_type: u64 = 0u64,
+    pub features: Vec<str> = [],
+    pub premium: bool = false,
+    pub show_age_gate: bool = false,
+}
+
+pub fn SKU.parse(d: std.json.Value) -> Option<SKU> {
+    let id = json_str(d, "id")
+    if !valid_id(id) { return .None }
+    .Some(SKU {
+        id: id,
+        kind: strict_decimal(json_number(d, "type")),
+        application_id: json_str(d, "application_id"),
+        name: json_str(d, "name"),
+        slug: json_str(d, "slug"),
+        flags: strict_decimal(json_number(d, "flags")),
+        dependent_sku_id: json_str(d, "dependent_sku_id"),
+        access_type: strict_decimal(json_number(d, "access_type")),
+        features: sku_str_list(d, "features"),
+        premium: json_bool(d, "premium"),
+        show_age_gate: json_bool(d, "show_age_gate"),
+    })
+}
+
+pub fn Rest.skus(mut api: Rest, app: str) -> Result<Vec<SKU>, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(app) { return .Err(ApiError { kind: "validation" }) }
+    let r = match api.checked("GET", "/applications/${app}/skus", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    let .List { items } = v else { return .Err(ApiError { kind: "parse" }) }
+    let out: Vec<SKU> = []
+    for i in 0..items.len() {
+        let .Some(s) = SKU.parse(items.get(i)) else { return .Err(ApiError { kind: "parse" }) }
+        out.push(s)
+    }
+    .Ok(out)
+}
+
+@derive(std.Eq, std.Show)
+pub struct Subscription {
+    pub id: str,
+    pub user_id: str = "",
+    pub sku_ids: Vec<str> = [],
+    pub entitlement_ids: Vec<str> = [],
+    pub renewal_sku_ids: Vec<str> = [],
+    pub current_period_start: str = "",
+    pub current_period_end: str = "",
+    pub status: u64 = 0u64,
+    pub canceled_at: str = "",
+    pub country: str = "",
+}
+
+pub fn Subscription.parse(d: std.json.Value) -> Option<Subscription> {
+    let id = json_str(d, "id")
+    if !valid_id(id) { return .None }
+    .Some(Subscription {
+        id: id,
+        user_id: json_str(d, "user_id"),
+        sku_ids: sku_str_list(d, "sku_ids"),
+        entitlement_ids: sku_str_list(d, "entitlement_ids"),
+        renewal_sku_ids: sku_str_list(d, "renewal_sku_ids"),
+        current_period_start: json_str(d, "current_period_start"),
+        current_period_end: json_str(d, "current_period_end"),
+        status: strict_decimal(json_number(d, "status")),
+        canceled_at: json_str(d, "canceled_at"),
+        country: json_str(d, "country"),
+    })
+}
+
+@derive(std.Eq, std.Show)
+pub struct SubscriptionListOptions {
+    pub before: str = "",
+    pub after: str = "",
+    pub limit: u64 = 50u64,
+    pub user_id: str = "",
+}
+
+pub fn SubscriptionListOptions.new() -> SubscriptionListOptions { SubscriptionListOptions {} }
+
+pub fn Rest.sku_subscriptions(mut api: Rest, sku: str, options: SubscriptionListOptions) -> Result<Vec<Subscription>, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(sku) || options.limit == 0u64 || options.limit > 100u64 { return .Err(ApiError { kind: "validation" }) }
+    if !mon_valid_optional_id(options.before) || !mon_valid_optional_id(options.after) || !mon_valid_optional_id(options.user_id) { return .Err(ApiError { kind: "validation" }) }
+    let path = std.text.with_capacity(160u64)
+    path.push("/skus/${sku}/subscriptions?limit=${options.limit}")
+    if options.before.len() > 0u64 { path.push("&before=${options.before}") }
+    if options.after.len() > 0u64 { path.push("&after=${options.after}") }
+    if options.user_id.len() > 0u64 { path.push("&user_id=${options.user_id}") }
+    let r = match api.checked("GET", path, "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    let .List { items } = v else { return .Err(ApiError { kind: "parse" }) }
+    let out: Vec<Subscription> = []
+    for i in 0..items.len() {
+        let .Some(s) = Subscription.parse(items.get(i)) else { return .Err(ApiError { kind: "parse" }) }
+        out.push(s)
+    }
+    .Ok(out)
+}
+
+pub fn Rest.sku_subscription(mut api: Rest, sku: str, subscription: str) -> Result<Subscription, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(sku) || !valid_id(subscription) { return .Err(ApiError { kind: "validation" }) }
+    let r = match api.checked("GET", "/skus/${sku}/subscriptions/${subscription}", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    match Subscription.parse(v) {
+        .Some(s) => .Ok(s),
+        .None => .Err(ApiError { kind: "parse" }),
+    }
+}
+
+priv fn sku_str_list(v: std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if v.get_view(key) is .Some(list) {
+        if list is .List { items } {
+            for i in 0..items.len() {
+                if items.get(i) is .Str { value } { out.push(value.clone()) }
+            }
+        }
+    }
+    out
+}

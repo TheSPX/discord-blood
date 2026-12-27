@@ -66,7 +66,12 @@ pub struct Guild {
 }
 /// One channel permission overwrite: `kind` is "0" for a role, "1" for a member.
 pub struct Overwrite { pub target: str, pub kind: str, pub allow: u64, pub deny: u64 }
+@derive(std.Eq, std.Show)
 pub struct ForumTag { pub id: str, pub name: str, pub moderated: bool = false, pub emoji: str = "" }
+
+pub fn ForumTag.new(name: str, emoji: str) -> ForumTag {
+    ForumTag { id: "", name: name.clone(), emoji: emoji.clone() }
+}
 pub struct Channel {
     pub id: str,
     pub guild: str,
@@ -119,7 +124,151 @@ pub struct Role {
     pub tags: str = "",
     pub guild: str = "",
 }
-pub struct Message { pub id: str, pub channel: str, pub author: str, pub content: str, pub timestamp: str, pub poll: Option<Poll> = .None, pub reactions: Vec<Reaction> = [], pub attachments: Vec<Attachment> = [] }
+@derive(std.Eq, std.Show)
+pub struct MessageReference {
+    pub kind: u64 = 0u64,
+    pub message_id: str = "",
+    pub channel_id: str = "",
+    pub guild_id: str = "",
+    pub fail_if_not_exists: bool = true,
+}
+
+pub fn MessageReference.parse(d: std.json.Value) -> MessageReference {
+    let fail = if d.get_view("fail_if_not_exists") is .Some(_) { json_bool(d, "fail_if_not_exists") } else { true }
+    MessageReference {
+        kind: strict_decimal(json_number(d, "type")),
+        message_id: json_str(d, "message_id"),
+        channel_id: json_str(d, "channel_id"),
+        guild_id: json_str(d, "guild_id"),
+        fail_if_not_exists: fail,
+    }
+}
+
+@derive(std.Eq, std.Show)
+pub struct StickerItem {
+    pub id: str,
+    pub name: str = "",
+    pub format_type: u64 = 0u64,
+}
+
+pub fn StickerItem.parse(d: std.json.Value) -> Option<StickerItem> {
+    let id = json_str(d, "id")
+    if !valid_id(id) { return .None }
+    .Some(StickerItem { id: id, name: json_str(d, "name"), format_type: strict_decimal(json_number(d, "format_type")) })
+}
+
+@derive(std.Eq, std.Show)
+pub struct SharedClientTheme {
+    pub colors: Vec<str> = [],
+    pub gradient_angle: u64 = 0u64,
+    pub base_mix: u64 = 0u64,
+    pub base_theme: u64 = 0u64,
+}
+
+pub fn SharedClientTheme.parse(d: std.json.Value) -> SharedClientTheme {
+    let colors: Vec<str> = []
+    if d.get_view("colors") is .Some(list) {
+        if list is .List { items } {
+            for i in 0..items.len() {
+                if items.get(i) is .Str { value } { colors.push(value.clone()) }
+            }
+        }
+    }
+    SharedClientTheme {
+        colors: colors,
+        gradient_angle: strict_decimal(json_number(d, "gradient_angle")),
+        base_mix: strict_decimal(json_number(d, "base_mix")),
+        base_theme: strict_decimal(json_number(d, "base_theme")),
+    }
+}
+
+priv fn valid_theme_color(color: str) -> bool {
+    if color.len() != 6u64 { return false }
+    for i in 0..color.len() {
+        let c = color.byte(i)
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) { return false }
+    }
+    true
+}
+
+pub fn SharedClientTheme.build(t: SharedClientTheme) -> Result<str, str> {
+    if t.colors.len() > 5u64 { return .Err("shared client theme has more than 5 colors") }
+    for i in 0..t.colors.len() {
+        if !valid_theme_color(t.colors[i]) { return .Err("invalid shared client theme color") }
+    }
+    if t.gradient_angle > 360u64 { return .Err("invalid shared client theme angle") }
+    if t.base_mix > 100u64 { return .Err("invalid shared client theme base mix") }
+    if t.base_theme > 4u64 { return .Err("invalid shared client theme base theme") }
+    let out: str = std.text.with_capacity(t.colors.len() * 12u64 + 96u64)
+    out.push("{\"colors\":[")
+    for i in 0..t.colors.len() {
+        if i > 0u64 { out.push(",") }
+        out.push(json_string(t.colors[i]))
+    }
+    out.push("],\"gradient_angle\":${t.gradient_angle},\"base_mix\":${t.base_mix},\"base_theme\":${t.base_theme}}")
+    .Ok(out)
+}
+
+@derive(std.Eq, std.Show)
+pub struct MessageSnapshot {
+    pub kind: u64 = 0u64,
+    pub content: str = "",
+    pub timestamp: str = "",
+    pub edited_timestamp: str = "",
+    pub flags: u64 = 0u64,
+    pub attachments: Vec<Attachment> = [],
+    pub sticker_items: Vec<StickerItem> = [],
+    pub raw: str = "",
+}
+
+pub fn MessageSnapshot.parse(d: std.json.Value) -> Option<MessageSnapshot> {
+    let .Some(msg) = d.get_view("message") else { return .None }
+    if !(msg is .Object) { return .None }
+    let snap = MessageSnapshot {
+        kind: strict_decimal(json_number(msg, "type")),
+        content: json_str(msg, "content"),
+        timestamp: json_str(msg, "timestamp"),
+        edited_timestamp: json_str(msg, "edited_timestamp"),
+        flags: strict_decimal(json_number(msg, "flags")),
+        raw: msg.encode(),
+    }
+    if msg.get_view("attachments") is .Some(list) {
+        if list is .List { items } {
+            for i in 0..items.len() {
+                if Attachment.parse(items.get(i)) is .Some(a) { snap.attachments.push(a) }
+            }
+        }
+    }
+    if msg.get_view("sticker_items") is .Some(list) {
+        if list is .List { items } {
+            for i in 0..items.len() {
+                if StickerItem.parse(items.get(i)) is .Some(s) { snap.sticker_items.push(s) }
+            }
+        }
+    }
+    .Some(snap)
+}
+
+pub struct Message {
+    pub id: str,
+    pub channel: str,
+    pub author: str,
+    pub content: str,
+    pub timestamp: str,
+    pub poll: Option<Poll> = .None,
+    pub reactions: Vec<Reaction> = [],
+    pub attachments: Vec<Attachment> = [],
+    pub message_reference: Option<MessageReference> = .None,
+    pub message_snapshots: Vec<MessageSnapshot> = [],
+    pub sticker_items: Vec<StickerItem> = [],
+    pub shared_client_theme: Option<SharedClientTheme> = .None,
+    pub flags: u64 = 0u64,
+    pub kind: u64 = 0u64,
+    pub webhook_id: str = "",
+    pub edited_timestamp: str = "",
+    pub pinned: bool = false,
+    pub referenced_message: str = "",
+}
 
 priv fn json_str_list(v: std.json.Value, key: str) -> Vec<str> {
     let out: Vec<str> = []
@@ -369,14 +518,25 @@ pub fn Message.parse(d: std.json.Value) -> Option<Message> {
     let id = json_str(d,"id")
     let channel = json_str(d,"channel_id")
     if !valid_id(id) || !valid_id(channel) { return .None }
-    let author = if json_field(d,"author") is .Some(a) { json_str(a,"id") } else { "" }
-    let m = Message {id:id,channel:channel,author:author,content:json_str(d,"content"),timestamp:json_str(d,"timestamp")}
-    if json_field(d,"poll") is .Some(p) { m.poll = Poll.parse(p) }
-    if json_field(d,"reactions") is .Some(list) {
+    let author = if d.get_view("author") is .Some(a) { json_str(a,"id") } else { "" }
+    let m = Message {
+        id:id,
+        channel:channel,
+        author:author,
+        content:json_str(d,"content"),
+        timestamp:json_str(d,"timestamp"),
+        flags:strict_decimal(json_number(d,"flags")),
+        kind:strict_decimal(json_number(d,"type")),
+        webhook_id:json_str(d,"webhook_id"),
+        edited_timestamp:json_str(d,"edited_timestamp"),
+        pinned:json_bool(d,"pinned"),
+    }
+    if d.get_view("poll") is .Some(p) { m.poll = Poll.parse(p) }
+    if d.get_view("reactions") is .Some(list) {
         if list is .List {items} {
             for i in 0..items.len() {
-                let r = items.get(i).clone()
-                let emoji = if json_field(r,"emoji") is .Some(e) {
+                let r = items.get(i)
+                let emoji = if r.get_view("emoji") is .Some(e) {
                     let name = json_str(e,"name")
                     let eid = json_str(e,"id")
                     if eid.len() > 0u64 { "${name}:${eid}" } else { name }
@@ -385,12 +545,31 @@ pub fn Message.parse(d: std.json.Value) -> Option<Message> {
             }
         }
     }
-    if json_field(d,"attachments") is .Some(list) {
+    if d.get_view("attachments") is .Some(list) {
         if list is .List {items} {
             for i in 0..items.len() {
-                if Attachment.parse(items.get(i).clone()) is .Some(a) { m.attachments.push(a) }
+                if Attachment.parse(items.get(i)) is .Some(a) { m.attachments.push(a) }
             }
         }
+    }
+    if d.get_view("message_reference") is .Some(r) { m.message_reference = .Some(MessageReference.parse(r)) }
+    if d.get_view("message_snapshots") is .Some(list) {
+        if list is .List {items} {
+            for i in 0..items.len() {
+                if MessageSnapshot.parse(items.get(i)) is .Some(s) { m.message_snapshots.push(s) }
+            }
+        }
+    }
+    if d.get_view("sticker_items") is .Some(list) {
+        if list is .List {items} {
+            for i in 0..items.len() {
+                if StickerItem.parse(items.get(i)) is .Some(s) { m.sticker_items.push(s) }
+            }
+        }
+    }
+    if d.get_view("shared_client_theme") is .Some(t) { m.shared_client_theme = .Some(SharedClientTheme.parse(t)) }
+    if d.get_view("referenced_message") is .Some(r) {
+        if !(r is .Null) { m.referenced_message = r.encode() }
     }
     .Some(m)
 }

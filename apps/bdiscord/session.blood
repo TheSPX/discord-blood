@@ -84,6 +84,22 @@ pub fn RunReport.retryable(r: RunReport) -> bool {
     !r.ok && !r.fatal && !r.invalid && r.completion != RUN_CANCELLED
 }
 
+/// Structured, identifier-free diagnostics for logs and metrics pipelines. Counters and
+/// classifications only: no transcript, token, user, guild, channel or request path is included.
+pub fn RunReport.diagnostics_json(r: RunReport) -> str {
+    let out: str = std.text.with_capacity(512u64)
+    out.push("{\"ok\":${if r.ok { "true" } else { "false" }}")
+    out.push(",\"established\":${if r.established { "true" } else { "false" }}")
+    out.push(",\"fatal\":${if r.fatal { "true" } else { "false" }}")
+    out.push(",\"invalid\":${if r.invalid { "true" } else { "false" }}")
+    out.push(",\"fatal_code\":${r.fatal_code}")
+    out.push(",\"completion\":${json_string(r.completion)}")
+    out.push(",\"close\":${json_string(r.close)}")
+    out.push(",\"gateway\":{\"connections\":${r.metrics.connections},\"ready\":${r.metrics.ready},\"acks\":${r.metrics.acks},\"resume_sent\":${r.metrics.resume_sent},\"resumed\":${r.metrics.resumed},\"interrupted\":${if r.metrics.interrupted { "true" } else { "false" }},\"recovered\":${if r.metrics.recovered { "true" } else { "false" }},\"recovery_acks\":${r.metrics.recovery_acks}}")
+    out.push(",\"delivery\":{\"acknowledgements_succeeded\":${r.delivery.acknowledgements_succeeded},\"acknowledgements_failed\":${r.delivery.acknowledgements_failed},\"deliveries_succeeded\":${r.delivery.deliveries_succeeded},\"deliveries_failed\":${r.delivery.deliveries_failed},\"rate_limited\":${r.delivery.rate_limited},\"queue_saturated\":${r.delivery.queue_saturated},\"expired_jobs\":${r.delivery.expired_jobs},\"duplicate_interactions\":${r.delivery.duplicate_interactions}}}")
+    out
+}
+
 /// A launch that was cancelled before it ran (for example a cancelled shard start delay).
 pub fn RunReport.cancelled() -> RunReport {
     RunReport { completion: RUN_CANCELLED, transcript: "cancelled before launch\n" }

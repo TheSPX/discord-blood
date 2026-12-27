@@ -4,7 +4,7 @@ This guide installs the `bdiscord` library from the repository tag into a new Bl
 
 ## Requirements
 
-- [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22)
+- [Blood 0.0.24](https://github.com/anomalyco/blood/releases/tag/v0.0.24)
 - A native linker toolchain (Clang/lld on Linux, MSVC on Windows)
 - Git (used by `blood pkg add` to fetch the tagged package)
 
@@ -20,13 +20,13 @@ cd mybot
 First ask Blood what the dependency needs. This prints the exact `Grant` lines and does not modify files:
 
 ```sh
-blood pkg add github:ayoubboto/discord-blood@v0.11.0-preview --path apps/bdiscord --dry-run
+blood pkg add github:ayoubboto/discord-blood@v0.12.0-preview --path apps/bdiscord --dry-run
 ```
 
 Paste the printed `Grant` lines into `package.blood` (or `workspace.blood` if the project has a workspace). Then install for real:
 
 ```sh
-blood pkg add github:ayoubboto/discord-blood@v0.11.0-preview --path apps/bdiscord
+blood pkg add github:ayoubboto/discord-blood@v0.12.0-preview --path apps/bdiscord
 ```
 
 `blood pkg add` writes the `Dep` line. Add the `caps` list to that dependency so the library's functions are allowed to use the services they declare. The final `package.blood` should look like this:
@@ -39,7 +39,7 @@ Package {
     deps: [
         Dep {
             name: "bdiscord"
-            source: .Git { url: "https://github.com/ayoubboto/discord-blood.git", tag: "v0.11.0-preview", path: "apps/bdiscord" }
+            source: .Git { url: "https://github.com/ayoubboto/discord-blood.git", tag: "v0.12.0-preview", path: "apps/bdiscord" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
     ]

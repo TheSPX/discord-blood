@@ -12,8 +12,8 @@ pub struct AuditChange {
 pub fn AuditChange.parse(d: std.json.Value) -> Option<AuditChange> {
     let key = json_str(d,"key")
     if key.len() == 0u64 { return .None }
-    let old_value = if json_field(d,"old_value") is .Some(v) { v.encode() } else { "" }
-    let new_value = if json_field(d,"new_value") is .Some(v) { v.encode() } else { "" }
+    let old_value = if d.get_view("old_value") is .Some(v) { v.encode() } else { "" }
+    let new_value = if d.get_view("new_value") is .Some(v) { v.encode() } else { "" }
     .Some(AuditChange { key:key, old_value:old_value, new_value:new_value })
 }
 
@@ -33,14 +33,14 @@ pub fn AuditEntry.parse(d: std.json.Value) -> Option<AuditEntry> {
     let id = json_str(d,"id")
     if !valid_id(id) { return .None }
     let changes: Vec<AuditChange> = []
-    if json_field(d,"changes") is .Some(list) {
+    if d.get_view("changes") is .Some(list) {
         if list is .List {items} {
             for i in 0..items.len() {
-                if AuditChange.parse(items.get(i).clone()) is .Some(c) { changes.push(c) }
+                if AuditChange.parse(items.get(i)) is .Some(c) { changes.push(c) }
             }
         }
     }
-    let options = if json_field(d,"options") is .Some(v) { v.encode() } else { "" }
+    let options = if d.get_view("options") is .Some(v) { v.encode() } else { "" }
     .Some(AuditEntry {
         id:id,
         action_type:strict_decimal(json_number(d,"action_type")),
@@ -65,10 +65,10 @@ pub struct AuditLog {
 
 priv fn audit_id_list(v: std.json.Value, key: str) -> Vec<str> {
     let out: Vec<str> = []
-    if json_field(v,key) is .Some(list) {
+    if v.get_view(key) is .Some(list) {
         if list is .List {items} {
             for i in 0..items.len() {
-                let id = json_str(items.get(i).clone(),"id")
+                let id = json_str(items.get(i),"id")
                 if valid_id(id) { out.push(id) }
             }
         }
@@ -78,10 +78,10 @@ priv fn audit_id_list(v: std.json.Value, key: str) -> Vec<str> {
 
 pub fn AuditLog.parse(d: std.json.Value) -> Option<AuditLog> {
     let entries: Vec<AuditEntry> = []
-    if json_field(d,"audit_log_entries") is .Some(list) {
+    if d.get_view("audit_log_entries") is .Some(list) {
         if list is .List {items} {
             for i in 0..items.len() {
-                if AuditEntry.parse(items.get(i).clone()) is .Some(e) { entries.push(e) }
+                if AuditEntry.parse(items.get(i)) is .Some(e) { entries.push(e) }
             }
         }
     }

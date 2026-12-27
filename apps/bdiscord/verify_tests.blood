@@ -1,0 +1,91 @@
+namespace bdiscord;
+
+priv fn backoff_ok(ms: u64) -> bool {
+    let next = next_backoff(ms)
+    if ms < 8_000u64 { next == ms * 2u64 } else { next == 10_000u64 }
+}
+
+priv fn plan_ok(count: u64, limit: SessionStartLimit, now_ms: u64) -> bool {
+    let plan = session_start_plan(count, limit, now_ms)
+    if plan.len() > count || plan.len() > limit.remaining { return false }
+    let conc = if limit.max_concurrency == 0u64 { 1u64 } else if limit.max_concurrency > 64u64 { 64u64 } else { limit.max_concurrency }
+    for i in 0..plan.len() {
+        let s = plan[i]
+        if s.index != i || s.bucket >= conc || s.at_ms < now_ms { return false }
+        for j in 0..i {
+            let p = plan[j]
+            if p.index == s.index { return false }
+            if p.bucket == s.bucket {
+                let gap = if s.at_ms >= p.at_ms { s.at_ms - p.at_ms } else { p.at_ms - s.at_ms }
+                if gap < IDENTIFY_COOLDOWN_MS { return false }
+            }
+        }
+    }
+    true
+}
+
+priv fn percent_ok(s: str) -> bool {
+    let out = percent_encode(s)
+    let i: u64 = 0u64
+    while i < out.len() {
+        let c = out.byte(i)
+        if c == '%' {
+            if i + 2u64 >= out.len() { return false }
+            let a = out.byte(i + 1u64)
+            let b = out.byte(i + 2u64)
+            if !((a >= '0' && a <= '9') || (a >= 'A' && a <= 'F')) { return false }
+            if !((b >= '0' && b <= '9') || (b >= 'A' && b <= 'F')) { return false }
+            i += 3u64
+        } else {
+            if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~' || c == ':') { return false }
+            i += 1u64
+        }
+    }
+    true
+}
+
+priv fn truncate_ok(s: str, max: u64) -> bool {
+    let out = truncate_chars(s, max)
+    if s.len() <= max { return out == s }
+    if out.len() > max + 3u64 { return false }
+    out.ends_with("...")
+}
+
+test "verify: reconnect backoff is piecewise exact" {
+    verify.property(name: "bdiscord_next_backoff", seed: 0x0b1d_5eedu64, trials: 128u64) { mut t =>
+        let ms = t.uint_span(0u64, 20_000u64)
+        backoff_ok(ms)
+    }
+}
+
+test "verify: session start plan respects count, buckets and identify spacing" {
+    verify.property(name: "bdiscord_session_start_plan", seed: 0x5e55_10a0u64, trials: 128u64) { mut t =>
+        let count = t.uint_span(0u64, 20u64)
+        let remaining = t.uint_span(0u64, 20u64)
+        let max_concurrency = t.uint_span(0u64, 5u64)
+        let now_ms = t.uint_span(0u64, 1_000_000u64)
+        plan_ok(count, SessionStartLimit { remaining: remaining, max_concurrency: max_concurrency }, now_ms)
+    }
+}
+
+test "verify: strict decimal round-trips every u64" {
+    verify.property(name: "bdiscord_strict_decimal", seed: 0xdec1_4a1u64, trials: 128u64) { mut t =>
+        let n = t.draw<u64>()
+        strict_decimal("${n}") == n
+    }
+}
+
+test "verify: percent encoding emits only unreserved bytes and uppercase escapes" {
+    verify.property(name: "bdiscord_percent_encode", seed: 0x9e37_79b9u64, trials: 128u64) { mut t =>
+        let s = std.draw.utf8_str(mut t, 24u64)
+        percent_ok(s)
+    }
+}
+
+test "verify: truncate_chars never exceeds the character budget" {
+    verify.property(name: "bdiscord_truncate_chars", seed: 0x7a11_0c0du64, trials: 128u64) { mut t =>
+        let s = std.draw.utf8_str(mut t, 24u64)
+        let max = t.uint_span(0u64, 20u64)
+        truncate_ok(s, max)
+    }
+}

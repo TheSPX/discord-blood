@@ -167,6 +167,15 @@ pub fn invalidates_rest_cache(t: str) -> bool {
         || t == "GUILD_SCHEDULED_EVENT_CREATE" || t == "GUILD_SCHEDULED_EVENT_UPDATE" || t == "GUILD_SCHEDULED_EVENT_DELETE"
         || t == "GUILD_SCHEDULED_EVENT_USER_ADD" || t == "GUILD_SCHEDULED_EVENT_USER_REMOVE"
         || t == "GUILD_INTEGRATIONS_UPDATE" || t == "WEBHOOKS_UPDATE"
+        || t == "AUTO_MODERATION_RULE_CREATE" || t == "AUTO_MODERATION_RULE_UPDATE" || t == "AUTO_MODERATION_RULE_DELETE"
+        || t == "AUTO_MODERATION_ACTION_EXECUTION"
+        || t == "STAGE_INSTANCE_CREATE" || t == "STAGE_INSTANCE_UPDATE" || t == "STAGE_INSTANCE_DELETE"
+        || t == "GUILD_SOUNDBOARD_SOUND_CREATE" || t == "GUILD_SOUNDBOARD_SOUND_UPDATE" || t == "GUILD_SOUNDBOARD_SOUND_DELETE"
+        || t == "GUILD_SOUNDBOARD_SOUNDS_UPDATE" || t == "SOUNDBOARD_SOUNDS"
+        || t == "GUILD_EMOJIS_UPDATE" || t == "GUILD_STICKERS_UPDATE"
+        || t == "ENTITLEMENT_CREATE" || t == "ENTITLEMENT_UPDATE" || t == "ENTITLEMENT_DELETE"
+        || t == "SUBSCRIPTION_CREATE" || t == "SUBSCRIPTION_UPDATE" || t == "SUBSCRIPTION_DELETE"
+        || t == "VOICE_CHANNEL_STATUS_UPDATE"
 }
 
 /// Per connection. Cache only display names and never message bodies or credentials.

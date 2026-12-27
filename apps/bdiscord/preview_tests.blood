@@ -122,7 +122,9 @@ test "transport stages are specific and redacted" {
     assert transport_stage(timeout) == "timeout:connect"
     let connect = http.ClientError.Request { method: http.Method.Get, url: "https://discord.com", kind: http.RequestError.Connect { detail: "connection refused" } }
     assert transport_stage(connect) == "connect"
-    for label in ["dns","tls","timeout:connect","connect"] { assert !label.contains("discord") && !label.contains("http") }
+    let private_addr = http.ClientError.Request { method: http.Method.Get, url: "https://discord.com", kind: http.RequestError.PrivateAddress { host: "discord.com", addr: "10.0.0.1:443" } }
+    assert transport_stage(private_addr) == "private_address"
+    for label in ["dns","tls","timeout:connect","connect","private_address"] { assert !label.contains("discord") && !label.contains("http") }
 }
 
 test "permissions resolve everyone roles owner hierarchy and channel overwrites" {

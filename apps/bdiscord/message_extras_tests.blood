@@ -1,0 +1,127 @@
+namespace bdiscord;
+
+priv fn mx_message_json() -> str {
+    r#"{"id":"10","channel_id":"20","author":{"id":"30"},"content":"hello","timestamp":"2026-01-01T00:00:00Z","edited_timestamp":"2026-01-01T00:01:00Z","flags":64,"type":19,"webhook_id":"40","pinned":true,"attachments":[{"id":"50","filename":"a.png","description":"alt","content_type":"image/png","size":123,"url":"https://cdn/a","proxy_url":"https://media/a","height":10,"width":20,"flags":8}],"message_reference":{"type":1,"message_id":"60","channel_id":"70","guild_id":"80","fail_if_not_exists":false},"message_snapshots":[{"message":{"type":0,"content":"forwarded","timestamp":"2026-01-01T00:00:00Z","edited_timestamp":null,"flags":0,"attachments":[{"id":"51","filename":"b.txt","size":5,"url":"https://cdn/b"}],"sticker_items":[{"id":"52","name":"Wave","format_type":3}]}}],"sticker_items":[{"id":"53","name":"Wave","format_type":3}],"shared_client_theme":{"colors":["5865F2","7258F2"],"gradient_angle":45,"base_mix":58,"base_theme":1},"referenced_message":{"id":"60","channel_id":"70","content":"original"}}"#
+}
+
+priv fn mx_modal_submit_json() -> str {
+    r#"{"id":"100","type":5,"data":{"custom_id":"bug_submit_modal","components":[{"type":18,"id":1,"component":{"type":19,"id":2,"custom_id":"file_upload","values":["111"]}}],"resolved":{"attachments":{"111":{"id":"111","filename":"bug.png","content_type":"image/png","size":123,"url":"https://cdn/bug.png","proxy_url":"https://media/bug.png","ephemeral":true}}}},"member":{"user":{"id":"200","username":"u"}},"token":"tok"}"#
+}
+
+test "message parse exposes references snapshots stickers themes and attachments" {
+    let .Ok(d) = decode_json(mx_message_json()) else { assert false; return }
+    let .Some(m) = Message.parse(d) else { assert false; return }
+    assert m.id == "10" && m.channel == "20" && m.author == "30" && m.content == "hello"
+    assert m.timestamp == "2026-01-01T00:00:00Z" && m.edited_timestamp == "2026-01-01T00:01:00Z"
+    assert m.flags == 64u64 && m.kind == 19u64 && m.webhook_id == "40" && m.pinned
+    assert m.attachments.len() == 1u64 && m.attachments[0].id == "50" && m.attachments[0].description == "alt"
+    assert m.attachments[0].flags == 8u64 && m.attachments[0].width == 20u64
+    let .Some(ref) = m.message_reference else { assert false; return }
+    assert ref.kind == 1u64 && ref.message_id == "60" && ref.channel_id == "70" && ref.guild_id == "80" && !ref.fail_if_not_exists
+    assert m.message_snapshots.len() == 1u64
+    let snap = m.message_snapshots[0].clone()
+    assert snap.kind == 0u64 && snap.content == "forwarded" && snap.attachments.len() == 1u64
+    assert snap.attachments[0].id == "51" && snap.sticker_items.len() == 1u64 && snap.sticker_items[0].id == "52"
+    assert snap.raw.contains("forwarded")
+    assert m.sticker_items.len() == 1u64 && m.sticker_items[0].id == "53" && m.sticker_items[0].format_type == 3u64
+    let .Some(theme) = m.shared_client_theme else { assert false; return }
+    assert theme.colors.len() == 2u64 && theme.colors[0] == "5865F2" && theme.gradient_angle == 45u64
+    assert theme.base_mix == 58u64 && theme.base_theme == 1u64
+    assert m.referenced_message.contains("original")
+}
+
+test "message snapshot rejects non-object payloads and null references stay empty" {
+    let .Ok(bad) = decode_json(r#"{"message":null}"#) else { assert false; return }
+    assert MessageSnapshot.parse(bad) is .None
+    let .Ok(bad2) = decode_json(r#"{"message":"text"}"#) else { assert false; return }
+    assert MessageSnapshot.parse(bad2) is .None
+    let .Ok(d) = decode_json(r#"{"id":"10","channel_id":"20","author":{"id":"30"},"content":"hi","timestamp":"2026","referenced_message":null}"#) else { assert false; return }
+    let .Some(m) = Message.parse(d) else { assert false; return }
+    assert m.referenced_message == ""
+}
+
+test "message builder supports forwards stickers themes and attachment spoilers" {
+    let f = MessageBuilder.new()
+    f.forward("60", "70")
+    let .Ok(body) = f.build() else { assert false; return }
+    assert body.contains("\"message_reference\":{\"type\":1,\"message_id\":\"60\",\"channel_id\":\"70\"}")
+    let fg = MessageBuilder.new()
+    fg.forward_in_guild("60", "70", "80")
+    let .Ok(fg_body) = fg.build() else { assert false; return }
+    assert fg_body.contains("\"guild_id\":\"80\"")
+    let conflict = MessageBuilder.new()
+    conflict.reply_to("60")
+    conflict.forward("61", "70")
+    assert conflict.build().is_err()
+    let conflict2 = MessageBuilder.new()
+    conflict2.forward("60", "70")
+    conflict2.reply_to("61")
+    assert conflict2.build().is_err()
+    let stickers = MessageBuilder.new()
+    stickers.sticker("53")
+    stickers.sticker("54")
+    let .Ok(sticker_body) = stickers.build() else { assert false; return }
+    assert sticker_body.contains("\"sticker_ids\":[\"53\",\"54\"]")
+    let too_many = MessageBuilder.new()
+    too_many.sticker("1")
+    too_many.sticker("2")
+    too_many.sticker("3")
+    too_many.sticker("4")
+    assert too_many.build().is_err()
+    let dup = MessageBuilder.new()
+    dup.sticker("1")
+    dup.sticker("1")
+    assert dup.build().is_err()
+    let theme = MessageBuilder.new()
+    theme.shared_client_theme(SharedClientTheme { colors: ["5865F2"], gradient_angle: 10u64, base_mix: 50u64, base_theme: 1u64 })
+    let .Ok(theme_body) = theme.build() else { assert false; return }
+    assert theme_body.contains("\"shared_client_theme\":{\"colors\":[\"5865F2\"],\"gradient_angle\":10,\"base_mix\":50,\"base_theme\":1}")
+    let bad_theme = MessageBuilder.new()
+    bad_theme.shared_client_theme(SharedClientTheme { colors: ["xyz"], gradient_angle: 10u64, base_mix: 50u64, base_theme: 1u64 })
+    assert bad_theme.build().is_err()
+    let bad_theme2 = MessageBuilder.new()
+    bad_theme2.shared_client_theme(SharedClientTheme { colors: ["5865F2"], gradient_angle: 361u64, base_mix: 50u64, base_theme: 1u64 })
+    assert bad_theme2.build().is_err()
+    let files = MessageBuilder.new()
+    let up = FileUpload.new("a.txt", b"hello")
+    up.description("alt")
+    up.spoiler(true)
+    files.attach(up)
+    files.keep_attachment_spoiler("50", "kept", true)
+    let .Ok(files_body) = files.build() else { assert false; return }
+    assert files_body.contains("\"id\":\"50\",\"description\":\"kept\",\"is_spoiler\":true")
+    assert files_body.contains("\"filename\":\"a.txt\",\"description\":\"alt\",\"is_spoiler\":true")
+    let panel = MessageBuilder.new()
+    panel.panel(PanelBuilder.new())
+    panel.sticker("1")
+    assert panel.build().is_err()
+}
+
+test "modal file upload builds inside a label and parses submission values" {
+    let m = ModalBuilder.new("bug_submit_modal", "Bug Submission")
+    m.file_upload("file_upload", "File Upload", 1u64, 10u64, true, ["image", ".pdf"])
+    let .Ok(body) = m.build() else { assert false; return }
+    assert body.contains("\"custom_id\":\"bug_submit_modal\"") && body.contains("\"title\":\"Bug Submission\"")
+    assert body.contains("\"type\":18,\"label\":\"File Upload\",\"component\":{\"type\":19")
+    assert body.contains("\"min_values\":1,\"max_values\":10,\"required\":true")
+    assert body.contains("\"file_types\":[\"image\",\".pdf\"]")
+    let bad_required = ModalBuilder.new("m", "Title")
+    bad_required.file_upload("f", "File", 0u64, 1u64, true, [])
+    assert bad_required.build().is_err()
+    let bad_max = ModalBuilder.new("m", "Title")
+    bad_max.file_upload("f", "File", 1u64, 11u64, true, [])
+    assert bad_max.build().is_err()
+    let bad_range = ModalBuilder.new("m", "Title")
+    bad_range.file_upload("f", "File", 5u64, 4u64, true, [])
+    assert bad_range.build().is_err()
+    let bad_type = ModalBuilder.new("m", "Title")
+    bad_type.file_upload("f", "File", 1u64, 1u64, true, ["exe"])
+    assert bad_type.build().is_err()
+    let .Ok(d) = decode_json(mx_modal_submit_json()) else { assert false; return }
+    let .Some(e) = event_from("INTERACTION_CREATE", d, "!") else { assert false; return }
+    assert e.kind == "modal" && e.name == "bug_submit_modal" && e.user_id == "200"
+    let ids = e.values_for("file_upload")
+    assert ids.len() == 1u64 && ids[0] == "111"
+    let attachments = e.attachments()
+    assert attachments.len() == 1u64 && attachments[0].id == "111" && attachments[0].filename == "bug.png" && attachments[0].ephemeral
+}

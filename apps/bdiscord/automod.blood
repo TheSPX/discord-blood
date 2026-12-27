@@ -1,0 +1,544 @@
+/// Auto Moderation rules, actions, trigger metadata and Gateway events.
+/// Endpoints require MANAGE_GUILD; TIMEOUT actions additionally require MODERATE_MEMBERS.
+namespace bdiscord;
+
+pub const AUTOMOD_TRIGGER_KEYWORD: u64 = 1u64;
+pub const AUTOMOD_TRIGGER_SPAM: u64 = 3u64;
+pub const AUTOMOD_TRIGGER_KEYWORD_PRESET: u64 = 4u64;
+pub const AUTOMOD_TRIGGER_MENTION_SPAM: u64 = 5u64;
+pub const AUTOMOD_TRIGGER_MEMBER_PROFILE: u64 = 6u64;
+
+pub const AUTOMOD_EVENT_MESSAGE_SEND: u64 = 1u64;
+pub const AUTOMOD_EVENT_MEMBER_UPDATE: u64 = 2u64;
+
+pub const AUTOMOD_ACTION_BLOCK_MESSAGE: u64 = 1u64;
+pub const AUTOMOD_ACTION_SEND_ALERT_MESSAGE: u64 = 2u64;
+pub const AUTOMOD_ACTION_TIMEOUT: u64 = 3u64;
+pub const AUTOMOD_ACTION_BLOCK_MEMBER_INTERACTION: u64 = 4u64;
+
+pub const AUTOMOD_PRESET_PROFANITY: u64 = 1u64;
+pub const AUTOMOD_PRESET_SEXUAL_CONTENT: u64 = 2u64;
+pub const AUTOMOD_PRESET_SLURS: u64 = 3u64;
+
+/// One action executed when a rule triggers. `kind` is one of `AUTOMOD_ACTION_*`.
+@derive(std.Eq, std.Show)
+pub struct AutoModerationAction {
+    pub kind: u64 = 1u64,
+    pub channel_id: str = "",
+    pub duration_seconds: u64 = 0u64,
+    pub custom_message: str = "",
+}
+
+pub fn AutoModerationAction.block_message(custom_message: str) -> AutoModerationAction {
+    AutoModerationAction { kind: AUTOMOD_ACTION_BLOCK_MESSAGE, custom_message: custom_message.clone() }
+}
+
+pub fn AutoModerationAction.alert(channel_id: str) -> AutoModerationAction {
+    AutoModerationAction { kind: AUTOMOD_ACTION_SEND_ALERT_MESSAGE, channel_id: channel_id.clone() }
+}
+
+pub fn AutoModerationAction.timeout(duration_seconds: u64) -> AutoModerationAction {
+    AutoModerationAction { kind: AUTOMOD_ACTION_TIMEOUT, duration_seconds: duration_seconds }
+}
+
+pub fn AutoModerationAction.block_interaction() -> AutoModerationAction {
+    AutoModerationAction { kind: AUTOMOD_ACTION_BLOCK_MEMBER_INTERACTION }
+}
+
+pub fn AutoModerationAction.parse(d: std.json.Value) -> Option<AutoModerationAction> {
+    let kind = strict_decimal(json_number(d, "type"))
+    if kind < AUTOMOD_ACTION_BLOCK_MESSAGE || kind > AUTOMOD_ACTION_BLOCK_MEMBER_INTERACTION { return .None }
+    let channel_id = if d.get_view("metadata") is .Some(meta) { json_str(meta, "channel_id") } else { "" }
+    let duration_seconds = if d.get_view("metadata") is .Some(meta) { strict_decimal(json_number(meta, "duration_seconds")) } else { 0u64 }
+    let custom_message = if d.get_view("metadata") is .Some(meta) { json_str(meta, "custom_message") } else { "" }
+    .Some(AutoModerationAction { kind: kind, channel_id: channel_id, duration_seconds: duration_seconds, custom_message: custom_message })
+}
+
+/// Trigger metadata. Fields are only meaningful for the trigger types documented by Discord.
+@derive(std.Eq, std.Show)
+pub struct AutoModerationTriggerMetadata {
+    pub keyword_filter: Vec<str> = [],
+    pub regex_patterns: Vec<str> = [],
+    pub presets: Vec<u64> = [],
+    pub allow_list: Vec<str> = [],
+    pub mention_total_limit: u64 = 0u64,
+    pub mention_raid_protection_enabled: bool = false,
+}
+
+priv fn automod_value_number(v: std.json.Value) -> u64 {
+    match v {
+        std.json.Value.Number { value } => strict_decimal(value.text),
+        _ => 0u64,
+    }
+}
+
+pub fn AutoModerationTriggerMetadata.parse(d: std.json.Value) -> AutoModerationTriggerMetadata {
+    let meta = AutoModerationTriggerMetadata {}
+    if d.get_view("keyword_filter") is .Some(list) {
+        if list is .List { items } {
+            for i in 0..items.len() {
+                if items.get(i) is .Str { value } { meta.keyword_filter.push(value.clone()) }
+            }
+        }
+    }
+    if d.get_view("regex_patterns") is .Some(list) {
+        if list is .List { items } {
+            for i in 0..items.len() {
+                if items.get(i) is .Str { value } { meta.regex_patterns.push(value.clone()) }
+            }
+        }
+    }
+    if d.get_view("presets") is .Some(list) {
+        if list is .List { items } {
+            for i in 0..items.len() {
+                let n = automod_value_number(items.get(i))
+                if n >= AUTOMOD_PRESET_PROFANITY && n <= AUTOMOD_PRESET_SLURS { meta.presets.push(n) }
+            }
+        }
+    }
+    if d.get_view("allow_list") is .Some(list) {
+        if list is .List { items } {
+            for i in 0..items.len() {
+                if items.get(i) is .Str { value } { meta.allow_list.push(value.clone()) }
+            }
+        }
+    }
+    meta.mention_total_limit = strict_decimal(json_number(d, "mention_total_limit"))
+    meta.mention_raid_protection_enabled = json_bool(d, "mention_raid_protection_enabled")
+    meta
+}
+
+/// One Auto Moderation rule as returned by Discord.
+@derive(std.Eq, std.Show)
+pub struct AutoModerationRule {
+    pub id: str,
+    pub guild: str,
+    pub name: str,
+    pub creator_id: str = "",
+    pub event_type: u64 = 1u64,
+    pub trigger_type: u64 = 1u64,
+    pub trigger_metadata: AutoModerationTriggerMetadata = AutoModerationTriggerMetadata {},
+    pub actions: Vec<AutoModerationAction> = [],
+    pub enabled: bool = false,
+    pub exempt_roles: Vec<str> = [],
+    pub exempt_channels: Vec<str> = [],
+}
+
+pub fn AutoModerationRule.parse(d: std.json.Value) -> Option<AutoModerationRule> {
+    let id = json_str(d, "id")
+    let guild = json_str(d, "guild_id")
+    if !valid_id(id) || !valid_id(guild) { return .None }
+    let actions: Vec<AutoModerationAction> = []
+    if d.get_view("actions") is .Some(list) {
+        if list is .List { items } {
+            for i in 0..items.len() {
+                if AutoModerationAction.parse(items.get(i)) is .Some(a) { actions.push(a) }
+            }
+        }
+    }
+    let trigger_metadata = if d.get_view("trigger_metadata") is .Some(meta) {
+        AutoModerationTriggerMetadata.parse(meta)
+    } else {
+        AutoModerationTriggerMetadata {}
+    }
+    .Some(AutoModerationRule {
+        id: id,
+        guild: guild,
+        name: json_str(d, "name"),
+        creator_id: json_str(d, "creator_id"),
+        event_type: strict_decimal(json_number(d, "event_type")),
+        trigger_type: strict_decimal(json_number(d, "trigger_type")),
+        trigger_metadata: trigger_metadata,
+        actions: actions,
+        enabled: json_bool(d, "enabled"),
+        exempt_roles: automod_str_list(d, "exempt_roles"),
+        exempt_channels: automod_str_list(d, "exempt_channels"),
+    })
+}
+
+/// The inner payload of `AUTO_MODERATION_ACTION_EXECUTION`.
+@derive(std.Eq, std.Show)
+pub struct AutoModerationActionExecution {
+    pub guild: str,
+    pub action: AutoModerationAction = AutoModerationAction {},
+    pub rule_id: str = "",
+    pub rule_trigger_type: u64 = 0u64,
+    pub user_id: str = "",
+    pub channel_id: str = "",
+    pub message_id: str = "",
+    pub alert_system_message_id: str = "",
+    pub content: str = "",
+    pub matched_keyword: str = "",
+    pub matched_content: str = "",
+}
+
+pub fn AutoModerationActionExecution.parse(d: std.json.Value) -> Option<AutoModerationActionExecution> {
+    let guild = json_str(d, "guild_id")
+    if !valid_id(guild) { return .None }
+    let action = if d.get_view("action") is .Some(a) { AutoModerationAction.parse(a) ?? AutoModerationAction {} } else { AutoModerationAction {} }
+    .Some(AutoModerationActionExecution {
+        guild: guild,
+        action: action,
+        rule_id: json_str(d, "rule_id"),
+        rule_trigger_type: strict_decimal(json_number(d, "rule_trigger_type")),
+        user_id: json_str(d, "user_id"),
+        channel_id: json_str(d, "channel_id"),
+        message_id: json_str(d, "message_id"),
+        alert_system_message_id: json_str(d, "alert_system_message_id"),
+        content: json_str(d, "content"),
+        matched_keyword: json_str(d, "matched_keyword"),
+        matched_content: json_str(d, "matched_content"),
+    })
+}
+
+priv fn automod_str_list(v: std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if v.get_view(key) is .Some(list) {
+        if list is .List { items } {
+            for i in 0..items.len() {
+                if items.get(i) is .Str { value } { out.push(value.clone()) }
+            }
+        }
+    }
+    out
+}
+
+priv fn automod_valid_id_list(ids: Vec<str>, max: u64) -> bool {
+    if ids.len() > max { return false }
+    for i in 0..ids.len() {
+        if !valid_id(ids[i]) { return false }
+        for j in 0..i { if ids[i] == ids[j] { return false } }
+    }
+    true
+}
+
+priv fn automod_valid_keywords(values: Vec<str>, max_count: u64) -> bool {
+    if values.len() > max_count { return false }
+    for i in 0..values.len() {
+        if values[i].len() == 0u64 || std.text.char_count(values[i]) > 60u64 { return false }
+    }
+    true
+}
+
+priv fn automod_valid_regex(values: Vec<str>) -> bool {
+    if values.len() > 10u64 { return false }
+    for i in 0..values.len() {
+        if values[i].len() == 0u64 || std.text.char_count(values[i]) > 260u64 { return false }
+    }
+    true
+}
+
+priv fn automod_valid_presets(values: Vec<u64>) -> bool {
+    if values.len() > 3u64 { return false }
+    for i in 0..values.len() {
+        if values[i] < AUTOMOD_PRESET_PROFANITY || values[i] > AUTOMOD_PRESET_SLURS { return false }
+        for j in 0..i { if values[i] == values[j] { return false } }
+    }
+    true
+}
+
+priv fn automod_valid_trigger_type(kind: u64) -> bool {
+    kind == AUTOMOD_TRIGGER_KEYWORD || kind == AUTOMOD_TRIGGER_SPAM || kind == AUTOMOD_TRIGGER_KEYWORD_PRESET ||
+        kind == AUTOMOD_TRIGGER_MENTION_SPAM || kind == AUTOMOD_TRIGGER_MEMBER_PROFILE
+}
+
+priv fn automod_valid_event_type(kind: u64) -> bool {
+    kind == AUTOMOD_EVENT_MESSAGE_SEND || kind == AUTOMOD_EVENT_MEMBER_UPDATE
+}
+
+priv fn automod_valid_metadata(trigger_type: u64, meta: AutoModerationTriggerMetadata) -> bool {
+    if trigger_type == AUTOMOD_TRIGGER_KEYWORD || trigger_type == AUTOMOD_TRIGGER_MEMBER_PROFILE {
+        if meta.keyword_filter.len() == 0u64 { return false }
+        if !automod_valid_keywords(meta.keyword_filter, 1000u64) { return false }
+        if !automod_valid_regex(meta.regex_patterns) { return false }
+        if !automod_valid_keywords(meta.allow_list, 100u64) { return false }
+        if meta.presets.len() > 0u64 || meta.mention_total_limit > 0u64 || meta.mention_raid_protection_enabled { return false }
+    } else if trigger_type == AUTOMOD_TRIGGER_KEYWORD_PRESET {
+        if meta.presets.len() == 0u64 || !automod_valid_presets(meta.presets) { return false }
+        if !automod_valid_keywords(meta.allow_list, 1000u64) { return false }
+        if meta.keyword_filter.len() > 0u64 || meta.regex_patterns.len() > 0u64 || meta.mention_total_limit > 0u64 || meta.mention_raid_protection_enabled { return false }
+    } else if trigger_type == AUTOMOD_TRIGGER_MENTION_SPAM {
+        if meta.mention_total_limit > 50u64 { return false }
+        if meta.keyword_filter.len() > 0u64 || meta.regex_patterns.len() > 0u64 || meta.presets.len() > 0u64 || meta.allow_list.len() > 0u64 { return false }
+    } else if trigger_type == AUTOMOD_TRIGGER_SPAM {
+        if meta.keyword_filter.len() > 0u64 || meta.regex_patterns.len() > 0u64 || meta.presets.len() > 0u64 || meta.allow_list.len() > 0u64 || meta.mention_total_limit > 0u64 || meta.mention_raid_protection_enabled { return false }
+    }
+    true
+}
+
+priv fn automod_valid_action_fields(action: AutoModerationAction) -> bool {
+    if action.kind == AUTOMOD_ACTION_BLOCK_MESSAGE {
+        return action.channel_id.len() == 0u64 && action.duration_seconds == 0u64 && std.text.char_count(action.custom_message) <= 150u64
+    }
+    if action.kind == AUTOMOD_ACTION_SEND_ALERT_MESSAGE {
+        return valid_id(action.channel_id) && action.duration_seconds == 0u64 && action.custom_message.len() == 0u64
+    }
+    if action.kind == AUTOMOD_ACTION_TIMEOUT {
+        return action.duration_seconds >= 1u64 && action.duration_seconds <= 2_419_200u64 && action.channel_id.len() == 0u64 && action.custom_message.len() == 0u64
+    }
+    if action.kind == AUTOMOD_ACTION_BLOCK_MEMBER_INTERACTION {
+        return action.channel_id.len() == 0u64 && action.duration_seconds == 0u64 && action.custom_message.len() == 0u64
+    }
+    false
+}
+
+priv fn automod_valid_action(action: AutoModerationAction, trigger_type: u64) -> bool {
+    if action.kind == AUTOMOD_ACTION_TIMEOUT && trigger_type != AUTOMOD_TRIGGER_KEYWORD && trigger_type != AUTOMOD_TRIGGER_MENTION_SPAM { return false }
+    automod_valid_action_fields(action)
+}
+
+priv fn automod_valid_actions(actions: Vec<AutoModerationAction>, trigger_type: u64) -> bool {
+    if actions.len() == 0u64 || actions.len() > 5u64 { return false }
+    for i in 0..actions.len() {
+        if !automod_valid_action(actions[i], trigger_type) { return false }
+    }
+    true
+}
+
+priv fn automod_push_str_array(mut out: str, key: str, values: Vec<str>) {
+    out.push("\"${key}\":[")
+    for i in 0..values.len() {
+        if i > 0u64 { out.push(",") }
+        out.push(json_string(values[i]))
+    }
+    out.push("]")
+}
+
+priv fn automod_push_u64_array(mut out: str, key: str, values: Vec<u64>) {
+    out.push("\"${key}\":[")
+    for i in 0..values.len() {
+        if i > 0u64 { out.push(",") }
+        out.push("${values[i]}")
+    }
+    out.push("]")
+}
+
+priv fn automod_push_actions(mut out: str, actions: Vec<AutoModerationAction>) {
+    out.push("\"actions\":[")
+    for i in 0..actions.len() {
+        if i > 0u64 { out.push(",") }
+        let a = actions[i]
+        out.push("{\"type\":${a.kind}")
+        if a.kind == AUTOMOD_ACTION_BLOCK_MESSAGE && a.custom_message.len() > 0u64 {
+            out.push(",\"metadata\":{\"custom_message\":${json_string(a.custom_message)}}")
+        } else if a.kind == AUTOMOD_ACTION_SEND_ALERT_MESSAGE {
+            out.push(",\"metadata\":{\"channel_id\":${json_string(a.channel_id)}}")
+        } else if a.kind == AUTOMOD_ACTION_TIMEOUT {
+            out.push(",\"metadata\":{\"duration_seconds\":${a.duration_seconds}}")
+        }
+        out.push("}")
+    }
+    out.push("]")
+}
+
+priv fn automod_push_metadata(mut out: str, meta: AutoModerationTriggerMetadata) {
+    out.push("\"trigger_metadata\":{")
+    let first = true
+    if meta.keyword_filter.len() > 0u64 {
+        if !first { out.push(",") }
+        first = false
+        automod_push_str_array(mut out, "keyword_filter", meta.keyword_filter)
+    }
+    if meta.regex_patterns.len() > 0u64 {
+        if !first { out.push(",") }
+        first = false
+        automod_push_str_array(mut out, "regex_patterns", meta.regex_patterns)
+    }
+    if meta.presets.len() > 0u64 {
+        if !first { out.push(",") }
+        first = false
+        automod_push_u64_array(mut out, "presets", meta.presets)
+    }
+    if meta.allow_list.len() > 0u64 {
+        if !first { out.push(",") }
+        first = false
+        automod_push_str_array(mut out, "allow_list", meta.allow_list)
+    }
+    if meta.mention_total_limit > 0u64 {
+        if !first { out.push(",") }
+        first = false
+        out.push("\"mention_total_limit\":${meta.mention_total_limit}")
+    }
+    if meta.mention_raid_protection_enabled {
+        if !first { out.push(",") }
+        first = false
+        out.push("\"mention_raid_protection_enabled\":true")
+    }
+    out.push("}")
+}
+
+/// Builder for `POST /guilds/{guild.id}/auto-moderation/rules`.
+@derive(std.Eq, std.Show)
+pub struct AutoModerationRuleBuilder {
+    pub name: str = "",
+    pub event_type: u64 = 1u64,
+    pub trigger_type: u64 = 1u64,
+    pub trigger_metadata: Option<AutoModerationTriggerMetadata> = .None,
+    pub actions: Vec<AutoModerationAction> = [],
+    pub enabled: bool = false,
+    pub exempt_roles: Vec<str> = [],
+    pub exempt_channels: Vec<str> = [],
+    pub reason: str = "",
+}
+
+pub fn AutoModerationRuleBuilder.new(name: str, trigger_type: u64, actions: Vec<AutoModerationAction>) -> AutoModerationRuleBuilder {
+    AutoModerationRuleBuilder { name: name.clone(), trigger_type: trigger_type, actions: actions.clone() }
+}
+
+pub fn AutoModerationRuleBuilder.metadata(mut b: AutoModerationRuleBuilder, meta: AutoModerationTriggerMetadata) {
+    b.trigger_metadata = .Some(meta.clone())
+}
+
+pub fn AutoModerationRuleBuilder.enabled(mut b: AutoModerationRuleBuilder, on: bool) {
+    b.enabled = on
+}
+
+pub fn AutoModerationRuleBuilder.exempt_role(mut b: AutoModerationRuleBuilder, role: str) {
+    b.exempt_roles.push(role.clone())
+}
+
+pub fn AutoModerationRuleBuilder.exempt_channel(mut b: AutoModerationRuleBuilder, channel: str) {
+    b.exempt_channels.push(channel.clone())
+}
+
+pub fn AutoModerationRuleBuilder.reason(mut b: AutoModerationRuleBuilder, reason: str) {
+    b.reason = reason.clone()
+}
+
+pub fn AutoModerationRuleBuilder.build(b: AutoModerationRuleBuilder) -> Result<str, str> {
+    if b.name.len() == 0u64 || std.text.char_count(b.name) > 100u64 { return .Err("invalid rule name") }
+    if !automod_valid_event_type(b.event_type) || !automod_valid_trigger_type(b.trigger_type) { return .Err("invalid rule type") }
+    if b.trigger_type == AUTOMOD_TRIGGER_MEMBER_PROFILE && b.event_type != AUTOMOD_EVENT_MEMBER_UPDATE { return .Err("member profile rules require MEMBER_UPDATE") }
+    if b.trigger_type != AUTOMOD_TRIGGER_MEMBER_PROFILE && b.event_type != AUTOMOD_EVENT_MESSAGE_SEND { return .Err("this trigger requires MESSAGE_SEND") }
+    let meta = match b.trigger_metadata {
+        .Some(m) => m,
+        .None => AutoModerationTriggerMetadata {},
+    }
+    if !automod_valid_metadata(b.trigger_type, meta) { return .Err("invalid trigger metadata") }
+    if !automod_valid_actions(b.actions, b.trigger_type) { return .Err("invalid actions") }
+    if !automod_valid_id_list(b.exempt_roles, 20u64) { return .Err("invalid exempt roles") }
+    if !automod_valid_id_list(b.exempt_channels, 50u64) { return .Err("invalid exempt channels") }
+    let out: str = std.text.with_capacity(512u64)
+    out.push("{\"name\":${json_string(b.name)},\"event_type\":${b.event_type},\"trigger_type\":${b.trigger_type}")
+    if b.trigger_metadata is .Some(_) { out.push(","); automod_push_metadata(mut out, meta) }
+    out.push(",")
+    automod_push_actions(mut out, b.actions)
+    out.push(",\"enabled\":${if b.enabled { "true" } else { "false" }}")
+    if b.exempt_roles.len() > 0u64 { out.push(","); automod_push_str_array(mut out, "exempt_roles", b.exempt_roles) }
+    if b.exempt_channels.len() > 0u64 { out.push(","); automod_push_str_array(mut out, "exempt_channels", b.exempt_channels) }
+    out.push("}")
+    .Ok(out)
+}
+
+/// Partial update for `PATCH /guilds/{guild.id}/auto-moderation/rules/{rule.id}`.
+@derive(std.Eq, std.Show)
+pub struct AutoModerationRuleEdit {
+    pub name: Option<str> = .None,
+    pub event_type: Option<u64> = .None,
+    pub trigger_metadata: Option<AutoModerationTriggerMetadata> = .None,
+    pub actions: Option<Vec<AutoModerationAction>> = .None,
+    pub enabled: Option<bool> = .None,
+    pub exempt_roles: Option<Vec<str>> = .None,
+    pub exempt_channels: Option<Vec<str>> = .None,
+    pub reason: str = "",
+}
+
+pub fn AutoModerationRuleEdit.new() -> AutoModerationRuleEdit { AutoModerationRuleEdit {} }
+
+pub fn AutoModerationRuleEdit.reason(mut e: AutoModerationRuleEdit, reason: str) {
+    e.reason = reason.clone()
+}
+
+pub fn AutoModerationRuleEdit.build(e: AutoModerationRuleEdit) -> Result<str, str> {
+    if e.name is .Some(v) { if v.len() == 0u64 || std.text.char_count(v) > 100u64 { return .Err("invalid rule name") } }
+    if e.event_type is .Some(v) { if !automod_valid_event_type(v) { return .Err("invalid event type") } }
+    if e.actions is .Some(actions) {
+        if actions.len() == 0u64 || actions.len() > 5u64 { return .Err("invalid actions") }
+        for i in 0..actions.len() {
+            if actions[i].kind < AUTOMOD_ACTION_BLOCK_MESSAGE || actions[i].kind > AUTOMOD_ACTION_BLOCK_MEMBER_INTERACTION { return .Err("invalid action type") }
+            if !automod_valid_action_fields(actions[i]) { return .Err("invalid action metadata") }
+        }
+    }
+    if e.exempt_roles is .Some(ids) { if !automod_valid_id_list(ids, 20u64) { return .Err("invalid exempt roles") } }
+    if e.exempt_channels is .Some(ids) { if !automod_valid_id_list(ids, 50u64) { return .Err("invalid exempt channels") } }
+    let out: str = std.text.with_capacity(384u64)
+    out.push("{")
+    let first = true
+    if e.name is .Some(v) { out.push("\"name\":${json_string(v)}"); first = false }
+    if e.event_type is .Some(v) { if !first { out.push(",") }; out.push("\"event_type\":${v}"); first = false }
+    if e.trigger_metadata is .Some(meta) { if !first { out.push(",") }; automod_push_metadata(mut out, meta); first = false }
+    if e.actions is .Some(actions) { if !first { out.push(",") }; automod_push_actions(mut out, actions); first = false }
+    if e.enabled is .Some(v) { if !first { out.push(",") }; out.push("\"enabled\":${if v { "true" } else { "false" }}"); first = false }
+    if e.exempt_roles is .Some(ids) { if !first { out.push(",") }; automod_push_str_array(mut out, "exempt_roles", ids); first = false }
+    if e.exempt_channels is .Some(ids) { if !first { out.push(",") }; automod_push_str_array(mut out, "exempt_channels", ids); first = false }
+    out.push("}")
+    .Ok(out)
+}
+
+pub fn Rest.automod_rules(mut api: Rest, guild: str) -> Result<Vec<AutoModerationRule>, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) { return .Err(ApiError { kind: "validation" }) }
+    let r = match api.checked("GET", "/guilds/${guild}/auto-moderation/rules", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    let .List { items } = v else { return .Err(ApiError { kind: "parse" }) }
+    let out: Vec<AutoModerationRule> = []
+    for i in 0..items.len() {
+        let .Some(rule) = AutoModerationRule.parse(items.get(i)) else { return .Err(ApiError { kind: "parse" }) }
+        out.push(rule)
+    }
+    .Ok(out)
+}
+
+pub fn Rest.automod_rule(mut api: Rest, guild: str, rule: str) -> Result<AutoModerationRule, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) || !valid_id(rule) { return .Err(ApiError { kind: "validation" }) }
+    let r = match api.checked("GET", "/guilds/${guild}/auto-moderation/rules/${rule}", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    match AutoModerationRule.parse(v) {
+        .Some(parsed) => .Ok(parsed),
+        .None => .Err(ApiError { kind: "parse" }),
+    }
+}
+
+pub fn Rest.create_automod_rule(mut api: Rest, guild: str, spec: AutoModerationRuleBuilder) -> Result<AutoModerationRule, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) { return .Err(ApiError { kind: "validation" }) }
+    let body = match spec.build() {
+        .Ok(body) => body,
+        .Err(_) => return .Err(ApiError { kind: "validation" }),
+    }
+    let r = match api.checked_reason("POST", "/guilds/${guild}/auto-moderation/rules", body, optional_reason(spec.reason)) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    match AutoModerationRule.parse(v) {
+        .Some(parsed) => .Ok(parsed),
+        .None => .Err(ApiError { kind: "parse" }),
+    }
+}
+
+pub fn Rest.modify_automod_rule(mut api: Rest, guild: str, rule: str, spec: AutoModerationRuleEdit) -> Result<AutoModerationRule, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) || !valid_id(rule) { return .Err(ApiError { kind: "validation" }) }
+    let body = match spec.build() {
+        .Ok(body) => body,
+        .Err(_) => return .Err(ApiError { kind: "validation" }),
+    }
+    let r = match api.checked_reason("PATCH", "/guilds/${guild}/auto-moderation/rules/${rule}", body, optional_reason(spec.reason)) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    match AutoModerationRule.parse(v) {
+        .Some(parsed) => .Ok(parsed),
+        .None => .Err(ApiError { kind: "parse" }),
+    }
+}
+
+pub fn Rest.delete_automod_rule(mut api: Rest, guild: str, rule: str, reason: str) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) || !valid_id(rule) { return .Err(ApiError { kind: "validation" }) }
+    api.checked_reason("DELETE", "/guilds/${guild}/auto-moderation/rules/${rule}", "", optional_reason(reason))
+}

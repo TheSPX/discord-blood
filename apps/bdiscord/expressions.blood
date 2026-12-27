@@ -16,11 +16,12 @@ pub struct Emoji {
 pub fn Emoji.parse(d: std.json.Value) -> Option<Emoji> {
     let id = json_str(d,"id")
     if !valid_id(id) { return .None }
+    let user_id = if json_str(d,"user_id").len() > 0u64 { json_str(d,"user_id") } else if d.get_view("user") is .Some(u) { json_str(u,"id") } else { "" }
     .Some(Emoji {
         id:id,
         name:json_str(d,"name"),
         roles:json_str_list(d,"roles"),
-        user_id:json_str(d,"user_id"),
+        user_id:user_id,
         require_colons:json_bool(d,"require_colons"),
         managed:json_bool(d,"managed"),
         animated:json_bool(d,"animated"),
@@ -72,6 +73,7 @@ pub struct Sticker {
 pub fn Sticker.parse(d: std.json.Value) -> Option<Sticker> {
     let id = json_str(d,"id")
     if !valid_id(id) { return .None }
+    let user_id = if json_str(d,"user_id").len() > 0u64 { json_str(d,"user_id") } else if d.get_view("user") is .Some(u) { json_str(u,"id") } else { "" }
     .Some(Sticker {
         id:id,
         pack_id:json_str(d,"pack_id"),
@@ -82,7 +84,7 @@ pub fn Sticker.parse(d: std.json.Value) -> Option<Sticker> {
         format_type:strict_decimal(json_number(d,"format_type")),
         available:json_bool(d,"available"),
         guild:json_str(d,"guild_id"),
-        user_id:json_str(d,"user_id"),
+        user_id:user_id,
         sort_value:strict_decimal(json_number(d,"sort_value")),
     })
 }

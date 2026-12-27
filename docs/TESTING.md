@@ -1,5 +1,30 @@
 # Testing
 
+## 0.12.0 preview candidate — Platform & Scale (Windows x86-64)
+
+Windows x86-64, Blood 0.0.24, branch `develop/0.12.0` from `c62ad6042b7962c41b9926c817c9385c77670738` (`v0.11.0-preview`). This pass adds Blood 0.0.24 compatibility, an injectable Gateway transport, AutoModeration, advanced guild settings, stage instances/soundboard, application expressions, entitlements/SKUs/subscriptions, File Upload modal components, message forwards/stickers/themes, remaining message/channel API coverage and performance work.
+
+| Check | Result |
+| --- | --- |
+| `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: check` |
+| `blood lint apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: 0 lint findings` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=435 executed=435 passed=435 failed=0 skipped=0 refused=0` |
+| `blood bench apps/bdiscord-bench --samples 10 --min-ms 200 --json` | 23 benchmarks, exit 0 |
+| `blood build --dev apps/bdiscord-cli -o bdiscord` | ok |
+| `blood build --dev apps/hello -o showcase` | ok |
+| `./bdiscord.exe --version` | `bdiscord 0.12.0` |
+| `./showcase.exe --demo` | Components V2 panel JSON, exit 0 |
+| Independent Git-package consumer | local Git repo tagged `v0.12.0-preview-candidate`; 6 verified dependencies; check ok; lint `ok: 0 lint findings`; test 4/4; build ok; run without token exits 2 |
+| Management tour | check ok; build ok; offline run exit 0 |
+
+The 393 v0.11.0 baseline tests remain present (0 missing); 42 new tests bring the total to 435. The 23 benchmarks were re-run on Blood 0.0.24; the recorded baseline is in `docs/performance-baseline.json` and `docs/PERFORMANCE.md`, with the 0.11.0 raw baseline preserved as `docs/performance-baseline-0.11.0.json`. `bench_audit_parse` improved from ~1.49 µs / 48 allocations to ~0.26 µs / 7 allocations; dispatch allocations are unchanged and wall-clock deltas are within the documented tolerance.
+
+Final engineering review fixes (6 new regression tests): `GroupDmRecipient` Show redacts `access_token`; `FileUpload` Show reports metadata only and excludes uploaded bytes; AutoModeration keyword-preset parsing reads numeric presets and rule edits validate action metadata; raw modal validation enforces File Upload required/min-values and `file_types` rules; `GatewayTransport.Live` rejects id `0` without underflow and redacts WebSocket error details; `MessageSnapshot.parse` rejects non-object payloads and null `referenced_message` stays empty. Discord's File Upload `file_types` filters by file extension only and does not establish file-content safety.
+
+**Not verified:** Linux x86-64 and GitHub Actions. The GitHub Actions billing restriction is unresolved; CI workflows were preserved but not executed. Live Discord operations were not performed. Do not treat Windows results as cross-platform verification.
+
+**Deferred / separate feasibility milestones:** OAuth2 command permissions, HTTP interaction signature verification and voice/DAVE remain separate security-sensitive feasibility milestones and are not claimed as supported. Live multi-sharding, live worker rate limits, Studio live modes and moderation remain unverified.
+
 ## 0.11.0 preview candidate · Management, Events & Attachments (Windows x86-64)
 
 Windows x86-64, Blood 0.0.22, branch `develop/0.11.0` from `741e28dbab3924e29b8c471fe17984b1a2c7253b` (`v0.10.0-preview`). This pass adds permissions/hierarchy helpers, guild/channel/member/role management, moderation and audit logs, scheduled events, expanded event models, reaction collectors, multi-file attachments, invites, emojis/stickers, channel/message utilities and thread members.

@@ -102,6 +102,7 @@ pub struct ChannelEdit {
     pub default_thread_rate_limit_per_user: Option<u64> = .None,
     pub default_sort_order: Option<u64> = .None,
     pub default_forum_layout: Option<u64> = .None,
+    pub available_tags: Option<Vec<ForumTag>> = .None,
     pub reason: str = "",
 }
 
@@ -281,6 +282,17 @@ priv fn valid_channel_edit(spec: ChannelEdit) -> bool {
     if spec.default_thread_rate_limit_per_user is .Some(v) { if v > 21600u64 { return false } }
     if spec.default_sort_order is .Some(v) { if v > 1u64 { return false } }
     if spec.default_forum_layout is .Some(v) { if v > 2u64 { return false } }
+    if spec.available_tags is .Some(tags) {
+        if tags.len() > 20u64 { return false }
+        for i in 0..tags.len() {
+            if std.text.char_count(tags[i].name) > 20u64 { return false }
+            if tags[i].id.len() > 0u64 && !valid_id(tags[i].id) { return false }
+            if tags[i].emoji.len() > 0u64 {
+                let parts = tags[i].emoji.split(":")
+                if parts.len() >= 2u64 && !valid_id(parts[1]) { return false }
+            }
+        }
+    }
     true
 }
 
@@ -340,6 +352,30 @@ priv fn channel_edit_body(spec: ChannelEdit) -> JsonBuf {
     b.opt_u64("default_thread_rate_limit_per_user", spec.default_thread_rate_limit_per_user)
     b.opt_u64("default_sort_order", spec.default_sort_order)
     b.opt_u64("default_forum_layout", spec.default_forum_layout)
+    if spec.available_tags is .Some(tags) {
+        let out: str = std.text.with_capacity(tags.len() * 64u64 + 2u64)
+        out.push("[")
+        for i in 0..tags.len() {
+            if i > 0u64 { out.push(",") }
+            let t = tags[i]
+            out.push("{")
+            let first = true
+            if t.id.len() > 0u64 { out.push("\"id\":${json_string(t.id)}"); first = false }
+            if !first { out.push(",") }
+            out.push("\"name\":${json_string(t.name)},\"moderated\":${if t.moderated { "true" } else { "false" }}")
+            if t.emoji.len() > 0u64 {
+                let parts = t.emoji.split(":")
+                if parts.len() >= 2u64 && valid_id(parts[1]) {
+                    out.push(",\"emoji_id\":${json_string(parts[1])}")
+                } else {
+                    out.push(",\"emoji_name\":${json_string(t.emoji)}")
+                }
+            }
+            out.push("}")
+        }
+        out.push("]")
+        b.raw("available_tags", out)
+    }
     b
 }
 
