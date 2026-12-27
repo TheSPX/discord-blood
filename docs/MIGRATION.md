@@ -1,8 +1,8 @@
 # Migration guide
 
-## Migrating to 0.14.0 (preview release candidate)
+## Migrating to 0.14.0 (preview)
 
-0.14.0-preview is additive for 0.13.2 applications. Existing pure handler APIs, `StateStore`, `Rest`, `ClientConfig` and `Client` calls keep working; new public struct fields have defaults. Blood 0.0.25 is required. **Status:** offline release candidate; not published or live-verified.
+0.14.0-preview is additive for 0.13.2 applications. Existing pure handler APIs, `StateStore`, `Rest`, `ClientConfig` and `Client` calls keep working; new public struct fields have defaults. Blood 0.0.25 is required. **Status:** published as the `v0.14.0-preview` GitHub pre-release; focused offline and guided live verification completed on Windows x86-64. Linux and GitHub Actions remain unverified because the existing billing restriction is unresolved.
 
 - **M1 safe command sync and typed context menus:** `SyncMode` (`Replace`, `CreateOnly`, `PlanOnly`), `CommandCollision`, `SyncReport`, `Client.sync_guild_mode`/`sync_global_mode`/`plan_guild`/`plan_global`; `ContextMenuContext`, `Client.context_menu_typed`, `CommandModule.context_menu_typed`/`context_menu_policy`; `RunReport.scope_filtered` and scope counters. `Replace` preserves existing sync behaviour; `CreateOnly` reports collisions without writing them and stops after a concurrent upsert; `PlanOnly` never writes.
 - **M2 shared rate limits:** `RateLimits` service (`wait`, `observe`, `global_waiting`, `snapshot`, `adopt`), `RateLimitState` with separate bot/interaction/webhook books, `RateLimits.Local` and `RateLimits.Shared`, shared REST/sync/plan/run variants. Use `provide { RateLimits.Shared(state) }` around preflight and runtime to coordinate them without holding locks across HTTP.

@@ -2,7 +2,7 @@
 
 This document records reproducible native Blood measurements for the SDK hot paths. It is a baseline, not a cross-machine comparison. Re-run on the same machine and compiler before comparing changes.
 
-## 0.14.0-preview release candidate (35 existing + 6 effectful + 3 scheduler benchmarks)
+## 0.14.0-preview (35 existing + 6 effectful + 3 scheduler benchmarks)
 
 Raw results: [`docs/performance-baseline-0.14.0-m7.json`](performance-baseline-0.14.0-m7.json), [`docs/performance-baseline-0.14.0-m7-effect.json`](performance-baseline-0.14.0-m7-effect.json), [`docs/performance-baseline-0.14.0-m7-scheduler.json`](performance-baseline-0.14.0-m7-scheduler.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench --samples 10 --min-ms 200 --json`.
 

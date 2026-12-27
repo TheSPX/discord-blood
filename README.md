@@ -31,7 +31,7 @@
 </p>
 
 > [!NOTE]
-> **Release status:** `v0.14.0-preview` is an **offline release candidate** (not published or live-verified) adding safe command sync, shared rate limits, effectful logging, durable state, effectful handlers, background jobs and effectful event routing. It preserves all 576 M6 tests and adds 2 M7 tests (578 total). The current published pre-release remains `v0.13.2-preview`. See the [0.14.0 release notes](docs/release-notes-0.14.0-preview.md) for verification results and known limitations.
+> **Release status:** `v0.14.0-preview` is the current published pre-release, adding safe command sync, shared rate limits, effectful logging, durable state, effectful handlers, background jobs and effectful event routing. It preserves all 576 M6 tests and adds 2 M7 tests (578 total). Focused offline and guided live verification completed on Windows x86-64 with Blood 0.0.25; Linux and GitHub Actions remain unverified because the existing GitHub Actions billing restriction is unresolved. See the [0.14.0 release notes](docs/release-notes-0.14.0-preview.md) for verification results and known limitations.
 
 Discord Blood is a Blood-native SDK for building Discord bots and tools. It provides typed slash commands, Components V2 panels, modals, collectors, REST and Gateway clients, bounded workers, structured logging, scheduled tasks and management/moderation helpers — with deterministic offline tests and no external language runtime.
 
@@ -94,7 +94,7 @@ Dep {
 }
 ```
 
-> `v0.14.0-preview` is an offline release candidate; `v0.13.2-preview` remains the current published pre-release. See [docs/INSTALL.md](docs/INSTALL.md) for the full manifest, grants and troubleshooting.
+> `v0.14.0-preview` is the current published pre-release; `v0.13.2-preview` is the previous published pre-release. See [docs/INSTALL.md](docs/INSTALL.md) for the full manifest, grants and troubleshooting.
 
 ### Build the workspace and CLI
 
@@ -204,7 +204,7 @@ DISCORD_BOT_TOKEN=offline-placeholder ./bdiscord slash echo --option hello
 - `LogRecord.redacted()` redacts credential-like field keys, but caller-provided `message` text and raw payload helpers are the caller's responsibility. `RestReply` Show output redacts the response body and sanitizes the bucket.
 - Blood's `pkg/tls` implementation is unaudited. Use an isolated development application and guild; do not use production credentials, administrator grants or real moderation data in tests.
 - No HTTP interaction signature verification, OAuth2 command permissions, voice/DAVE support or live Linux networking verification is claimed.
-- The 0.14.0-preview release candidate is offline-verified by the checks recorded in [docs/TESTING.md](docs/TESTING.md); no live Discord operations were performed for this candidate. The 0.13.2-preview live verification record remains historical. See [SECURITY.md](SECURITY.md) for limitations.
+- The 0.14.0-preview release is verified by the offline checks and final guided live verification recorded in [docs/TESTING.md](docs/TESTING.md) and [docs/LIVE-VERIFICATION.md](docs/LIVE-VERIFICATION.md). Destructive moderation was not performed live; Linux networking and GitHub Actions remain unverified because the existing billing restriction is unresolved; TLS/crypto remain unaudited. See [SECURITY.md](SECURITY.md) for limitations.
 
 ## Contributing
 

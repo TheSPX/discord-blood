@@ -1,6 +1,6 @@
-# API reference (v0.14.0-preview release candidate)
+# API reference (v0.14.0-preview)
 
-> **Packaging note:** the SDK is the `bdiscord` library package in `apps/bdiscord`; the `bdiscord` executable is built from the separate `apps/bdiscord-cli` package. Independent projects install the library with `blood pkg add github:ayoubboto/discord-blood@v0.14.0-preview --path apps/bdiscord`; see [Installation](INSTALL.md). The public `bdiscord` namespace and API are additive from 0.12.1. Blood 0.0.25 is required. See [QUICKSTART.md](QUICKSTART.md) for runnable examples. **Status:** v0.14.0-preview is an offline release candidate; it has not been published or live-verified.
+> **Packaging note:** the SDK is the `bdiscord` library package in `apps/bdiscord`; the `bdiscord` executable is built from the separate `apps/bdiscord-cli` package. Independent projects install the library with `blood pkg add github:ayoubboto/discord-blood@v0.14.0-preview --path apps/bdiscord`; see [Installation](INSTALL.md). The public `bdiscord` namespace and API are additive from 0.12.1. Blood 0.0.25 is required. See [QUICKSTART.md](QUICKSTART.md) for runnable examples. **Status:** v0.14.0-preview is published as a GitHub pre-release; focused offline and guided live verification completed on Windows x86-64. Linux and GitHub Actions remain unverified because the existing billing restriction is unresolved.
 
 ## 0.14.0 additions
 

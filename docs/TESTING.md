@@ -1,8 +1,8 @@
 # Testing
 
-## 0.14.0-preview release candidate (Windows x86-64, Blood 0.0.25)
+## 0.14.0-preview release (Windows x86-64, Blood 0.0.25)
 
-Branch `develop/0.14.0`; M7 candidate on top of the M6 checkpoint. Offline release candidate only: no publication, no merge, no authenticated Discord operations and no upstream compiler changes.
+Branch `develop/0.14.0`; M7 release on top of the M6 checkpoint. Published as the `v0.14.0-preview` GitHub pre-release. Focused offline and guided live verification completed on Windows x86-64; Linux and GitHub Actions remain unverified because the existing GitHub Actions billing restriction is unresolved.
 
 | Check | Result |
 | --- | --- |
@@ -24,9 +24,22 @@ Branch `develop/0.14.0`; M7 candidate on top of the M6 checkpoint. Offline relea
 
 **M7 standalone bot tests cover:** runtime config validation; welcome config persistence/restart/render; warnings/audit restart; moderation permission/hierarchy/success/partial-failure/ambiguous outcomes; ticket duplicate/ownership/close/restart/partial-failure/ambiguous/recover/not-found release; ticket reconcile job; conditional announcement job disabled/enabled/ambiguous/cancel; cooperative running-job cancellation; persistent redacted logging across restart; shared rate-limit suppression after preflight 429; effectful welcome event; effectful immediate modal open; effectful failed deferred ack blocking moderation; effectful concurrent ticket requests; effectful `AppHandlers.job` announcement.
 
-**M7 limitations:** effectful event routing is opt-in and bypasses pure event routes when enabled; immediate acknowledgement cannot open a modal after a deferred acknowledgement and cannot perform `HandlerRuntime` REST mutations before callback confirmation, but `StateBackend` writes and direct `http.Client` calls are not gated; `StateBackend.File` is single-file/single-owner with no cross-process lock; background persistence is not exactly-once; cancellation is cooperative; `Log.File` is synchronous and must not be called from Gateway heartbeat/acknowledgement paths; no SQL backend; no live Discord verification; no publication.
+**Final guided live verification (Windows x86-64, Blood 0.0.25):** a 10-15 minute guided Gateway and real-user interaction session was run against the dedicated test application and authorized test category. The standalone `blood-guild-bot` repository remains private and separate.
 
-**Not verified for M7:** authenticated live Discord operations, publication, merge, live Linux networking, GitHub Actions, and v0.15.0 work.
+| Live check | Result |
+| --- | --- |
+| Interactions verified | `/runtime-status` (effectful handler), `/panel`, Refresh button, Welcome topic select, Feedback button, feedback modal open/submit, Close button, `/ticket-open`, duplicate `/ticket-open` rejection, `/ticket-close` with the optional `channel` option |
+| Deferred response with confirmed REST | `/ticket-open` deferred acknowledgement, created the ticket channel through confirmed REST, and edited the original response; duplicate open rejected; `/ticket-close` deleted the ticket channel |
+| Ticket channel scope finding | `/ticket-close` invoked inside the ticket channel was filtered by `ClientConfig.interaction_scope`; the intended flow in the configured interaction channel with the `channel` option passed |
+| Initial modal follow-up failure and fix | First feedback modal submission was acknowledged (deferred type 5) but the follow-up edit failed because a modal submit's webhook `@original` points at the panel message and the ephemeral edit was rejected (HTTP 400). Standalone bot commit `7451f06` sends the feedback acknowledgement as an ephemeral follow-up; retest passed and the user confirmed the "Feedback received locally..." message |
+| Acknowledgement latency | 18 interactions received and acknowledged, 0 failed, 0 expired. **Measured bot-side receipt-to-callback latency:** min 305 ms, median 420 ms, p95 941 ms, max 941 ms. **Estimated end-to-end latency** (interaction snowflake creation to callback accepted, using a measured monotonic-to-wall-clock offset): min 154 ms, median 298 ms, p95 804 ms, max 804 ms. The end-to-end figure is an estimate, not a direct client-side measurement |
+| No expired interactions | `expired_jobs=0`, `ack_expired=0`, `ack_failed=0`; final guided session `acknowledgements_succeeded=4`, `acknowledgements_failed=0`, `deliveries_succeeded=3`, `deliveries_failed=0`, `ack_deferred=3`, `ack_immediate=1`, `unfinished_jobs=0`, `unfinished_acks=0`, `unfinished_effect_jobs=0`, `unfinished_background_jobs=0`; Gateway `connections=1 ready=1 acks=14 interrupted=false resume_sent=0 resumed=0 close=close_requested completion=stopped` |
+| Cleanup | Temporary test messages, channels and 18 test commands deleted; pre-existing channel and 14 pre-existing commands preserved; no test processes; token hits in evidence 0; interaction tokens redacted from evidence logs |
+| Tests/benchmarks preserved | SDK 578/578, standalone bot 63/63, 44 benchmarks (35 original + 6 effectful + 3 scheduler) |
+
+**M7 limitations:** effectful event routing is opt-in and bypasses pure event routes when enabled; immediate acknowledgement cannot open a modal after a deferred acknowledgement and cannot perform `HandlerRuntime` REST mutations before callback confirmation, but `StateBackend` writes and direct `http.Client` calls are not gated; modal submit `@original` points at the message that opened the modal, so the standalone bot sends feedback as an ephemeral follow-up; `ClientConfig.interaction_scope` filters commands outside the configured interaction channel; `StateBackend.File` is single-file/single-owner with no cross-process lock; background persistence is not exactly-once; cancellation is cooperative; `Log.File` is synchronous and must not be called from Gateway heartbeat/acknowledgement paths; no SQL backend.
+
+**Not verified for M7:** live Linux networking, GitHub Actions (jobs fail immediately with no steps because the existing billing restriction is unresolved), destructive moderation (stub tests only), a successful live warning against a real member (test data plus live permission/hierarchy denials), HTTP interaction signature verification, OAuth2 command permissions, voice/DAVE, TLS/crypto audit, and v0.15.0 work.
 
 ## Unreleased 0.14.0 M6 checkpoint (Windows x86-64, Blood 0.0.25)
 
