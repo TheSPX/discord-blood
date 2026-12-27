@@ -111,3 +111,10 @@ test "security: terminal sanitizer strips C1 bidi and zero-width controls" {
     let normal = "café — 日本語 😀"
     assert sanitize_terminal(normal) == normal
 }
+
+test "security: live transport slot lookup handles compacted ids" {
+    assert live_find_slot(1u64, [1u64,2u64,3u64]) == .Some(0u64)
+    assert live_find_slot(3u64, [1u64,3u64]) == .Some(1u64)
+    assert live_find_slot(2u64, [1u64,3u64]) is .None
+    assert live_find_slot(0u64, [1u64,3u64]) is .None
+}
