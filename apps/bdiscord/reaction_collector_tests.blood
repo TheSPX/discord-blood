@@ -9,7 +9,7 @@ priv fn rc_event(kind: str, message: str, emoji: str) -> Event {
 test "reaction collector validates and accepts matching events" {
     let bot = Client {}
     let c = Collector.reaction(rc_scope(), "10", "👍", 100u64, 2u64)
-    assert bot.collect(c.clone())
+    assert bot.collect(c)
     assert !bot.collect(Collector.reaction(rc_scope(), "bad", "👍", 100u64, 1u64))
     assert !bot.collect(Collector.reaction(rc_scope(), "10", "", 100u64, 1u64))
     assert !bot.collect(Collector.reaction(rc_scope(), "10", "👍", 0u64, 1u64))
@@ -61,7 +61,7 @@ test "stream ingest exposes reaction collector values and sweep releases them" {
 test "message collector convenience and cancellation release state" {
     let bot = Client {}
     let c = Collector.messages(rc_scope(), 100u64, 2u64)
-    assert bot.collect(c.clone())
+    assert bot.collect(c)
     let c = c
     assert c.accept(Event { kind:"MESSAGE_CREATE", id:"10", channel:"20", user_id:"30", text:"hi" }, 1u64)
     assert c.ids.len() == 1u64 && c.texts[0] == "hi"

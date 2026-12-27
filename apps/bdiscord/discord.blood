@@ -85,6 +85,7 @@ pub fn transport_stage(err: http.ClientError) -> str {
             http.RequestError.InvalidUrl { .. } => "invalid_url",
             http.RequestError.InvalidHeader { .. } => "invalid_header",
             http.RequestError.Insecure => "insecure",
+            http.RequestError.PrivateAddress { .. } => "private_address",
             http.RequestError.Downgrade { .. } => "downgrade",
             http.RequestError.BadRedirect { .. } => "redirect",
             http.RequestError.TooManyRedirects { .. } => "redirect_limit",
