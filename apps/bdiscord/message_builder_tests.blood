@@ -1,0 +1,113 @@
+namespace bdiscord;
+
+test "message builder combines content embeds rows flags and reply reference" {
+    let e = EmbedBuilder.new()
+    e.title("Status")
+    e.description("OK")
+    let row = RowBuilder.new()
+    row.button("ok","OK",3u64)
+    let m = MessageBuilder.new()
+    m.content("Hello")
+    m.embed(e)
+    m.row(row)
+    m.reply_to("123")
+    m.ephemeral()
+    m.suppress_notifications()
+    let .Ok(json) = m.build() else { assert false; return }
+    assert json.contains("\"content\":\"Hello\"")
+    assert json.contains("\"embeds\":[")
+    assert json.contains("\"components\":[{\"type\":1")
+    assert json.contains("\"message_reference\":{\"message_id\":\"123\"}")
+    assert json.contains("\"flags\":4160")
+    assert json.contains("\"allowed_mentions\":{\"parse\":[]}")
+}
+
+test "message builder enforces embed count and aggregate character limit" {
+    let m = MessageBuilder.new()
+    for i in 0..10u64 {
+        let e = EmbedBuilder.new()
+        e.description("x")
+        m.embed(e)
+    }
+    let e11 = EmbedBuilder.new()
+    e11.description("x")
+    m.embed(e11)
+    assert m.build().is_err()
+
+    let m2 = MessageBuilder.new()
+    let big = EmbedBuilder.new()
+    big.description(std.text.repeat("a", 4000u64))
+    m2.embed(big)
+    let big2 = EmbedBuilder.new()
+    big2.description(std.text.repeat("b", 2001u64))
+    m2.embed(big2)
+    assert m2.build().is_err()
+}
+
+test "message builder panel cannot mix with content embeds or rows" {
+    let p = PanelBuilder.new()
+    p.text("Hi")
+    let m = MessageBuilder.new()
+    m.content("x")
+    m.panel(p)
+    assert m.build().is_err()
+    let m2 = MessageBuilder.new()
+    m2.panel(p)
+    m2.ephemeral()
+    let .Ok(json) = m2.build() else { assert false; return }
+    assert json.starts_with("{\"flags\":32832,\"allowed_mentions\":{\"parse\":[]},\"components\":[{\"type\":17")
+}
+
+test "allowed mentions validate ids and serialize" {
+    let a = AllowedMentions.users(["123"])
+    a.reply_user(true)
+    let m = MessageBuilder.new()
+    m.content("hi")
+    m.allowed_mentions(a)
+    let .Ok(json) = m.build() else { assert false; return }
+    assert json.contains("\"allowed_mentions\":{\"parse\":[\"users\"],\"users\":[\"123\"],\"replied_user\":true}")
+    let bad = AllowedMentions.users(["bad"])
+    let m2 = MessageBuilder.new()
+    m2.content("hi")
+    m2.allowed_mentions(bad)
+    assert m2.build().is_err()
+    let badparse = AllowedMentions {}
+    badparse.parse.push("nobody")
+    let m3 = MessageBuilder.new()
+    m3.content("hi")
+    m3.allowed_mentions(badparse)
+    assert m3.build().is_err()
+}
+
+test "message builder reply and update kinds and builder update helpers" {
+    let m = MessageBuilder.new()
+    m.content("hi")
+    let r = m.reply()
+    assert r.kind == 4 && r.data.contains("hi")
+    let u = m.update()
+    assert u.kind == 7 && u.data.contains("hi")
+    let e = EmbedBuilder.new()
+    e.title("T")
+    assert e.update().kind == 7
+    let row = RowBuilder.new()
+    row.button("a","A",1u64)
+    assert row.update().kind == 7
+    let p = PanelBuilder.new()
+    p.text("Hi")
+    assert p.update().kind == 7
+    assert update("{\"content\":\"x\"}").kind == 7
+}
+
+test "message builder send posts to the channel endpoint" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_post("/api/v10/channels/2/messages",200,"{}")
+        let api = Rest.new("stub")
+        let m = MessageBuilder.new()
+        m.content("hi")
+        let .Ok(r) = m.send(mut api, "2") else { assert false; return }
+        assert r.status == 200 && http.ClientStubCtrl.request_count() == 1
+        let bad = MessageBuilder.new()
+        assert bad.send(mut api, "2").is_err()
+    }
+}

@@ -372,6 +372,9 @@ pub fn ModalBuilder.build(m: ModalBuilder) -> Result<str, str> {
 pub struct PanelBuilder {
     pub parts: Vec<str> = [],
     pub accent: u64 = 0u64,
+    pub spoiler: bool = false,
+    pub components_count: u64 = 0u64,
+    pub text_chars: u64 = 0u64,
     pub invalid: bool = false,
     pub reason: str = "",
 }
@@ -400,6 +403,8 @@ pub fn PanelBuilder.text(mut p: PanelBuilder, text: str) {
         return
     }
     p.parts.push("{\"type\":10,\"content\":${json_string(text)}}")
+    p.components_count += 1u64
+    p.text_chars += text_chars(text)
 }
 
 /// Adds a separator (type 14); `large` picks the bigger spacing.
@@ -408,6 +413,7 @@ pub fn PanelBuilder.separator(mut p: PanelBuilder, divider: bool, spacing: u64) 
     let div: str = if divider { "true" } else { "false" }
     let sp: u64 = if spacing > 2u64 { 2u64 } else if spacing < 1u64 { 1u64 } else { spacing }
     p.parts.push("{\"type\":14,\"divider\":${div},\"spacing\":${sp}}")
+    p.components_count += 1u64
 }
 
 /// Adds a section (type 9): text plus a primary button accessory.
@@ -421,6 +427,54 @@ pub fn PanelBuilder.section(mut p: PanelBuilder, text: str, button_id: str, butt
     let s: str = std.text.with_capacity(text.len() + button_id.len() + button_label.len() + 160u64)
     s.push("{\"type\":9,\"components\":[{\"type\":10,\"content\":${json_string(text)}}],\"accessory\":{\"type\":2,\"style\":1,\"label\":${json_string(button_label)},\"custom_id\":${json_string(button_id)}}}")
     p.parts.push(s)
+    p.components_count += 3u64
+    p.text_chars += text_chars(text)
+}
+
+/// Adds a section whose accessory is a thumbnail image.
+pub fn PanelBuilder.section_thumbnail(mut p: PanelBuilder, text: str, url: str) {
+    if p.invalid { return }
+    if text_chars(text) == 0u64 || text_chars(text) > TEXT_DISPLAY_MAX || !valid_url(url) {
+        p.invalid = true
+        p.reason = "invalid section or thumbnail"
+        return
+    }
+    let s: str = std.text.with_capacity(text.len() + url.len() + 160u64)
+    s.push("{\"type\":9,\"components\":[{\"type\":10,\"content\":${json_string(text)}}],\"accessory\":{\"type\":11,\"media\":{\"url\":${json_string(url)}}}}")
+    p.parts.push(s)
+    p.components_count += 3u64
+    p.text_chars += text_chars(text)
+}
+
+/// Adds a section whose accessory is a link button.
+pub fn PanelBuilder.section_link(mut p: PanelBuilder, text: str, label: str, url: str) {
+    if p.invalid { return }
+    if text_chars(text) == 0u64 || text_chars(text) > TEXT_DISPLAY_MAX || text_chars(label) == 0u64 || text_chars(label) > BUTTON_LABEL_MAX || !valid_url(url) {
+        p.invalid = true
+        p.reason = "invalid section or link button"
+        return
+    }
+    let s: str = std.text.with_capacity(text.len() + label.len() + url.len() + 160u64)
+    s.push("{\"type\":9,\"components\":[{\"type\":10,\"content\":${json_string(text)}}],\"accessory\":{\"type\":2,\"style\":5,\"label\":${json_string(label)},\"url\":${json_string(url)}}}")
+    p.parts.push(s)
+    p.components_count += 3u64
+    p.text_chars += text_chars(text)
+}
+
+/// Adds an action row (buttons or one select) inside the container.
+pub fn PanelBuilder.action_row(mut p: PanelBuilder, row: RowBuilder) {
+    if p.invalid { return }
+    let json = match row.build() {
+        .Ok(j) => j,
+        .Err(reason) => { p.invalid = true; p.reason = reason.clone(); return },
+    }
+    p.parts.push(json)
+    p.components_count += 1u64 + row.parts.len()
+}
+
+/// Marks the container as a spoiler.
+pub fn PanelBuilder.spoiler(mut p: PanelBuilder, spoiler: bool) {
+    p.spoiler = spoiler
 }
 
 /// Adds a media gallery (type 12) of 1..=10 image URLs.
@@ -445,21 +499,48 @@ pub fn PanelBuilder.gallery(mut p: PanelBuilder, urls: Vec<str>) {
     }
     g.push("]}")
     p.parts.push(g)
+    p.components_count += 1u64
 }
 
-/// Builds the full Components V2 message body: flag 32768, no mentions, one container.
-pub fn PanelBuilder.build(p: PanelBuilder) -> Result<str, str> {
+priv fn panel_components(p: PanelBuilder, strict_text: bool) -> Result<str, str> {
     if p.invalid { return .Err(p.reason.clone()) }
     if p.parts.len() == 0u64 { return .Err("panel is empty") }
+    if p.components_count > 40u64 { return .Err("panel exceeds 40 components") }
+    if strict_text && p.text_chars > TEXT_DISPLAY_MAX { return .Err("panel text exceeds 4000 characters") }
     let out: str = std.text.with_capacity(256u64)
-    out.push("{\"flags\":${COMPONENTS_V2_FLAG},\"allowed_mentions\":{\"parse\":[]},\"components\":[{\"type\":17")
+    out.push("[{\"type\":17")
     if p.accent != 0u64 { out.push(",\"accent_color\":${p.accent}") }
+    if p.spoiler { out.push(",\"spoiler\":true") }
     out.push(",\"components\":[")
     for i in 0..p.parts.len() {
         if i > 0u64 { out.push(",") }
         out.push(p.parts[i])
     }
-    out.push("]}]}")
+    out.push("]}]")
+    .Ok(out)
+}
+
+/// Builds the full Components V2 message body: flag 32768, no mentions, one container.
+/// Preserves the 0.9 per-text limit behaviour; use [[PanelBuilder.build_checked]] (or
+/// `reply`/`update`) to also enforce Discord's 4000-character aggregate text limit.
+pub fn PanelBuilder.build(p: PanelBuilder) -> Result<str, str> {
+    let components = match panel_components(p, false) {
+        .Ok(c) => c,
+        .Err(reason) => return .Err(reason),
+    }
+    let out: str = std.text.with_capacity(components.len() + 64u64)
+    out.push("{\"flags\":${COMPONENTS_V2_FLAG},\"allowed_mentions\":{\"parse\":[]},\"components\":${components}}")
+    .Ok(out)
+}
+
+/// Like [[PanelBuilder.build]] but also enforces the 4000-character aggregate text limit.
+pub fn PanelBuilder.build_checked(p: PanelBuilder) -> Result<str, str> {
+    let components = match panel_components(p, true) {
+        .Ok(c) => c,
+        .Err(reason) => return .Err(reason),
+    }
+    let out: str = std.text.with_capacity(components.len() + 64u64)
+    out.push("{\"flags\":${COMPONENTS_V2_FLAG},\"allowed_mentions\":{\"parse\":[]},\"components\":${components}}")
     .Ok(out)
 }
 
@@ -472,6 +553,11 @@ pub struct SlashBuilder {
     pub nested: bool = false,
     pub options: Vec<str> = [],
     pub permission: u64 = 0u64,
+    pub nsfw: bool = false,
+    pub contexts: Vec<u64> = [],
+    pub integration_types: Vec<u64> = [],
+    pub name_localizations: Vec<str> = [],
+    pub description_localizations: Vec<str> = [],
     pub invalid: bool = false,
     pub reason: str = "",
 }
@@ -496,6 +582,202 @@ pub fn SlashBuilder.permission(mut s: SlashBuilder, bit: u64) {
     s.permission = bit
 }
 
+pub fn SlashBuilder.nsfw(mut s: SlashBuilder, nsfw: bool) {
+    s.nsfw = nsfw
+}
+
+pub fn SlashBuilder.contexts(mut s: SlashBuilder, contexts: Vec<u64>) {
+    if s.invalid { return }
+    for c in contexts.view_of() {
+        if c > 2u64 { s.invalid = true; s.reason = "invalid command context"; return }
+    }
+    s.contexts = contexts.clone()
+}
+
+pub fn SlashBuilder.integration_types(mut s: SlashBuilder, types: Vec<u64>) {
+    if s.invalid { return }
+    for t in types.view_of() {
+        if t > 1u64 { s.invalid = true; s.reason = "invalid integration type"; return }
+    }
+    s.integration_types = types.clone()
+}
+
+pub fn SlashBuilder.localize_name(mut s: SlashBuilder, locale: str, text: str) {
+    if s.invalid { return }
+    if !valid_locale(locale) || text_chars(text) == 0u64 || text_chars(text) > 32u64 {
+        s.invalid = true
+        s.reason = "invalid command name localization"
+        return
+    }
+    put_localization(mut s.name_localizations, locale, text)
+}
+
+pub fn SlashBuilder.localize_description(mut s: SlashBuilder, locale: str, text: str) {
+    if s.invalid { return }
+    if !valid_locale(locale) || text_chars(text) == 0u64 || text_chars(text) > 100u64 {
+        s.invalid = true
+        s.reason = "invalid command description localization"
+        return
+    }
+    put_localization(mut s.description_localizations, locale, text)
+}
+
+pub fn SlashBuilder.localize_option_name(mut s: SlashBuilder, option: str, locale: str, text: str) {
+    if s.invalid { return }
+    if !valid_locale(locale) || text_chars(text) == 0u64 || text_chars(text) > 32u64 {
+        s.invalid = true
+        s.reason = "invalid option name localization"
+        return
+    }
+    put_option_localization(mut s, option, locale, text, false)
+}
+
+pub fn SlashBuilder.localize_option_description(mut s: SlashBuilder, option: str, locale: str, text: str) {
+    if s.invalid { return }
+    if !valid_locale(locale) || text_chars(text) == 0u64 || text_chars(text) > 100u64 {
+        s.invalid = true
+        s.reason = "invalid option description localization"
+        return
+    }
+    put_option_localization(mut s, option, locale, text, true)
+}
+
+priv fn option_index(s: SlashBuilder, kind: u64, name: str) -> Option<u64> {
+    let prefix = "{\"type\":${kind},\"name\":${json_string(name)},"
+    for i in 0..s.options.len() {
+        if s.options[i].starts_with(prefix) { return .Some(i) }
+    }
+    .None
+}
+
+priv fn f64_text(x: f64) -> str {
+    let out = std.text.with_capacity(32u64)
+    std.text.push_f64_shortest_compact(mut out, x)
+    out
+}
+
+priv fn valid_number(x: f64) -> bool {
+    std.f64.is_finite(x) && x >= -9_007_199_254_740_992.0 && x <= 9_007_199_254_740_992.0
+}
+
+priv fn append_option_field(mut s: SlashBuilder, kind: u64, name: str, field: str) {
+    let .Some(i) = option_index(s, kind, name) else {
+        s.invalid = true
+        s.reason = "option not found"
+        return
+    }
+    let current = s.options[i].clone()
+    if current.contains("\"choices\":[") {
+        let at = std.text.find(current, "\"choices\":[") ?? 0u64
+        let before = current[0..at].clone()
+        let after = current[at..current.len()].clone()
+        s.options[i] = "${before}${field},${after}"
+    } else {
+        let body = current[0..current.len()-1].clone()
+        s.options[i] = "${body},${field}}"
+    }
+}
+
+priv fn add_choice(mut s: SlashBuilder, kind: u64, name: str, choice: str) {
+    let .Some(i) = option_index(s, kind, name) else {
+        s.invalid = true
+        s.reason = "option not found or wrong type"
+        return
+    }
+    let current = s.options[i].clone()
+    if current.contains("\"autocomplete\":true") {
+        s.invalid = true
+        s.reason = "choices cannot be combined with autocomplete"
+        return
+    }
+    if current.contains("\"choices\":[") {
+        if !current.ends_with("]}") {
+            s.invalid = true
+            s.reason = "invalid option choices"
+            return
+        }
+        let at = std.text.find(current, "\"choices\":[") ?? 0u64
+        let choices_part = current[at..current.len()].clone()
+        if std.text.count(choices_part, "\"value\":") >= 25u64 {
+            s.invalid = true
+            s.reason = "too many choices"
+            return
+        }
+        let body = current[0..current.len()-2].clone()
+        s.options[i] = "${body},${choice}]}"
+    } else {
+        let body = current[0..current.len()-1].clone()
+        s.options[i] = "${body},\"choices\":[${choice}]}"
+    }
+}
+
+/// Adds a string choice to an existing string option (max 25 per option).
+pub fn SlashBuilder.choice(mut s: SlashBuilder, option: str, name: str, value: str) {
+    if s.invalid { return }
+    if text_chars(name) == 0u64 || text_chars(name) > 100u64 || text_chars(value) == 0u64 || text_chars(value) > 100u64 {
+        s.invalid = true
+        s.reason = "invalid string choice"
+        return
+    }
+    add_choice(mut s, 3u64, option, "{\"name\":${json_string(name)},\"value\":${json_string(value)}}")
+}
+
+/// Adds an integer choice to an existing integer option (max 25 per option).
+pub fn SlashBuilder.integer_choice(mut s: SlashBuilder, option: str, name: str, value: i64) {
+    if s.invalid { return }
+    if text_chars(name) == 0u64 || text_chars(name) > 100u64 || value < -9_007_199_254_740_991 || value > 9_007_199_254_740_991 {
+        s.invalid = true
+        s.reason = "invalid integer choice"
+        return
+    }
+    add_choice(mut s, 4u64, option, "{\"name\":${json_string(name)},\"value\":${value}}")
+}
+
+/// Adds a number choice to an existing number option (max 25 per option).
+pub fn SlashBuilder.number_choice(mut s: SlashBuilder, option: str, name: str, value: f64) {
+    if s.invalid { return }
+    if text_chars(name) == 0u64 || text_chars(name) > 100u64 || !valid_number(value) {
+        s.invalid = true
+        s.reason = "invalid number choice"
+        return
+    }
+    add_choice(mut s, 10u64, option, "{\"name\":${json_string(name)},\"value\":${f64_text(value)}}")
+}
+
+/// Adds `min_length` to an existing string option (0..=6000, not above its max_length).
+pub fn SlashBuilder.min_length(mut s: SlashBuilder, option: str, min: u64) {
+    if s.invalid { return }
+    if min > 6000u64 {
+        s.invalid = true
+        s.reason = "min_length out of range"
+        return
+    }
+    let .Some(i) = option_index(s, 3u64, option) else {
+        s.invalid = true
+        s.reason = "option not found or wrong type"
+        return
+    }
+    let current = s.options[i].clone()
+    let max: u64 = if current.contains("\"max_length\":") {
+        let at = (std.text.find(current, "\"max_length\":") ?? 0u64) + 13u64
+        let n: u64 = 0u64
+        let j = at
+        while j < current.len() {
+            let c = current.byte(j)
+            if c < '0' || c > '9' { break }
+            n = n * 10u64 + (c - 48u8).to_u64()
+            j += 1u64
+        }
+        n
+    } else { 6000u64 }
+    if min > max {
+        s.invalid = true
+        s.reason = "min_length exceeds max_length"
+        return
+    }
+    append_option_field(mut s, 3u64, option, "\"min_length\":${min}")
+}
+
 priv fn option_start(mut s: SlashBuilder, kind: u64, name: str, description: str, required: bool) -> Option<str> {
     if s.invalid { return .None }
     if (s.nested && kind != 1) || (kind == 1 && !s.nested && s.options.len() > 0) { s.invalid = true; s.reason = "cannot mix subcommands and options"; return .None }
@@ -505,7 +787,7 @@ priv fn option_start(mut s: SlashBuilder, kind: u64, name: str, description: str
         return .None
     }
     for prev in s.options.view_of() {
-        if prev.contains("\"name\":${json_string(name)},") && (!s.nested || prev.starts_with("{\"type\":1,\"name\":${json_string(name)},") || prev.starts_with("{\"type\":2,\"name\":${json_string(name)},")) {
+        if prev.contains("\"name\":${json_string(name)},\"description\":") && (!s.nested || prev.starts_with("{\"type\":1,\"name\":${json_string(name)},") || prev.starts_with("{\"type\":2,\"name\":${json_string(name)},")) {
             s.invalid = true
             s.reason = "duplicate option name"
             return .None
@@ -557,6 +839,82 @@ pub fn SlashBuilder.attachment_option(mut s: SlashBuilder, name: str, descriptio
     }
 }
 
+/// Adds a user option (type 6).
+pub fn SlashBuilder.user_option(mut s: SlashBuilder, name: str, description: str, required: bool) {
+    if option_start(mut s, 6u64, name, description, required) is .Some(o) {
+        o.push("}")
+        s.options.push(o)
+    }
+}
+
+/// Adds a channel option (type 7), optionally restricted to `channel_types`.
+pub fn SlashBuilder.channel_option(mut s: SlashBuilder, name: str, description: str, required: bool, channel_types: Vec<u64>) {
+    if s.invalid { return }
+    for t in channel_types.view_of() {
+        if t > 16u64 {
+            s.invalid = true
+            s.reason = "invalid channel type"
+            return
+        }
+    }
+    if option_start(mut s, 7u64, name, description, required) is .Some(o) {
+        if channel_types.len() > 0u64 {
+            o.push(",\"channel_types\":[")
+            for i in 0..channel_types.len() {
+                if i > 0u64 { o.push(",") }
+                o.push("${channel_types[i]}")
+            }
+            o.push("]")
+        }
+        o.push("}")
+        s.options.push(o)
+    }
+}
+
+/// Adds a role option (type 8).
+pub fn SlashBuilder.role_option(mut s: SlashBuilder, name: str, description: str, required: bool) {
+    if option_start(mut s, 8u64, name, description, required) is .Some(o) {
+        o.push("}")
+        s.options.push(o)
+    }
+}
+
+/// Adds a mentionable (user or role) option (type 9).
+pub fn SlashBuilder.mentionable_option(mut s: SlashBuilder, name: str, description: str, required: bool) {
+    if option_start(mut s, 9u64, name, description, required) is .Some(o) {
+        o.push("}")
+        s.options.push(o)
+    }
+}
+
+/// Adds a floating-point number option (type 10) with inclusive bounds.
+pub fn SlashBuilder.number_option(mut s: SlashBuilder, name: str, description: str, required: bool, low: f64, high: f64) {
+    if s.invalid { return }
+    if !valid_number(low) || !valid_number(high) || low > high {
+        s.invalid = true
+        s.reason = "invalid number bounds"
+        return
+    }
+    if option_start(mut s, 10u64, name, description, required) is .Some(o) {
+        o.push(",\"min_value\":${f64_text(low)},\"max_value\":${f64_text(high)}}")
+        s.options.push(o)
+    }
+}
+
+/// Adds a signed integer option (type 4) with inclusive bounds.
+pub fn SlashBuilder.signed_integer_option(mut s: SlashBuilder, name: str, description: str, required: bool, low: i64, high: i64) {
+    if s.invalid { return }
+    if low > high || low < -9_007_199_254_740_991 || high > 9_007_199_254_740_991 {
+        s.invalid = true
+        s.reason = "invalid integer bounds"
+        return
+    }
+    if option_start(mut s, 4u64, name, description, required) is .Some(o) {
+        o.push(",\"min_value\":${low},\"max_value\":${high}}")
+        s.options.push(o)
+    }
+}
+
 /// Builds the command registration JSON object (`type` 1).
 pub fn SlashBuilder.build(s: SlashBuilder) -> Result<str, str> { slash_json(s,1) }
 
@@ -565,6 +923,39 @@ priv fn slash_json(s: SlashBuilder,kind: u64) -> Result<str,str> {
     let out: str = std.text.with_capacity(256u64)
     out.push("{\"type\":${kind},\"name\":${json_string(s.name)},\"description\":${json_string(s.description)}")
     if s.permission != 0u64 { out.push(",\"default_member_permissions\":\"${s.permission}\"") }
+    if s.nsfw { out.push(",\"nsfw\":true") }
+    if s.contexts.len() > 0u64 {
+        out.push(",\"contexts\":[")
+        for i in 0..s.contexts.len() {
+            if i > 0u64 { out.push(",") }
+            out.push("${s.contexts[i]}")
+        }
+        out.push("]")
+    }
+    if s.integration_types.len() > 0u64 {
+        out.push(",\"integration_types\":[")
+        for i in 0..s.integration_types.len() {
+            if i > 0u64 { out.push(",") }
+            out.push("${s.integration_types[i]}")
+        }
+        out.push("]")
+    }
+    if s.name_localizations.len() > 0u64 {
+        out.push(",\"name_localizations\":{")
+        for i in 0..s.name_localizations.len() {
+            if i > 0u64 { out.push(",") }
+            out.push(s.name_localizations[i])
+        }
+        out.push("}")
+    }
+    if s.description_localizations.len() > 0u64 {
+        out.push(",\"description_localizations\":{")
+        for i in 0..s.description_localizations.len() {
+            if i > 0u64 { out.push(",") }
+            out.push(s.description_localizations[i])
+        }
+        out.push("}")
+    }
     if s.options.len() > 0u64 {
         out.push(",\"options\":[")
         for i in 0..s.options.len() {
@@ -603,7 +994,7 @@ pub fn ModalBuilder.reply(m: ModalBuilder) -> Reply {
 
 /// A message data reply carrying this Components V2 panel (flag 32768).
 pub fn PanelBuilder.reply(p: PanelBuilder) -> Reply {
-    match p.build() {
+    match p.build_checked() {
         .Ok(json) => Reply { data: json },
         .Err(reason) => ephemeral(reason),
     }
@@ -623,7 +1014,7 @@ pub fn SlashBuilder.integer_option(mut s: SlashBuilder, name: str, description: 
 }
 
 pub fn SlashBuilder.sub(mut s: SlashBuilder, child: SlashBuilder) {
-    if child.nested || child.invalid || child.permission != 0 {
+    if child.nested || child.invalid || child.permission != 0 || child.nsfw || child.contexts.len() > 0u64 || child.integration_types.len() > 0u64 {
         s.invalid = true
         s.reason = "invalid child or child permission"
         return
@@ -661,7 +1052,7 @@ pub fn suggestions(items: Vec<str>) -> Reply {
 
 /// Discord group options contain one or more direct subcommands.
 pub fn SlashBuilder.group(mut root: SlashBuilder,group: SlashBuilder) {
-    if !group.nested || group.invalid || group.permission != 0 || group.grouped {
+    if !group.nested || group.invalid || group.permission != 0 || group.grouped || group.nsfw || group.contexts.len() > 0u64 || group.integration_types.len() > 0u64 {
         root.invalid = true
         root.reason = "group must contain direct subcommands only"
         return
@@ -673,4 +1064,783 @@ pub fn SlashBuilder.group(mut root: SlashBuilder,group: SlashBuilder) {
             root.options.push(data.clone())
         }
     }
+}
+
+/// Explicit allowed-mentions policy. The default `none()` produces `{"parse":[]}`.
+@derive(std.Eq, std.Show)
+pub struct AllowedMentions {
+    pub parse: Vec<str> = [],
+    pub users: Vec<str> = [],
+    pub roles: Vec<str> = [],
+    pub replied_user: bool = false,
+}
+
+pub fn AllowedMentions.none() -> AllowedMentions { AllowedMentions {} }
+
+pub fn AllowedMentions.users(ids: Vec<str>) -> AllowedMentions {
+    let a = AllowedMentions {}
+    a.parse.push("users")
+    a.users = ids.clone()
+    a
+}
+
+pub fn AllowedMentions.roles(ids: Vec<str>) -> AllowedMentions {
+    let a = AllowedMentions {}
+    a.parse.push("roles")
+    a.roles = ids.clone()
+    a
+}
+
+pub fn AllowedMentions.everyone() -> AllowedMentions {
+    let a = AllowedMentions {}
+    a.parse.push("everyone")
+    a
+}
+
+pub fn AllowedMentions.reply_user(mut a: AllowedMentions, allow: bool) {
+    a.replied_user = allow
+}
+
+priv fn allowed_mentions_json(a: AllowedMentions) -> Result<str, str> {
+    for p in a.parse.view_of() {
+        if p != "users" && p != "roles" && p != "everyone" { return .Err("invalid allowed mention parse entry") }
+    }
+    for id in a.users.view_of() { if !valid_id(id) { return .Err("invalid allowed mention user id") } }
+    for id in a.roles.view_of() { if !valid_id(id) { return .Err("invalid allowed mention role id") } }
+    let out: str = std.text.with_capacity(128u64)
+    out.push("{\"parse\":[")
+    for i in 0..a.parse.len() {
+        if i > 0u64 { out.push(",") }
+        out.push(json_string(a.parse[i]))
+    }
+    out.push("]")
+    if a.users.len() > 0u64 {
+        out.push(",\"users\":[")
+        for i in 0..a.users.len() {
+            if i > 0u64 { out.push(",") }
+            out.push(json_string(a.users[i]))
+        }
+        out.push("]")
+    }
+    if a.roles.len() > 0u64 {
+        out.push(",\"roles\":[")
+        for i in 0..a.roles.len() {
+            if i > 0u64 { out.push(",") }
+            out.push(json_string(a.roles[i]))
+        }
+        out.push("]")
+    }
+    if a.replied_user { out.push(",\"replied_user\":true") }
+    out.push("}")
+    .Ok(out)
+}
+
+/// A complete message payload under construction. It combines content, up to ten embeds
+/// (6000 characters in total), up to five action rows, or one Components V2 panel.
+/// Components V2 cannot be mixed with content, embeds or rows.
+@derive(std.Eq, std.Show)
+pub struct MessageBuilder {
+    pub content: str = "",
+    pub embeds: Vec<str> = [],
+    pub rows: Vec<str> = [],
+    pub panel: str = "",
+    pub poll: str = "",
+    pub ephemeral: bool = false,
+    pub suppress_notifications: bool = false,
+    pub allowed_mentions: AllowedMentions = AllowedMentions {},
+    pub reply_to: str = "",
+    pub embed_chars: u64 = 0u64,
+    pub invalid: bool = false,
+    pub reason: str = "",
+}
+
+pub fn MessageBuilder.new() -> MessageBuilder { MessageBuilder {} }
+
+pub fn MessageBuilder.content(mut m: MessageBuilder, text: str) {
+    if m.invalid { return }
+    if text_chars(text) > 2000u64 {
+        m.invalid = true
+        m.reason = "message content exceeds 2000 characters"
+        return
+    }
+    m.content = text.clone()
+}
+
+pub fn MessageBuilder.embed(mut m: MessageBuilder, e: EmbedBuilder) {
+    if m.invalid { return }
+    if m.panel.len() > 0u64 {
+        m.invalid = true
+        m.reason = "panel cannot be mixed with embeds"
+        return
+    }
+    if m.embeds.len() >= 10u64 {
+        m.invalid = true
+        m.reason = "message has more than 10 embeds"
+        return
+    }
+    let chars = text_chars(e.title) + text_chars(e.description) + text_chars(e.footer) + text_chars(e.byline) + e.total
+    if m.embed_chars + chars > EMBED_TOTAL_MAX {
+        m.invalid = true
+        m.reason = "embeds exceed 6000 characters"
+        return
+    }
+    match e.build() {
+        .Ok(json) => {
+            m.embeds.push(json)
+            m.embed_chars = m.embed_chars + chars
+        },
+        .Err(reason) => {
+            m.invalid = true
+            m.reason = reason.clone()
+        },
+    }
+}
+
+pub fn MessageBuilder.row(mut m: MessageBuilder, r: RowBuilder) {
+    if m.invalid { return }
+    if m.panel.len() > 0u64 {
+        m.invalid = true
+        m.reason = "panel cannot be mixed with action rows"
+        return
+    }
+    if m.rows.len() >= 5u64 {
+        m.invalid = true
+        m.reason = "message has more than 5 action rows"
+        return
+    }
+    match r.build() {
+        .Ok(json) => m.rows.push(json),
+        .Err(reason) => {
+            m.invalid = true
+            m.reason = reason.clone()
+        },
+    }
+}
+
+pub fn MessageBuilder.panel(mut m: MessageBuilder, p: PanelBuilder) {
+    if m.invalid { return }
+    if m.content.len() > 0u64 || m.embeds.len() > 0u64 || m.rows.len() > 0u64 || m.panel.len() > 0u64 || m.poll.len() > 0u64 {
+        m.invalid = true
+        m.reason = "panel cannot be mixed with content, embeds, rows or polls"
+        return
+    }
+    match panel_components(p, true) {
+        .Ok(json) => m.panel = json,
+        .Err(reason) => {
+            m.invalid = true
+            m.reason = reason.clone()
+        },
+    }
+}
+
+pub fn MessageBuilder.poll(mut m: MessageBuilder, p: PollBuilder) {
+    if m.invalid { return }
+    if m.panel.len() > 0u64 {
+        m.invalid = true
+        m.reason = "panel cannot be mixed with polls"
+        return
+    }
+    if m.poll.len() > 0u64 {
+        m.invalid = true
+        m.reason = "message already has a poll"
+        return
+    }
+    match p.build() {
+        .Ok(json) => m.poll = json,
+        .Err(reason) => {
+            m.invalid = true
+            m.reason = reason.clone()
+        },
+    }
+}
+
+pub fn MessageBuilder.reply_to(mut m: MessageBuilder, message_id: str) {
+    if m.invalid { return }
+    if !valid_id(message_id) {
+        m.invalid = true
+        m.reason = "invalid reply message id"
+        return
+    }
+    m.reply_to = message_id.clone()
+}
+
+pub fn MessageBuilder.ephemeral(mut m: MessageBuilder) {
+    m.ephemeral = true
+}
+
+pub fn MessageBuilder.suppress_notifications(mut m: MessageBuilder) {
+    m.suppress_notifications = true
+}
+
+pub fn MessageBuilder.allowed_mentions(mut m: MessageBuilder, a: AllowedMentions) {
+    m.allowed_mentions = a.clone()
+}
+
+pub fn MessageBuilder.build(m: MessageBuilder) -> Result<str, str> {
+    if m.invalid { return .Err(m.reason.clone()) }
+    let mentions = match allowed_mentions_json(m.allowed_mentions) {
+        .Ok(j) => j,
+        .Err(reason) => return .Err(reason),
+    }
+    if m.panel.len() > 0u64 {
+        let flags: u64 = COMPONENTS_V2_FLAG
+        if m.ephemeral { flags = flags | EPHEMERAL_FLAG }
+        if m.suppress_notifications { flags = flags | 4096u64 }
+        let out: str = std.text.with_capacity(m.panel.len() + mentions.len() + 96u64)
+        out.push("{\"flags\":${flags},\"allowed_mentions\":${mentions},\"components\":${m.panel}}")
+        return .Ok(out)
+    }
+    if m.content.len() == 0u64 && m.embeds.len() == 0u64 && m.rows.len() == 0u64 && m.poll.len() == 0u64 {
+        return .Err("empty message")
+    }
+    let flags: u64 = 0u64
+    if m.ephemeral { flags = flags | EPHEMERAL_FLAG }
+    if m.suppress_notifications { flags = flags | 4096u64 }
+    let out: str = std.text.with_capacity(m.content.len() + mentions.len() + 256u64)
+    out.push("{\"allowed_mentions\":${mentions}")
+    if flags != 0u64 { out.push(",\"flags\":${flags}") }
+    if m.content.len() > 0u64 { out.push(",\"content\":${json_string(m.content)}") }
+    if m.embeds.len() > 0u64 {
+        out.push(",\"embeds\":[")
+        for i in 0..m.embeds.len() {
+            if i > 0u64 { out.push(",") }
+            out.push(m.embeds[i])
+        }
+        out.push("]")
+    }
+    if m.rows.len() > 0u64 {
+        out.push(",\"components\":[")
+        for i in 0..m.rows.len() {
+            if i > 0u64 { out.push(",") }
+            out.push(m.rows[i])
+        }
+        out.push("]")
+    }
+    if m.poll.len() > 0u64 { out.push(",\"poll\":${m.poll}") }
+    if m.reply_to.len() > 0u64 { out.push(",\"message_reference\":{\"message_id\":${json_string(m.reply_to)}}") }
+    out.push("}")
+    .Ok(out)
+}
+
+pub fn MessageBuilder.has_components(m: MessageBuilder) -> bool { m.rows.len() > 0u64 || m.panel.len() > 0u64 }
+
+pub fn MessageBuilder.reply(m: MessageBuilder) -> Reply {
+    match m.build() {
+        .Ok(json) => Reply { data: json },
+        .Err(reason) => ephemeral(reason),
+    }
+}
+
+pub fn MessageBuilder.update(m: MessageBuilder) -> Reply {
+    match m.build() {
+        .Ok(json) => Reply { kind: 7, data: json },
+        .Err(reason) => ephemeral(reason),
+    }
+}
+
+pub fn MessageBuilder.send(m: MessageBuilder, mut api: Rest, channel: str) -> Result<RestReply, str> needs { http.Client, std.sys.Clock } {
+    if !valid_id(channel) { return .Err("invalid channel") }
+    match m.build() {
+        .Ok(json) => api.request("POST", "/channels/${channel}/messages", json),
+        .Err(reason) => .Err(reason),
+    }
+}
+
+/// A raw kind-7 update reply carrying message data `data`.
+pub fn update(data: str) -> Reply { Reply { kind: 7, data: data.clone() } }
+
+/// A kind-7 update reply carrying this embed.
+pub fn EmbedBuilder.update(e: EmbedBuilder) -> Reply {
+    match e.build() {
+        .Ok(json) => Reply { kind: 7, data: "{\"allowed_mentions\":{\"parse\":[]},\"embeds\":[${json}]}" },
+        .Err(reason) => ephemeral(reason),
+    }
+}
+
+/// A kind-7 update reply carrying this action row.
+pub fn RowBuilder.update(r: RowBuilder) -> Reply {
+    match r.build() {
+        .Ok(json) => Reply { kind: 7, data: "{\"allowed_mentions\":{\"parse\":[]},\"components\":[${json}]}" },
+        .Err(reason) => ephemeral(reason),
+    }
+}
+
+/// A kind-7 update reply carrying this Components V2 panel.
+pub fn PanelBuilder.update(p: PanelBuilder) -> Reply {
+    match p.build_checked() {
+        .Ok(json) => Reply { kind: 7, data: json },
+        .Err(reason) => ephemeral(reason),
+    }
+}
+
+priv fn valid_locale(locale: str) -> bool {
+    locale == "id" || locale == "da" || locale == "de" || locale == "en-GB" || locale == "en-US" ||
+    locale == "es-ES" || locale == "es-419" || locale == "fr" || locale == "hr" || locale == "it" ||
+    locale == "lt" || locale == "hu" || locale == "nl" || locale == "no" || locale == "pl" ||
+    locale == "pt-BR" || locale == "ro" || locale == "fi" || locale == "sv-SE" || locale == "vi" ||
+    locale == "tr" || locale == "cs" || locale == "el" || locale == "bg" || locale == "ru" ||
+    locale == "uk" || locale == "hi" || locale == "th" || locale == "zh-CN" || locale == "ja" ||
+    locale == "zh-TW" || locale == "ko"
+}
+
+priv fn put_localization(mut list: Vec<str>, locale: str, text: str) {
+    let prefix = "${json_string(locale)}:"
+    let entry = "${json_string(locale)}:${json_string(text)}"
+    for i in 0..list.len() {
+        if list[i].starts_with(prefix) { list[i] = entry.clone(); return }
+    }
+    list.push(entry)
+}
+
+priv fn option_index_any(s: SlashBuilder, name: str) -> Option<u64> {
+    let needle = "\"name\":${json_string(name)},\"description\":"
+    for i in 0..s.options.len() {
+        if s.options[i].starts_with("{\"type\":") && s.options[i].contains(needle) { return .Some(i) }
+    }
+    .None
+}
+
+priv fn append_option_field_at(mut s: SlashBuilder, i: u64, field: str) {
+    let current = s.options[i].clone()
+    if current.contains("\"choices\":[") {
+        let at = std.text.find(current, "\"choices\":[") ?? 0u64
+        let before = current[0..at].clone()
+        let after = current[at..current.len()].clone()
+        s.options[i] = "${before}${field},${after}"
+    } else {
+        let body = current[0..current.len()-1].clone()
+        s.options[i] = "${body},${field}}"
+    }
+}
+
+priv fn put_option_localization(mut s: SlashBuilder, option: str, locale: str, text: str, description: bool) {
+    let .Some(i) = option_index_any(s, option) else {
+        s.invalid = true
+        s.reason = "option not found"
+        return
+    }
+    let key = if description { "description_localizations" } else { "name_localizations" }
+    let current = s.options[i].clone()
+    let marker = "\"${key}\":{"
+    let entry = "${json_string(locale)}:${json_string(text)}"
+    if current.contains(marker) {
+        let start = (std.text.find(current, marker) ?? 0u64) + marker.len()
+        let close = std.text.find_from(current, "}", start) ?? start
+        let before = current[0..close].clone()
+        let after = current[close..current.len()].clone()
+        if before.ends_with("{") { s.options[i] = "${before}${entry}${after}" }
+        else { s.options[i] = "${before},${entry}${after}" }
+    } else {
+        append_option_field_at(mut s, i, "\"${key}\":{${entry}}")
+    }
+}
+
+pub fn valid_context_name(s: str) -> bool {
+    if text_chars(s) == 0u64 || text_chars(s) > 32u64 { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c < 32u8 || c == 127u8 { return false }
+    }
+    true
+}
+
+/// A USER or MESSAGE context menu command. Names are 1..=32 characters and may contain
+/// mixed case and spaces; descriptions are not used for context menu commands.
+@derive(std.Eq, std.Show)
+pub struct ContextMenuBuilder {
+    pub name: str = "",
+    pub kind: str = "",
+    pub permission: u64 = 0u64,
+    pub nsfw: bool = false,
+    pub contexts: Vec<u64> = [],
+    pub integration_types: Vec<u64> = [],
+    pub name_localizations: Vec<str> = [],
+    pub invalid: bool = false,
+    pub reason: str = "",
+}
+
+pub fn ContextMenuBuilder.new(name: str, kind: str) -> ContextMenuBuilder {
+    let c = ContextMenuBuilder {}
+    c.name = name.clone()
+    c.kind = kind.clone()
+    if kind != "user" && kind != "message" {
+        c.invalid = true
+        c.reason = "context menu kind must be user or message"
+    } else if !valid_context_name(name) {
+        c.invalid = true
+        c.reason = "context menu name must be 1..=32 characters"
+    }
+    c
+}
+
+pub fn ContextMenuBuilder.permission(mut c: ContextMenuBuilder, bit: u64) { c.permission = bit }
+pub fn ContextMenuBuilder.nsfw(mut c: ContextMenuBuilder, nsfw: bool) { c.nsfw = nsfw }
+
+pub fn ContextMenuBuilder.contexts(mut c: ContextMenuBuilder, contexts: Vec<u64>) {
+    if c.invalid { return }
+    for v in contexts.view_of() {
+        if v > 2u64 { c.invalid = true; c.reason = "invalid command context"; return }
+    }
+    c.contexts = contexts.clone()
+}
+
+pub fn ContextMenuBuilder.integration_types(mut c: ContextMenuBuilder, types: Vec<u64>) {
+    if c.invalid { return }
+    for t in types.view_of() {
+        if t > 1u64 { c.invalid = true; c.reason = "invalid integration type"; return }
+    }
+    c.integration_types = types.clone()
+}
+
+pub fn ContextMenuBuilder.localize_name(mut c: ContextMenuBuilder, locale: str, text: str) {
+    if c.invalid { return }
+    if !valid_locale(locale) || text_chars(text) == 0u64 || text_chars(text) > 32u64 {
+        c.invalid = true
+        c.reason = "invalid context menu name localization"
+        return
+    }
+    put_localization(mut c.name_localizations, locale, text)
+}
+
+pub fn ContextMenuBuilder.build(c: ContextMenuBuilder) -> Result<str, str> {
+    if c.invalid { return .Err(c.reason.clone()) }
+    let kind: u64 = if c.kind == "user" { 2u64 } else { 3u64 }
+    let out: str = std.text.with_capacity(192u64)
+    out.push("{\"type\":${kind},\"name\":${json_string(c.name)}")
+    if c.permission != 0u64 { out.push(",\"default_member_permissions\":\"${c.permission}\"") }
+    if c.nsfw { out.push(",\"nsfw\":true") }
+    if c.contexts.len() > 0u64 {
+        out.push(",\"contexts\":[")
+        for i in 0..c.contexts.len() {
+            if i > 0u64 { out.push(",") }
+            out.push("${c.contexts[i]}")
+        }
+        out.push("]")
+    }
+    if c.integration_types.len() > 0u64 {
+        out.push(",\"integration_types\":[")
+        for i in 0..c.integration_types.len() {
+            if i > 0u64 { out.push(",") }
+            out.push("${c.integration_types[i]}")
+        }
+        out.push("]")
+    }
+    if c.name_localizations.len() > 0u64 {
+        out.push(",\"name_localizations\":{")
+        for i in 0..c.name_localizations.len() {
+            if i > 0u64 { out.push(",") }
+            out.push(c.name_localizations[i])
+        }
+        out.push("}")
+    }
+    out.push("}")
+    .Ok(out)
+}
+
+/// One select/radio/checkbox option. `value` defaults to `label` when empty.
+@derive(std.Eq, std.Show)
+pub struct SelectOption {
+    pub label: str,
+    pub value: str = "",
+    pub description: str = "",
+    pub emoji: str = "",
+    pub default: bool = false,
+}
+
+pub fn emoji_json(s: str) -> Result<str, str> {
+    if s.len() == 0u64 { return .Ok("") }
+    if text_chars(s) > 64u64 { return .Err("emoji too long") }
+    if s.contains(":") {
+        let parts = s.split(":")
+        if parts.len() != 2u64 { return .Err("invalid custom emoji") }
+        let name = parts.get(0) ?? ""
+        let id = parts.get(1) ?? ""
+        if name.len() == 0u64 || !valid_id(id) { return .Err("invalid custom emoji") }
+        return .Ok("{\"name\":${json_string(name)},\"id\":${json_string(id)}}")
+    }
+    .Ok("{\"name\":${json_string(s)}}")
+}
+
+priv fn select_option_json(o: SelectOption) -> Result<str, str> {
+    if text_chars(o.label) == 0u64 || text_chars(o.label) > 100u64 { return .Err("select option label out of range") }
+    let value = if o.value.len() > 0u64 { o.value.clone() } else { o.label.clone() }
+    if text_chars(value) == 0u64 || text_chars(value) > 100u64 { return .Err("select option value out of range") }
+    if text_chars(o.description) > 100u64 { return .Err("select option description out of range") }
+    let out: str = std.text.with_capacity(o.label.len() + value.len() + o.description.len() + 96u64)
+    out.push("{\"label\":${json_string(o.label)},\"value\":${json_string(value)}")
+    if o.description.len() > 0u64 { out.push(",\"description\":${json_string(o.description)}") }
+    if o.emoji.len() > 0u64 {
+        let emoji = match emoji_json(o.emoji) {
+            .Ok(e) => e,
+            .Err(reason) => return .Err(reason),
+        }
+        out.push(",\"emoji\":${emoji}")
+    }
+    if o.default { out.push(",\"default\":true") }
+    out.push("}")
+    .Ok(out)
+}
+
+priv fn plain_option_json(o: SelectOption) -> Result<str, str> {
+    if text_chars(o.label) == 0u64 || text_chars(o.label) > 100u64 { return .Err("option label out of range") }
+    let value = if o.value.len() > 0u64 { o.value.clone() } else { o.label.clone() }
+    if text_chars(value) == 0u64 || text_chars(value) > 100u64 { return .Err("option value out of range") }
+    if text_chars(o.description) > 100u64 { return .Err("option description out of range") }
+    let out: str = std.text.with_capacity(o.label.len() + value.len() + o.description.len() + 64u64)
+    out.push("{\"label\":${json_string(o.label)},\"value\":${json_string(value)}")
+    if o.description.len() > 0u64 { out.push(",\"description\":${json_string(o.description)}") }
+    if o.default { out.push(",\"default\":true") }
+    out.push("}")
+    .Ok(out)
+}
+
+/// Adds a string select with full options, descriptions, emoji, defaults and min/max values.
+pub fn RowBuilder.select_options(mut r: RowBuilder, id: str, placeholder: str, options: Vec<SelectOption>, min_values: u64, max_values: u64) {
+    if r.invalid { return }
+    if r.has_select || r.parts.len() > 0u64 || !valid_custom_id(id) || options.len() == 0u64 || options.len() > SELECT_OPTIONS_MAX || text_chars(placeholder) > 150u64 || max_values == 0u64 || max_values > 25u64 || min_values > max_values {
+        r.invalid = true
+        r.reason = "invalid select menu"
+        return
+    }
+    let m: str = std.text.with_capacity(options.len() * 96u64 + 128u64)
+    m.push("{\"type\":3,\"custom_id\":${json_string(id)}")
+    if text_chars(placeholder) > 0u64 { m.push(",\"placeholder\":${json_string(placeholder)}") }
+    if min_values != 1u64 || max_values != 1u64 { m.push(",\"min_values\":${min_values},\"max_values\":${max_values}") }
+    m.push(",\"options\":[")
+    for i in 0..options.len() {
+        let item = match select_option_json(options[i].clone()) {
+            .Ok(j) => j,
+            .Err(reason) => { r.invalid = true; r.reason = reason.clone(); return },
+        }
+        if i > 0u64 { m.push(",") }
+        m.push(item)
+    }
+    m.push("]}")
+    r.parts.push(m)
+    r.has_select = true
+}
+
+priv fn select_menu_kind(mut r: RowBuilder, kind: u64, id: str, placeholder: str, channel_types: Vec<u64>) {
+    if r.invalid { return }
+    if r.has_select || r.parts.len() > 0u64 || !valid_custom_id(id) || text_chars(placeholder) > 150u64 {
+        r.invalid = true
+        r.reason = "invalid select menu"
+        return
+    }
+    for t in channel_types.view_of() {
+        if t > 16u64 { r.invalid = true; r.reason = "invalid channel type"; return }
+    }
+    let m: str = std.text.with_capacity(id.len() + placeholder.len() + 96u64)
+    m.push("{\"type\":${kind},\"custom_id\":${json_string(id)}")
+    if text_chars(placeholder) > 0u64 { m.push(",\"placeholder\":${json_string(placeholder)}") }
+    if channel_types.len() > 0u64 {
+        m.push(",\"channel_types\":[")
+        for i in 0..channel_types.len() {
+            if i > 0u64 { m.push(",") }
+            m.push("${channel_types[i]}")
+        }
+        m.push("]")
+    }
+    m.push("}")
+    r.parts.push(m)
+    r.has_select = true
+}
+
+pub fn RowBuilder.role_select(mut r: RowBuilder, id: str, placeholder: str) {
+    select_menu_kind(mut r, 6u64, id, placeholder, [])
+}
+
+pub fn RowBuilder.mentionable_select(mut r: RowBuilder, id: str, placeholder: str) {
+    select_menu_kind(mut r, 7u64, id, placeholder, [])
+}
+
+pub fn RowBuilder.channel_select(mut r: RowBuilder, id: str, placeholder: str, channel_types: Vec<u64>) {
+    select_menu_kind(mut r, 8u64, id, placeholder, channel_types)
+}
+
+pub fn RowBuilder.button_emoji(mut r: RowBuilder, id: str, label: str, style: u64, emoji: str, disabled: bool) {
+    if r.invalid { return }
+    if r.has_select || r.parts.len() >= ROW_COMPONENTS_MAX || !valid_custom_id(id) || text_chars(label) == 0u64 || text_chars(label) > BUTTON_LABEL_MAX || style < 1u64 || style > 4u64 {
+        r.invalid = true
+        r.reason = "invalid button or action row is full"
+        return
+    }
+    let e = match emoji_json(emoji) {
+        .Ok(j) => j,
+        .Err(reason) => { r.invalid = true; r.reason = reason.clone(); return },
+    }
+    let b: str = std.text.with_capacity(label.len() + id.len() + e.len() + 128u64)
+    b.push("{\"type\":2,\"style\":${style},\"label\":${json_string(label)},\"custom_id\":${json_string(id)}")
+    if e.len() > 0u64 { b.push(",\"emoji\":${e}") }
+    if disabled { b.push(",\"disabled\":true") }
+    b.push("}")
+    r.parts.push(b)
+}
+
+pub fn RowBuilder.link_emoji(mut r: RowBuilder, label: str, url: str, emoji: str) {
+    if r.invalid { return }
+    if r.has_select || r.parts.len() >= ROW_COMPONENTS_MAX || text_chars(label) == 0u64 || text_chars(label) > BUTTON_LABEL_MAX || !valid_url(url) {
+        r.invalid = true
+        r.reason = "invalid link button"
+        return
+    }
+    let e = match emoji_json(emoji) {
+        .Ok(j) => j,
+        .Err(reason) => { r.invalid = true; r.reason = reason.clone(); return },
+    }
+    let b: str = std.text.with_capacity(label.len() + url.len() + e.len() + 128u64)
+    b.push("{\"type\":2,\"style\":5,\"label\":${json_string(label)},\"url\":${json_string(url)}")
+    if e.len() > 0u64 { b.push(",\"emoji\":${e}") }
+    b.push("}")
+    r.parts.push(b)
+}
+
+priv fn modal_push(mut m: ModalBuilder, label: str, control: str) {
+    if m.invalid { return }
+    if m.inputs.len() >= MODAL_INPUTS_MAX || text_chars(label) == 0u64 || text_chars(label) > 45u64 {
+        m.invalid = true
+        m.reason = "invalid modal input"
+        return
+    }
+    m.inputs.push("{\"type\":18,\"label\":${json_string(label)},\"component\":${control}}")
+}
+
+@derive(Copy, std.Eq, std.Show)
+pub struct ModalSelectOptions {
+    pub required: bool = true,
+    pub multiple: bool = false,
+}
+
+pub fn ModalBuilder.select(mut m: ModalBuilder, id: str, label: str, placeholder: str, options: Vec<SelectOption>, flags: ModalSelectOptions) {
+    if m.invalid { return }
+    if !valid_custom_id(id) || options.len() == 0u64 || options.len() > SELECT_OPTIONS_MAX || text_chars(placeholder) > 150u64 {
+        m.invalid = true
+        m.reason = "invalid modal select"
+        return
+    }
+    let c: str = std.text.with_capacity(options.len() * 96u64 + 160u64)
+    c.push("{\"type\":3,\"custom_id\":${json_string(id)}")
+    if text_chars(placeholder) > 0u64 { c.push(",\"placeholder\":${json_string(placeholder)}") }
+    if flags.multiple { c.push(",\"min_values\":1,\"max_values\":${options.len()}") }
+    c.push(",\"required\":${if flags.required { "true" } else { "false" }},\"options\":[")
+    for i in 0..options.len() {
+        let item = match select_option_json(options[i].clone()) {
+            .Ok(j) => j,
+            .Err(reason) => { m.invalid = true; m.reason = reason.clone(); return },
+        }
+        if i > 0u64 { c.push(",") }
+        c.push(item)
+    }
+    c.push("]}")
+    modal_push(mut m, label, c)
+}
+
+priv fn modal_select_kind(mut m: ModalBuilder, kind: u64, id: str, label: str, required: bool, channel_types: Vec<u64>) {
+    if m.invalid { return }
+    if !valid_custom_id(id) {
+        m.invalid = true
+        m.reason = "invalid modal select"
+        return
+    }
+    for t in channel_types.view_of() {
+        if t > 16u64 { m.invalid = true; m.reason = "invalid channel type"; return }
+    }
+    let c: str = std.text.with_capacity(id.len() + 128u64)
+    c.push("{\"type\":${kind},\"custom_id\":${json_string(id)},\"required\":${if required { "true" } else { "false" }}")
+    if channel_types.len() > 0u64 {
+        c.push(",\"channel_types\":[")
+        for i in 0..channel_types.len() {
+            if i > 0u64 { c.push(",") }
+            c.push("${channel_types[i]}")
+        }
+        c.push("]")
+    }
+    c.push("}")
+    modal_push(mut m, label, c)
+}
+
+pub fn ModalBuilder.user_select(mut m: ModalBuilder, id: str, label: str, required: bool) {
+    modal_select_kind(mut m, 5u64, id, label, required, [])
+}
+
+pub fn ModalBuilder.role_select(mut m: ModalBuilder, id: str, label: str, required: bool) {
+    modal_select_kind(mut m, 6u64, id, label, required, [])
+}
+
+pub fn ModalBuilder.mentionable_select(mut m: ModalBuilder, id: str, label: str, required: bool) {
+    modal_select_kind(mut m, 7u64, id, label, required, [])
+}
+
+pub fn ModalBuilder.channel_select(mut m: ModalBuilder, id: str, label: str, required: bool, channel_types: Vec<u64>) {
+    modal_select_kind(mut m, 8u64, id, label, required, channel_types)
+}
+
+pub fn ModalBuilder.radio(mut m: ModalBuilder, id: str, label: str, options: Vec<SelectOption>, required: bool) {
+    if m.invalid { return }
+    if !valid_custom_id(id) || options.len() < 2u64 || options.len() > 10u64 {
+        m.invalid = true
+        m.reason = "invalid modal radio group"
+        return
+    }
+    let c: str = std.text.with_capacity(options.len() * 80u64 + 128u64)
+    c.push("{\"type\":21,\"custom_id\":${json_string(id)},\"required\":${if required { "true" } else { "false" }},\"options\":[")
+    for i in 0..options.len() {
+        let item = match plain_option_json(options[i].clone()) {
+            .Ok(j) => j,
+            .Err(reason) => { m.invalid = true; m.reason = reason.clone(); return },
+        }
+        if i > 0u64 { c.push(",") }
+        c.push(item)
+    }
+    c.push("]}")
+    modal_push(mut m, label, c)
+}
+
+pub fn ModalBuilder.checkbox_group(mut m: ModalBuilder, id: str, label: str, options: Vec<SelectOption>, min_values: u64, max_values: u64, required: bool) {
+    if m.invalid { return }
+    if !valid_custom_id(id) || options.len() == 0u64 || options.len() > 10u64 || max_values == 0u64 || max_values > 10u64 || max_values > options.len() || min_values > max_values || (required && min_values == 0u64) {
+        m.invalid = true
+        m.reason = "invalid modal checkbox group"
+        return
+    }
+    let c: str = std.text.with_capacity(options.len() * 80u64 + 160u64)
+    c.push("{\"type\":22,\"custom_id\":${json_string(id)},\"min_values\":${min_values},\"max_values\":${max_values},\"required\":${if required { "true" } else { "false" }},\"options\":[")
+    for i in 0..options.len() {
+        let item = match plain_option_json(options[i].clone()) {
+            .Ok(j) => j,
+            .Err(reason) => { m.invalid = true; m.reason = reason.clone(); return },
+        }
+        if i > 0u64 { c.push(",") }
+        c.push(item)
+    }
+    c.push("]}")
+    modal_push(mut m, label, c)
+}
+
+pub fn ModalBuilder.checkbox(mut m: ModalBuilder, id: str, label: str, default: bool) {
+    if m.invalid { return }
+    if !valid_custom_id(id) {
+        m.invalid = true
+        m.reason = "invalid modal checkbox"
+        return
+    }
+    let c = "{\"type\":23,\"custom_id\":${json_string(id)},\"default\":${if default { "true" } else { "false" }}}"
+    modal_push(mut m, label, c)
+}
+
+pub fn ModalBuilder.color(mut m: ModalBuilder, id: str, label: str, required: bool, default_rgb: Option<u64>) {
+    if m.invalid { return }
+    if !valid_custom_id(id) {
+        m.invalid = true
+        m.reason = "invalid modal color picker"
+        return
+    }
+    let c: str = std.text.with_capacity(id.len() + 128u64)
+    c.push("{\"type\":28,\"custom_id\":${json_string(id)},\"required\":${if required { "true" } else { "false" }}")
+    if default_rgb is .Some(rgb) {
+        if rgb > 16_777_215u64 { m.invalid = true; m.reason = "invalid modal color default"; return }
+        c.push(",\"default\":${rgb}")
+    }
+    c.push("}")
+    modal_push(mut m, label, c)
 }

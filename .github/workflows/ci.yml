@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   check:
-    name: check, lint, test and build
+    name: check, lint, test and build (Linux)
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -25,14 +25,229 @@ jobs:
       - name: Install a native linker toolchain
         run: sudo apt-get update && sudo apt-get install -y clang lld
       - name: Check
-        run: blood check apps/bdiscord apps/hello
+        run: blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench
       - name: Lint
-        run: blood lint apps/bdiscord apps/hello
+        run: blood lint apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench
       - name: Test (native engine)
-        run: blood test --engine native apps/bdiscord apps/hello
+        run: blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello
       - name: Build CLI
-        run: blood build --dev apps/bdiscord -o bdiscord
+        run: blood build --dev apps/bdiscord-cli -o bdiscord
       - name: Build example
         run: blood build --dev apps/hello -o showcase
+      - name: CLI version
+        run: ./bdiscord --version
       - name: Offline demo
         run: ./showcase --demo
+      - name: Independent consumer install smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/pkg-src"
+          cp -R apps "$RUNNER_TEMP/pkg-src/apps"
+          cp workspace.blood package.lock "$RUNNER_TEMP/pkg-src/"
+          cd "$RUNNER_TEMP/pkg-src"
+          git init -q
+          git config user.email ci@example.invalid
+          git config user.name ci
+          git add -A
+          git commit -q -m "ci package snapshot"
+          git tag v0.10.0-preview-ci
+          cd "$RUNNER_TEMP"
+          blood new mybot
+          cd mybot
+          cat > package.blood <<'EOF'
+          Package {
+              name: "mybot"
+              version: "0.1.0"
+              entry: "mybot.main"
+              grants: [
+                  Grant { via: ["bdiscord", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+                  Grant { via: ["bdiscord", "http", "schedule"], caps: [.Clock] }
+                  Grant { via: ["bdiscord", "http", "tls"], caps: [.Fs] }
+                  Grant { via: ["bdiscord", "http", "tls.io"], caps: [.Fs, .Net] }
+              ]
+          }
+          EOF
+          blood pkg add "file://$RUNNER_TEMP/pkg-src" --tag v0.10.0-preview-ci --path apps/bdiscord
+          cat > package.blood <<EOF
+          Package {
+              name: "mybot"
+              version: "0.1.0"
+              entry: "mybot.main"
+              deps: [
+                  Dep { name: "bdiscord", source: .Git { url: "file://$RUNNER_TEMP/pkg-src", tag: "v0.10.0-preview-ci", path: "apps/bdiscord" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+              ]
+              grants: [
+                  Grant { via: ["bdiscord", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+                  Grant { via: ["bdiscord", "http", "schedule"], caps: [.Clock] }
+                  Grant { via: ["bdiscord", "http", "tls"], caps: [.Fs] }
+                  Grant { via: ["bdiscord", "http", "tls.io"], caps: [.Fs, .Net] }
+              ]
+          }
+          EOF
+          blood pkg lock
+          cat > main.blood <<'EOF'
+          namespace mybot;
+
+          priv fn ping(e: bdiscord.Event) -> bdiscord.Reply {
+              bdiscord.reply("Pong!")
+          }
+
+          pub fn main() -> u8 {
+              provide {
+                  std.sys.SystemFs, std.sys.Env.Snapshot, std.sys.SystemStdio,
+                  std.sys.Clock.Live, std.sys.Net.Live, std.sys.Dns.Live,
+                  std.sys.Poll.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, http.DnsLookup,
+                  http.ClientFetch(http.ClientFetchConfig.default()), std.tasks.Tasks = std.tasks.PoolTasks,
+              } {
+                  let client = bdiscord.Client.new(bdiscord.ClientConfig.default())
+                  client.command("ping", "Reply with Pong", ping)
+                  client.start(86_400, false)
+              }
+          }
+          EOF
+          blood check
+          blood build --dev mybot.main -o mybot
+          set +e
+          ./mybot
+          code=$?
+          set -e
+          test "$code" -eq 2
+
+  check-windows:
+    name: check, lint, test and build (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the Blood toolchain
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP "blood.zip"
+          Invoke-WebRequest -Uri "https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-windows-x86_64.zip" -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne "52292dd17861f8f33edab7b8f395e52487d184c5da01c6e2392d2cb2132cfbff") {
+            throw "Blood toolchain hash mismatch: $hash"
+          }
+          Expand-Archive -Path $zip -DestinationPath (Join-Path $env:RUNNER_TEMP "blood-sdk") -Force
+          (Join-Path $env:RUNNER_TEMP "blood-sdk\bin") | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Check
+        run: blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench
+      - name: Lint
+        run: blood lint apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench
+      - name: Test (native engine)
+        run: blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello
+      - name: Build CLI
+        run: blood build --dev apps/bdiscord-cli -o bdiscord
+      - name: Build example
+        run: blood build --dev apps/hello -o showcase
+      - name: CLI version
+        run: .\bdiscord.exe --version
+      - name: Offline demo
+        run: .\showcase.exe --demo
+      - name: Independent consumer install smoke test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $pkg = Join-Path $env:RUNNER_TEMP "pkg-src"
+          New-Item -ItemType Directory -Path $pkg -Force | Out-Null
+          Copy-Item -Recurse apps (Join-Path $pkg "apps")
+          Copy-Item workspace.blood, package.lock $pkg
+          Push-Location $pkg
+          git init -q
+          git config user.email ci@example.invalid
+          git config user.name ci
+          git add -A
+          git commit -q -m "ci package snapshot"
+          git tag v0.10.0-preview-ci
+          Pop-Location
+          $bot = Join-Path $env:RUNNER_TEMP "mybot"
+          blood new $bot
+          Set-Location $bot
+          @'
+          Package {
+              name: "mybot"
+              version: "0.1.0"
+              entry: "mybot.main"
+              grants: [
+                  Grant { via: ["bdiscord", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+                  Grant { via: ["bdiscord", "http", "schedule"], caps: [.Clock] }
+                  Grant { via: ["bdiscord", "http", "tls"], caps: [.Fs] }
+                  Grant { via: ["bdiscord", "http", "tls.io"], caps: [.Fs, .Net] }
+              ]
+          }
+          '@ | Set-Content package.blood -Encoding utf8
+          $url = "file:///" + ($pkg -replace '\\', '/')
+          blood pkg add $url --tag v0.10.0-preview-ci --path apps/bdiscord
+          @"
+          Package {
+              name: "mybot"
+              version: "0.1.0"
+              entry: "mybot.main"
+              deps: [
+                  Dep { name: "bdiscord", source: .Git { url: "$url", tag: "v0.10.0-preview-ci", path: "apps/bdiscord" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+              ]
+              grants: [
+                  Grant { via: ["bdiscord", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+                  Grant { via: ["bdiscord", "http", "schedule"], caps: [.Clock] }
+                  Grant { via: ["bdiscord", "http", "tls"], caps: [.Fs] }
+                  Grant { via: ["bdiscord", "http", "tls.io"], caps: [.Fs, .Net] }
+              ]
+          }
+          "@ | Set-Content package.blood -Encoding utf8
+          blood pkg lock
+          @'
+          namespace mybot;
+
+          priv fn ping(e: bdiscord.Event) -> bdiscord.Reply {
+              bdiscord.reply("Pong!")
+          }
+
+          pub fn main() -> u8 {
+              provide {
+                  std.sys.SystemFs, std.sys.Env.Snapshot, std.sys.SystemStdio,
+                  std.sys.Clock.Live, std.sys.Net.Live, std.sys.Dns.Live,
+                  std.sys.Poll.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, http.DnsLookup,
+                  http.ClientFetch(http.ClientFetchConfig.default()), std.tasks.Tasks = std.tasks.PoolTasks,
+              } {
+                  let client = bdiscord.Client.new(bdiscord.ClientConfig.default())
+                  client.command("ping", "Reply with Pong", ping)
+                  client.start(86_400, false)
+              }
+          }
+          '@ | Set-Content main.blood -Encoding utf8
+          blood check
+          if ($LASTEXITCODE -ne 0) { throw "consumer check failed" }
+          blood build --dev mybot.main -o mybot
+          if ($LASTEXITCODE -ne 0) { throw "consumer build failed" }
+          $ErrorActionPreference = "Continue"
+          & .\mybot.exe 2>$null
+          $code = $LASTEXITCODE
+          $ErrorActionPreference = "Stop"
+          if ($code -ne 2) { throw "expected exit 2 without token, got $code" }
+
+  bench:
+    name: benchmarks (report-only, Linux)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the Blood toolchain
+        run: |
+          curl -fsSL https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-linux-x86_64.tar.gz -o "$RUNNER_TEMP/blood.tgz"
+          echo "f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b  $RUNNER_TEMP/blood.tgz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/blood-sdk"
+          tar -xzf "$RUNNER_TEMP/blood.tgz" -C "$RUNNER_TEMP/blood-sdk"
+          echo "$RUNNER_TEMP/blood-sdk" >> "$GITHUB_PATH"
+      - name: Install a native linker toolchain
+        run: sudo apt-get update && sudo apt-get install -y clang lld
+      - name: Run benchmarks (report-only)
+        run: blood bench apps/bdiscord-bench --samples 5 --min-ms 100 --json > bench-results.json
+      - name: Upload benchmark results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-results
+          path: bench-results.json
+          if-no-files-found: ignore

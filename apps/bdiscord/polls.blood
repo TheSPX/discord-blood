@@ -1,0 +1,167 @@
+/// Poll creation, parsing and endpoints. Limits follow Discord's poll resource.
+namespace bdiscord;
+
+@derive(std.Eq, std.Show)
+pub struct PollAnswer {
+    pub text: str,
+    pub emoji: str = "",
+    pub answer_id: u64 = 0u64,
+}
+
+@derive(std.Eq, std.Show)
+pub struct PollBuilder {
+    pub question: str,
+    pub answers: Vec<PollAnswer> = [],
+    pub duration_hours: u64 = 24u64,
+    pub allow_multiselect: bool = false,
+    pub invalid: bool = false,
+    pub reason: str = "",
+}
+
+pub fn PollBuilder.new(question: str) -> PollBuilder {
+    let p = PollBuilder { question: question.clone() }
+    if std.text.char_count(question) == 0u64 || std.text.char_count(question) > 300u64 {
+        p.invalid = true
+        p.reason = "poll question must be 1..=300 characters"
+    }
+    p
+}
+
+pub fn PollBuilder.answer(mut p: PollBuilder, text: str, emoji: str) {
+    if p.invalid { return }
+    if p.answers.len() >= 10u64 {
+        p.invalid = true
+        p.reason = "poll has more than 10 answers"
+        return
+    }
+    if std.text.char_count(text) == 0u64 || std.text.char_count(text) > 55u64 {
+        p.invalid = true
+        p.reason = "poll answer must be 1..=55 characters"
+        return
+    }
+    if emoji.len() > 0u64 {
+        if emoji_json(emoji) is .Err(reason) {
+            p.invalid = true
+            p.reason = reason.clone()
+            return
+        }
+    }
+    p.answers.push(PollAnswer { text: text.clone(), emoji: emoji.clone() })
+}
+
+pub fn PollBuilder.duration(mut p: PollBuilder, hours: u64) {
+    if p.invalid { return }
+    if hours == 0u64 || hours > 768u64 {
+        p.invalid = true
+        p.reason = "poll duration must be 1..=768 hours"
+        return
+    }
+    p.duration_hours = hours
+}
+
+pub fn PollBuilder.multiselect(mut p: PollBuilder, allow: bool) {
+    p.allow_multiselect = allow
+}
+
+pub fn PollBuilder.build(p: PollBuilder) -> Result<str, str> {
+    if p.invalid { return .Err(p.reason.clone()) }
+    if p.answers.len() == 0u64 || p.answers.len() > 10u64 { return .Err("poll needs 1..=10 answers") }
+    let out: str = std.text.with_capacity(p.question.len() + p.answers.len() * 80u64 + 128u64)
+    out.push("{\"question\":{\"text\":${json_string(p.question)}},\"answers\":[")
+    for i in 0..p.answers.len() {
+        let a = p.answers[i].clone()
+        if i > 0u64 { out.push(",") }
+        out.push("{\"poll_media\":{\"text\":${json_string(a.text)}")
+        if a.emoji.len() > 0u64 {
+            let e = match emoji_json(a.emoji) {
+                .Ok(j) => j,
+                .Err(reason) => return .Err(reason),
+            }
+            out.push(",\"emoji\":${e}")
+        }
+        out.push("}}")
+    }
+    out.push("],\"duration\":${p.duration_hours},\"allow_multiselect\":${if p.allow_multiselect { "true" } else { "false" }},\"layout_type\":1}")
+    .Ok(out)
+}
+
+@derive(Copy, std.Eq, std.Show)
+pub struct PollAnswerCount {
+    pub id: u64,
+    pub count: u64,
+    pub me_voted: bool = false,
+}
+
+@derive(std.Eq, std.Show)
+pub struct Poll {
+    pub question: str,
+    pub answers: Vec<PollAnswer> = [],
+    pub expiry: str = "",
+    pub allow_multiselect: bool = false,
+    pub results: Vec<PollAnswerCount> = [],
+    pub finalized: bool = false,
+}
+
+priv fn poll_emoji(media: std.json.Value) -> str {
+    if json_field(media,"emoji") is .Some(e) {
+        let name = json_str(e,"name")
+        let id = json_str(e,"id")
+        if id.len() > 0u64 { return "${name}:${id}" }
+        return name
+    }
+    ""
+}
+
+pub fn Poll.parse(d: std.json.Value) -> Option<Poll> {
+    let .Some(q) = json_field(d,"question") else { return .None }
+    let question = json_str(q,"text")
+    if question.len() == 0u64 { return .None }
+    let p = Poll { question: question, expiry: json_str(d,"expiry"), allow_multiselect: json_bool(d,"allow_multiselect") }
+    if json_field(d,"answers") is .Some(list) {
+        if list is .List {items} {
+            for i in 0..items.len() {
+                let a = items.get(i).clone()
+                if json_field(a,"poll_media") is .Some(media) {
+                    p.answers.push(PollAnswer {
+                        text: json_str(media,"text"),
+                        emoji: poll_emoji(media),
+                        answer_id: strict_decimal(json_number(a,"answer_id")),
+                    })
+                }
+            }
+        }
+    }
+    if json_field(d,"results") is .Some(res) {
+        p.finalized = json_bool(res,"is_finalized")
+        if json_field(res,"answer_counts") is .Some(list) {
+            if list is .List {items} {
+                for i in 0..items.len() {
+                    let item = items.get(i).clone()
+                    p.results.push(PollAnswerCount {
+                        id: strict_decimal(json_number(item,"id")),
+                        count: strict_decimal(json_number(item,"count")),
+                        me_voted: json_bool(item,"me_voted"),
+                    })
+                }
+            }
+        }
+    }
+    .Some(p)
+}
+
+pub fn Rest.end_poll(mut api: Rest, channel: str, message: str) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(channel) || !valid_id(message) { return .Err(ApiError { kind: "validation" }) }
+    api.checked("POST", "/channels/${channel}/polls/${message}/expire", "")
+}
+
+pub fn Rest.poll_voters(mut api: Rest, channel: str, message: str, answer_id: u64, after: str, limit: u64) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(channel) || !valid_id(message) || answer_id == 0u64 || limit == 0u64 || limit > 100u64 || (after.len() > 0u64 && !valid_id(after)) {
+        return .Err(ApiError { kind: "validation" })
+    }
+    let path = if after.len() > 0u64 {
+        "/channels/${channel}/polls/${message}/answers/${answer_id}?limit=${limit}&after=${after}"
+    } else {
+        "/channels/${channel}/polls/${message}/answers/${answer_id}?limit=${limit}"
+    }
+    api.checked("GET", path, "")
+}

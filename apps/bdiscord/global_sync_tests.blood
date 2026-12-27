@@ -1,0 +1,47 @@
+namespace bdiscord;
+
+priv fn gs_reply(e: Event) -> Reply { reply("ok") }
+
+test "global registration posts each command to the global endpoint" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_post("/api/v10/applications/1/commands",201,"{}")
+        let bot = Client {}
+        bot.command("ping","Ping",gs_reply)
+        let api = Rest.new("stub")
+        assert bot.register_global(mut api,"1") == .Ok(1u64)
+        assert http.ClientStubCtrl.request_count() == 1u64
+        assert bot.register_global(mut api,"bad").is_err()
+    }
+}
+
+test "global sync dry run and apply use the global endpoint" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_get("/api/v10/applications/1/commands",200,"[]")
+        http.ClientStubCtrl.on_post("/api/v10/applications/1/commands",201,"{}")
+        let bot = Client {}
+        bot.command("ping","Ping",gs_reply)
+        let api = Rest.new("stub")
+        let .Ok(plan) = bot.sync_global(mut api,"1",false) else { assert false; return }
+        assert plan.create.len() == 1u64 && plan.create[0] == "ping" && plan.written == 0u64
+        assert http.ClientStubCtrl.request_count() == 1u64
+        let .Ok(applied) = bot.sync_global(mut api,"1",true) else { assert false; return }
+        assert applied.written == 1u64 && applied.create.len() == 1u64
+        assert http.ClientStubCtrl.request_count() == 3u64
+    }
+}
+
+test "global sync ignores unrelated command types and validates the app id" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_get("/api/v10/applications/1/commands",200,r#"[{"name":"ping","description":"Ping","type":1},{"name":"other","description":"Other","type":2}]"#)
+        let bot = Client {}
+        bot.command("ping","Ping",gs_reply)
+        let api = Rest.new("stub")
+        let .Ok(plan) = bot.sync_global(mut api,"1",false) else { assert false; return }
+        assert plan.unchanged == 1u64 && plan.create.len() == 0u64 && plan.update.len() == 0u64
+        assert bot.sync_global(mut api,"bad",false).is_err()
+        assert http.ClientStubCtrl.request_count() == 1u64
+    }
+}

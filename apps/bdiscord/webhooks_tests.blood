@@ -1,0 +1,129 @@
+namespace bdiscord;
+
+test "webhook url parsing validates id and token" {
+    let .Ok(a) = Webhook.from_url("https://discord.com/api/webhooks/123/token") else { assert false; return }
+    assert a.id == "123" && a.token == "token"
+    let .Ok(b) = Webhook.from_url("https://discord.com/api/v10/webhooks/456/abc") else { assert false; return }
+    assert b.id == "456" && b.token == "abc"
+    assert Webhook.from_url("https://discord.com/api/users/@me").is_err()
+    assert Webhook.from_url("https://discord.com/api/webhooks/bad/token").is_err()
+    assert Webhook.from_url("https://discord.com/api/webhooks/123/").is_err()
+}
+
+test "webhook execute works without a bot token and serializes options" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_post("/api/v10/webhooks/1/tok",200,"{}")
+        let api = Rest.new("")
+        let hook = Webhook.new("1", "tok")
+        let msg = MessageBuilder.new()
+        msg.content("Deploy finished")
+        let .Ok(r) = hook.execute(mut api, msg, WebhookOptions {
+            username: "CI", avatar_url: "https://cdn.discordapp.com/embed/avatars/0.png",
+            thread_id: "55", thread_name: "release", applied_tags: ["66"], wait: true, with_components: true,
+        }) else { assert false; return }
+        assert r.status == 200u16 && http.ClientStubCtrl.request_count() == 1u64
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[0].url.contains("wait=true") && sent[0].url.contains("thread_id=55") && sent[0].url.contains("with_components=true")
+        assert !sent[0].headers.contains("authorization")
+        let .Json { data } = sent[0].body else { assert false; return }
+        assert data.contains("\"content\":\"Deploy finished\"")
+        assert data.contains("\"username\":\"CI\"")
+        assert data.contains("\"thread_name\":\"release\"")
+        assert data.contains("\"applied_tags\":[\"66\"]")
+        assert data.contains("\"avatar_url\":\"https://cdn.discordapp.com/embed/avatars/0.png\"")
+        assert api.request("GET", "/users/@me", "").is_err()
+        assert api.webhook("4").is_err()
+        assert api.request("GET", "/webhooks/4", "").is_err()
+    }
+}
+
+test "webhook execute rejects invalid options and message shapes" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        let api = Rest.new("")
+        let hook = Webhook.new("1", "tok")
+        let msg = MessageBuilder.new()
+        msg.content("hi")
+        assert hook.execute(mut api, msg, WebhookOptions { thread_id: "bad" }).is_err()
+        assert hook.execute(mut api, msg, WebhookOptions { applied_tags: ["66"] }).is_err()
+        assert hook.execute(mut api, msg, WebhookOptions { username: std.text.repeat("u", 81u64) }).is_err()
+        assert hook.execute(mut api, msg, WebhookOptions { avatar_url: "not a url" }).is_err()
+        let eph = MessageBuilder.new()
+        eph.content("hi")
+        eph.ephemeral()
+        assert hook.execute(mut api, eph, WebhookOptions {}).is_err()
+        let rep = MessageBuilder.new()
+        rep.content("hi")
+        rep.reply_to("123")
+        assert hook.execute(mut api, rep, WebhookOptions {}).is_err()
+        assert Webhook.new("bad", "tok").execute(mut api, msg, WebhookOptions {}).is_err()
+        assert Webhook.new("1", "").execute(mut api, msg, WebhookOptions {}).is_err()
+        assert http.ClientStubCtrl.request_count() == 0u64
+    }
+}
+
+test "webhook message edit delete and get use token endpoints" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_patch("/api/v10/webhooks/1/tok/messages/9",200,"{}")
+        http.ClientStubCtrl.on_delete("/api/v10/webhooks/1/tok/messages/9",204,"")
+        http.ClientStubCtrl.on_get("/api/v10/webhooks/1/tok/messages/9",200,"{}")
+        let api = Rest.new("")
+        let hook = Webhook.new("1", "tok")
+        let msg = MessageBuilder.new()
+        msg.content("edited")
+        let row = RowBuilder.new()
+        row.button("ok", "OK", 1u64)
+        msg.row(row)
+        let .Ok(r1) = hook.edit_message(mut api, "9", msg) else { assert false; return }
+        assert r1.status == 200u16
+        let .Ok(r2) = hook.delete_message(mut api, "9") else { assert false; return }
+        assert r2.status == 204u16
+        let .Ok(r3) = hook.get_message(mut api, "9") else { assert false; return }
+        assert r3.status == 200u16
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 3u64
+        assert sent[0].url.contains("with_components=true")
+        for i in 0..sent.len() { assert !sent[i].headers.contains("authorization") }
+        assert hook.edit_message(mut api, "bad", msg).is_err()
+        assert hook.delete_message(mut api, "bad").is_err()
+        assert hook.get_message(mut api, "bad").is_err()
+    }
+}
+
+test "webhook management endpoints validate names and channels" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_post("/api/v10/channels/2/webhooks",201,"{}")
+        http.ClientStubCtrl.on_get("/api/v10/channels/2/webhooks",200,"[]")
+        http.ClientStubCtrl.on_get("/api/v10/guilds/3/webhooks",200,"[]")
+        http.ClientStubCtrl.on_get("/api/v10/webhooks/4",200,"{}")
+        http.ClientStubCtrl.on_patch("/api/v10/webhooks/4",200,"{}")
+        http.ClientStubCtrl.on_delete("/api/v10/webhooks/4",204,"")
+        let api = Rest.new("stub")
+        assert api.create_webhook("2", "Deploy", "").is_ok()
+        assert api.create_webhook("2", "Clyde", "").is_err()
+        assert api.create_webhook("2", "discord bot", "").is_err()
+        assert api.create_webhook("bad", "Deploy", "").is_err()
+        assert api.channel_webhooks("2").is_ok()
+        assert api.guild_webhooks("3").is_ok()
+        assert api.webhook("4").is_ok()
+        assert api.modify_webhook("4", WebhookEdit { name:"New name", channel:"2" }).is_ok()
+        assert api.modify_webhook("4", WebhookEdit {}).is_err()
+        assert api.delete_webhook("4").is_ok()
+        assert api.delete_webhook("bad").is_err()
+        let sent = http.ClientStubCtrl.requests()
+        for i in 0..sent.len() { assert sent[i].headers.get("authorization") == .Some("Bot stub") }
+        let first_ok = match sent[0].body {
+            .Json { data } => data.contains("\"name\":\"Deploy\""),
+            _ => false,
+        }
+        assert first_ok
+        let second_ok = match sent[4].body {
+            .Json { data } => data.contains("\"name\":\"New name\"") && data.contains("\"channel_id\":\"2\""),
+            _ => false,
+        }
+        assert second_ok
+    }
+}

@@ -1,0 +1,18 @@
+namespace mybot;
+
+priv fn ping(e: bdiscord.Event) -> bdiscord.Reply {
+    bdiscord.reply("Pong!")
+}
+
+pub fn main() -> u8 {
+    provide {
+        std.sys.SystemFs, std.sys.Env.Snapshot, std.sys.SystemStdio,
+        std.sys.Clock.Live, std.sys.Net.Live, std.sys.Dns.Live,
+        std.sys.Poll.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, http.DnsLookup,
+        http.ClientFetch(http.ClientFetchConfig.default()), std.tasks.Tasks = std.tasks.PoolTasks,
+    } {
+        let client = bdiscord.Client.new(bdiscord.ClientConfig.default())
+        client.command("ping", "Reply with Pong", ping)
+        client.start(86_400, false)
+    }
+}

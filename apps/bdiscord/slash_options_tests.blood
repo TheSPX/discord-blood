@@ -1,0 +1,103 @@
+namespace bdiscord;
+
+test "slash builder supports user channel role mentionable number and signed integer options" {
+    let s = SlashBuilder.new("assign","Assign work")
+    s.user_option("user","Who",true)
+    s.channel_option("channel","Where",false,[0u64, 15u64])
+    s.role_option("role","Role",false)
+    s.mentionable_option("target","Target",false)
+    s.number_option("weight","Weight",false,0.5,10.0)
+    s.signed_integer_option("offset","Offset",false,-5,5)
+    let .Ok(json) = s.build() else { assert false; return }
+    assert json.contains("{\"type\":6,\"name\":\"user\",\"description\":\"Who\",\"required\":true}")
+    assert json.contains("{\"type\":7,\"name\":\"channel\",\"description\":\"Where\",\"required\":false,\"channel_types\":[0,15]}")
+    assert json.contains("{\"type\":8,\"name\":\"role\"")
+    assert json.contains("{\"type\":9,\"name\":\"target\"")
+    assert json.contains("{\"type\":10,\"name\":\"weight\",\"description\":\"Weight\",\"required\":false,\"min_value\":0.5,\"max_value\":10}")
+    assert json.contains("{\"type\":4,\"name\":\"offset\",\"description\":\"Offset\",\"required\":false,\"min_value\":-5,\"max_value\":5}")
+}
+
+test "slash choices append to string integer and number options" {
+    let s = SlashBuilder.new("pick","Pick")
+    s.text_option("color","Color",false,20)
+    s.choice("color","Red","red")
+    s.choice("color","Blue","blue")
+    s.integer_option("count","Count",false,1,10)
+    s.integer_choice("count","One",1)
+    s.integer_choice("count","Two",2)
+    s.number_option("ratio","Ratio",false,0.0,1.0)
+    s.number_choice("ratio","Half",0.5)
+    let .Ok(json) = s.build() else { assert false; return }
+    assert json.contains("\"choices\":[{\"name\":\"Red\",\"value\":\"red\"},{\"name\":\"Blue\",\"value\":\"blue\"}]")
+    assert json.contains("\"choices\":[{\"name\":\"One\",\"value\":1},{\"name\":\"Two\",\"value\":2}]")
+    assert json.contains("\"choices\":[{\"name\":\"Half\",\"value\":0.5}]")
+}
+
+test "slash min_length inserts before choices" {
+    let s = SlashBuilder.new("pick","Pick")
+    s.text_option("color","Color",false,20)
+    s.choice("color","Red","red")
+    s.min_length("color",2)
+    let .Ok(json) = s.build() else { assert false; return }
+    assert json.contains("\"max_length\":20,\"min_length\":2,\"choices\":[")
+    let bad = SlashBuilder.new("pick","Pick")
+    bad.text_option("color","Color",false,5)
+    bad.min_length("color",6)
+    assert bad.build().is_err()
+}
+
+test "slash choice limits and wrong option types are rejected" {
+    let full = SlashBuilder.new("pick","Pick")
+    full.text_option("color","Color",false,20)
+    for i in 0..25u64 { full.choice("color","c${i}","v${i}") }
+    assert full.build().is_ok()
+    full.choice("color","extra","extra")
+    assert full.build().is_err()
+
+    let wrong = SlashBuilder.new("pick","Pick")
+    wrong.user_option("user","Who",false)
+    wrong.choice("user","Red","red")
+    assert wrong.build().is_err()
+
+    let auto = SlashBuilder.new("pick","Pick")
+    auto.suggest_text("topic","Topic",false)
+    auto.choice("topic","Red","red")
+    assert auto.build().is_err()
+
+    let long = SlashBuilder.new("pick","Pick")
+    long.text_option("color","Color",false,20)
+    long.choice("color",std.text.repeat("n",101u64),"v")
+    assert long.build().is_err()
+    let longv = SlashBuilder.new("pick","Pick")
+    longv.text_option("color","Color",false,20)
+    longv.choice("color","n",std.text.repeat("v",101u64))
+    assert longv.build().is_err()
+
+    let badint = SlashBuilder.new("pick","Pick")
+    badint.integer_option("count","Count",false,1,10)
+    badint.integer_choice("count","Too big",9_007_199_254_740_992)
+    assert badint.build().is_err()
+
+    let badnum = SlashBuilder.new("pick","Pick")
+    badnum.number_option("ratio","Ratio",false,0.0,1.0)
+    badnum.number_choice("ratio","Too big",1.0e20)
+    assert badnum.build().is_err()
+
+    let badchan = SlashBuilder.new("pick","Pick")
+    badchan.channel_option("channel","Where",false,[99u64])
+    assert badchan.build().is_err()
+
+    let badbounds = SlashBuilder.new("pick","Pick")
+    badbounds.number_option("ratio","Ratio",false,2.0,1.0)
+    assert badbounds.build().is_err()
+}
+
+test "choice names do not collide with later option names" {
+    let s = SlashBuilder.new("pick","Pick")
+    s.text_option("color","Color",false,20)
+    s.choice("color","size","size")
+    s.text_option("size","Size",false,20)
+    let .Ok(json) = s.build() else { assert false; return }
+    assert json.contains("\"name\":\"size\",\"description\":\"Size\"")
+    assert json.contains("\"choices\":[{\"name\":\"size\",\"value\":\"size\"}]")
+}

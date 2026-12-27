@@ -1,0 +1,48 @@
+/// Reaction operations beyond adding the bot's own reaction.
+namespace bdiscord;
+
+@derive(std.Eq, std.Show)
+pub struct Reaction {
+    pub emoji: str,
+    pub count: u64,
+    pub me: bool = false,
+}
+
+@derive(std.Eq, std.Show)
+pub struct ReactionTarget {
+    pub channel: str,
+    pub message: str,
+    pub emoji: str,
+}
+
+pub fn Rest.remove_reaction(mut api: Rest, channel: str, message: str, emoji: str) -> Result<RestReply, str> needs { http.Client, std.sys.Clock } {
+    if !valid_id(channel) || !valid_id(message) || emoji.len() == 0u64 { return .Err("invalid reaction target") }
+    api.request("DELETE", "/channels/${channel}/messages/${message}/reactions/${percent_encode(emoji)}/@me", "")
+}
+
+pub fn Rest.remove_user_reaction(mut api: Rest, target: ReactionTarget, user: str) -> Result<RestReply, str> needs { http.Client, std.sys.Clock } {
+    if !valid_id(target.channel) || !valid_id(target.message) || !valid_id(user) || target.emoji.len() == 0u64 { return .Err("invalid reaction target") }
+    api.request("DELETE", "/channels/${target.channel}/messages/${target.message}/reactions/${percent_encode(target.emoji)}/${user}", "")
+}
+
+pub fn Rest.clear_reactions(mut api: Rest, channel: str, message: str) -> Result<RestReply, str> needs { http.Client, std.sys.Clock } {
+    if !valid_id(channel) || !valid_id(message) { return .Err("invalid reaction target") }
+    api.request("DELETE", "/channels/${channel}/messages/${message}/reactions", "")
+}
+
+pub fn Rest.clear_emoji_reactions(mut api: Rest, channel: str, message: str, emoji: str) -> Result<RestReply, str> needs { http.Client, std.sys.Clock } {
+    if !valid_id(channel) || !valid_id(message) || emoji.len() == 0u64 { return .Err("invalid reaction target") }
+    api.request("DELETE", "/channels/${channel}/messages/${message}/reactions/${percent_encode(emoji)}", "")
+}
+
+pub fn Rest.reaction_users(mut api: Rest, target: ReactionTarget, after: str, limit: u64) -> Result<RestReply, str> needs { http.Client, std.sys.Clock } {
+    if !valid_id(target.channel) || !valid_id(target.message) || target.emoji.len() == 0u64 || limit == 0u64 || limit > 100u64 || (after.len() > 0u64 && !valid_id(after)) {
+        return .Err("invalid reaction target")
+    }
+    let path = if after.len() > 0u64 {
+        "/channels/${target.channel}/messages/${target.message}/reactions/${percent_encode(target.emoji)}?limit=${limit}&after=${after}"
+    } else {
+        "/channels/${target.channel}/messages/${target.message}/reactions/${percent_encode(target.emoji)}?limit=${limit}"
+    }
+    api.request("GET", path, "")
+}

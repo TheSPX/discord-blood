@@ -1,0 +1,104 @@
+namespace bdiscord;
+
+priv fn cm_user(e: Event) -> Reply {
+    let .Some(target) = e.target_user() else { return ephemeral("Missing target.") }
+    ephemeral("User ${target.id}")
+}
+
+priv fn cm_message(e: Event) -> Reply {
+    let .Some(msg) = e.target_message() else { return ephemeral("Missing message.") }
+    ephemeral("Message ${msg.id}: ${msg.content}")
+}
+
+test "context menu builder validates names kinds and metadata" {
+    let u = ContextMenuBuilder.new("Inspect user", "user")
+    u.permission(8192u64)
+    u.nsfw(true)
+    u.contexts([0u64, 1u64])
+    u.integration_types([0u64])
+    u.localize_name("fr", "Inspecter")
+    let .Ok(ujson) = u.build() else { assert false; return }
+    assert ujson.starts_with("{\"type\":2,\"name\":\"Inspect user\"")
+    assert ujson.contains("\"default_member_permissions\":\"8192\"")
+    assert ujson.contains("\"nsfw\":true")
+    assert ujson.contains("\"contexts\":[0,1]")
+    assert ujson.contains("\"integration_types\":[0]")
+    assert ujson.contains("\"name_localizations\":{\"fr\":\"Inspecter\"}")
+    let m = ContextMenuBuilder.new("Quote message", "message")
+    let .Ok(mjson) = m.build() else { assert false; return }
+    assert mjson.starts_with("{\"type\":3,\"name\":\"Quote message\"")
+    assert ContextMenuBuilder.new("x", "slash").build().is_err()
+    assert ContextMenuBuilder.new("", "user").build().is_err()
+    assert ContextMenuBuilder.new(std.text.repeat("a", 33u64), "user").build().is_err()
+    let bad = ContextMenuBuilder.new("x", "user")
+    bad.contexts([3u64])
+    assert bad.build().is_err()
+    let bad2 = ContextMenuBuilder.new("x", "user")
+    bad2.localize_name("xx", "X")
+    assert bad2.build().is_err()
+}
+
+test "event_from decodes USER and MESSAGE context menu targets" {
+    let .Ok(u) = decode_json(r#"{"id":"5","type":2,"data":{"name":"Inspect user","type":2,"target_id":"42","resolved":{"users":{"42":{"id":"42","username":"alice"}}}},"token":"tok","member":{"user":{"id":"6"}}}"#) else { assert false; return }
+    let .Some(ue) = event_from("INTERACTION_CREATE", u, "!") else { assert false; return }
+    assert ue.kind == "user_command" && ue.command_type == 2u64 && ue.target_id == "42"
+    let .Some(tu) = ue.target_user() else { assert false; return }
+    assert tu.id == "42"
+    let .Ok(m) = decode_json(r#"{"id":"6","type":2,"data":{"name":"Quote message","type":3,"target_id":"77","resolved":{"messages":{"77":{"id":"77","channel_id":"20","author":{"id":"30"},"content":"hello","timestamp":"2026"}}}},"token":"tok","member":{"user":{"id":"6"}}}"#) else { assert false; return }
+    let .Some(me) = event_from("INTERACTION_CREATE", m, "!") else { assert false; return }
+    assert me.kind == "message_command" && me.command_type == 3u64 && me.target_id == "77"
+    let .Some(tm) = me.target_message() else { assert false; return }
+    assert tm.id == "77" && tm.content == "hello" && tm.author == "30"
+}
+
+test "context menu commands register dispatch and mount in modules" {
+    let bot = Client {}
+    let u = ContextMenuBuilder.new("Inspect user", "user")
+    assert bot.context_menu(u, cm_user).is_ok()
+    assert bot.context_menu(ContextMenuBuilder.new("Inspect user", "user"), cm_user).is_err()
+    let m = ContextMenuBuilder.new("Quote message", "message")
+    assert bot.context_menu(m, cm_message).is_ok()
+    let .Some(ur) = bot.dispatch(Event { kind:"user_command", name:"Inspect user", user_id:"6", guild:"7", target_user_data:.Some(UserRef { id:"42" }) }) else { assert false; return }
+    assert ur.data.contains("User 42") && ur.data.contains("\"flags\":64")
+    let .Some(mr) = bot.dispatch(Event { kind:"message_command", name:"Quote message", user_id:"6", guild:"7", target_message_data:.Some(Message { id:"77", channel:"20", author:"30", content:"hello", timestamp:"2026" }) }) else { assert false; return }
+    assert mr.data.contains("Message 77: hello")
+    let .Ok(schema) = bot.commands() else { assert false; return }
+    assert schema.contains("\"type\":2,\"name\":\"Inspect user\"")
+    assert schema.contains("\"type\":3,\"name\":\"Quote message\"")
+
+    let modbot = Client {}
+    let mod = CommandModule.new("tools")
+    assert mod.context_menu(ContextMenuBuilder.new("Inspect user", "user"), cm_user).is_ok()
+    assert modbot.mount(mod).is_ok()
+    let .Some(mr2) = modbot.dispatch(Event { kind:"user_command", name:"Inspect user", user_id:"6", guild:"7", target_user_data:.Some(UserRef { id:"42" }) }) else { assert false; return }
+    assert mr2.data.contains("User 42")
+}
+
+test "context menu command limits and sync compare type and metadata" {
+    let bot = Client {}
+    for i in 0..15u64 {
+        assert bot.context_menu(ContextMenuBuilder.new("User ${i}", "user"), cm_user).is_ok()
+    }
+    assert bot.context_menu(ContextMenuBuilder.new("User 15", "user"), cm_user).is_err()
+    for i in 0..15u64 {
+        assert bot.context_menu(ContextMenuBuilder.new("Message ${i}", "message"), cm_message).is_ok()
+    }
+    assert bot.context_menu(ContextMenuBuilder.new("Message 15", "message"), cm_message).is_err()
+
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        let api = Rest.new("stub")
+        let syncbot = Client {}
+        let u = ContextMenuBuilder.new("Inspect user", "user")
+        u.permission(8192u64)
+        assert syncbot.context_menu(u, cm_user).is_ok()
+        http.ClientStubCtrl.on_get("/api/v10/applications/1/guilds/2/commands",200,r#"[{"name":"Inspect user","type":2,"default_member_permissions":"8192"}]"#)
+        let .Ok(plan) = syncbot.sync_guild(mut api,"1","2",false) else { assert false; return }
+        assert plan.unchanged == 1u64 && plan.update.len() == 0u64 && plan.create.len() == 0u64
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.clear_requests()
+        http.ClientStubCtrl.on_get("/api/v10/applications/1/guilds/2/commands",200,r#"[{"name":"Inspect user","type":2}]"#)
+        let .Ok(plan2) = syncbot.sync_guild(mut api,"1","2",false) else { assert false; return }
+        assert plan2.update.len() == 1u64 && plan2.update[0] == "Inspect user"
+    }
+}

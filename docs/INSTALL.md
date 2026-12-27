@@ -1,0 +1,132 @@
+# Install Discord Blood in an independent project
+
+This guide installs the `bdiscord` library from the repository tag into a new Blood project. It does not clone the development workspace and does not use workspace or local-path dependencies.
+
+## Requirements
+
+- [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22)
+- A native linker toolchain (Clang/lld on Linux, MSVC on Windows)
+- Git (used by `blood pkg add` to fetch the tagged package)
+
+## 1. Create a project
+
+```sh
+blood new mybot
+cd mybot
+```
+
+## 2. Add the dependency
+
+First ask Blood what the dependency needs. This prints the exact `Grant` lines and does not modify files:
+
+```sh
+blood pkg add github:ayoubboto/discord-blood@v0.10.0-preview --path apps/bdiscord --dry-run
+```
+
+Paste the printed `Grant` lines into `package.blood` (or `workspace.blood` if the project has a workspace). Then install for real:
+
+```sh
+blood pkg add github:ayoubboto/discord-blood@v0.10.0-preview --path apps/bdiscord
+```
+
+`blood pkg add` writes the `Dep` line. Add the `caps` list to that dependency so the library's functions are allowed to use the services they declare. The final `package.blood` should look like this:
+
+```blood
+Package {
+    name: "mybot"
+    version: "0.1.0"
+    entry: "mybot.main"
+    deps: [
+        Dep {
+            name: "bdiscord"
+            source: .Git { url: "https://github.com/ayoubboto/discord-blood.git", tag: "v0.10.0-preview", path: "apps/bdiscord" }
+            caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+        }
+    ]
+    grants: [
+        Grant { via: ["bdiscord", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Grant { via: ["bdiscord", "http", "schedule"], caps: [.Clock] }
+        Grant { via: ["bdiscord", "http", "tls"], caps: [.Fs] }
+        Grant { via: ["bdiscord", "http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}
+```
+
+Notes:
+
+- No `ffi: Ffi {}` and no `allow_ffi` are needed in the consumer. The library package has no `entry` and no `ffi`; the CLI entry point lives in the separate `apps/bdiscord-cli` package.
+- The `caps` on the `bdiscord` dependency cover the services the SDK uses. The `grants` cover the official `http` package and its transitive `schedule`, `tls` and `tls.io` packages.
+- The exact `Grant` lines are always the ones printed by `blood pkg add --dry-run` for the selected tag.
+
+Pin the resolved commit and content hashes:
+
+```sh
+blood pkg lock
+```
+
+## 3. Write the minimal bot
+
+Replace `main.blood` with:
+
+```blood
+namespace mybot;
+
+priv fn ping(e: bdiscord.Event) -> bdiscord.Reply {
+    bdiscord.reply("Pong!")
+}
+
+pub fn main() -> u8 {
+    provide {
+        std.sys.SystemFs, std.sys.Env.Snapshot, std.sys.SystemStdio,
+        std.sys.Clock.Live, std.sys.Net.Live, std.sys.Dns.Live,
+        std.sys.Poll.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, http.DnsLookup,
+        http.ClientFetch(http.ClientFetchConfig.default()), std.tasks.Tasks = std.tasks.PoolTasks,
+    } {
+        let client = bdiscord.Client.new(bdiscord.ClientConfig.default())
+        client.command("ping", "Reply with Pong", ping)
+        client.start(86_400, false)
+    }
+}
+```
+
+The same files are available in [`examples/minimal-bot/`](../examples/minimal-bot/).
+
+## 4. Check, build and run
+
+```sh
+blood check
+blood build --dev mybot.main -o mybot
+DISCORD_BOT_TOKEN=... ./mybot
+```
+
+Without `DISCORD_BOT_TOKEN`, the program prints `Set DISCORD_BOT_TOKEN` and exits with code 2.
+
+To register `/ping` in a development guild, set `DISCORD_APPLICATION_ID` and `DISCORD_GUILD_ID` and run once with registration enabled:
+
+```blood
+client.start(86_400, true)
+```
+
+Then run without registration (`false`) to listen for interactions. Keep credentials in the process environment; do not put them in source files or shell history. Use an isolated development application and guild: Blood's TLS implementation is unaudited.
+
+## CLI
+
+The `bdiscord` executable is built from the repository workspace, not from the library package:
+
+```sh
+blood build --dev apps/bdiscord-cli -o bdiscord
+./bdiscord --version
+./bdiscord --help
+```
+
+The CLI commands and executable name are unchanged from 0.9.0. The CLI is not required to use the SDK.
+
+## Upgrading
+
+```sh
+blood pkg update bdiscord
+blood pkg lock
+blood check
+```
+
+`package.lock` pins the exact commit and content hash of `bdiscord` and the official Blood packages it uses. Review the printed `Grant` lines after an upgrade; new transitive packages may need new grants.

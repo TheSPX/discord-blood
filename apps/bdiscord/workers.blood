@@ -8,6 +8,14 @@ pub struct Delivery {
     pub edit: str = "",
     pub call: SlashCall = SlashCall {},
     pub expires: u64 = 0,
+    /// A post-response plan (edit/delete original and/or follow-ups) runs on the work queue.
+    pub post: bool = false,
+    pub deferred: bool = false,
+    pub edit_original: Option<str> = .None,
+    pub delete_original: bool = false,
+    pub followups: Vec<Followup> = [],
+    pub followup_path: str = "",
+    pub post_expires: u64 = 0,
 }
 
 pub fn accepted(result: Result<RestReply, str>) -> bool {
@@ -48,6 +56,17 @@ priv fn respond(token: str, job: Delivery, jobs: std.sync.Channel<Delivery>) nee
         return
     }
     DeliveryCount.acknowledgement_ok()
+    if job.post {
+        if jobs.try_send(job.clone()).is_err() {
+            DeliveryCount.queue_saturated()
+            if job.deferred && job.edit.len() > 0 {
+                deliver_edit(token,job.edit,message_data_text("Busy. No action taken."))
+            } else {
+                std.sys.Stdio.eprintln("work queue full, follow-ups skipped")
+            }
+        }
+        return
+    }
     if job.edit.len() > 0 {
         if jobs.try_send(job.clone()).is_err() {
             DeliveryCount.queue_saturated()
@@ -57,7 +76,50 @@ priv fn respond(token: str, job: Delivery, jobs: std.sync.Channel<Delivery>) nee
     }
 }
 
+priv fn delete_json(token: str, path: str) -> Result<RestReply, str> needs { WorkerLimits, DeliveryCount, http.Client, std.sys.Clock } {
+    worker_http(RestRequest { token: token.clone(), method: "DELETE", path: path.clone() })
+}
+
+priv fn deliver_post(token: str, job: Delivery) needs { WorkerLimits, DeliveryCount, http.Client, std.sys.Clock, std.sys.Stdio } {
+    if job.edit_original is .Some(data) {
+        if patch_json(token, job.edit, data) is .Ok(r) {
+            if r.status >= 200 && r.status < 300 { DeliveryCount.delivery_ok() }
+            else { DeliveryCount.delivery_failed(); std.sys.Stdio.eprintln("interaction edit failed") }
+        } else {
+            DeliveryCount.delivery_failed()
+            std.sys.Stdio.eprintln("interaction edit failed")
+        }
+    }
+    if job.delete_original {
+        if delete_json(token, job.edit) is .Ok(r) {
+            if r.status >= 200 && r.status < 300 { DeliveryCount.delivery_ok() }
+            else { DeliveryCount.delivery_failed(); std.sys.Stdio.eprintln("interaction delete failed") }
+        } else {
+            DeliveryCount.delivery_failed()
+            std.sys.Stdio.eprintln("interaction delete failed")
+        }
+    }
+    for f in job.followups.view_of() {
+        if post_json(token, job.followup_path, f.data) is .Ok(r) {
+            if r.status >= 200 && r.status < 300 { DeliveryCount.delivery_ok() }
+            else { DeliveryCount.delivery_failed(); std.sys.Stdio.eprintln("follow-up failed") }
+        } else {
+            DeliveryCount.delivery_failed()
+            std.sys.Stdio.eprintln("follow-up failed")
+        }
+    }
+}
+
 priv fn work(token: str, job: Delivery) needs { WorkerLimits, DeliveryCount, http.Client, std.sys.Clock, std.sys.Stdio } {
+    if job.post {
+        let deadline = if job.post_expires != 0u64 { job.post_expires } else { job.expires }
+        if deadline != 0u64 && std.sys.Clock.now() >= deadline {
+            DeliveryCount.expired_job()
+            return
+        }
+        deliver_post(token, job)
+        return
+    }
     if job.edit.len() == 0 && job.expires != 0 && std.sys.Clock.now() >= job.expires {
         DeliveryCount.expired_job()
         return
@@ -203,6 +265,24 @@ priv fn enqueue(bot: Client, token: str, t: str, d: std.json.Value, app: str, ur
             task.body = "{\"type\":${r.kind}}"
         } else {
             task.body = "{\"type\":${r.kind},\"data\":${r.data}}"
+        }
+        let has_post = r.followups.len() > 0u64 || r.edit_original is .Some(_) || r.delete_original
+        if has_post && valid_id(app) {
+            task.post = true
+            task.deferred = r.kind == 5u64 || r.kind == 6u64
+            task.post_expires = now + 60_000_000_000u64
+            if r.edit_original is .Some(data) {
+                task.edit_original = .Some(data.clone())
+                task.edit = "/webhooks/${app}/${secret}/messages/@original"
+            }
+            if r.delete_original {
+                task.delete_original = true
+                task.edit = "/webhooks/${app}/${secret}/messages/@original"
+            }
+            if r.followups.len() > 0u64 {
+                task.followups = r.followups.clone()
+                task.followup_path = "/webhooks/${app}/${secret}"
+            }
         }
     } else if bot.builtins && e.kind == "slash" {
         let call = SlashCall { name: e.name.clone(), option: e.text.clone(), channel: e.channel.clone(),

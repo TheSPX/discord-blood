@@ -1,3 +1,37 @@
+# Migrating to 0.10.0 (packaging)
+
+The SDK library and the CLI entry point are now separate packages:
+
+- `apps/bdiscord` is the library package (`bdiscord` namespace, no `entry`, no `ffi`). All 0.9 public SDK functions and types remain available.
+- `apps/bdiscord-cli` is the CLI wrapper (`entry: "bdiscord_cli.main"`, `ffi: Ffi {}`). Build the executable with `blood build --dev apps/bdiscord-cli -o bdiscord`. The executable name and all CLI commands are unchanged.
+- `bdiscord.main` moved to `bdiscord_cli.main`. `bdiscord.exec_words`, `bdiscord.parse_args`, `bdiscord.VERSION_TRIPLE`, `bdiscord.channel_type_word` and `bdiscord.showcase_embed_payload` remain in the library.
+- `http` now resolves from Blood's official `.Blood` packages. `workspace.blood` lists `apps/*` and the `http -> schedule/tls/tls.io` grants; `package.lock` pins the dependency graph.
+- The historical vendored `std/` and `pkg/` snapshot from Blood commit `6e78ffe` was moved to `vendor/blood-6e78ffe/` and is not part of the workspace build. It is preserved for reference and upstream notices. Blood 0.0.22 auto-detects a root `std/` directory and then rejects the official `.Blood` packages, so the snapshot cannot stay at the workspace root while using official packages.
+- Independent projects install the library with `blood pkg add github:ayoubboto/discord-blood@v0.10.0-preview --path apps/bdiscord`; see [Installation](INSTALL.md). No `allow_ffi`, `ffi` declaration or `std.os.Libc` is needed in the consumer.
+
+# Migrating to 0.10.0 (Milestone 2 additions)
+
+Milestone 2 is additive. Existing `Client { ... }`, `Reply { ... }`, `Delivery { ... }`, `Route { ... }` and `CommandModule` usage keeps working because new fields have defaults.
+
+- `ClientConfig`/`INTENT_*`/`Client.new` are optional; `ClientConfig.default()` requests only GUILDS. `ClientConfig.guild_bot()` includes the privileged MESSAGE_CONTENT intent (33281), so enable it in the Developer Portal for that application.
+- `Reply` gained `followups`, `edit_original` and `delete_original`. The worker sends them after the callback for callback kinds 4/5/6/7; edit and delete cannot be combined, and more than 25 follow-ups is rejected. Interaction tokens remain internal to the worker.
+- `MessageBuilder` defaults to `AllowedMentions.none()` (`{"parse":[]}`). Components V2 panels cannot be mixed with content, embeds or action rows.
+- `SlashBuilder` gained user/channel/role/mentionable/number/signed-integer options, choices and `min_length`. Choices cannot be combined with autocomplete.
+- `Client.register_global`/`sync_global` are additive; `sync_guild` keeps its existing behaviour.
+- `CommandModule.on_failure` takes precedence over `Client.on_failure` for routes owned by that module.
+
+# Migrating to 0.10.0 (Milestone 3 additions)
+
+Milestone 3 is additive. Existing `Message`, `Channel`, `Event`, `Collector`, `PanelBuilder` and `SlashBuilder` usage keeps working because new fields have defaults.
+
+- Context menu commands use `ContextMenuBuilder` and `Client.context_menu`/`CommandModule.context_menu`; `Client.commands()` now emits types 1, 2 and 3. `sync_guild`/`sync_global` compare `(type, name)` and metadata.
+- `ModalBuilder` gained modern controls; raw modal replies are validated more strictly (option counts, lengths, min/max, required rules, colour defaults, 1–5 components). Existing valid text-input modals and `TextForm` keep working.
+- `Collector` gained `origin_id` and `Collector.new`/`Client.collect`; `kind: "modal"` is new. Existing message/button/select collectors are unchanged.
+- `PanelBuilder.build` keeps the 0.9 per-text limit behaviour; use `PanelBuilder.build_checked`, `reply`, `update` or `MessageBuilder.panel` to enforce the 4000-character aggregate text limit. `PanelBuilder` now also enforces 40 total components.
+- `Rest.new("")` is accepted only for webhook token execution paths (`/webhooks/{id}/{token}...`); webhook management endpoints and all other requests still require a bot token.
+- `Message` gained `poll` and `reactions`; `Channel` gained forum fields; `Event` gained `thread_data`/`poll_data` and typed accessors. Existing struct literals keep working because the new fields have defaults.
+- Guild/member/role management and scheduled events are deferred to 0.11.0.
+
 # Migrating to 0.9.0
 
 Rebuild both apps using Blood 0.0.22. The new fields have defaults. Leave Reminder.owner unset and reserve the db:p: component namespace for the SDK. Use a retained DispatchState for pagers. Client.interaction_scope is opt-in and affects only inbound interaction handling. Keep probe_resume disabled for normal runs.

@@ -1,0 +1,50 @@
+namespace bdiscord;
+
+test "modal collector accepts values and completes at its limit" {
+    let c = Collector.new("modal", "review", CollectorScope { channel:"20", author:"30" }, 100u64, 1u64)
+    let e = Event { kind:"modal", name:"review", channel:"20", user_id:"30", id:"40", keys:["topic","topic"], values:["a","b"] }
+    assert c.accept(e, 10u64)
+    assert c.complete && c.texts.len() == 2u64 && c.texts[0] == "a" && c.texts[1] == "b"
+    assert !c.accept(e, 11u64)
+    let c2 = Collector.new("modal", "review", CollectorScope { channel:"20", author:"30" }, 100u64, 2u64)
+    assert c2.accept(e, 10u64) && !c2.complete
+    assert c2.accept(Event { kind:"modal", name:"review", channel:"20", user_id:"30", id:"41", values:["c"] }, 11u64)
+    assert c2.complete && c2.texts.len() == 3u64
+}
+
+test "modal collector filters custom id source message origin and expiry" {
+    let c = Collector.new("modal", "review", CollectorScope { channel:"20", author:"30" }, 100u64, 2u64)
+    c.source_message = "55"
+    c.origin_id = "66"
+    assert !c.accept(Event { kind:"modal", name:"other", channel:"20", user_id:"30", id:"40", source_message:"55", origin_id:"66" }, 10u64)
+    assert !c.accept(Event { kind:"modal", name:"review", channel:"20", user_id:"30", id:"40", source_message:"56", origin_id:"66" }, 10u64)
+    assert !c.accept(Event { kind:"modal", name:"review", channel:"20", user_id:"30", id:"40", source_message:"55", origin_id:"67" }, 10u64)
+    assert c.accept(Event { kind:"modal", name:"review", channel:"20", user_id:"30", id:"40", source_message:"55", origin_id:"66", values:["ok"] }, 10u64)
+    assert !c.accept(Event { kind:"modal", name:"review", channel:"20", user_id:"30", id:"41", source_message:"55", origin_id:"66", values:["late"] }, 100u64)
+    c.cancel()
+    assert c.cancelled && c.texts.len() == 0u64 && c.ids.len() == 0u64
+}
+
+test "client collect validates and registers modal collectors" {
+    let bot = Client {}
+    assert bot.collect(Collector.new("modal", "review", CollectorScope { channel:"20", author:"30" }, 100u64, 1u64))
+    assert bot.collectors.len() == 1u64
+    assert !bot.collect(Collector.new("modal", "", CollectorScope { channel:"20", author:"30" }, 100u64, 1u64))
+    assert !bot.collect(Collector.new("modal", "review", CollectorScope { channel:"bad", author:"30" }, 100u64, 1u64))
+    assert !bot.collect(Collector.new("modal", "review", CollectorScope { channel:"20", author:"30" }, 0u64, 1u64))
+    assert !bot.collect(Collector.new("modal", "review", CollectorScope { channel:"20", author:"30" }, 100u64, 101u64))
+    assert !bot.collect(Collector.new("reaction", "x", CollectorScope { channel:"20", author:"30" }, 100u64, 1u64))
+    assert !bot.collect(Collector.new("button", "x", CollectorScope { channel:"20", author:"30" }, 100u64, 1u64))
+}
+
+test "stream ingest exposes collected modal values and sweep releases them" {
+    let stream = StreamState {}
+    stream.collectors.push(Collector.new("modal", "review", CollectorScope { channel:"20", author:"30" }, 100u64, 1u64))
+    let .Ok(d) = decode_json(r#"{"id":"5","type":5,"data":{"custom_id":"review","components":[{"type":18,"component":{"type":3,"custom_id":"topic","values":["commands","components"]}}]},"channel_id":"20","member":{"user":{"id":"30"}}}"#) else { assert false; return }
+    let .Some(e) = stream.ingest("INTERACTION_CREATE", d, "!", 10u64) else { assert false; return }
+    assert e.kind == "modal" && e.collected.len() == 2u64 && e.collected[0] == "commands" && e.collection_complete
+    assert stream.sweep(10u64) == 1u64
+    assert stream.collectors[0].texts.len() == 0u64 && stream.collectors[0].ids.len() == 0u64
+    stream.cancel_all()
+    assert stream.collectors[0].cancelled
+}

@@ -97,6 +97,16 @@ pub fn transport_stage(err: http.ClientError) -> str {
     }
 }
 
+/// Whether `path` is a webhook token execution path (`/webhooks/{id}/{token}...`).
+/// Management paths (`/webhooks/{id}`) still require bot authorization.
+priv fn webhook_token_path(path: str) -> bool {
+    if !path.starts_with("/webhooks/") { return false }
+    let rest = path[10u64..path.len()]
+    let slash = std.text.find(rest, "/") ?? 0u64
+    if slash == 0u64 || slash + 1u64 >= rest.len() { return false }
+    true
+}
+
 /// One HTTP attempt: authorized request, [[rest_timeout]], reply read as text with its
 /// rate-limit headers. Never sleeps and never retries.
 priv fn rest_attempt(call: RestRequest) -> Result<RestReply, str> needs { http.Client } {
@@ -114,7 +124,7 @@ priv fn rest_attempt(call: RestRequest) -> Result<RestReply, str> needs { http.C
     } else {
         http.ClientRequest.put(url)
     }
-    let signed: http.ClientRequest = if call.path.starts_with("/webhooks/") || call.path.starts_with("/interactions/") {
+    let signed: http.ClientRequest = if call.path.starts_with("/interactions/") || webhook_token_path(call.path) {
         base
     } else {
         try { base.with_header("Authorization", auth_header(call.token))? } catch {

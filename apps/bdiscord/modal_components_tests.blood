@@ -1,0 +1,162 @@
+namespace bdiscord;
+
+test "modern modal builder emits select radio checkbox and color controls" {
+    let m = ModalBuilder.new("review", "Feedback")
+    m.input("text", "What changed?", 2u64, true, 1800u64)
+    m.select("topic", "Topic", "Choose", [
+        SelectOption { label: "Commands", value: "commands", description: "Slash commands" },
+        SelectOption { label: "Components", value: "components", emoji: "🧩" },
+    ], ModalSelectOptions { required:true, multiple:false })
+    m.radio("priority", "Priority", [
+        SelectOption { label: "Low", value: "low" },
+        SelectOption { label: "High", value: "high" },
+    ], true)
+    m.checkbox_group("topics", "Topics", [
+        SelectOption { label: "A", value: "a" },
+        SelectOption { label: "B", value: "b" },
+    ], 1u64, 2u64, true)
+    m.checkbox("contact", "Contact me", false)
+    let .Ok(json) = m.build() else { assert false; return }
+    assert json.contains("\"type\":3,\"custom_id\":\"topic\"")
+    assert json.contains("\"description\":\"Slash commands\"")
+    assert json.contains("\"emoji\":{\"name\":\"🧩\"}")
+    assert json.contains("\"type\":21,\"custom_id\":\"priority\"")
+    assert json.contains("\"type\":22,\"custom_id\":\"topics\",\"min_values\":1,\"max_values\":2")
+    assert json.contains("\"type\":23,\"custom_id\":\"contact\"")
+
+    let m2 = ModalBuilder.new("who", "Who")
+    m2.user_select("user", "User", false)
+    m2.role_select("role", "Role", false)
+    m2.mentionable_select("target", "Target", false)
+    m2.channel_select("channel", "Channel", false, [0u64, 15u64])
+    m2.color("accent", "Accent", false, .Some(0x5865F2u64))
+    let .Ok(json2) = m2.build() else { assert false; return }
+    assert json2.contains("\"type\":5,\"custom_id\":\"user\"")
+    assert json2.contains("\"type\":6,\"custom_id\":\"role\"")
+    assert json2.contains("\"type\":7,\"custom_id\":\"target\"")
+    assert json2.contains("\"type\":8,\"custom_id\":\"channel\"")
+    assert json2.contains("\"channel_types\":[0,15]")
+    assert json2.contains("\"type\":28,\"custom_id\":\"accent\"")
+    assert json2.contains("\"default\":5793266")
+}
+
+test "modern modal builder rejects invalid control limits" {
+    let radio = ModalBuilder.new("x", "X")
+    radio.radio("r", "R", [SelectOption { label: "Only", value: "one" }], true)
+    assert radio.build().is_err()
+    let group = ModalBuilder.new("x", "X")
+    group.checkbox_group("g", "G", [SelectOption { label: "A", value: "a" }], 0u64, 1u64, true)
+    assert group.build().is_err()
+    let badmax = ModalBuilder.new("x", "X")
+    badmax.checkbox_group("g", "G", [SelectOption { label: "A", value: "a" }], 1u64, 2u64, true)
+    assert badmax.build().is_err()
+    let color = ModalBuilder.new("x", "X")
+    color.color("c", "C", false, .Some(16_777_216u64))
+    assert color.build().is_err()
+    let sel = ModalBuilder.new("x", "X")
+    sel.select("s", "S", "", [SelectOption { label: "A", value: "a" }], ModalSelectOptions { required:true, multiple:true })
+    let .Ok(sjson) = sel.build() else { assert false; return }
+    assert sjson.contains("\"min_values\":1,\"max_values\":1")
+    let many = ModalBuilder.new("x", "X")
+    for i in 0..6u64 { many.checkbox("c${i}", "C", false) }
+    assert many.build().is_err()
+    let badchan = ModalBuilder.new("x", "X")
+    badchan.channel_select("c", "C", false, [99u64])
+    assert badchan.build().is_err()
+}
+
+test "modal submissions parse modern control values" {
+    let .Ok(d) = decode_json(r#"{"id":"5","type":5,"data":{"custom_id":"review","components":[{"type":18,"component":{"type":4,"custom_id":"text","value":"hello"}},{"type":18,"component":{"type":3,"custom_id":"topic","values":["commands","components"]}},{"type":18,"component":{"type":21,"custom_id":"priority","value":"high"}},{"type":18,"component":{"type":23,"custom_id":"contact","value":true}},{"type":18,"component":{"type":28,"custom_id":"accent","value":5793266}}]},"channel_id":"20","member":{"user":{"id":"30"}}}"#) else { assert false; return }
+    let .Some(e) = event_from("INTERACTION_CREATE", d, "!") else { assert false; return }
+    assert e.kind == "modal" && e.name == "review"
+    assert e.option("text") == "hello"
+    let topics = e.values_for("topic")
+    assert topics.len() == 2u64 && topics[0] == "commands" && topics[1] == "components"
+    assert e.option("priority") == "high"
+    let .Ok(contact) = e.boolean("contact") else { assert false; return }
+    assert contact
+    let .Ok(accent) = e.uint("accent", 0u64, 16_777_215u64) else { assert false; return }
+    assert accent == 5793266u64
+    let .Ok(opt) = decode_json(r#"{"id":"6","type":5,"data":{"custom_id":"review","components":[{"type":18,"component":{"type":28,"custom_id":"accent","value":null}}]},"channel_id":"20","member":{"user":{"id":"30"}}}"#) else { assert false; return }
+    let .Some(oe) = event_from("INTERACTION_CREATE", opt, "!") else { assert false; return }
+    assert oe.option("accent") == "" && oe.uint("accent", 0u64, 16_777_215u64).is_err()
+}
+
+test "modern modal validation accepts builders and rejects malformed controls" {
+    let slash = Event { kind:"slash", name:"x", user_id:"2", guild:"7" }
+    let m = ModalBuilder.new("review", "Feedback")
+    m.select("topic", "Topic", "Choose", [SelectOption { label: "A", value: "a" }], ModalSelectOptions { required:true, multiple:false })
+    m.radio("priority", "Priority", [SelectOption { label: "Low", value: "low" }, SelectOption { label: "High", value: "high" }], true)
+    let valid = m.reply()
+    assert reply_valid_for(slash, valid)
+
+    let bad_radio = Reply { kind: 9, data: "{\"custom_id\":\"f\",\"title\":\"F\",\"components\":[{\"type\":18,\"label\":\"R\",\"component\":{\"type\":21,\"custom_id\":\"r\",\"options\":[{\"label\":\"A\",\"value\":\"a\"}]}}]}" }
+    assert !reply_valid_for(slash, bad_radio)
+    let bad_group = Reply { kind: 9, data: "{\"custom_id\":\"f\",\"title\":\"F\",\"components\":[{\"type\":18,\"label\":\"G\",\"component\":{\"type\":22,\"custom_id\":\"g\",\"required\":true,\"min_values\":0,\"max_values\":1,\"options\":[{\"label\":\"A\",\"value\":\"a\"}]}}]}" }
+    assert !reply_valid_for(slash, bad_group)
+    let bad_color = Reply { kind: 9, data: "{\"custom_id\":\"f\",\"title\":\"F\",\"components\":[{\"type\":18,\"label\":\"C\",\"component\":{\"type\":28,\"custom_id\":\"c\",\"default\":16777216}}]}" }
+    assert !reply_valid_for(slash, bad_color)
+    let bad_desc = Reply { kind: 9, data: "{\"custom_id\":\"f\",\"title\":\"F\",\"components\":[{\"type\":18,\"label\":\"L\",\"description\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"component\":{\"type\":4,\"custom_id\":\"t\",\"style\":1}}]}" }
+    assert !reply_valid_for(slash, bad_desc)
+    let bad_count = Reply { kind: 9, data: "{\"custom_id\":\"f\",\"title\":\"F\",\"components\":[{\"type\":18,\"label\":\"A\",\"component\":{\"type\":23,\"custom_id\":\"a\"}},{\"type\":18,\"label\":\"B\",\"component\":{\"type\":23,\"custom_id\":\"b\"}},{\"type\":18,\"label\":\"C\",\"component\":{\"type\":23,\"custom_id\":\"c\"}},{\"type\":18,\"label\":\"D\",\"component\":{\"type\":23,\"custom_id\":\"d\"}},{\"type\":18,\"label\":\"E\",\"component\":{\"type\":23,\"custom_id\":\"e\"}},{\"type\":18,\"label\":\"F\",\"component\":{\"type\":23,\"custom_id\":\"f\"}}]}" }
+    assert !reply_valid_for(slash, bad_count)
+}
+
+test "extended selects and buttons build valid payloads" {
+    let row = RowBuilder.new()
+    row.select_options("topic", "Pick", [
+        SelectOption { label: "Commands", value: "commands", description: "Slash commands", emoji: "🧩", default: true },
+        SelectOption { label: "Components", value: "components" },
+    ], 1u64, 2u64)
+    let .Ok(json) = row.build() else { assert false; return }
+    assert json.contains("\"type\":3,\"custom_id\":\"topic\"")
+    assert json.contains("\"min_values\":1,\"max_values\":2")
+    assert json.contains("\"description\":\"Slash commands\"")
+    assert json.contains("\"emoji\":{\"name\":\"🧩\"}")
+    assert json.contains("\"default\":true")
+
+    let roles = RowBuilder.new()
+    roles.role_select("role", "Role")
+    let .Ok(rj) = roles.build() else { assert false; return }
+    assert rj.contains("\"type\":6,\"custom_id\":\"role\"")
+    let mentions = RowBuilder.new()
+    mentions.mentionable_select("target", "Target")
+    let .Ok(mj) = mentions.build() else { assert false; return }
+    assert mj.contains("\"type\":7,\"custom_id\":\"target\"")
+    let channels = RowBuilder.new()
+    channels.channel_select("channel", "Channel", [0u64, 15u64])
+    let .Ok(cj) = channels.build() else { assert false; return }
+    assert cj.contains("\"type\":8,\"custom_id\":\"channel\"")
+    assert cj.contains("\"channel_types\":[0,15]")
+
+    let buttons = RowBuilder.new()
+    buttons.button_emoji("ok", "OK", 3u64, "✅", true)
+    buttons.link_emoji("Docs", "https://discord.com/developers/docs", "📚")
+    let .Ok(bj) = buttons.build() else { assert false; return }
+    assert bj.contains("\"emoji\":{\"name\":\"✅\"},\"disabled\":true")
+    assert bj.contains("\"style\":5,\"label\":\"Docs\",\"url\":\"https://discord.com/developers/docs\",\"emoji\":{\"name\":\"📚\"}")
+    let custom = RowBuilder.new()
+    custom.button_emoji("ok", "OK", 1u64, "check:123", false)
+    let .Ok(cj2) = custom.build() else { assert false; return }
+    assert cj2.contains("\"emoji\":{\"name\":\"check\",\"id\":\"123\"}")
+}
+
+test "extended select and button limits are enforced" {
+    let too_many = RowBuilder.new()
+    let opts: Vec<SelectOption> = []
+    for i in 0..26u64 { opts.push(SelectOption { label: "o${i}", value: "v${i}" }) }
+    too_many.select_options("s", "Pick", opts, 1u64, 1u64)
+    assert too_many.build().is_err()
+    let bad_range = RowBuilder.new()
+    bad_range.select_options("s", "Pick", [SelectOption { label: "A", value: "a" }], 2u64, 1u64)
+    assert bad_range.build().is_err()
+    let bad_chan = RowBuilder.new()
+    bad_chan.channel_select("c", "C", [99u64])
+    assert bad_chan.build().is_err()
+    let bad_emoji = RowBuilder.new()
+    bad_emoji.button_emoji("ok", "OK", 1u64, "name:not-an-id", false)
+    assert bad_emoji.build().is_err()
+    let bad_emoji2 = RowBuilder.new()
+    bad_emoji2.link_emoji("Docs", "https://discord.com/developers/docs", "a:b:c")
+    assert bad_emoji2.build().is_err()
+}

@@ -1,0 +1,59 @@
+namespace bdiscord;
+
+priv fn budget_empty(e: Event) -> Reply { Reply { kind: 5 } }
+
+@budget(max_heap_allocs: 8, max_buffer_copies: 0)
+priv fn budget_dispatch(bot: Client, e: Event) -> bool {
+    let state = DispatchState.new()
+    if bot.dispatch_at(mut state, e, 0u64) is .Some(r) { return r.data.len() == 0u64 }
+    false
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn budget_cache_get(c: Cache) -> bool {
+    if c.get("k64", 0u64) is .Some(v) { return v.len() > 0u64 }
+    false
+}
+
+@budget(max_heap_allocs: 4, max_buffer_copies: 0)
+priv fn budget_rate_wait(book: RateBook) -> u64 {
+    book.wait_ms("GET", "/channels/2/messages", 10u64)
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn budget_backoff() -> u64 { next_backoff(1000u64) }
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn budget_gateway_due(s: GatewaySession) -> u64 { s.due(1000u64).len() }
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn budget_json_string() -> u64 { json_string("hello world").len() }
+
+test "dispatch hot path stays within allocation budget" {
+    let bot = Client {}
+    bot.command("ping", "Ping", budget_empty)
+    let e = Event { kind:"slash", name:"ping", user_id:"2", guild:"7" }
+    let .Some(r) = bot.dispatch(e) else { assert false; return }
+    assert r.kind == 5u64 && r.data.len() == 0u64
+    assert budget_dispatch(bot, e)
+}
+
+test "cache hit stays allocation free" {
+    let c = Cache.new(128u64, 60_000u64)
+    for i in 0..128u64 { c.put("k${i}", "value-${i}", 0u64) }
+    assert budget_cache_get(c)
+}
+
+test "rate wait stays within allocation budget" {
+    let book = RateBook {}
+    book.observe("GET", "/channels/2/messages", RestReply { status:429u16, retry_after_ms:1000u64 }, 0u64)
+    assert budget_rate_wait(book) == 990u64
+}
+
+test "gateway helpers and json string stay allocation free" {
+    assert budget_backoff() == 2000u64
+    let s = GatewaySession.new(0u64, 1u64, 1u64)
+    s.begin(0u64)
+    assert budget_gateway_due(s) == 0u64
+    assert budget_json_string() == 13u64
+}

@@ -1,0 +1,11 @@
+/// `bdiscord_bench`: native Blood benchmarks for the `bdiscord` SDK hot paths.
+/// Kept in its own package so the library package does not expose `std.perf.Bencher`
+/// (which requires the root machine capability) to independent consumers.
+Package {
+    name: "bdiscord_bench"
+    version: "0.10.0"
+    src: "."
+    deps: [
+        Dep { name: "bdiscord", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+    ]
+}
