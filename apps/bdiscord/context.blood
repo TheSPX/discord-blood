@@ -17,7 +17,7 @@ pub const MAX_REST_ACTIONS: u64 = 8u64;
 
 pub fn rest_action_valid(a: RestAction) -> bool {
     if a.method != "GET" && a.method != "POST" && a.method != "PATCH" && a.method != "PUT" && a.method != "DELETE" { return false }
-    if !a.path.starts_with("/") || a.path.len() > 512u64 { return false }
+    if !valid_rest_path(a.path) || a.path.len() > 512u64 { return false }
     if a.body.len() > 16_384u64 || a.reason.len() > 512u64 { return false }
     true
 }
@@ -361,6 +361,12 @@ pub struct ComponentRoute {
     pub owner_param: str = "",
     pub require_permission: u64 = 0u64,
     pub checks: Vec<Check> = [],
+    /// Module guards copied by `Client.mount`; direct routes may set them explicitly.
+    pub guards: Vec<Guard> = [],
+    /// Module middleware copied by `Client.mount`; direct routes may set it explicitly.
+    pub middleware: Vec<Middleware> = [],
+    /// Module failure renderer copied by `Client.mount`; `.None` falls back to the client handler.
+    pub failure_handler: Option<fn(CommandFailure) -> str> = .None,
 }
 
 pub fn ComponentRoute.new(kind: str, pattern: str, handler: fn(ComponentContext, StateStore) -> Result<Reply, CommandError>) -> ComponentRoute {

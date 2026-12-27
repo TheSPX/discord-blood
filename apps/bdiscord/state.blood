@@ -79,10 +79,7 @@ priv fn state_row_live(row: [std.sync.Atomic<u64>; 24], now_ms: u64) -> bool {
 }
 
 priv fn state_row_clear(row: [std.sync.Atomic<u64>; 24]) {
-    row[STATE_KEY_LEN].store(0u64, std.sync.Ordering.Release)
-    row[STATE_VALUE_LEN].store(0u64, std.sync.Ordering.Release)
-    row[STATE_EXPIRES].store(0u64, std.sync.Ordering.Release)
-    row[STATE_SEQ].store(0u64, std.sync.Ordering.Release)
+    for i in 0..24u64 { row[i].store(0u64, std.sync.Ordering.Release) }
 }
 
 priv fn state_write_text(row: [std.sync.Atomic<u64>; 24], offset: u64, text: str) {

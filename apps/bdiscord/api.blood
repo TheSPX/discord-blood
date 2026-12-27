@@ -33,6 +33,11 @@ pub fn Rest.request_multipart(mut api: Rest, method: str, path: str, body: str, 
     api.perform(method,path,body,multipart,.None)
 }
 
+/// Like [[Rest.request_multipart]], with an optional audit-log reason sent as X-Audit-Log-Reason.
+pub fn Rest.request_multipart_reason(mut api: Rest, method: str, path: str, body: str, multipart: Vec<u8>, reason: Option<str>) -> Result<RestReply,str> needs { http.Client, std.sys.Clock } {
+    api.perform(method,path,body,multipart,reason)
+}
+
 priv fn Rest.perform(mut api: Rest,method: str,path: str,body: str,multipart: Vec<u8>,reason: Option<str>) -> Result<RestReply,str> needs { http.Client,std.sys.Clock } {
     if api.token.len() == 0 && !webhook_token_path(path) { return .Err("missing bot token") }
     let wait = api.limits.wait_ms(method,path,std.sys.Clock.now() / 1_000_000)
@@ -43,9 +48,22 @@ priv fn Rest.perform(mut api: Rest,method: str,path: str,body: str,multipart: Ve
         .Some(v) => v.clone(),
         .None => "",
     }
-    let response = rest_call(RestRequest { method: method.clone(), path: path.clone(), token: api.token.clone(), body: body.clone(),multipart:multipart.clone(),reason:reason_text })
-    if response is .Ok(reply) { api.limits.observe(method,path,reply,std.sys.Clock.now() / 1_000_000) }
-    response
+    let attempt: u64 = 0u64
+    while attempt <= MAX_RATE_RETRIES {
+        let response = rest_attempt(RestRequest { method: method.clone(), path: path.clone(), token: api.token.clone(), body: body.clone(), multipart: multipart.clone(), reason: reason_text.clone() })
+        match response {
+            .Ok(reply) => {
+                api.limits.observe(method,path,reply,std.sys.Clock.now() / 1_000_000)
+                if reply.status != 429u16 || attempt >= MAX_RATE_RETRIES { return .Ok(reply) }
+                let wait_ms = rate_limit_wait_ms(reply)
+                if wait_ms > MAX_RATE_WAIT_MS { return .Ok(reply) }
+                if wait_ms > 0u64 { std.time.sleep(std.time.millis(wait_ms.to_i64())) }
+                attempt += 1u64
+            },
+            .Err(m) => return .Err(m),
+        }
+    }
+    .Err("rate limited")
 }
 
 pub fn Rest.send(mut api: Rest, channel: str, card: Card) -> Result<RestReply,str> needs { http.Client, std.sys.Clock } {
@@ -147,6 +165,9 @@ pub fn Client.start_controlled(bot: Client, seconds: u64, register: bool, contro
 /// GET `path`, answered from the in-process cache while fresh (60 s, 128 entries): repeated
 /// lookups of the same resource cost one request.
 pub fn Rest.get_cached(mut api: Rest, path: str, now_ms: u64) -> Result<RestReply,str> needs { http.Client, std.sys.Clock } {
+    if path.starts_with("/webhooks/") || path.starts_with("/interactions/") {
+        return api.request("GET", path, "")
+    }
     let _ = api.prune_cache(now_ms)
     if api.cache.get(path, now_ms) is .Some(body) {
         return .Ok(RestReply { status: 200u16, body: body })

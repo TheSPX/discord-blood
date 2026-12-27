@@ -32,7 +32,7 @@ pub fn api_url(path: str) -> str {
 }
 
 /// One REST reply: the HTTP status, the body read as text and the rate-limit facts of the reply.
-@derive(std.Eq, std.Show)
+@derive(std.Eq)
 pub struct RestReply {
     pub status: u16 = 0u16,
     pub body: str = "",
@@ -46,6 +46,16 @@ pub struct RestReply {
     pub retry_after_ms: u64 = 0u64,
     /// `X-RateLimit-Global` (true for a global rate limit).
     pub global: bool = false,
+}
+
+impl std.Show for RestReply {
+    fn show(x: RestReply, mut s: str) {
+        s.push("RestReply { status: ")
+        s.push("${x.status}")
+        s.push(", body: <redacted>, bucket: ")
+        s.push(sanitize_terminal(x.bucket))
+        s.push(", remaining: ${x.remaining}, reset_after_ms: ${x.reset_after_ms}, retry_after_ms: ${x.retry_after_ms}, global: ${if x.global { "true" } else { "false" }} }")
+    }
 }
 
 /// One REST request: the bot token, the HTTP method (GET, POST, PATCH, PUT or DELETE), the API
@@ -110,10 +120,26 @@ priv fn webhook_token_path(path: str) -> bool {
     true
 }
 
+/// Whether `path` is a safe relative Discord REST path: starts with one `/`, has no `//` or
+/// `..` traversal, and contains no control characters (including UTF-8 C1 controls) or
+/// backslashes.
+priv fn valid_rest_path(path: str) -> bool {
+    if !path.starts_with("/") || path.starts_with("//") || path.contains("..") { return false }
+    for i in 0..path.len() {
+        let c = path.byte(i)
+        if c < 0x20u8 || c == 0x7Fu8 || c == '\\' { return false }
+        if c == 0xC2u8 && i + 1u64 < path.len() {
+            let next = path.byte(i + 1u64)
+            if next >= 0x80u8 && next <= 0x9Fu8 { return false }
+        }
+    }
+    true
+}
+
 /// One HTTP attempt: authorized request, [[rest_timeout]], reply read as text with its
 /// rate-limit headers. Never sleeps and never retries.
 priv fn rest_attempt(call: RestRequest) -> Result<RestReply, str> needs { http.Client } {
-    if !call.path.starts_with("/") || call.path.starts_with("//") || call.path.contains("..") { return .Err("invalid REST path") }
+    if !valid_rest_path(call.path) { return .Err("invalid REST path") }
     if call.method != "GET" && call.method != "POST" && call.method != "PATCH" && call.method != "DELETE" && call.method != "PUT" { return .Err("unsupported HTTP method") }
     let url: str = api_url(call.path)
     let base: http.ClientRequest = if call.method == "GET" {
@@ -440,8 +466,9 @@ pub fn value_bool(v: std.json.Value) -> bool {
     }
 }
 
-/// `s` made safe for a terminal transcript: control characters (bytes below 0x20 and 0x7F) become
-/// `?`, so user-controlled text cannot inject escape sequences into the terminal.
+/// `s` made safe for a terminal transcript: C0/C1 control characters, DEL, bidi controls,
+/// zero-width controls and line/paragraph separators become `?`, so user-controlled text cannot
+/// inject escape sequences or spoof terminal output. Valid printable Unicode is preserved.
 pub fn sanitize_terminal(s: str) -> str {
     let out: str = std.text.with_capacity(s.len())
     let i: u64 = 0u64
@@ -464,7 +491,55 @@ pub fn sanitize_terminal(s: str) -> str {
                 1u64
             }
             let end: u64 = if i + len > s.len() { s.len() } else { i + len }
-            out.push(s[i..end].clone())
+            let valid: bool = if len == 1u64 || end - i != len {
+                false
+            } else {
+                for j in 1..len {
+                    if (s.byte(i + j) & 0xC0u8) != 0x80u8 { break false }
+                } else { true }
+            }
+            if !valid {
+                out.push("?")
+                i += 1u64
+                continue
+            }
+            let cp: u32 = if len == 2u64 {
+                ((c & 0x1Fu8).to_u32() << 6u32) | (s.byte(i + 1u64) & 0x3Fu8).to_u32()
+            } else if len == 3u64 {
+                ((c & 0x0Fu8).to_u32() << 12u32) | ((s.byte(i + 1u64) & 0x3Fu8).to_u32() << 6u32) | (s.byte(i + 2u64) & 0x3Fu8).to_u32()
+            } else {
+                ((c & 0x07u8).to_u32() << 18u32) | ((s.byte(i + 1u64) & 0x3Fu8).to_u32() << 12u32) | ((s.byte(i + 2u64) & 0x3Fu8).to_u32() << 6u32) | (s.byte(i + 3u64) & 0x3Fu8).to_u32()
+            }
+            let cp_valid: bool = if len == 2u64 {
+                cp >= 0x80u32
+            } else if len == 3u64 {
+                cp >= 0x800u32 && !(cp >= 0xD800u32 && cp <= 0xDFFFu32)
+            } else {
+                cp >= 0x10000u32 && cp <= 0x10FFFFu32
+            }
+            if !cp_valid {
+                out.push("?")
+                i = end
+                continue
+            }
+            let unsafe_cp: bool = (cp >= 0x80u32 && cp <= 0x9Fu32) ||
+                (cp >= 0x202Au32 && cp <= 0x202Eu32) ||
+                (cp >= 0x2060u32 && cp <= 0x2064u32) ||
+                (cp >= 0x2066u32 && cp <= 0x206Fu32) ||
+                cp == 0x200Eu32 || cp == 0x200Fu32 || cp == 0x061Cu32 ||
+                (cp >= 0x200Bu32 && cp <= 0x200Du32) || cp == 0xFEFFu32 ||
+                cp == 0x2028u32 || cp == 0x2029u32 ||
+                cp == 0x00ADu32 || cp == 0x034Fu32 ||
+                (cp >= 0x180Bu32 && cp <= 0x180Fu32) ||
+                cp == 0x115Fu32 || cp == 0x1160u32 || cp == 0x3164u32 || cp == 0xFFA0u32 ||
+                (cp >= 0xFFF9u32 && cp <= 0xFFFBu32) ||
+                (cp >= 0x1D173u32 && cp <= 0x1D17Au32) ||
+                (cp >= 0xE0000u32 && cp <= 0xE007Fu32)
+            if unsafe_cp {
+                out.push("?")
+            } else {
+                out.push(s[i..end].clone())
+            }
             i = end
         }
     }

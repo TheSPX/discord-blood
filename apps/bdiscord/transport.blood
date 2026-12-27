@@ -76,12 +76,51 @@ pub service GatewayTransport {
 priv struct LiveTransportState {
     next_id: u64 = 1u64,
     conns: Vec<Option<http.WsConn>> = [],
+    ids: Vec<u64> = [],
+}
+
+priv fn live_find_slot(id: u64, ids: Vec<u64>) -> Option<u64> {
+    let dense = for i in 0..ids.len() {
+        if ids[i] != i + 1u64 { break false }
+    } else { true }
+    if dense { return live_slot_index(id, ids.len()) }
+    for i in 0..ids.len() {
+        if ids[i] == id { return .Some(i) }
+    }
+    .None
+}
+
+priv fn live_remove_slot(mut s: LiveTransportState, idx: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let old_conns = move s.conns
+    let old_ids = move s.ids
+    let kept_conns: Vec<Option<http.WsConn>> = []
+    let kept_ids: Vec<u64> = []
+    let i: u64 = 0u64
+    for slot in move old_conns {
+        if i != idx {
+            kept_conns.push(slot)
+        } else {
+            match move slot {
+                .Some(conn) => http.WsConn.abort(conn),
+                .None => (),
+            }
+        }
+        i += 1u64
+    }
+    let j: u64 = 0u64
+    for id in move old_ids {
+        if j != idx { kept_ids.push(id) }
+        j += 1u64
+    }
+    s.conns = kept_conns
+    s.ids = kept_ids
 }
 
 priv fn live_transport_shutdown(move state: std.sync.Mutex<LiveTransportState>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
     let inner = std.sync.Mutex.into_inner(move state)
-    let LiveTransportState { next_id, conns } = inner
+    let LiveTransportState { next_id, conns, ids } = inner
     let _ = next_id
+    let _ = ids
     for slot in move conns {
         match move slot {
             .Some(conn) => http.WsConn.abort(conn),
@@ -99,6 +138,9 @@ pub layer GatewayTransport.Live: GatewayTransport needs { std.sys.Net, std.sys.P
 
     fn connect(url: str, now: u64) -> Result<u64, GatewayTransportError> {
         let _ = now
+        if trusted_resume(url).len() == 0u64 {
+            return .Err(GatewayTransportError { detail: "untrusted gateway url", kind: GatewayTransportErrorKind.Protocol })
+        }
         let cfg: http.WsDialConfig = http.WsDialConfig {}
         let dial: Result<http.WsConn, GatewayTransportError> = try {
             .Ok(http.WsConn.connect(url, [], Option.None, cfg)?)
@@ -111,6 +153,7 @@ pub layer GatewayTransport.Live: GatewayTransport needs { std.sys.Net, std.sys.P
                     let next = s.next_id
                     s.next_id += 1u64
                     s.conns.push(Option.Some(conn))
+                    s.ids.push(next)
                     next
                 })
                 .Ok(id)
@@ -121,7 +164,7 @@ pub layer GatewayTransport.Live: GatewayTransport needs { std.sys.Net, std.sys.P
 
     fn send_text(id: u64, text: str, deadline: u64) -> Result<(), GatewayTransportError> {
         let slot: Option<http.WsConn> = std.sync.Mutex.with<LiveTransportState, Option<http.WsConn>>(state, |mut s: LiveTransportState| -> Option<http.WsConn> {
-            let .Some(idx) = live_slot_index(id, s.conns.len()) else { return Option.None }
+            let .Some(idx) = live_find_slot(id, s.ids) else { return Option.None }
             std.mem.take(mut s.conns[idx])
         })
         match move slot {
@@ -134,7 +177,7 @@ pub layer GatewayTransport.Live: GatewayTransport needs { std.sys.Net, std.sys.P
                     e => .Err(gateway_transport_error(e, false)),
                 }
                 std.sync.Mutex.with<LiveTransportState, ()>(state, |mut s: LiveTransportState| {
-                    if live_slot_index(id, s.conns.len()) is .Some(idx) {
+                    if live_find_slot(id, s.ids) is .Some(idx) {
                         let old = std.mem.replace(mut s.conns[idx], Option.Some(conn))
                         match move old {
                             .Some(prev) => http.WsConn.abort(prev),
@@ -150,7 +193,7 @@ pub layer GatewayTransport.Live: GatewayTransport needs { std.sys.Net, std.sys.P
 
     fn next_event(id: u64, deadline: u64) -> Result<Option<GatewayEvent>, GatewayTransportError> {
         let slot: Option<http.WsConn> = std.sync.Mutex.with<LiveTransportState, Option<http.WsConn>>(state, |mut s: LiveTransportState| -> Option<http.WsConn> {
-            let .Some(idx) = live_slot_index(id, s.conns.len()) else { return Option.None }
+            let .Some(idx) = live_find_slot(id, s.ids) else { return Option.None }
             std.mem.take(mut s.conns[idx])
         })
         match move slot {
@@ -169,7 +212,7 @@ pub layer GatewayTransport.Live: GatewayTransport needs { std.sys.Net, std.sys.P
                     e => .Err(gateway_transport_error(e, true)),
                 }
                 std.sync.Mutex.with<LiveTransportState, ()>(state, |mut s: LiveTransportState| {
-                    if live_slot_index(id, s.conns.len()) is .Some(idx) {
+                    if live_find_slot(id, s.ids) is .Some(idx) {
                         let old = std.mem.replace(mut s.conns[idx], Option.Some(conn))
                         match move old {
                             .Some(prev) => http.WsConn.abort(prev),
@@ -185,8 +228,10 @@ pub layer GatewayTransport.Live: GatewayTransport needs { std.sys.Net, std.sys.P
 
     fn close(id: u64, code: u16, timeout: u64) {
         let slot: Option<http.WsConn> = std.sync.Mutex.with<LiveTransportState, Option<http.WsConn>>(state, |mut s: LiveTransportState| -> Option<http.WsConn> {
-            let .Some(idx) = live_slot_index(id, s.conns.len()) else { return Option.None }
-            std.mem.take(mut s.conns[idx])
+            let .Some(idx) = live_find_slot(id, s.ids) else { return Option.None }
+            let conn = std.mem.take(mut s.conns[idx])
+            live_remove_slot(mut s, idx)
+            conn
         })
         match move slot {
             .Some(conn) => {
@@ -199,8 +244,10 @@ pub layer GatewayTransport.Live: GatewayTransport needs { std.sys.Net, std.sys.P
 
     fn abort(id: u64) {
         let slot: Option<http.WsConn> = std.sync.Mutex.with<LiveTransportState, Option<http.WsConn>>(state, |mut s: LiveTransportState| -> Option<http.WsConn> {
-            let .Some(idx) = live_slot_index(id, s.conns.len()) else { return Option.None }
-            std.mem.take(mut s.conns[idx])
+            let .Some(idx) = live_find_slot(id, s.ids) else { return Option.None }
+            let conn = std.mem.take(mut s.conns[idx])
+            live_remove_slot(mut s, idx)
+            conn
         })
         match move slot {
             .Some(conn) => http.WsConn.abort(conn),

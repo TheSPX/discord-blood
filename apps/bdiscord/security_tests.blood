@@ -1,0 +1,198 @@
+namespace bdiscord;
+
+priv fn sec_deny(e: Event) -> bool { false }
+priv fn sec_slash(e: Event) -> Result<Reply,str> { .Ok(ephemeral("slash ran")) }
+priv fn sec_component(ctx: ComponentContext, state: StateStore) -> Result<Reply, CommandError> { .Ok(ephemeral("component ran")) }
+priv fn sec_mw_block(ctx: CommandContext, state: StateStore) -> Result<(), CommandError> { .Err(CommandError.guard("blocked by module middleware")) }
+priv fn sec_mw_allow(ctx: CommandContext, state: StateStore) -> Result<(), CommandError> { .Ok(()) }
+priv fn sec_mw_route_block(ctx: CommandContext, state: StateStore) -> Result<(), CommandError> { .Err(CommandError.guard("blocked by route middleware")) }
+priv fn sec_failure(f: CommandFailure) -> str { "module-failure:${f.kind}" }
+priv fn sec_auto(e: Event) -> Reply { suggestions(["secret"]) }
+
+priv fn sec_sticker_json() -> str {
+    r#"{"id":"20","pack_id":"30","name":"Wave","description":"A wave","tags":"wave","type":2,"format_type":1,"available":true,"guild_id":"1","user_id":"3","sort_value":4}"#
+}
+
+test "security: module guards apply to parameterized component routes" {
+    let m = CommandModule.new("secguard")
+    m.guard(sec_deny)
+    let _ = m.command(SlashBuilder.new("sec","Security probe"), Cooldown {}, sec_slash)
+    let route = ComponentRoute.new("button","sec:{id}", sec_component)
+    let _ = m.component_route(route)
+    let bot = Client {}
+    assert bot.mount(m).is_ok()
+    let .Some(s) = bot.dispatch(Event {kind:"slash", name:"sec", user_id:"1", guild:"2", channel:"3"}) else { assert false; return }
+    assert s.data.contains("unavailable") || s.data.contains("Command unavailable")
+    let .Some(c) = bot.dispatch(Event {kind:"button", name:"sec:123", user_id:"1", guild:"2", channel:"3"}) else { assert false; return }
+    assert !c.data.contains("component ran")
+    assert c.data.contains("unavailable") || c.data.contains("Command unavailable")
+}
+
+test "security: module middleware and failure handler apply to component routes" {
+    let m = CommandModule.new("secmw")
+    let _ = m.middleware(Middleware { name: "block", run: sec_mw_block })
+    m.on_failure(sec_failure)
+    let _ = m.command(SlashBuilder.new("secmw","Security middleware probe"), Cooldown {}, sec_slash)
+    let route = ComponentRoute.new("button","secmw:{id}", sec_component)
+    let _ = m.component_route(route)
+    let bot = Client {}
+    assert bot.mount(m).is_ok()
+    let .Some(c) = bot.dispatch(Event {kind:"button", name:"secmw:123", user_id:"1", guild:"2", channel:"3"}) else { assert false; return }
+    assert c.data.contains("module-failure:guard") && !c.data.contains("component ran")
+    let m2 = CommandModule.new("secroute")
+    let _ = m2.middleware(Middleware { name: "allow", run: sec_mw_allow })
+    m2.on_failure(sec_failure)
+    let _ = m2.command(SlashBuilder.new("secroute","Security route policy probe"), Cooldown {}, sec_slash)
+    let route_guard = ComponentRoute.new("button","secroute:guard:{id}", sec_component)
+    route_guard.guards = [Guard { check: sec_deny }]
+    let _ = m2.component_route(route_guard)
+    let route_mw = ComponentRoute.new("button","secroute:mw:{id}", sec_component)
+    route_mw.middleware = [Middleware { name: "route-block", run: sec_mw_route_block }]
+    let _ = m2.component_route(route_mw)
+    let bot2 = Client {}
+    assert bot2.mount(m2).is_ok()
+    let .Some(g) = bot2.dispatch(Event {kind:"button", name:"secroute:guard:123", user_id:"1", guild:"2", channel:"3"}) else { assert false; return }
+    assert g.data.contains("module-failure:guard") && !g.data.contains("component ran")
+    let .Some(w) = bot2.dispatch(Event {kind:"button", name:"secroute:mw:123", user_id:"1", guild:"2", channel:"3"}) else { assert false; return }
+    assert w.data.contains("module-failure:guard") && !w.data.contains("component ran")
+}
+
+test "security: autocomplete evaluates parent checks" {
+    let m = CommandModule.new("secauto")
+    let _ = m.command(SlashBuilder.new("secauto","Security autocomplete"), Cooldown {}, sec_slash)
+    let _ = m.policy("secauto", CommandPolicy { checks: [Check.guild_only()] })
+    let bot = Client {}
+    assert bot.mount(m).is_ok()
+    bot.on("autocomplete","secauto",sec_auto)
+    let .Some(r) = bot.dispatch(Event {kind:"autocomplete", name:"secauto", user_id:"1", channel:"3"}) else { assert false; return }
+    assert r.kind == 8 && !r.data.contains("secret")
+    let .Some(ok) = bot.dispatch(Event {kind:"autocomplete", name:"secauto", user_id:"1", guild:"2", channel:"3"}) else { assert false; return }
+    assert ok.kind == 8 && ok.data.contains("secret")
+}
+
+test "security: autocomplete evaluates parent middleware" {
+    let m = CommandModule.new("secautomw")
+    let _ = m.command(SlashBuilder.new("secautomw","Security autocomplete middleware"), Cooldown {}, sec_slash)
+    let _ = m.middleware(Middleware { name: "block", run: sec_mw_block })
+    let bot = Client {}
+    assert bot.mount(m).is_ok()
+    bot.on("autocomplete","secautomw",sec_auto)
+    let .Some(r) = bot.dispatch(Event {kind:"autocomplete", name:"secautomw", user_id:"1", guild:"2", channel:"3"}) else { assert false; return }
+    assert r.kind == 8 && !r.data.contains("secret")
+}
+
+test "security: sticker multipart rejects CRLF and boundary injection" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        let api = Rest.new("stub")
+        let file = FileUpload.new("wave.png", b"\x89PNG\r\n")
+        file.content_type("image/png")
+        let desc = "A\r\n--BloodDiscordFormBoundary070\r\nContent-Disposition: form-data; name=\"injected\"\r\n\r\nx"
+        assert api.create_sticker("1", StickerCreate { name:"Wave", description:desc, tags:"wave", file:file, reason:"Add sticker" }).is_err()
+        assert http.ClientStubCtrl.request_count() == 0u64
+    }
+}
+
+test "security: sticker creation sends the audit reason" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_post("/api/v10/guilds/1/stickers",201,sec_sticker_json())
+        let api = Rest.new("stub")
+        let file = FileUpload.new("wave.png", b"\x89PNG\r\n")
+        file.content_type("image/png")
+        let .Ok(created) = api.create_sticker("1", StickerCreate { name:"Wave", description:"A wave", tags:"wave", file:file, reason:"Add sticker" }) else { assert false; return }
+        assert created.id == "20"
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 1u64
+        assert sent[0].headers.get("x-audit-log-reason") == .Some("Add%20sticker")
+    }
+}
+
+test "security: log redaction covers key session bearer auth and webhook fields" {
+    let r = LogRecord { fields: [("api_key","secret-api"), ("private_key","secret-private"), ("session_id","secret-session"), ("bearer","secret-bearer"), ("auth","secret-auth"), ("webhook","secret-webhook"), ("signature","secret-sig"), ("passwd","secret-pass"), ("author","safe-author"), ("safe","ok")] }
+    let safe = r.redacted()
+    for i in 0..8u64 { assert safe.fields[i].1 == "[redacted]" }
+    assert safe.fields[8].1 == "safe-author" && safe.fields[9].1 == "ok"
+}
+
+test "security: RestReply Show redacts response body" {
+    let r = RestReply { status: 200u16, body: "{\"token\":\"secret-webhook-token\"}", bucket: "b\u{009B}31m" }
+    let shown = "${r}"
+    assert shown.contains("200") && shown.contains("<redacted>") && !shown.contains("secret-webhook-token")
+    assert !shown.contains("\u{009B}") && shown.contains("b?31m")
+}
+
+test "security: terminal sanitizer strips C1 bidi and zero-width controls" {
+    let s = "a\u{009B}31m b\u{202E} c\u{200B} d\u{2028}e"
+    let out = sanitize_terminal(s)
+    assert !out.contains("\u{009B}") && !out.contains("\u{202E}") && !out.contains("\u{200B}") && !out.contains("\u{2028}")
+    assert out.contains("a?31m") && out.contains("b?") && out.contains("c?") && out.contains("d?e")
+    let extra = "a\u{2060}b\u{180E}c\u{00AD}d\u{FFF9}e\u{E0001}f"
+    let cleaned = sanitize_terminal(extra)
+    assert !cleaned.contains("\u{2060}") && !cleaned.contains("\u{180E}") && !cleaned.contains("\u{00AD}") && !cleaned.contains("\u{FFF9}") && !cleaned.contains("\u{E0001}")
+    let normal = "café — 日本語 😀"
+    assert sanitize_terminal(normal) == normal
+}
+
+test "security: live transport slot lookup handles compacted ids" {
+    assert live_find_slot(1u64, [1u64,2u64,3u64]) == .Some(0u64)
+    assert live_find_slot(3u64, [1u64,3u64]) == .Some(1u64)
+    assert live_find_slot(2u64, [1u64,3u64]) is .None
+    assert live_find_slot(0u64, [1u64,3u64]) is .None
+}
+
+test "security: REST path validation rejects traversal and control characters" {
+    assert rest_action_valid(RestAction { method:"GET", path:"/channels/2" })
+    assert !rest_action_valid(RestAction { method:"GET", path:"/channels/../users" })
+    assert !rest_action_valid(RestAction { method:"GET", path:"//evil" })
+    assert !rest_action_valid(RestAction { method:"GET", path:"/channels/2\r\nX: y" })
+    assert !rest_action_valid(RestAction { method:"GET", path:"/channels\\2" })
+    assert !rest_action_valid(RestAction { method:"GET", path:"/channels/2\u{0085}3" })
+    assert !rest_action_valid(RestAction { method:"GET", path:"/channels/2\u{009B}31m" })
+}
+
+test "security: webhook tokens reject path and query characters" {
+    assert valid_webhook_token("tok")
+    assert valid_webhook_token("secret-token_1")
+    assert !valid_webhook_token("")
+    assert !valid_webhook_token("tok/en")
+    assert !valid_webhook_token("tok?wait=true")
+    assert !valid_webhook_token("tok\n")
+    assert Webhook.from_url("https://discord.com/api/webhooks/123/token").is_ok()
+    assert Webhook.from_url("https://discord.com/api/webhooks/123/tok?wait=true").is_err()
+    assert trusted_resume(GATEWAY_URL) == "wss://gateway.discord.gg"
+}
+
+test "security: get_cached does not cache webhook token paths" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_get("/api/v10/webhooks/1/tok/messages/9",200,"{}")
+        let api = Rest.new("")
+        assert api.get_cached("/webhooks/1/tok/messages/9",1).is_ok()
+        assert api.get_cached("/webhooks/1/tok/messages/9",2).is_ok()
+        assert http.ClientStubCtrl.request_count() == 2u64
+    }
+}
+
+test "security: collector registration is bounded" {
+    let bot = Client {}
+    for i in 0..MAX_COLLECTORS {
+        assert bot.collect(Collector { channel:"1", author:"2", until_ms:100u64, limit:1u64 })
+    }
+    assert !bot.collect(Collector { channel:"1", author:"2", until_ms:100u64, limit:1u64 })
+}
+
+test "security: Rest.request observes every rate-limit attempt" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed, SeqHttpCtlMem, SeqHttpClient } {
+        let headers = http.ClientHeaders.new()
+        headers.set("X-RateLimit-Bucket", "A") ?? ()
+        SeqHttpCtrl.push(http.StubReply.Ok { status: 429u16, headers: headers.clone(), body: std.bytes.of_str(r#"{"retry_after":0.001}"#) })
+        SeqHttpCtrl.push(seq_reply(200, "{}"))
+        let api = Rest.new("fixture")
+        let .Ok(reply) = api.request("GET", "/channels/8/messages", "") else { assert false; return }
+        assert reply.status == 200
+        assert http.ClientStubCtrl.request_count() == 2u64
+        assert api.book().wait_ms("GET", "/channels/8/messages", 0) > 0u64
+    }
+}

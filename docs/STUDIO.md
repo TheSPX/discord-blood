@@ -1,6 +1,6 @@
 # Night Shift · build a session guide
 
-The [Studio example](../apps/hello/studio.blood) turns a slash command into three pages and a feedback form. It runs offline with Blood 0.0.22. Start at the workspace root.
+The [Studio example](../apps/hello/studio.blood) turns a slash command into three pages and a feedback form. It runs offline with Blood 0.0.24. Start at the workspace root.
 
 ```sh
 blood build --dev apps/hello -o showcase
@@ -66,7 +66,7 @@ The Studio modes have no registration switch. Inspect the schema before using yo
 
 The recovery check allows one IDENTIFY permit. It requires READY, two acknowledged heartbeats before interruption, a successful RESUME write, RESUMED on that connection, a subsequent acknowledged heartbeat and a completed run with a normal close requested. A new READY cannot substitute for recovery. The check reports counters, never the session ID. Exit 2 means missing credentials, 1 means the run did not prove recovery and 0 means all those criteria passed. A requested close still cannot prove the peer confirmed the handshake.
 
-Verified live on Windows x86-64 (Blood 0.0.22) with an isolated test bot: `connections=2 ready=1 acks=4 interrupted=true resume_sent=1 resumed=1 recovery_acks=2 close=close_requested completion=completed`, exit 0. The close handshake remains unverified.
+Historically verified live on Windows x86-64 (Blood 0.0.22) with an isolated test bot: `connections=2 ready=1 acks=4 interrupted=true resume_sent=1 resumed=1 recovery_acks=2 close=close_requested completion=completed`, exit 0. The close handshake remains unverified.
 
 ## Worker limits
 

@@ -1,89 +1,217 @@
-<p align="center"><img src="apps/bdiscord/assets/dblood.png" width="150" alt="Discord Blood"></p>
+<p align="center">
+  <img src="apps/bdiscord/assets/dblood.png" width="160" alt="Discord Blood logo">
+</p>
 
-# Discord Blood
+<h1 align="center">Discord Blood</h1>
 
-**0.13.0 preview candidate - Made with love by Ayouboto**
-[Install](docs/INSTALL.md) � [Quickstart](docs/QUICKSTART.md) � [API guide](docs/API.md) � [Compatibility](docs/COMPATIBILITY.md) � [Roadmap](docs/ROADMAP.md) � [Migration](docs/MIGRATION.md) � [Test results](docs/TESTING.md) � [Live verification checklist](docs/LIVE-VERIFICATION.md) � [0.13.0 release notes](docs/release-notes-0.13.0-preview.md)
+<p align="center">
+  <strong>A Discord SDK and bot CLI written entirely in Blood.</strong><br>
+  REST, Gateway, slash commands, components, modals, collectors, moderation and deterministic offline tests.
+</p>
 
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-yellow.svg?style=flat-square" alt="License: MIT"></a>
+  <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.24"><img src="https://img.shields.io/badge/Blood-0.0.24-blue.svg?style=flat-square" alt="Blood 0.0.24"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-v0.13.1--preview-orange.svg?style=flat-square" alt="Version v0.13.1-preview"></a>
+  <a href="docs/TESTING.md"><img src="https://img.shields.io/badge/native%20tests-507%20passing-brightgreen.svg?style=flat-square" alt="507 native tests passing"></a>
+  <a href="docs/TESTING.md"><img src="https://img.shields.io/badge/verified-Windows%20x86--64-lightgrey.svg?style=flat-square" alt="Verified on Windows x86-64"></a>
+</p>
 
-Build a Discord bot in Blood. Start with the [minimal bot](examples/minimal-bot/main.blood) and the [installation guide](docs/INSTALL.md), or read the [sample bot](apps/hello/main.blood) and the [client and CLI guide](apps/bdiscord/README.md). The [management tour](examples/management-tour/main.blood) demonstrates permissions, management, moderation, audit logs, scheduled events, collectors and attachments offline. The [Architecture](docs/ARCHITECTURE.md) covers what changed and what still needs testing.
+<p align="center">
+  <a href="docs/INSTALL.md">Install</a> ·
+  <a href="docs/QUICKSTART.md">Quickstart</a> ·
+  <a href="docs/API.md">API</a> ·
+  <a href="docs/ARCHITECTURE.md">Architecture</a> ·
+  <a href="docs/COMPATIBILITY.md">Compatibility</a> ·
+  <a href="docs/TESTING.md">Testing</a> ·
+  <a href="docs/history/README.md">History</a> ·
+  <a href="SECURITY.md">Security</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
+</p>
 
-## Try the new Studio demo
+> [!NOTE]
+> **Release status:** `v0.13.1-preview` is a published security and repository quality hotfix on top of `v0.13.0-preview`. It keeps all 492 v0.13.0-preview baseline tests and adds 15 Blood-native security regression tests (507 total). See the [0.13.1 release notes](docs/release-notes-0.13.1-preview.md) for verification results and known limitations.
 
-Install Blood 0.0.24 and a native linker. From the folder containing `workspace.blood`, build a session guide with Next, Previous and Close buttons. Give the reader a short feedback form and validate their score. The [Studio guide](docs/STUDIO.md) explains the [working example](apps/hello/studio.blood), including the owner check and the private summary option.
+Discord Blood is a Blood-native SDK for building Discord bots and tools. It provides typed slash commands, Components V2 panels, modals, collectors, REST and Gateway clients, bounded workers, structured logging, scheduled tasks and management/moderation helpers — with deterministic offline tests and no external language runtime.
+
+## Why Discord Blood?
+
+- **Blood-native:** the SDK, examples and tests are Blood; no external language runtime is required.
+- **Batteries included:** REST, Gateway, slash commands, components, modals, collectors, management, moderation, AutoModeration and structured logging in one library.
+- **Safety-focused defaults:** bounded queues, state and collectors; credential-key redaction; terminal sanitization; REST path and webhook-token validation; deterministic offline tests.
+
+## Features
+
+| Area | What you get |
+| --- | --- |
+| **Gateway & REST** | WebSocket Gateway sessions with identify/resume, heartbeats, reconnect classification, injectable transport and a rate-limit-aware REST client. |
+| **Commands & interactions** | Slash commands, context menus, autocomplete, buttons, selects, modals, parameterized component routes, checks, middleware, cooldowns and deferred plans. |
+| **Messages & components** | Classic embeds and cards, Components V2 panels, action rows, modals, collectors, message builders, attachments and multipart uploads. |
+| **Guild management** | Channels, threads, forums, roles, members, permissions, overwrites, invites, scheduled events, audit logs, AutoModeration, guild settings, entitlements and subscriptions. |
+| **Runtime** | Bounded worker queues, in-memory `StateStore`, declarative scheduled tasks, structured logging with credential-key redaction, diagnostics and cooperative stop. |
+| **Safety & limits** | Redacted `RestReply` Show output with sanitized bucket, terminal sanitization, REST path and webhook-token validation, bounded caches/collectors and zeroed cleared state rows. |
+| **Tooling** | `bdiscord` CLI, offline showcase demos, native benchmarks and 507 deterministic Blood-native tests. |
+
+## Requirements
+
+- [Blood 0.0.24](https://github.com/anomalyco/blood/releases/tag/v0.0.24)
+- A native linker toolchain (Clang/lld on Linux, MSVC on Windows)
+- Git for independent package installation
+
+All SDK, example and test source is Blood. Windows builds import `VCRUNTIME140.dll` and the Universal CRT; install the Microsoft Visual C++ Redistributable 2015–2022 (x64) if those DLLs are not already present.
+
+## Installation
+
+### Use the SDK in an independent project
+
+Create a Blood project and add the `bdiscord` library from the repository tag:
 
 ```sh
-blood build --dev apps/hello -o showcase
-./showcase --studio-demo
-./showcase --studio-schema
-./showcase --extension-demo
+blood new mybot
+cd mybot
+blood pkg add github:ayoubboto/discord-blood@v0.13.1-preview --path apps/bdiscord --dry-run
 ```
 
-All three commands run offline. The first shows what the reader sees, including a private denial for a different user. The second prints the two command definitions. The third shows how replacing a module changes its scheduled reminder.
+Paste the printed `Grant` lines into `package.blood`, then install and lock:
 
-The reviewed 0.9 source passed **250 native tests on Linux and Windows x86-64**; with the F-001 modal fix and F-002 Unicode limits, **277 native tests pass on Windows x86-64**. The 0.10.0 preview passed **344/344 native tests on Windows x86-64** and was published with independent installation from the public GitHub tag. The 0.11.0 preview passed **393/393 native tests on Windows x86-64**. The 0.12.0 preview added 42 focused AutoModeration, guild-settings, stage/soundboard, monetization, transport, message/channel-extra and verification tests. The 0.12.1 Gateway reliability hotfix adds 6 deterministic timeout/reconnect/RESUME regression tests: **441/441 native tests pass on Windows x86-64** on Blood 0.0.24. The 0.13.0 preview candidate adds lifecycle, typed contexts, middleware, component routing, deferred plans, scheduled tasks and structured logging: **492/492 native tests pass** with **35 benchmarks**; see [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) and [docs/QUICKSTART.md](docs/QUICKSTART.md). Native benchmarks and the recorded baseline are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md). An independent Linux review confirmed 435/435 tests, zero lint findings, Linux builds, 23 benchmarks and authenticated REST HTTP 200 for 0.12.0, but live Linux networking remains unverified because DNS resolution failed. GitHub Actions remains blocked by the billing restriction. See [test results](docs/TESTING.md) for details.
-
-For a smaller example, try the [community notice board](docs/WORKSHOP.md).
-
-## Choose a layout
-
-- **Independent project (recommended)** — install the library from the repository tag with `blood pkg add github:ayoubboto/discord-blood@v0.13.0-preview --path apps/bdiscord`. See the [installation guide](docs/INSTALL.md) for the exact manifest, grants and minimal bot.
-- **This workspace** — uses official `.Blood` packages pinned by `package.lock`; run the commands below from the directory containing `workspace.blood`. The historical vendored snapshot from [Blood commit 6e78ffe](https://github.com/anomalyco/blood/tree/6e78ffe67d85e5f98313ce158257c69db66a1db1) is preserved under `vendor/blood-6e78ffe/` for reference and is not part of the workspace build.
-- **Apps only** — select the packages under `apps` from the workspace. For an existing Blood checkout, copy the folders under its `apps` directory. Avoid overwriting local changes or keeping two copies of the same namespace. The library package resolves `http` from Blood's official `.Blood` packages, so no vendored `std` or `pkg` checkout is required.
-
-All layouts require [Blood 0.0.24](https://github.com/anomalyco/blood/releases/tag/v0.0.24) and a working native linker toolchain. The Linux verification used Clang 19; the Windows x86-64 verification used the MSVC linker through Blood 0.0.24. Blood uses the native toolchain at build time. All application, example and test source is Blood. No external language runtime, embedded credentials, compiled binaries or local stores are included.
-
-## Try it offline first
-
-Run these commands at the workspace root. The last command renders the interactive panel as JSON without a token or network request.
-
+```sh
+blood pkg add github:ayoubboto/discord-blood@v0.13.1-preview --path apps/bdiscord
+blood pkg lock
 ```
-blood check apps/bdiscord apps/bdiscord-cli apps/hello
-blood lint apps/bdiscord apps/bdiscord-cli apps/hello
+
+The resulting dependency entry looks like this:
+
+```blood
+Dep {
+    name: "bdiscord"
+    source: .Git {
+        url: "https://github.com/ayoubboto/discord-blood.git"
+        tag: "v0.13.1-preview"
+        path: "apps/bdiscord"
+    }
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+}
+```
+
+> `v0.13.1-preview` is the current published pre-release; `v0.13.0-preview` remains available as the previous pre-release. See [docs/INSTALL.md](docs/INSTALL.md) for the full manifest, grants and troubleshooting.
+
+### Build the workspace and CLI
+
+From the repository root (the directory containing `workspace.blood`):
+
+```sh
+blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench
+blood lint apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench
 blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello
-blood build --dev apps/hello -o showcase
 blood build --dev apps/bdiscord-cli -o bdiscord
+blood build --dev apps/hello -o showcase
 ./showcase --demo
 ```
 
-On Windows, use `.\showcase.exe` and `.\bdiscord.exe`. Open the workspace root in your editor so it can find the packages.
+On Windows use `.\bdiscord.exe` and `.\showcase.exe`.
 
-### Windows runtime requirements
+## Quick start
 
-Earlier Windows x64 builds required the Microsoft Visual C++ Redistributable (2015–2022, x64) for `VCRUNTIME140.dll`. Verify the runtime dependencies when packaging a new build.
+A complete bot with `/ping` and a typed `/echo` command backed by bounded state:
 
-## Test in Discord
+```blood
+namespace mybot;
 
-Blood's TLS implementation is unaudited. Use an isolated development application and a test server. Avoid production credentials, administrator grants and real moderation data.
+priv fn ping(e: bdiscord.Event) -> bdiscord.Reply {
+    bdiscord.reply("Pong!")
+}
 
-1. Create an application in the [Discord Developer Portal](https://discord.com/developers/applications). Install it to a private test guild with the bot and applications.commands scopes. Start with View Channel, Send Messages and Embed Links.
-2. Supply DISCORD_BOT_TOKEN through the process environment. Registration needs DISCORD_APPLICATION_ID and DISCORD_GUILD_ID. The optional live REST check also needs DISCORD_GUILD_ID. Keep credentials out of source, screenshots and shell history. No .env loader is required or included.
-3. Run `./showcase --register` once to upsert the example’s ten commands. It leaves other command names alone. Register again after changing metadata. Modified names may leave previous commands in the guild.
-4. Run `./showcase` to listen for up to 24 hours. Try /ping, /preview and /panel. Click Feedback and submit some text. The reply is private. Try the language selector and My ID. The default mode uses interactions. For !quote, enable Message Content in the Developer Portal and start with --prefix instead.
-5. For a custom bot, change the handler functions and routes in apps/hello/main.blood. Rebuild only that application. Use separate Discord applications when testing the CLI and example concurrently.
+priv fn echo(ctx: bdiscord.CommandContext, state: bdiscord.StateStore) -> Result<bdiscord.Reply, bdiscord.CommandError> {
+    let name = ctx.options.text("name")?
+    let count = state.increment("echo:${name}", ctx.now_ms, 1u64, 0u64) ?? 0u64
+    .Ok(bdiscord.reply("hello ${name} ${count}"))
+}
 
-## Original CLI
+pub fn main() -> u8 {
+    provide {
+        std.sys.SystemFs, std.sys.Env.Snapshot, std.sys.SystemStdio,
+        std.sys.Clock.Live, std.sys.Net.Live, std.sys.Dns.Live,
+        std.sys.Poll.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, http.DnsLookup,
+        http.ClientFetch(http.ClientFetchConfig.default()), std.tasks.Tasks = std.tasks.PoolTasks,
+    } {
+        let client = bdiscord.Client.new(bdiscord.ClientConfig.default())
+        client.command("ping", "Reply with Pong", ping)
+        let spec = bdiscord.SlashBuilder.new("echo", "Echo a name")
+        spec.text_option("name", "Name", true, 64u64)
+        let _ = client.slash_typed(spec, echo)
+        client.start(86_400, false)
+    }
+}
+```
 
-`./bdiscord --help` lists commands. `./bdiscord whoami` checks authentication. The original CLI's `listen` enables the privileged Message Content intent and defaults to 60 seconds. Enable it in the portal for that application. Set BDISCORD_CATEGORY_ID only for /channel. Enable server permissions only for features that need them. Run `./bdiscord listen --seconds 3600` for an hour.
+Set `DISCORD_BOT_TOKEN` in the process environment and run the bot. To register `/ping` and `/echo` in a development guild, set `DISCORD_APPLICATION_ID` and `DISCORD_GUILD_ID` and call `client.start(86_400, true)` once, then switch back to `false`. Keep credentials out of source files, screenshots and shell history.
 
-**Important** · `./bdiscord register-commands GUILD_ID` is a bulk overwrite of this application's guild commands. Use a dedicated test application. The administrator CLI assumes a trusted local operator. Its explicit moderation operations act with the bot's privileges.
+For middleware, component routes, deferred plans, scheduled tasks and structured logging, continue with the [Quickstart](docs/QUICKSTART.md).
 
-## Project layout
+## Examples
 
-| Source | Role |
-|---|---|
-| apps/hello/main.blood | Working consumer, handlers and offline demo |
-| apps/bdiscord/client.blood | Client, event parsing, callback registry, slash schemas |
-| apps/bdiscord/messages.blood | Cards, buttons, menus and one-input modal |
-| apps/bdiscord/api.blood | REST facade, registration and start helper |
-| apps/bdiscord/gateway.blood | WebSocket session, heartbeat and built-ins |
-| apps/bdiscord/workers.blood | Bounded delivery and acknowledgement workers |
-| apps/bdiscord/discord.blood, ratelimit.blood | HTTP transport and delay parsing |
-| apps/bdiscord/permissions.blood, purge.blood, interactions.blood | Validation, moderation planning and duplicate tracking |
-| apps/bdiscord/main.blood | CLI command implementations and tests (library package) |
-| apps/bdiscord-cli/main.blood | Process entry point for the `bdiscord` executable |
-| examples/minimal-bot/ | Minimal independent-project bot template |
-| package.lock | Pins the official `.Blood` packages used by the workspace |
-| vendor/blood-6e78ffe/ | Preserved historical `std`/`pkg` snapshot (not used by the build) |
+| Example | What it shows | Run offline |
+| --- | --- | --- |
+| [Minimal bot](examples/minimal-bot/) | Smallest independent-project bot with `/ping` | Copy template |
+| [Showcase](apps/hello/) | Panels, embeds, buttons, selects, modals, Studio and workshop demos | `./showcase --demo` |
+| [Studio](docs/STUDIO.md) | Paged session guide with owner checks and a feedback form | `./showcase --studio-demo` |
+| [Workshop](docs/WORKSHOP.md) | Community notice board with a slash command and button flow | `./showcase --workshop-demo` |
+| [Developer-experience tour](examples/dx-tour/) | Config validation, typed commands, middleware, state, tasks and logging | Copy template |
+| [Management tour](examples/management-tour/) | Permissions, management, moderation, audit logs, events, collectors and attachments | Copy template |
 
-The original source archive had no license file. The upstream notices in the workspace archive and the preserved `vendor/blood-6e78ffe/` snapshot apply to the bundled Blood dependencies. Keep your project's existing license when merging.
+## CLI
+
+The `bdiscord` executable is built from `apps/bdiscord-cli`:
+
+```sh
+./bdiscord --help
+./bdiscord whoami
+DISCORD_BOT_TOKEN=offline-placeholder ./bdiscord slash echo --option hello
+./bdiscord listen --seconds 3600
+```
+
+`bdiscord register-commands GUILD_ID` bulk-overwrites the application's guild commands. Use a dedicated test application. The CLI assumes a trusted local operator; moderation commands act with the bot's privileges.
+
+## Documentation
+
+| Start here | Go deeper | Project |
+| --- | --- | --- |
+| [Installation](docs/INSTALL.md) | [API reference](docs/API.md) | [Security policy](SECURITY.md) |
+| [Quickstart](docs/QUICKSTART.md) | [Architecture](docs/ARCHITECTURE.md) | [Contributing](CONTRIBUTING.md) |
+| [Examples](examples/) | [Compatibility](docs/COMPATIBILITY.md) | [Code of Conduct](CODE_OF_CONDUCT.md) |
+| [Studio guide](docs/STUDIO.md) | [Migration](docs/MIGRATION.md) | [Support](SUPPORT.md) |
+| [Workshop](docs/WORKSHOP.md) | [Live verification](docs/LIVE-VERIFICATION.md) | [Testing](docs/TESTING.md) |
+| [Documentation index](docs/index.md) | [Roadmap](docs/ROADMAP.md) · [History](docs/history/README.md) | [Performance](docs/PERFORMANCE.md) |
+| [Changelog](CHANGELOG.md) | [0.13.1 release notes](docs/release-notes-0.13.1-preview.md) | [License](LICENSE) |
+
+## Repository layout
+
+| Path | Purpose |
+| --- | --- |
+| `apps/bdiscord/` | SDK library package: client, REST, Gateway, builders, modules, state, logging, management, moderation and tests |
+| `apps/bdiscord-cli/` | Process entry point for the `bdiscord` executable |
+| `apps/bdiscord-bench/` | Native Blood benchmarks for SDK hot paths |
+| `apps/hello/` | Example bot, offline demos and Studio/workshop examples |
+| `examples/` | Independent-project templates: minimal bot, feature tour, management tour and developer-experience tour |
+| `docs/` | Guides, API reference, architecture, compatibility, testing, performance and release records |
+| `docs/history/` | Archived historical reports and older verification records |
+| `vendor/blood-6e78ffe/` | Preserved historical `std`/`pkg` snapshot (not used by the build) |
+
+## Security and limitations
+
+- The bot token is read from the process environment and is sent only in the `Authorization` header and Gateway IDENTIFY/RESUME frames over TLS. The SDK does not write it to files or logs.
+- `LogRecord.redacted()` redacts credential-like field keys, but caller-provided `message` text and raw payload helpers are the caller's responsibility. `RestReply` Show output redacts the response body and sanitizes the bucket.
+- Blood's `pkg/tls` implementation is unaudited. Use an isolated development application and guild; do not use production credentials, administrator grants or real moderation data in tests.
+- No HTTP interaction signature verification, OAuth2 command permissions, voice/DAVE support or live Linux networking verification is claimed.
+- The 0.13.1 hotfix is verified by the checks recorded in [docs/TESTING.md](docs/TESTING.md) and the focused live verification record in [docs/LIVE-VERIFICATION.md](docs/LIVE-VERIFICATION.md). See [SECURITY.md](SECURITY.md) for limitations.
+
+## Contributing
+
+Contributions are welcome. Keep the SDK and tests Blood-native, preserve existing tests, add focused regression tests for fixes, and run the verification commands in [CONTRIBUTING.md](CONTRIBUTING.md). Report security issues privately as described in [SECURITY.md](SECURITY.md).
+
+## License
+
+Discord Blood is released under the [MIT License](LICENSE). Upstream notices for bundled Blood dependencies are in [licenses/THIRD-PARTY-NOTICES.md](licenses/THIRD-PARTY-NOTICES.md) and [licenses/UNICODE-LICENSE.txt](licenses/UNICODE-LICENSE.txt). The historical `vendor/blood-6e78ffe/` snapshot is preserved for reference and attribution and is not part of the workspace build.
+
+Made with ♥ by Ayouboto.

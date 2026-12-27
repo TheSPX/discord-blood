@@ -1,12 +1,12 @@
 <p align="center"><img src="assets/dblood.png" width="160" alt="Discord Blood"></p>
 
-# Discord Blood · 0.12.1 preview candidate
+# Discord Blood · v0.13.1-preview
 
 [Install in an independent project](../../docs/INSTALL.md) · [Build a command module](../../docs/WORKSHOP.md) · [Example source](../hello/workshop.blood)
 
 Made with ♥ by Ayouboto
 
-Use this package from a second Blood app with `blood pkg add github:ayoubboto/discord-blood@v0.12.1-preview --path apps/bdiscord` (see the [installation guide](../../docs/INSTALL.md)), or build the CLI from the repository workspace with `blood build --dev apps/bdiscord-cli -o bdiscord`. The [example](../hello/main.blood) imports the library and defines a panel with a language menu, a private ID reply, and a feedback form. The feedback form previews input privately and stores nothing.
+Use this package from a second Blood app with `blood pkg add github:ayoubboto/discord-blood@v0.13.1-preview --path apps/bdiscord` (see the [installation guide](../../docs/INSTALL.md)), or build the CLI from the repository workspace with `blood build --dev apps/bdiscord-cli -o bdiscord`. The [example](../hello/main.blood) imports the library and defines a panel with a language menu, a private ID reply, and a feedback form. The feedback form previews input privately and stores nothing.
 
 ## Preview a built-in locally
 
@@ -16,7 +16,7 @@ Use this package from a second Blood app with `blood pkg add github:ayoubboto/di
 DISCORD_BOT_TOKEN=offline-placeholder ./bdiscord slash echo --option hello
 ```
 
-For an interactive guide, see [Studio](../../docs/STUDIO.md) and the [preview notes](../../docs/release-notes-0.9.0-preview.md).
+For an interactive guide, see [Studio](../../docs/STUDIO.md) and the [0.13.1 changelog](../../CHANGELOG.md).
 
 ## Add a command
 

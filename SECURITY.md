@@ -1,16 +1,75 @@
-# Security
+# Security Policy
 
-- The bot token comes from `DISCORD_BOT_TOKEN` only; it is never written to a file, logged or
-  placed in a payload.
-- Interaction tokens are never logged; error strings never include request headers.
-- Permission checks fail closed: a missing or malformed `member.permissions` reads as 0.
-  Administrator (`1 << 3`) implies every permission.
-- `/purge`, `/role` and `/channel` require Manage Messages, Manage Roles and Manage Channels at
-  runtime and at registration (`default_member_permissions`).
-- Replies and messages carry `allowed_mentions: {"parse": []}`.
-- Duplicate interactions are ignored (bounded, time-limited record); a deferred command whose
-  acknowledgement is rejected is never executed.
-- Message content is not logged by default (`BDISCORD_LOG_CONTENT=1` enables it) and logged text
-  is stripped of control characters.
-- **TLS is unaudited**: Blood's `pkg/tls` is pre-alpha. Use an isolated test application and a
-  private guild; do not use production credentials or administrator grants.
+## Supported versions
+
+| Version | Status |
+| --- | --- |
+| `v0.13.1-preview` | Current published pre-release |
+| `v0.13.0-preview` | Previous published pre-release |
+| Older previews | Unsupported |
+
+The 0.13.1 hotfix is additive on top of `v0.13.0-preview`: all 492 baseline tests remain present and 15 Blood-native security regression tests were added (507 total). Blood 0.0.24 is required.
+
+## Reporting a vulnerability
+
+Use GitHub's private vulnerability reporting for this repository (Security → Report a vulnerability). If private reporting is unavailable, open a minimal issue asking for a private channel; do not include exploit details, tokens, private server/channel IDs or other sensitive data in a public issue.
+
+Please include:
+
+- the affected version and platform;
+- a minimal reproduction or proof of concept;
+- the impact and any known preconditions;
+- whether the issue affects the SDK, CLI, examples, documentation or release artifacts.
+
+Do not test against production credentials, production guilds or real moderation data. Avoid privacy violations, service disruption and data destruction. Good-faith research that follows this policy and avoids those harms is welcome.
+
+## Security verification
+
+- The 0.13.1 hotfix is offline-verified and focused live-verified on Windows x86-64 with Blood 0.0.24: `blood check` ok, `blood lint` 0 findings, and **507/507** native tests passing (492 v0.13.0-preview baseline tests preserved + 15 security regression tests).
+- The 15 security regression tests cover component route authorization and route policy preservation, autocomplete parent checks and middleware, sticker multipart injection and audit reasons, structured log redaction, `RestReply` Show redaction and bucket sanitization, terminal sanitization, Gateway transport slot cleanup, REST path and webhook-token validation, cache token-path bypass, bounded collectors and rate-limit attempt observation.
+- Focused live verification: 15-minute Gateway stability PASS (`connections=1 ready=1 acks=22 interrupted=false resume_sent=0 resumed=0 close=close_requested completion=stopped`; delivery failures 0; `rate_limited=0`; unfinished 0/0); controlled RESUME PASS (`connections=2 ready=1 interrupted=true resume_sent=1 resumed=1 recovery_acks=3 completion=completed`); authorized/unauthorized component interactions, module permission checks, ownership, middleware and autocomplete verified; rejected interactions did not run handlers or REST actions; cleanup complete; token hits 0; no existing member roles changed.
+- Published source and Windows archives and SHA-256 checksums are available with the release. The focused live verification record is in [docs/LIVE-VERIFICATION.md](docs/LIVE-VERIFICATION.md); the 0.13.0-preview live record remains historical. See [docs/TESTING.md](docs/TESTING.md) and [docs/history/](docs/history/README.md).
+
+## Credential handling
+
+- The bot token is read from the configured environment variable (`DISCORD_BOT_TOKEN` by default). The SDK does not write it to a file or log it.
+- The token is sent only in the `Authorization: Bot <token>` header and Gateway IDENTIFY/RESUME frames over TLS. It is not included in interaction callback or webhook-token execution requests.
+- `Webhook` and `GroupDmRecipient` Show output redacts tokens; `FileUpload` Show output excludes uploaded bytes; `RestReply` Show output redacts the response body and sanitizes the bucket. Read `RestReply.body` explicitly when needed and do not log it.
+- Interaction tokens stay in worker job paths in memory. `Delivery` is not printable, and `RunReport.diagnostics_json` contains counters/classifications only.
+- `LogRecord.redacted()` replaces values for credential-like field keys (`token`, `secret`, `authorization`, `password`, `passwd`, `pwd`, `cookie`, `url`, `credential`, `key`, `session`, `bearer`, `signature`, `webhook`, `oauth`, `auth` exact/underscore forms, `authentication`). **Caller-provided `message` text is not automatically sanitized**; keep secrets out of `message`. SDK-emitted messages never include tokens.
+- Raw payload helpers (`Reply.followup_data`, `Reply.edit_original_data`, `DeferredPlan.edit_data`, `Rest.request`, `Rest.request_multipart`, etc.) are the caller's responsibility. Built-in message builders disable automatic mentions with `allowed_mentions: {"parse": []}`; raw payloads must do the same when needed.
+- Do not commit `.env` files, tokens, private server/channel IDs, personal filesystem paths, unsanitized logs or local stores. Use the GitHub noreply address for commit author email when possible.
+
+## Authorization and input validation
+
+- Permission checks fail closed: a missing or malformed `member.permissions` reads as 0. Administrator (`1 << 3`) implies every permission.
+- `/purge`, `/role`, `/channel` and `/thread` require Manage Messages, Manage Roles, Manage Channels and Create Public Threads respectively at runtime and at registration (`default_member_permissions`).
+- Parameterized `ComponentRoute` handlers enforce `require_permission`, route `Check`s, module and route guards, module and route middleware, module failure handlers and `owner_param` before the handler runs. Exact component routes registered with `Client.on` or `CommandModule.component` rely on module guards or handler checks.
+- Autocomplete evaluates the parent slash command's permission, guards, `Check`s and middleware before the autocomplete route.
+- `Client.interaction_scope` can restrict inbound interactions to one guild/channel; invalid scope IDs fail closed.
+- REST paths reject traversal, C0/C1 control characters and backslashes; webhook tokens reject path/query characters; `Rest.get_cached` does not cache `/webhooks/` or `/interactions/` paths; `GatewayTransport.Live` rejects non-Discord or non-`wss://` gateway URLs.
+- Duplicate interactions are ignored using a bounded, time-limited record. A deferred command whose acknowledgement is rejected is never executed.
+- Worker queues, caches, rate books, tasks, deferred plans, `StateStore` and collector registration are bounded (`MAX_COLLECTORS` = 256). `StateStore` is in-memory only; cleared rows are zeroed.
+- `sanitize_terminal` strips C0/C1 controls, DEL, bidi controls, zero-width/format controls and line/paragraph separators, and normalizes invalid UTF-8 while preserving printable Unicode. CLI output sanitizes API-derived text and successful response bodies.
+
+## Dependency and release integrity
+
+- Blood 0.0.24 is required. The workspace uses official `.Blood` packages pinned in `package.lock`; the historical `vendor/blood-6e78ffe/` snapshot is preserved for reference and attribution and is not part of the workspace build.
+- The SDK, examples and tests are Blood-native and require no external language runtime.
+- Source archives exclude binaries, credentials and local stores. Windows packages contain the compiled `bdiscord.exe` and `showcase.exe` binaries, source workspace, documentation, examples and licenses.
+- Release artifacts are published with `SHA256SUMS`. Verify checksums before use:
+  - PowerShell: `Get-FileHash <file> -Algorithm SHA256`
+  - Linux/macOS: `sha256sum -c SHA256SUMS`
+
+## Known limitations
+
+- **TLS/crypto are unaudited:** Blood's `pkg/tls` is pre-alpha. Use an isolated development application and a private guild; do not use production credentials or administrator grants.
+- No HTTP interaction signature verification, OAuth2 command permissions or voice/DAVE support is claimed.
+- Live verification is Windows x86-64 only; live Linux networking is unverified. GitHub Actions is not currently running for this repository.
+- Caller-provided log messages and raw payloads are not automatically sanitized or mention-limited.
+- Live permission denial was verified in a temporary DM with the authorized user because the test guild owner has administrator permissions; no roles were changed and the DM channel remains empty. Live mid-run per-task cancellation was not verified.
+- No arbitrary background callbacks or forced termination are provided; scheduled work is declarative and cancellation is cooperative.
+
+## Historical privacy note
+
+The published `v0.13.0-preview` documentation and release assets included a private test category identifier and mixed-encoding documentation. Current documentation redacts the identifier and is valid UTF-8; published releases and Git history were not rewritten or deleted. Some historical merge commits use a personal author email address; future commits should use the GitHub noreply address. Do not repeat private identifiers or personal contact details in issues, pull requests or logs.

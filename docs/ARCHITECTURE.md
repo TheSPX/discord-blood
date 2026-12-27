@@ -1,40 +1,83 @@
 # Architecture
 
-The 0.9.0 preview routes Gateway deliveries through Client.dispatch_at with a DispatchState owned by StreamState. Interaction deduplication precedes dispatch. Module checks run before observers and the single responder. The queue and callback workers remain separate. The reminder scheduler runs after heartbeat processing on an established connection and only attempts nonblocking admission to the message queue. Command list comparison and REST writes run outside the Gateway loop. See [Workshop](WORKSHOP.md).
+Discord Blood is a Blood-native Discord SDK and bot CLI. The 0.13.1 hotfix keeps the 0.13.0 architecture and hardens authorization, input validation, logging and transport boundaries.
+
+Gateway deliveries are routed through `Client.dispatch_at` with a `DispatchState` owned by `StreamState`. Interaction deduplication precedes dispatch. Slash/context routes evaluate permission, route checks, guards, middleware, cooldown and then the handler. Parameterized `ComponentRoute` handlers evaluate permission, route checks, module guards, module middleware, route guards, route middleware, ownership and then the handler. Autocomplete evaluates the parent slash command's permission, guards, checks and middleware before the autocomplete route. The callback and delivery workers remain separate bounded queues. The reminder and task schedulers run after heartbeat processing on an established connection and only attempt non-blocking admission to the message queue. Command list comparison and REST writes run outside the Gateway loop.
 
 | Module | Responsibility |
 |---|---|
-| `views.blood` | Owner-bound panels held by the Gateway dispatch state |
-| `forms.blood` | Input parsing and modal schemas |
-| `worker_limits.blood` | Shared per-run cooldowns with no lock held across network calls |
-| `client.blood` | `Client` (routes, prefix, intents), `Event`, `Reply`, dispatch, slash metadata |
-| `gateway.blood` | WebSocket session: identify/resume, heartbeat, reconnect decisions, built-in handlers |
-| `transport.blood` | Injectable `GatewayTransport` service and `GatewayTransport.Live` (`http.WsConn`) layer; mutex held only around connection slots; structured `GatewayTransportErrorKind` classification (`Timeout`, `Closed`, `Transport`, `Protocol`, `Fatal`) with redacted details |
+| `client.blood` | `Client`, `ClientConfig`, `Event`, `Reply`, route registration, dispatch, slash metadata, interaction scope |
+| `events.blood` | Voice-state and presence event models |
+| `context.blood` | Typed `CommandContext`/`EventContext`, `CommandOptions`, `CommandError`, `Check`, `Middleware`, `ComponentRoute`, `DeferredPlan`, `RestAction` validation |
+| `state.blood` | Fixed-size lock-protected `StateStore` (32 entries, 32-byte keys, 128-byte values); cleared rows are zeroed |
+| `modules.blood` | `CommandModule`, module guards/middleware/failure handlers, route policy preservation, cooldowns, dispatch locking, component route matching |
+| `views.blood` | Owner-bound in-memory pagers held by `DispatchState` |
+| `forms.blood` | Modal schema and submission validation |
+| `listeners.blood` | Observers, typed event references and subscriptions |
+| `stream.blood` | Event ingestion, collectors, display-name cache, REST epoch bridge |
+| `gateway.blood` | Gateway WebSocket loop: identify/resume, heartbeat, reconnect decisions, built-in handlers, trusted resume URL validation |
 | `session.blood` | Deterministic `GatewaySession` state machine and `RunReport` (including identifier-free `diagnostics_json`) |
+| `transport.blood` | Injectable `GatewayTransport` service and `GatewayTransport.Live` (`http.WsConn`); mutex held only around connection slots; closed slots removed; structured redacted errors |
 | `workers.blood` | Bounded acknowledgement and delivery workers (channels) |
-| `automod.blood` | AutoModeration models, builders, constants and REST endpoints |
+| `delivery.blood` | Thread-safe delivery counters and unfinished-work accounting |
+| `worker_limits.blood` | Shared per-run rate books with no lock held across network calls |
+| `api.blood` | `Rest` facade, cache, rate book, registration, start helpers, multipart requests with optional audit reason |
+| `discord.blood` | REST transport, path validation, JSON helpers, payload builders, terminal sanitization, redacted `RestReply` Show |
+| `ratelimit.blood` | Rate-limit header parsing, fractional delays, jittered backoff |
+| `cache.blood` | Bounded TTL `Cache` |
+| `limits.blood` | Per-client `RateBook` and snapshot merge |
+| `logging.blood` | `LogLevel`, `LogRecord`, `Logger`, credential-key redaction, diagnostics |
+| `tasks.blood` | Bounded declarative `TaskSpec` scheduler |
+| `schedule.blood` | Bounded in-memory reminders |
+| `lifecycle.blood` | Configuration validation, lifecycle hooks and cooperative `RunControl` |
+| `permissions.blood` | Permission bits, `has_permission`, `valid_id`, command permissions |
+| `purge.blood` | Snowflake age checks and single-vs-bulk purge planning |
+| `interactions.blood` | Bounded duplicate interaction tracking and acknowledgement acceptance |
+| `builders.blood` | `EmbedBuilder`, `RowBuilder`, `ModalBuilder`, `PanelBuilder`, `SlashBuilder`, `ContextMenuBuilder`, `MessageBuilder` |
+| `messages.blood` | Classic `Card` and single-input modal helper |
+| `attachments.blood` | `Attachment`, `FileUpload`, multipart uploads and kept-attachment edits |
+| `webhooks.blood` | Webhook execution/management with token redaction and token validation |
+| `management.blood` | Guild/channel/member/role management, overwrites and hierarchy helpers |
+| `moderation.blood` | Bans, bulk bans, timeouts, pruning and bulk deletion |
+| `audit.blood` | Typed audit-log parsing |
+| `automod.blood` | AutoModeration models, builders and endpoints |
 | `guild_settings.blood` | Welcome screen, widgets, vanity URL, templates, onboarding, integrations and incidents |
 | `stage_soundboard.blood` | Stage instances, soundboard sounds, application emojis and sticker packs |
 | `monetization.blood` | Entitlements, SKUs and subscriptions |
-| `channels.blood` | Channel extras: computed member/role permissions, voice status, channel following and Group DM recipients |
-| `audit.blood` | Typed audit-log parsing using borrowed JSON views |
-| `discord.blood` | REST transport, JSON helpers, payload builders, `slash_commands_json` |
-| `ratelimit.blood` | Rate-limit header parsing, fractional delays, jittered backoff |
-| `api.blood` | `Rest` facade (send/edit/delete/react, `get_cached`), `Client.register`, `Client.start` |
-| `messages.blood` | `Card` (classic embed + buttons + select) and single-input `modal()` |
-| `builders.blood` | `EmbedBuilder`, `RowBuilder`, `ModalBuilder`, `PanelBuilder` (Components V2), `SlashBuilder` |
-| `cache.blood` | Bounded TTL `Cache` |
-| `permissions.blood` | Permission bits, `has_permission`, `valid_id`, command permissions |
-| `purge.blood` | Snowflake age checks and single-vs-bulk purge planning |
-| `interactions.blood` | Duplicate interaction tracking, ack acceptance |
-| `main.blood` | CLI (`bdiscord`) over the same library |
+| `channels.blood` | Channel/message reads, pins, typing, crossposting, thread members, computed permissions, voice status, following and Group DM recipients |
+| `threads.blood` | Threads and forum posts |
+| `polls.blood` | Polls and voters |
+| `reactions.blood` | Reaction management |
+| `invites.blood` | Invite lookup, creation, deletion and listing |
+| `expressions.blood` | Guild emoji and sticker management, including hardened sticker multipart creation |
+| `scheduled_events.blood` | Scheduled events and subscribers |
+| `sync.blood` | Read-before-write command synchronization |
+| `cluster.blood` | Shard start gate, discovery parsing and retry policy |
+| `models.blood` | Guild, channel, member, role, message, permission and `ApiError` models |
+| `main.blood` | CLI command implementations and tests (library package) |
+| `apps/bdiscord-cli/main.blood` | Process entry point for the `bdiscord` executable |
+| `apps/bdiscord-bench/bench.blood` | Native benchmarks for SDK hot paths |
 
-Handlers are named Blood functions (`fn(Event) -> Reply`) stored in `Client.routes`; a reply is a
-`Reply` (message data, kind 4/7/9, optional channel). Dispatch is linear in routes, which keeps
-the API small and readable.
+## Dispatch and authorization
+
+- **Slash/context routes:** permission bitfield, route `Check`s, guards, middleware, cooldown, handler, reply validation. A denied route returns a private error before observers run.
+- **Parameterized component routes:** permission mask, route `Check`s, module guards, module middleware, route guards, route middleware, `owner_param`, handler, reply validation. `Client.mount` copies module guards, middleware and failure handler onto each component route while preserving route-level guards and middleware after module-level ones. Custom-id parameters are routing data only; handlers must still verify resource ownership and authorization through server-side lookups.
+- **Exact component routes:** `Client.on` / `CommandModule.component` routes use the normal route path; module guards and middleware apply when mounted through a module.
+- **Autocomplete:** parent slash permission, guards, `Check`s and middleware are evaluated before the autocomplete route; cooldown is not consumed by autocomplete.
+- **Pagers:** `db:p:` button clicks are owner/guild/channel/origin/message-bound and handled before module routes, permission checks, cooldowns and observers.
 
 ## Following a deferred reply
 
-The callback worker acknowledges the interaction before handing the job to the work queue. A full queue skips the command and triggers a “Busy” edit. Both edit paths use `deliver_edit` in [workers.blood](../apps/bdiscord/workers.blood). [DeliveryMetrics](../apps/bdiscord/delivery.blood) records the acknowledgement and edit separately. A single interaction can therefore have a successful acknowledgement, a saturated queue and a failed edit.
+The callback worker acknowledges the interaction before handing the job to the work queue. A full queue skips the command and triggers a "Busy" edit. Both edit paths use `deliver_edit` in [workers.blood](../apps/bdiscord/workers.blood). [DeliveryMetrics](../apps/bdiscord/delivery.blood) records the acknowledgement and edit separately. A single interaction can therefore have a successful acknowledgement, a saturated queue and a failed edit.
 
-The rate book uses the latest applicable deadline across the direct route, mapped bucket and global limit. An in-flight response can reveal a bucket after a route has already received a 429. Keeping the direct deadline effective prevents an early retry.
+The rate book uses the latest applicable deadline across the direct route, mapped bucket and global limit. `Rest.perform` observes every attempt, including a 429 that is later retried, so shared books do not miss cooldowns. An in-flight response can reveal a bucket after a route has already received a 429; keeping the direct deadline effective prevents an early retry.
+
+## Security boundaries
+
+- The bot token is read from the configured environment variable and is sent only in the `Authorization` header and Gateway IDENTIFY/RESUME frames over TLS. It is not written to files or logs by the SDK.
+- Interaction tokens stay in worker job paths in memory; `Delivery` is not printable and `RunReport` diagnostics contain counters only. `RestReply` Show redacts the response body and sanitizes the bucket.
+- `LogRecord.redacted()` redacts credential-like field keys; caller-provided `message` text is not automatically sanitized. Raw payload helpers (`Reply.followup_data`, `edit_original_data`, `DeferredPlan.edit_data`, `Rest.request`, etc.) are the caller's responsibility.
+- `sanitize_terminal` strips C0/C1 controls, DEL, bidi controls, zero-width/format controls and line/paragraph separators, and normalizes invalid UTF-8 while preserving printable Unicode; CLI output sanitizes API-derived text and successful response bodies.
+- REST paths reject traversal, C0/C1 control characters and backslashes; webhook tokens reject path/query characters; `Rest.get_cached` does not cache `/webhooks/` or `/interactions/` paths; `GatewayTransport.Live` rejects non-Discord or non-`wss://` gateway URLs.
+- `StateStore` is fixed-size in-memory; collectors are capped at `MAX_COLLECTORS` (256); worker queues, caches, rate books, tasks and deferred plans are bounded.
+- `pkg/tls` is unaudited. There is no HTTP interaction signature verification, OAuth2 command permissions or voice/DAVE support.

@@ -1,31 +1,38 @@
 # Discord Blood SDK
 
-**0.13.0 preview candidate** — [Install](INSTALL.md) — [Quickstart](QUICKSTART.md) — [API](API.md) — [Compatibility](COMPATIBILITY.md) — [Roadmap](ROADMAP.md) — [Upgrade](MIGRATION.md) — [Tests](TESTING.md) — [Live verification](LIVE-VERIFICATION.md) — [0.13.0 release notes](release-notes-0.13.0-preview.md)
+**v0.13.1-preview â€” security and repository quality hotfix**
 
-[New in 0.9 Â· Studio and recovery](STUDIO.md)
+[Overview](../README.md) Â· [Install](INSTALL.md) Â· [Quickstart](QUICKSTART.md) Â· [API](API.md) Â· [Architecture](ARCHITECTURE.md) Â· [Compatibility](COMPATIBILITY.md) Â· [Roadmap](ROADMAP.md) Â· [Upgrade](MIGRATION.md) Â· [Tests](TESTING.md) Â· [Performance](PERFORMANCE.md) Â· [Live verification](LIVE-VERIFICATION.md) Â· [History](history/README.md) Â· [Security](../SECURITY.md) Â· [Contributing](../CONTRIBUTING.md) Â· [Changelog](../CHANGELOG.md)
+
+> **Status:** `v0.13.1-preview` is the current published security and repository quality hotfix pre-release on top of `v0.13.0-preview`. The previous `v0.13.0-preview` release remains available. See the [project overview](../README.md) and [0.13.1 release notes](release-notes-0.13.1-preview.md).
 
 ## Choose a starting point
 
 | Goal | Guide |
 | --- | --- |
+| Read the project overview | [README](../README.md) |
 | Install the SDK in an independent project | [Installation](INSTALL.md) |
-| Learn the 0.13.0 SDK features | [Quickstart](QUICKSTART.md) |
-| Try the 0.13.0 features offline | [Developer-experience tour](../examples/dx-tour/main.blood) |
+| Learn the 0.13 SDK features | [Quickstart](QUICKSTART.md) |
+| Try the 0.13 features offline | [Developer-experience tour](../examples/dx-tour/main.blood) |
 | Review live soak requirements | [Live verification checklist](LIVE-VERIFICATION.md) |
 | Try a complete bot without credentials | [Community notice board](WORKSHOP.md) |
 | Read the implementation | [Workshop source](../apps/hello/workshop.blood) |
 | Add commands and handlers | [Client package](../apps/bdiscord/README.md) |
+| Understand the module layout | [Architecture](ARCHITECTURE.md) |
 | Upgrade an existing application | [Migration](MIGRATION.md) |
-| Review the previous release | [0.8.0-preview notes](release-notes-0.8.0-preview.md) |
-| Review the current candidate | [0.12.1 hotfix notes](release-notes-0.12.1-preview.md) |
+| Review the 0.13.0 release | [0.13.0-preview notes](release-notes-0.13.0-preview.md) |
+| Review the 0.13.1 hotfix changes | [Changelog](../CHANGELOG.md) Â· [0.13.1-preview release notes](release-notes-0.13.1-preview.md) |
 | Try management, moderation and attachments offline | [Management tour](../examples/management-tour/main.blood) |
 | Build a paged guide and a feedback form | [Studio](STUDIO.md) |
+| Review GitHub presentation notes | [GitHub presentation](GITHUB-PRESENTATION.md) |
+| Review historical reports and verification records | [History](history/README.md) |
+| Report a security issue | [Security policy](../SECURITY.md) |
 
 ## Run your first example
 
 Install Blood 0.0.24 and a native linker. Extract the workspace to its own directory. Run these commands from the folder containing `workspace.blood`.
 
-```
+```sh
 blood build --dev apps/hello -o showcase
 ./showcase --demo
 ./showcase --plan 4 2 4
@@ -65,4 +72,4 @@ For registration set `DISCORD_APPLICATION_ID` and `DISCORD_GUILD_ID` alongside `
 
 ## Before deployment
 
-Read the [testing record](TESTING.md) and [known limitations](API.md). In particular, budget coordination is process-local and rate tracking belongs to each retained REST client. Stage multi-shard sessions separately from any existing deployment of the same bot.
+Read the [testing record](TESTING.md), [security policy](../SECURITY.md) and [known limitations](API.md). In particular, budget coordination is process-local and rate tracking belongs to each retained REST client. Stage multi-shard sessions separately from any existing deployment of the same bot. Blood's TLS implementation is unaudited; use an isolated development application and guild.

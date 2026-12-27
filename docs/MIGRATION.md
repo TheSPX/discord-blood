@@ -1,4 +1,19 @@
-# Migrating to 0.13.0 (preview candidate)
+# Migration guide
+
+## Migrating to 0.13.1 (preview hotfix)
+
+0.13.1 is a security and repository quality hotfix on top of 0.13.0-preview. Existing calls keep working; public API changes are additive. Blood 0.0.24 is required.
+
+- `ComponentRoute` gained defaulted `guards`, `middleware` and `failure_handler` fields. `Client.mount` copies module guards, middleware and failure handlers onto parameterized component routes, preserving route-level guards and middleware after module-level ones; direct routes keep existing behavior.
+- Autocomplete now evaluates the parent slash command's `Check`s and middleware.
+- `Rest.request_multipart_reason` is new; `Rest.create_sticker` uses it to send `StickerCreate.reason` and rejects CR/LF/boundary injection in sticker multipart fields.
+- `LogRecord.redacted()` redacts additional credential-like keys (`key`, `session`, `bearer`, `signature`, `webhook`, `oauth`, `passwd`, `pwd`, `auth` exact/underscore forms, `authentication`). Caller-provided `message` text remains unsanitized.
+- `RestReply` keeps `std.Show` but redacts `body` and sanitizes the bucket; read `reply.body` explicitly when needed.
+- `sanitize_terminal` strips C0/C1, bidi, zero-width/format and line-separator controls, and normalizes invalid UTF-8 while preserving printable Unicode; CLI output sanitizes API-derived text.
+- `GatewayTransport.Live` removes closed connection slots and rejects untrusted gateway URLs; `Rest.perform` observes every rate-limit attempt; REST path validation rejects C0/C1 controls and webhook-token validation is stricter; `Rest.get_cached` skips `/webhooks/` and `/interactions/`; cleared `StateStore` rows are zeroed; `Client.collect` is capped at `MAX_COLLECTORS` (256).
+- All 492 v0.13.0-preview tests remain present; 15 new security regression tests bring the suite to 507. No dependency changes.
+
+## Migrating to 0.13.0 (preview candidate)
 
 0.13.0 is additive for 0.12.1 applications. Existing calls keep working; new public struct fields have defaults. Blood 0.0.24 is required.
 
@@ -14,7 +29,7 @@
 - **Tests/benchmarks:** 485 baseline tests from the M5–M6 checkpoint remain present; M7/M8 adds meaningful regression tests. Benchmarks are recorded in `docs/performance-baseline-0.13.0-m6.json` and `docs/PERFORMANCE.md`.
 - **Not included:** no reference bot, no voice/DAVE, no OAuth2 command permissions, no HTTP interaction signature verification, no TLS/crypto audit, and no live soak verification without separate authorization.
 
-# Migrating to 0.12.1 (preview hotfix)
+## Migrating to 0.12.1 (preview hotfix)
 
 0.12.1 is a focused Gateway reliability hotfix and is source-compatible with 0.12.0.
 
@@ -24,7 +39,7 @@
 - Fatal Gateway close codes remain `GatewayEvent.Closed` and are classified by `GatewaySession.on_close`.
 - No other public API changes; all 435 v0.12.0 tests remain present and 6 Gateway regression tests were added.
 
-# Migrating to 0.12.0 (preview)
+## Migrating to 0.12.0 (preview)
 
 0.12.0 is additive for 0.11.0 applications. Existing calls keep working; new struct fields have defaults and new REST functions are additive. Blood 0.0.24 is required.
 
@@ -40,7 +55,7 @@
 - **Channels:** `Rest.channel_member_permissions`, `Rest.channel_role_permissions`, `Rest.set_voice_status`, `Rest.follow_channel` (`FollowedChannel`), `Rest.add_group_recipient` and `Rest.remove_group_recipient` are new. `Rest.add_group_recipient` takes a `GroupDmRecipient` struct (`user`, `access_token`, `nick`) instead of four adjacent string arguments. `VOICE_CHANNEL_STATUS_UPDATE` is decoded into `Event.channel`/`guild`/`text`.
 - **Packaging:** the library/CLI split and official `.Blood` dependency model are unchanged. Independent projects install with `blood pkg add github:ayoubboto/discord-blood@v0.12.0-preview --path apps/bdiscord`.
 
-# Migrating to 0.11.0 (preview)
+## Migrating to 0.11.0 (preview)
 
 0.11.0 is additive. Existing 0.10 calls keep working; new struct fields have defaults and new REST functions are additive.
 
@@ -55,7 +70,7 @@
 - **Additional coverage:** `Invite`, `Emoji`, `Sticker`, `ThreadMember`, `Rest.channel`, `Rest.message`, `Rest.messages`, pins, typing, crossposting and thread-member endpoints are additive. `ThreadEdit` gained optional `rate_limit_per_user` and `applied_tags`.
 - **Packaging:** the library/CLI split and official `.Blood` dependency model from 0.10.0 are unchanged. Independent projects install with `blood pkg add github:ayoubboto/discord-blood@v0.11.0-preview --path apps/bdiscord`.
 
-# Migrating to 0.10.0 (packaging)
+## Migrating to 0.10.0 (packaging)
 
 The SDK library and the CLI entry point are now separate packages:
 
@@ -66,7 +81,7 @@ The SDK library and the CLI entry point are now separate packages:
 - The historical vendored `std/` and `pkg/` snapshot from Blood commit `6e78ffe` was moved to `vendor/blood-6e78ffe/` and is not part of the workspace build. It is preserved for reference and upstream notices. Blood 0.0.22 auto-detects a root `std/` directory and then rejects the official `.Blood` packages, so the snapshot cannot stay at the workspace root while using official packages.
 - Independent projects install the library with `blood pkg add github:ayoubboto/discord-blood@v0.10.0-preview --path apps/bdiscord`; see [Installation](INSTALL.md). No `allow_ffi`, `ffi` declaration or `std.os.Libc` is needed in the consumer.
 
-# Migrating to 0.10.0 (Milestone 2 additions)
+## Migrating to 0.10.0 (Milestone 2 additions)
 
 Milestone 2 is additive. Existing `Client { ... }`, `Reply { ... }`, `Delivery { ... }`, `Route { ... }` and `CommandModule` usage keeps working because new fields have defaults.
 
@@ -77,7 +92,7 @@ Milestone 2 is additive. Existing `Client { ... }`, `Reply { ... }`, `Delivery {
 - `Client.register_global`/`sync_global` are additive; `sync_guild` keeps its existing behaviour.
 - `CommandModule.on_failure` takes precedence over `Client.on_failure` for routes owned by that module.
 
-# Migrating to 0.10.0 (Milestone 3 additions)
+## Migrating to 0.10.0 (Milestone 3 additions)
 
 Milestone 3 is additive. Existing `Message`, `Channel`, `Event`, `Collector`, `PanelBuilder` and `SlashBuilder` usage keeps working because new fields have defaults.
 
@@ -89,7 +104,7 @@ Milestone 3 is additive. Existing `Message`, `Channel`, `Event`, `Collector`, `P
 - `Message` gained `poll` and `reactions`; `Channel` gained forum fields; `Event` gained `thread_data`/`poll_data` and typed accessors. Existing struct literals keep working because the new fields have defaults.
 - Guild/member/role management and scheduled events are deferred to 0.11.0.
 
-# Migrating to 0.9.0
+## Migrating to 0.9.0
 
 Rebuild both apps using Blood 0.0.22. The new fields have defaults. Leave Reminder.owner unset and reserve the db:p: component namespace for the SDK. Use a retained DispatchState for pagers. Client.interaction_scope is opt-in and affects only inbound interaction handling. Keep probe_resume disabled for normal runs.
 
@@ -135,13 +150,13 @@ Existing collectors default to messages. For components set kind, custom_id and 
 - Cache entries expire when the supplied clock reaches their deadline. READY, new messages, member joins and reaction changes now advance the cache epoch. Keep the last value returned by Rest.sync_epoch per client and synchronize before a cached read. A changed epoch clears that client's complete cache. High-traffic channels may see more cache misses. The cache is local to the process.
 - The example now uses the SDK version constant in its live report. No new intents or commands are required.
 
-# 0.4.0 to 0.6.0
+## 0.4.0 to 0.6.0
 
 Use Event.id for acknowledgement and Event.message_ref() for the source message. Expect None for slash commands without source messages. The example now requires --prefix for !quote. The default keeps privileged intents disabled. Re-register the example in a test guild to use /guide. See API.md for standalone shard processes and live testing.
 
-# Migrating from 0.3.0 to 0.4.0 preview
+## Migrating from 0.3.0 to 0.4.0 preview
 
-## 0.4.0 maintenance pass (additive)
+### 0.4.0 maintenance pass (additive)
 
 - `SlashBuilder` now rejects a required option after an optional one. Reorder options (required first) or `.build()` returns an error.
 - New typed accessors `Event.guild_ref()`, `Event.channel_ref()`, `Event.message_ref()` (listeners.blood). Existing `Event.guild`, `Event.channel`, `Event.id` strings are unchanged.
@@ -152,7 +167,7 @@ Keep a named REST instance with `let api = bdiscord.Rest.new(token)`. REST reque
 
 Keep existing command and button handlers. Use `client.slash` for new typed commands. Register changed schemas again in a test guild, especially the CLI purge count and thread permissions. The CLI bulk overwrite replaces existing guild commands.
 
-# Migrating from 0.2.0 to 0.3.0
+## Migrating from 0.2.0 to 0.3.0
 
 Nothing from 0.2.0 was removed.
 

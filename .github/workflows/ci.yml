@@ -14,11 +14,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install the Blood toolchain
         run: |
-          curl -fsSL https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-linux-x86_64.tar.gz -o "$RUNNER_TEMP/blood.tgz"
-          echo "f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b  $RUNNER_TEMP/blood.tgz" | sha256sum -c -
+          curl -fsSL https://github.com/anomalyco/blood/releases/download/v0.0.24/blood-0.0.24-linux-x86_64.tar.gz -o "$RUNNER_TEMP/blood.tgz"
+          echo "e17a873659d8efbc8b772a50fdfda5d4caa34918f03d69b7bbc519028aceda94  $RUNNER_TEMP/blood.tgz" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/blood-sdk"
           tar -xzf "$RUNNER_TEMP/blood.tgz" -C "$RUNNER_TEMP/blood-sdk"
           echo "$RUNNER_TEMP/blood-sdk" >> "$GITHUB_PATH"
@@ -51,7 +51,7 @@ jobs:
           git config user.name ci
           git add -A
           git commit -q -m "ci package snapshot"
-          git tag v0.10.0-preview-ci
+          git tag v0.13.1-preview-ci
           cd "$RUNNER_TEMP"
           blood new mybot
           cd mybot
@@ -68,14 +68,14 @@ jobs:
               ]
           }
           EOF
-          blood pkg add "file://$RUNNER_TEMP/pkg-src" --tag v0.10.0-preview-ci --path apps/bdiscord
+          blood pkg add "file://$RUNNER_TEMP/pkg-src" --tag v0.13.1-preview-ci --path apps/bdiscord
           cat > package.blood <<EOF
           Package {
               name: "mybot"
               version: "0.1.0"
               entry: "mybot.main"
               deps: [
-                  Dep { name: "bdiscord", source: .Git { url: "file://$RUNNER_TEMP/pkg-src", tag: "v0.10.0-preview-ci", path: "apps/bdiscord" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+                  Dep { name: "bdiscord", source: .Git { url: "file://$RUNNER_TEMP/pkg-src", tag: "v0.13.1-preview-ci", path: "apps/bdiscord" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
               ]
               grants: [
                   Grant { via: ["bdiscord", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
@@ -119,14 +119,14 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install the Blood toolchain
         shell: pwsh
         run: |
           $zip = Join-Path $env:RUNNER_TEMP "blood.zip"
-          Invoke-WebRequest -Uri "https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-windows-x86_64.zip" -OutFile $zip
+          Invoke-WebRequest -Uri "https://github.com/anomalyco/blood/releases/download/v0.0.24/blood-0.0.24-windows-x86_64.zip" -OutFile $zip
           $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($hash -ne "52292dd17861f8f33edab7b8f395e52487d184c5da01c6e2392d2cb2132cfbff") {
+          if ($hash -ne "4ccd1918b849cb54553112a2b00e8241a4e9b2b5f195dd6adef20937a86e1ab2") {
             throw "Blood toolchain hash mismatch: $hash"
           }
           Expand-Archive -Path $zip -DestinationPath (Join-Path $env:RUNNER_TEMP "blood-sdk") -Force
@@ -159,7 +159,7 @@ jobs:
           git config user.name ci
           git add -A
           git commit -q -m "ci package snapshot"
-          git tag v0.10.0-preview-ci
+          git tag v0.13.1-preview-ci
           Pop-Location
           $bot = Join-Path $env:RUNNER_TEMP "mybot"
           blood new $bot
@@ -178,14 +178,14 @@ jobs:
           }
           '@ | Set-Content package.blood -Encoding utf8
           $url = "file:///" + ($pkg -replace '\\', '/')
-          blood pkg add $url --tag v0.10.0-preview-ci --path apps/bdiscord
+          blood pkg add $url --tag v0.13.1-preview-ci --path apps/bdiscord
           @"
           Package {
               name: "mybot"
               version: "0.1.0"
               entry: "mybot.main"
               deps: [
-                  Dep { name: "bdiscord", source: .Git { url: "$url", tag: "v0.10.0-preview-ci", path: "apps/bdiscord" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+                  Dep { name: "bdiscord", source: .Git { url: "$url", tag: "v0.13.1-preview-ci", path: "apps/bdiscord" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
               ]
               grants: [
                   Grant { via: ["bdiscord", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
@@ -232,11 +232,11 @@ jobs:
     continue-on-error: true
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install the Blood toolchain
         run: |
-          curl -fsSL https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-linux-x86_64.tar.gz -o "$RUNNER_TEMP/blood.tgz"
-          echo "f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b  $RUNNER_TEMP/blood.tgz" | sha256sum -c -
+          curl -fsSL https://github.com/anomalyco/blood/releases/download/v0.0.24/blood-0.0.24-linux-x86_64.tar.gz -o "$RUNNER_TEMP/blood.tgz"
+          echo "e17a873659d8efbc8b772a50fdfda5d4caa34918f03d69b7bbc519028aceda94  $RUNNER_TEMP/blood.tgz" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/blood-sdk"
           tar -xzf "$RUNNER_TEMP/blood.tgz" -C "$RUNNER_TEMP/blood-sdk"
           echo "$RUNNER_TEMP/blood-sdk" >> "$GITHUB_PATH"
@@ -246,7 +246,7 @@ jobs:
         run: blood bench apps/bdiscord-bench --samples 5 --min-ms 100 --json > bench-results.json
       - name: Upload benchmark results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: bench-results
           path: bench-results.json
