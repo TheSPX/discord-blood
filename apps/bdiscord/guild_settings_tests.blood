@@ -17,7 +17,7 @@ priv fn gs_vanity_json() -> str {
 }
 
 priv fn gs_template_json() -> str {
-    r#"{"code":"hgM48av5Q69A","name":"Friends","description":"","usage_count":49605,"creator_id":"132837293881950208","creator":{"id":"132837293881950208","username":"hoges"},"created_at":"2020-04-02T21:10:38+00:00","updated_at":"2020-05-01T17:57:38+00:00","source_guild_id":"678070694164299796","serialized_source_guild":{"name":"Friends"},"is_dirty":false}"#
+    r#"{"code":"fixture-code","name":"Friends","description":"","usage_count":49605,"creator_id":"100000000000000001","creator":{"id":"100000000000000001","username":"fixture-user"},"created_at":"2020-04-02T21:10:38+00:00","updated_at":"2020-05-01T17:57:38+00:00","source_guild_id":"100000000000000002","serialized_source_guild":{"name":"Friends"},"is_dirty":false}"#
 }
 
 priv fn gs_onboarding_json() -> str {
@@ -92,8 +92,8 @@ test "vanity URL and guild templates parse and validate" {
     assert vanity.code == "abc" && vanity.uses == 12u64
     let .Ok(td) = decode_json(gs_template_json()) else { assert false; return }
     let .Some(t) = GuildTemplate.parse(td) else { assert false; return }
-    assert t.code == "hgM48av5Q69A" && t.name == "Friends" && t.usage_count == 49605u64
-    assert t.creator_id == "132837293881950208" && t.creator.contains("hoges")
+    assert t.code == "fixture-code" && t.name == "Friends" && t.usage_count == 49605u64
+    assert t.creator_id == "100000000000000001" && t.creator.contains("fixture-user")
     assert t.serialized_source_guild.contains("Friends") && !t.is_dirty
     let e = GuildTemplateEdit.new()
     e.name = .Some("Renamed")
@@ -177,11 +177,11 @@ test "guild settings endpoints use documented routes and audit reasons" {
         http.ClientStubCtrl.on_get("/api/v10/guilds/2/widget.json", 200, gs_widget_json())
         http.ClientStubCtrl.on_get("/api/v10/guilds/2/vanity-url", 200, gs_vanity_json())
         http.ClientStubCtrl.on_get("/api/v10/guilds/2/templates", 200, "[${gs_template_json()}]")
-        http.ClientStubCtrl.on_get("/api/v10/guilds/templates/hgM48av5Q69A", 200, gs_template_json())
+        http.ClientStubCtrl.on_get("/api/v10/guilds/templates/fixture-code", 200, gs_template_json())
         http.ClientStubCtrl.on_post("/api/v10/guilds/2/templates", 200, gs_template_json())
-        http.ClientStubCtrl.on_put("/api/v10/guilds/2/templates/hgM48av5Q69A", 200, gs_template_json())
-        http.ClientStubCtrl.on_patch("/api/v10/guilds/2/templates/hgM48av5Q69A", 200, gs_template_json())
-        http.ClientStubCtrl.on_delete("/api/v10/guilds/2/templates/hgM48av5Q69A", 200, gs_template_json())
+        http.ClientStubCtrl.on_put("/api/v10/guilds/2/templates/fixture-code", 200, gs_template_json())
+        http.ClientStubCtrl.on_patch("/api/v10/guilds/2/templates/fixture-code", 200, gs_template_json())
+        http.ClientStubCtrl.on_delete("/api/v10/guilds/2/templates/fixture-code", 200, gs_template_json())
         http.ClientStubCtrl.on_get("/api/v10/guilds/2/onboarding", 200, gs_onboarding_json())
         http.ClientStubCtrl.on_put("/api/v10/guilds/2/onboarding", 200, gs_onboarding_json())
         http.ClientStubCtrl.on_get("/api/v10/guilds/2/integrations", 200, "[${gs_integration_json()}]")
@@ -208,18 +208,18 @@ test "guild settings endpoints use documented routes and audit reasons" {
         assert vanity.uses == 12u64
         let .Ok(templates) = api.guild_templates("2") else { assert false; return }
         assert templates.len() == 1u64
-        let .Ok(template) = api.guild_template("hgM48av5Q69A") else { assert false; return }
+        let .Ok(template) = api.guild_template("fixture-code") else { assert false; return }
         assert template.name == "Friends"
         let .Ok(created) = api.create_guild_template("2", "New", "Desc") else { assert false; return }
-        assert created.code == "hgM48av5Q69A"
-        let .Ok(synced) = api.sync_guild_template("2", "hgM48av5Q69A") else { assert false; return }
+        assert created.code == "fixture-code"
+        let .Ok(synced) = api.sync_guild_template("2", "fixture-code") else { assert false; return }
         assert synced.name == "Friends"
         let te = GuildTemplateEdit.new()
         te.name = .Some("Renamed")
-        let .Ok(modified) = api.modify_guild_template("2", "hgM48av5Q69A", te) else { assert false; return }
+        let .Ok(modified) = api.modify_guild_template("2", "fixture-code", te) else { assert false; return }
         assert modified.name == "Friends"
-        let .Ok(deleted) = api.delete_guild_template("2", "hgM48av5Q69A") else { assert false; return }
-        assert deleted.code == "hgM48av5Q69A"
+        let .Ok(deleted) = api.delete_guild_template("2", "fixture-code") else { assert false; return }
+        assert deleted.code == "fixture-code"
         let .Ok(onboarding) = api.onboarding("2") else { assert false; return }
         assert onboarding.enabled && onboarding.prompts.len() == 1u64
         let oe = OnboardingEdit.new()
