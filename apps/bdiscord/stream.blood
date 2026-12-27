@@ -175,6 +175,7 @@ pub fn invalidates_rest_cache(t: str) -> bool {
         || t == "GUILD_EMOJIS_UPDATE" || t == "GUILD_STICKERS_UPDATE"
         || t == "ENTITLEMENT_CREATE" || t == "ENTITLEMENT_UPDATE" || t == "ENTITLEMENT_DELETE"
         || t == "SUBSCRIPTION_CREATE" || t == "SUBSCRIPTION_UPDATE" || t == "SUBSCRIPTION_DELETE"
+        || t == "VOICE_CHANNEL_STATUS_UPDATE"
 }
 
 /// Per connection. Cache only display names and never message bodies or credentials.

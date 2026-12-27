@@ -642,6 +642,10 @@ pub fn event_from(t: str, d: std.json.Value, prefix: str) -> Option<Event> {
         e.id = json_str(d,"id")
         e.user_id = json_str(d,"user_id")
         e.subscription_data = Subscription.parse(d)
+    } else if t == "VOICE_CHANNEL_STATUS_UPDATE" {
+        e.channel = json_str(d,"id")
+        e.guild = json_str(d,"guild_id")
+        e.text = json_str(d,"status")
     } else if json_field(d,"user") is .Some(u) {
         e.user_id = json_str(u,"id")
         e.user = json_str(u,"username")

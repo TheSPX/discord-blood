@@ -137,3 +137,109 @@ pub fn Thread.member(mut t: Thread, mut api: Rest, user: str) -> Result<ThreadMe
         .None => .Err(ApiError { kind:"parse" }),
     }
 }
+
+@derive(std.Eq, std.Show)
+pub struct FollowedChannel {
+    pub channel_id: str,
+    pub webhook_id: str,
+}
+
+pub fn FollowedChannel.parse(d: std.json.Value) -> Option<FollowedChannel> {
+    let channel_id = json_str(d, "channel_id")
+    let webhook_id = json_str(d, "webhook_id")
+    if !valid_id(channel_id) || !valid_id(webhook_id) { return .None }
+    .Some(FollowedChannel { channel_id: channel_id, webhook_id: webhook_id })
+}
+
+priv fn parse_permissions_reply(r: RestReply) -> Result<u64, ApiError> {
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    let text = json_str(v, "permissions")
+    if text.len() == 0u64 { return .Err(ApiError { kind: "parse" }) }
+    let bits = strict_decimal(text)
+    if bits == 0u64 && text != "0" { return .Err(ApiError { kind: "parse" }) }
+    .Ok(bits)
+}
+
+/// Computed permissions for `user` in `channel`. Requires VIEW_CHANNEL, plus CONNECT for voice
+/// and stage channels. `implicit` applies implicit permission masking for missing VIEW_CHANNEL or
+/// voice/stage CONNECT (default true on Discord; bots are not masked).
+pub fn Rest.channel_member_permissions(mut api: Rest, channel: str, user: str, implicit: bool) -> Result<u64, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(channel) || !valid_id(user) { return .Err(ApiError { kind: "validation" }) }
+    let path = "/channels/${channel}/permissions/member/${user}?implicit=${if implicit { "true" } else { "false" }}"
+    let r = match api.checked("GET", path, "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    parse_permissions_reply(r)
+}
+
+/// Permissions granted by `role` together with `@everyone` in `channel`, applying channel
+/// overwrites. Other roles and member-specific overwrites are not included.
+pub fn Rest.channel_role_permissions(mut api: Rest, channel: str, role: str, implicit: bool) -> Result<u64, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(channel) || !valid_id(role) { return .Err(ApiError { kind: "validation" }) }
+    let path = "/channels/${channel}/permissions/role/${role}?implicit=${if implicit { "true" } else { "false" }}"
+    let r = match api.checked("GET", path, "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    parse_permissions_reply(r)
+}
+
+/// Sets or clears a voice channel's status. Requires SET_VOICE_CHANNEL_STATUS, and additionally
+/// MANAGE_CHANNELS when the current user is not connected to the voice channel.
+pub fn Rest.set_voice_status(mut api: Rest, channel: str, status: Option<str>, reason: str) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(channel) { return .Err(ApiError { kind: "validation" }) }
+    let body = match status {
+        .Some(v) => {
+            if std.text.char_count(v) > 500u64 { return .Err(ApiError { kind: "validation" }) }
+            "{\"status\":${json_string(v)}}"
+        },
+        .None => "{\"status\":null}",
+    }
+    api.checked_reason("PUT", "/channels/${channel}/voice-status", body, optional_reason(reason))
+}
+
+/// Follows an announcement channel into `webhook_channel_id`. Requires MANAGE_WEBHOOKS in the
+/// target channel.
+pub fn Rest.follow_channel(mut api: Rest, channel: str, webhook_channel_id: str, reason: str) -> Result<FollowedChannel, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(channel) || !valid_id(webhook_channel_id) { return .Err(ApiError { kind: "validation" }) }
+    let body = "{\"webhook_channel_id\":${json_string(webhook_channel_id)}}"
+    let r = match api.checked_reason("POST", "/channels/${channel}/followers", body, optional_reason(reason)) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    match FollowedChannel.parse(v) {
+        .Some(f) => .Ok(f),
+        .None => .Err(ApiError { kind: "parse" }),
+    }
+}
+
+@derive(std.Eq, std.Show)
+pub struct GroupDmRecipient {
+    pub user: str,
+    pub access_token: str,
+    pub nick: str = "",
+}
+
+pub fn GroupDmRecipient.new(user: str, access_token: str) -> GroupDmRecipient {
+    GroupDmRecipient { user: user.clone(), access_token: access_token.clone() }
+}
+
+/// Adds a recipient to a Group DM. Discord documents this endpoint as using the user's access
+/// token granted the `gdm.join` scope; the caller supplies that token in `access_token`.
+pub fn Rest.add_group_recipient(mut api: Rest, channel: str, recipient: GroupDmRecipient) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(channel) || !valid_id(recipient.user) || recipient.access_token.len() == 0u64 || std.text.char_count(recipient.nick) > 100u64 { return .Err(ApiError { kind: "validation" }) }
+    let body = if recipient.nick.len() > 0u64 {
+        "{\"access_token\":${json_string(recipient.access_token)},\"nick\":${json_string(recipient.nick)}}"
+    } else {
+        "{\"access_token\":${json_string(recipient.access_token)}}"
+    }
+    api.checked("PUT", "/channels/${channel}/recipients/${recipient.user}", body)
+}
+
+/// Removes a recipient from a Group DM.
+pub fn Rest.remove_group_recipient(mut api: Rest, channel: str, user: str) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(channel) || !valid_id(user) { return .Err(ApiError { kind: "validation" }) }
+    api.checked("DELETE", "/channels/${channel}/recipients/${user}", "")
+}

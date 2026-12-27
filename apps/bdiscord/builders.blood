@@ -1149,6 +1149,12 @@ pub struct MessageBuilder {
     pub suppress_notifications: bool = false,
     pub allowed_mentions: AllowedMentions = AllowedMentions {},
     pub reply_to: str = "",
+    pub forward: bool = false,
+    pub forward_message: str = "",
+    pub forward_channel: str = "",
+    pub forward_guild: str = "",
+    pub sticker_ids: Vec<str> = [],
+    pub shared_client_theme: str = "",
     pub files: Vec<FileUpload> = [],
     pub kept_attachments: Vec<KeptAttachment> = [],
     pub embed_chars: u64 = 0u64,
@@ -1221,9 +1227,9 @@ pub fn MessageBuilder.row(mut m: MessageBuilder, r: RowBuilder) {
 
 pub fn MessageBuilder.panel(mut m: MessageBuilder, p: PanelBuilder) {
     if m.invalid { return }
-    if m.content.len() > 0u64 || m.embeds.len() > 0u64 || m.rows.len() > 0u64 || m.panel.len() > 0u64 || m.poll.len() > 0u64 {
+    if m.content.len() > 0u64 || m.embeds.len() > 0u64 || m.rows.len() > 0u64 || m.panel.len() > 0u64 || m.poll.len() > 0u64 || m.sticker_ids.len() > 0u64 || m.shared_client_theme.len() > 0u64 || m.forward {
         m.invalid = true
-        m.reason = "panel cannot be mixed with content, embeds, rows or polls"
+        m.reason = "panel cannot be mixed with content, embeds, rows, polls, stickers, themes or forwards"
         return
     }
     match panel_components(p, true) {
@@ -1258,12 +1264,105 @@ pub fn MessageBuilder.poll(mut m: MessageBuilder, p: PollBuilder) {
 
 pub fn MessageBuilder.reply_to(mut m: MessageBuilder, message_id: str) {
     if m.invalid { return }
+    if m.forward {
+        m.invalid = true
+        m.reason = "message cannot be both a reply and a forward"
+        return
+    }
     if !valid_id(message_id) {
         m.invalid = true
         m.reason = "invalid reply message id"
         return
     }
     m.reply_to = message_id.clone()
+}
+
+pub fn MessageBuilder.forward(mut m: MessageBuilder, message_id: str, channel_id: str) {
+    if m.invalid { return }
+    if m.reply_to.len() > 0u64 || m.forward {
+        m.invalid = true
+        m.reason = "message already has a reference"
+        return
+    }
+    if m.panel.len() > 0u64 {
+        m.invalid = true
+        m.reason = "panel cannot be mixed with forwards"
+        return
+    }
+    if !valid_id(message_id) || !valid_id(channel_id) {
+        m.invalid = true
+        m.reason = "invalid forward target"
+        return
+    }
+    m.forward = true
+    m.forward_message = message_id.clone()
+    m.forward_channel = channel_id.clone()
+}
+
+pub fn MessageBuilder.forward_in_guild(mut m: MessageBuilder, message_id: str, channel_id: str, guild_id: str) {
+    if m.invalid { return }
+    if m.reply_to.len() > 0u64 || m.forward {
+        m.invalid = true
+        m.reason = "message already has a reference"
+        return
+    }
+    if m.panel.len() > 0u64 {
+        m.invalid = true
+        m.reason = "panel cannot be mixed with forwards"
+        return
+    }
+    if !valid_id(message_id) || !valid_id(channel_id) || !valid_id(guild_id) {
+        m.invalid = true
+        m.reason = "invalid forward target"
+        return
+    }
+    m.forward = true
+    m.forward_message = message_id.clone()
+    m.forward_channel = channel_id.clone()
+    m.forward_guild = guild_id.clone()
+}
+
+pub fn MessageBuilder.sticker(mut m: MessageBuilder, sticker_id: str) {
+    if m.invalid { return }
+    if m.panel.len() > 0u64 {
+        m.invalid = true
+        m.reason = "panel cannot be mixed with stickers"
+        return
+    }
+    if !valid_id(sticker_id) {
+        m.invalid = true
+        m.reason = "invalid sticker id"
+        return
+    }
+    if m.sticker_ids.len() >= 3u64 {
+        m.invalid = true
+        m.reason = "message has more than 3 stickers"
+        return
+    }
+    for id in m.sticker_ids.view_of() {
+        if id == sticker_id {
+            m.invalid = true
+            m.reason = "duplicate sticker id"
+            return
+        }
+    }
+    m.sticker_ids.push(sticker_id.clone())
+}
+
+pub fn MessageBuilder.shared_client_theme(mut m: MessageBuilder, theme: SharedClientTheme) {
+    if m.invalid { return }
+    if m.panel.len() > 0u64 {
+        m.invalid = true
+        m.reason = "panel cannot be mixed with a shared client theme"
+        return
+    }
+    match SharedClientTheme.build(theme) {
+        .Ok(json) => m.shared_client_theme = json,
+        .Err(reason) => {
+            m.invalid = true
+            m.reason = reason.clone()
+        },
+    }
 }
 
 pub fn MessageBuilder.ephemeral(mut m: MessageBuilder) {
@@ -1327,6 +1426,23 @@ pub fn MessageBuilder.keep_attachment_description(mut m: MessageBuilder, id: str
     m.kept_attachments.push(KeptAttachment { id:id.clone(), description:description.clone() })
 }
 
+pub fn MessageBuilder.keep_attachment_spoiler(mut m: MessageBuilder, id: str, description: str, is_spoiler: bool) {
+    if m.invalid { return }
+    if !valid_id(id) || std.text.char_count(description) > 1024u64 {
+        m.invalid = true
+        m.reason = "invalid kept attachment"
+        return
+    }
+    for a in m.kept_attachments.view_of() {
+        if a.id == id {
+            m.invalid = true
+            m.reason = "duplicate attachment id"
+            return
+        }
+    }
+    m.kept_attachments.push(KeptAttachment { id:id.clone(), description:description.clone(), is_spoiler:is_spoiler })
+}
+
 priv fn attachments_metadata(kept: Vec<KeptAttachment>, files: Vec<FileUpload>) -> str {
     let out = std.text.with_capacity((kept.len() + files.len()) * 64u64 + 2u64)
     out.push("[")
@@ -1335,6 +1451,7 @@ priv fn attachments_metadata(kept: Vec<KeptAttachment>, files: Vec<FileUpload>) 
         if !first { out.push(",") }
         out.push("{\"id\":${json_string(kept[i].id)}")
         if kept[i].description.len() > 0u64 { out.push(",\"description\":${json_string(kept[i].description)}") }
+        if kept[i].is_spoiler { out.push(",\"is_spoiler\":true") }
         out.push("}")
         first = false
     }
@@ -1342,6 +1459,7 @@ priv fn attachments_metadata(kept: Vec<KeptAttachment>, files: Vec<FileUpload>) 
         if !first { out.push(",") }
         out.push("{\"id\":${i},\"filename\":${json_string(files[i].name)}")
         if files[i].description.len() > 0u64 { out.push(",\"description\":${json_string(files[i].description)}") }
+        if files[i].spoiler { out.push(",\"is_spoiler\":true") }
         out.push("}")
         first = false
     }
@@ -1365,7 +1483,7 @@ pub fn MessageBuilder.build(m: MessageBuilder) -> Result<str, str> {
         out.push("}")
         return .Ok(out)
     }
-    if m.content.len() == 0u64 && m.embeds.len() == 0u64 && m.rows.len() == 0u64 && m.poll.len() == 0u64 && m.files.len() == 0u64 && m.kept_attachments.len() == 0u64 {
+    if m.content.len() == 0u64 && m.embeds.len() == 0u64 && m.rows.len() == 0u64 && m.poll.len() == 0u64 && m.files.len() == 0u64 && m.kept_attachments.len() == 0u64 && m.sticker_ids.len() == 0u64 && m.shared_client_theme.len() == 0u64 && !m.forward {
         return .Err("empty message")
     }
     let flags: u64 = 0u64
@@ -1392,7 +1510,20 @@ pub fn MessageBuilder.build(m: MessageBuilder) -> Result<str, str> {
         out.push("]")
     }
     if m.poll.len() > 0u64 { out.push(",\"poll\":${m.poll}") }
-    if m.reply_to.len() > 0u64 { out.push(",\"message_reference\":{\"message_id\":${json_string(m.reply_to)}}") }
+    if m.sticker_ids.len() > 0u64 {
+        out.push(",\"sticker_ids\":[")
+        for i in 0..m.sticker_ids.len() {
+            if i > 0u64 { out.push(",") }
+            out.push(json_string(m.sticker_ids[i]))
+        }
+        out.push("]")
+    }
+    if m.shared_client_theme.len() > 0u64 { out.push(",\"shared_client_theme\":${m.shared_client_theme}") }
+    if m.forward {
+        out.push(",\"message_reference\":{\"type\":1,\"message_id\":${json_string(m.forward_message)},\"channel_id\":${json_string(m.forward_channel)}")
+        if m.forward_guild.len() > 0u64 { out.push(",\"guild_id\":${json_string(m.forward_guild)}") }
+        out.push("}")
+    } else if m.reply_to.len() > 0u64 { out.push(",\"message_reference\":{\"message_id\":${json_string(m.reply_to)}}") }
     if m.files.len() > 0u64 || m.kept_attachments.len() > 0u64 { out.push(",\"attachments\":${attachments_metadata(m.kept_attachments, m.files)}") }
     out.push("}")
     .Ok(out)
@@ -1912,6 +2043,39 @@ pub fn ModalBuilder.color(mut m: ModalBuilder, id: str, label: str, required: bo
     if default_rgb is .Some(rgb) {
         if rgb > 16_777_215u64 { m.invalid = true; m.reason = "invalid modal color default"; return }
         c.push(",\"default\":${rgb}")
+    }
+    c.push("}")
+    modal_push(mut m, label, c)
+}
+
+/// Adds a File Upload component (type 19) wrapped in a Label (type 18). `min_values` and
+/// `max_values` are 0..=10; `required` defaults to true on Discord and `min_values` must be at
+/// least 1 when required. `file_types` accepts `image`, `video`, `audio` or dot-prefixed
+/// extensions, at most 10 entries.
+pub fn ModalBuilder.file_upload(mut m: ModalBuilder, id: str, label: str, min_values: u64, max_values: u64, required: bool, file_types: Vec<str>) {
+    if m.invalid { return }
+    if !valid_custom_id(id) || min_values > 10u64 || max_values == 0u64 || max_values > 10u64 || min_values > max_values || (required && min_values == 0u64) || file_types.len() > 10u64 {
+        m.invalid = true
+        m.reason = "invalid modal file upload"
+        return
+    }
+    for ft in file_types.view_of() {
+        if ft == "image" || ft == "video" || ft == "audio" { continue }
+        if !ft.starts_with(".") || ft.len() < 2u64 || ft.len() > 16u64 {
+            m.invalid = true
+            m.reason = "invalid modal file type"
+            return
+        }
+    }
+    let c: str = std.text.with_capacity(id.len() + 160u64)
+    c.push("{\"type\":19,\"custom_id\":${json_string(id)},\"min_values\":${min_values},\"max_values\":${max_values},\"required\":${if required { "true" } else { "false" }}")
+    if file_types.len() > 0u64 {
+        c.push(",\"file_types\":[")
+        for i in 0..file_types.len() {
+            if i > 0u64 { c.push(",") }
+            c.push(json_string(file_types[i]))
+        }
+        c.push("]")
     }
     c.push("}")
     modal_push(mut m, label, c)

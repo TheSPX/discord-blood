@@ -1,0 +1,108 @@
+namespace bdiscord;
+
+priv fn cx_followed_json() -> str {
+    r#"{"channel_id":"20","webhook_id":"30"}"#
+}
+
+priv fn cx_permissions_json() -> str {
+    r#"{"permissions":"104324673"}"#
+}
+
+test "followed channel parses and validates ids" {
+    let .Ok(d) = decode_json(cx_followed_json()) else { assert false; return }
+    let .Some(f) = FollowedChannel.parse(d) else { assert false; return }
+    assert f.channel_id == "20" && f.webhook_id == "30"
+    let .Ok(bad) = decode_json(r#"{"channel_id":"bad","webhook_id":"30"}"#) else { assert false; return }
+    assert FollowedChannel.parse(bad) is .None
+    let .Ok(bad2) = decode_json(r#"{"channel_id":"20"}"#) else { assert false; return }
+    assert FollowedChannel.parse(bad2) is .None
+}
+
+test "channel permission endpoints use exact routes and parse bitfields" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/2/permissions/member/3?implicit=true" }, 200, cx_permissions_json())
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/2/permissions/member/3?implicit=false" }, 200, "{\"permissions\":\"0\"}")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/2/permissions/role/4?implicit=true" }, 200, cx_permissions_json())
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/2/permissions/role/4?implicit=false" }, 200, "{\"permissions\":\"8\"}")
+        http.ClientStubCtrl.on_get("/api/v10/channels/5/permissions/member/3?implicit=true", 200, "{\"permissions\":\"abc\"}")
+        http.ClientStubCtrl.on_get("/api/v10/channels/6/permissions/member/3?implicit=true", 200, "{}")
+        let api = Rest.new("stub")
+        let .Ok(member) = api.channel_member_permissions("2", "3", true) else { assert false; return }
+        assert member == 104324673u64
+        let .Ok(member_implicit_off) = api.channel_member_permissions("2", "3", false) else { assert false; return }
+        assert member_implicit_off == 0u64
+        let .Ok(role) = api.channel_role_permissions("2", "4", true) else { assert false; return }
+        assert role == 104324673u64
+        let .Ok(role_implicit_off) = api.channel_role_permissions("2", "4", false) else { assert false; return }
+        assert role_implicit_off == 8u64
+        assert api.channel_member_permissions("5", "3", true).is_err()
+        assert api.channel_member_permissions("6", "3", true).is_err()
+        assert api.channel_member_permissions("bad", "3", true).is_err()
+        assert api.channel_member_permissions("2", "bad", true).is_err()
+        assert api.channel_role_permissions("bad", "4", true).is_err()
+        assert api.channel_role_permissions("2", "bad", true).is_err()
+        assert http.ClientStubCtrl.request_count() == 6u64
+    }
+}
+
+test "voice status follow and group dm endpoints use exact routes" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_put("/api/v10/channels/2/voice-status", 204, "")
+        http.ClientStubCtrl.on_post("/api/v10/channels/2/followers", 200, cx_followed_json())
+        http.ClientStubCtrl.on_put("/api/v10/channels/5/recipients/3", 204, "")
+        http.ClientStubCtrl.on_delete("/api/v10/channels/5/recipients/3", 204, "")
+        let api = Rest.new("stub")
+        let .Ok(set) = api.set_voice_status("2", .Some("Gaming"), "status") else { assert false; return }
+        assert set.status == 204u16
+        let .Ok(cleared) = api.set_voice_status("2", .None, "") else { assert false; return }
+        assert cleared.status == 204u16
+        let .Ok(followed) = api.follow_channel("2", "9", "follow") else { assert false; return }
+        assert followed.channel_id == "20" && followed.webhook_id == "30"
+        let .Ok(added) = api.add_group_recipient("5", GroupDmRecipient { user:"3", access_token:"token", nick:"nick" }) else { assert false; return }
+        assert added.status == 204u16
+        let .Ok(added_plain) = api.add_group_recipient("5", GroupDmRecipient.new("3", "token")) else { assert false; return }
+        assert added_plain.status == 204u16
+        let .Ok(removed) = api.remove_group_recipient("5", "3") else { assert false; return }
+        assert removed.status == 204u16
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 6u64
+        let .Json { data: set_body } = sent[0].body else { assert false; return }
+        assert set_body == "{\"status\":\"Gaming\"}"
+        assert sent[0].headers.get("x-audit-log-reason") == .Some("status")
+        let .Json { data: clear_body } = sent[1].body else { assert false; return }
+        assert clear_body == "{\"status\":null}"
+        assert sent[1].headers.get("x-audit-log-reason") is .None
+        let .Json { data: follow_body } = sent[2].body else { assert false; return }
+        assert follow_body == "{\"webhook_channel_id\":\"9\"}"
+        assert sent[2].headers.get("x-audit-log-reason") == .Some("follow")
+        let .Json { data: add_body } = sent[3].body else { assert false; return }
+        assert add_body == "{\"access_token\":\"token\",\"nick\":\"nick\"}"
+        let .Json { data: add_plain_body } = sent[4].body else { assert false; return }
+        assert add_plain_body == "{\"access_token\":\"token\"}"
+        assert api.set_voice_status("bad", .Some("x"), "").is_err()
+        assert api.set_voice_status("2", .Some(std.text.repeat("x", 501u64)), "").is_err()
+        assert api.follow_channel("2", "bad", "").is_err()
+        assert api.follow_channel("bad", "9", "").is_err()
+        assert api.add_group_recipient("5", GroupDmRecipient.new("3", "")).is_err()
+        assert api.add_group_recipient("bad", GroupDmRecipient.new("3", "token")).is_err()
+        assert api.add_group_recipient("5", GroupDmRecipient { user:"3", access_token:"token", nick:std.text.repeat("n", 101u64) }).is_err()
+        assert api.remove_group_recipient("5", "bad").is_err()
+        assert http.ClientStubCtrl.request_count() == 6u64
+    }
+}
+
+test "voice channel status event populates fields and invalidates cache" {
+    let .Ok(d) = decode_json(r#"{"id":"2","guild_id":"1","status":"Gaming"}"#) else { assert false; return }
+    let .Some(e) = event_from("VOICE_CHANNEL_STATUS_UPDATE", d, "!") else { assert false; return }
+    assert e.kind == "VOICE_CHANNEL_STATUS_UPDATE" && e.channel == "2" && e.guild == "1" && e.text == "Gaming"
+    let .Ok(cleared) = decode_json(r#"{"id":"2","guild_id":"1","status":null}"#) else { assert false; return }
+    let .Some(ce) = event_from("VOICE_CHANNEL_STATUS_UPDATE", cleared, "!") else { assert false; return }
+    assert ce.channel == "2" && ce.guild == "1" && ce.text == ""
+    assert invalidates_rest_cache("VOICE_CHANNEL_STATUS_UPDATE")
+    let state = StreamState {}
+    let before = state.rest_epoch
+    let .Some(ingested) = state.ingest("VOICE_CHANNEL_STATUS_UPDATE", d, "!", 1u64) else { assert false; return }
+    assert state.rest_epoch == before + 1u64 && ingested.text == "Gaming"
+}
