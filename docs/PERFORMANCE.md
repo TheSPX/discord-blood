@@ -2,6 +2,15 @@
 
 This document records reproducible native Blood measurements for the SDK hot paths. It is a baseline, not a cross-machine comparison. Re-run on the same machine and compiler before comparing changes.
 
+## 0.14.0-preview release candidate (35 existing + 6 effectful + 3 scheduler benchmarks)
+
+Raw results: [`docs/performance-baseline-0.14.0-m7.json`](performance-baseline-0.14.0-m7.json), [`docs/performance-baseline-0.14.0-m7-effect.json`](performance-baseline-0.14.0-m7-effect.json), [`docs/performance-baseline-0.14.0-m7-scheduler.json`](performance-baseline-0.14.0-m7-scheduler.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench --samples 10 --min-ms 200 --json`.
+
+- All 44 benchmarks are preserved: 35 original, 6 effectful and 3 scheduler.
+- M7 adds an opt-in event-routing branch and an immediate-ack guard; no performance improvement is claimed. The M6 alternating baseline/candidate investigation (median -0.60%, allocations unchanged) remains the reference comparison.
+- M7 separate effectful benchmark medians: `bench_effect_ack_strategy` 2.89 ns, `bench_effect_prepare_allow` 55.25 ns, `bench_effect_prepare_deny` 139.74 ns, `bench_rest_result_show` 111.93 ns, `bench_state_backend_memory_get` 36.40 ns, `bench_state_backend_memory_put` 295.28 ns.
+- M7 separate scheduler benchmark medians: `bench_background_tick_idle` 288.50 ns, `bench_background_tick_due` 499.72 ns, `bench_background_add_cancel` 22.42 ns.
+
 ## Unreleased 0.14.0 M6 checkpoint (35 existing + 6 effectful + 3 scheduler benchmarks)
 
 Raw results: [`docs/performance-baseline-0.14.0-m6.json`](performance-baseline-0.14.0-m6.json), [`docs/performance-baseline-0.14.0-m6-effect.json`](performance-baseline-0.14.0-m6-effect.json), [`docs/performance-baseline-0.14.0-m6-scheduler.json`](performance-baseline-0.14.0-m6-scheduler.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench --samples 10 --min-ms 200 --json`.

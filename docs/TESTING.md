@@ -1,5 +1,33 @@
 # Testing
 
+## 0.14.0-preview release candidate (Windows x86-64, Blood 0.0.25)
+
+Branch `develop/0.14.0`; M7 candidate on top of the M6 checkpoint. Offline release candidate only: no publication, no merge, no authenticated Discord operations and no upstream compiler changes.
+
+| Check | Result |
+| --- | --- |
+| `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: check` |
+| `blood lint apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: 0 lint findings` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=578 executed=578 passed=578 failed=0 skipped=0 refused=0` (576 M6 tests preserved + 2 new M7 tests; full suite run 3 times) |
+| `blood build --dev apps/bdiscord-cli -o bdiscord` | ok (`bdiscord 0.14.0`) |
+| `blood build --dev apps/hello -o showcase` | ok |
+| Benchmarks | 44 preserved: 35 original + 6 effectful + 3 scheduler; raw M7 runs in `docs/performance-baseline-0.14.0-m7.json`, `...-m7-effect.json`, `...-m7-scheduler.json` |
+| Standalone `blood-guild-bot` | `blood check` ok; `blood lint` 0 findings; `63/63` native tests (49 original preserved + 14 new; run 3 times); build ok |
+| Independent consumer | pending final candidate tag verification |
+| Source and Windows archives | pending final candidate archive generation and SHA-256 verification |
+
+**M7 SDK scope delivered:** additive `ClientConfig.effectful_events`/`Client.effectful_events` opt-in routing of non-interaction Gateway events to `AppHandlers.event` in effectful runs (`READY`/`RESUMED` ingested but not dispatched; event replies delivered to `/channels/<channel>/messages`; event jobs counted in `RunReport.effect` without acknowledgement counters); additive default `HandlerRuntime` ops `begin_immediate`/`end_immediate`/`immediate_active`; `HandlerRuntime.Live` blocks mutating REST methods during `AckStrategy.Immediate` handler execution before callback confirmation with `RestOutcome.NotSent` and `error: "ack_pending"`.
+
+**M7 SDK tests cover:** effectful `GUILD_MEMBER_ADD` event routing through `AppHandlers.event` with channel delivery; immediate acknowledgement blocking a mutating REST request before callback confirmation while the callback still completes.
+
+**M7 standalone bot scope delivered:** durable guild configuration and runtime-configurable welcome messages without recompilation; durable warnings and audit history; permission- and hierarchy-checked moderation with confirmed REST results; dynamic tickets with duplicate prevention, ownership checks, closing, ambiguous-creation recovery and restart recovery; conditional background jobs with cooperative cancellation; persistent redacted file logging and shared rate limits across preflight/runtime; immediate acknowledgement used only for modal opening; deferred acknowledgement failure blocks moderation mutation.
+
+**M7 standalone bot tests cover:** runtime config validation; welcome config persistence/restart/render; warnings/audit restart; moderation permission/hierarchy/success/partial-failure/ambiguous outcomes; ticket duplicate/ownership/close/restart/partial-failure/ambiguous/recover/not-found release; ticket reconcile job; conditional announcement job disabled/enabled/ambiguous/cancel; cooperative running-job cancellation; persistent redacted logging across restart; shared rate-limit suppression after preflight 429; effectful welcome event; effectful immediate modal open; effectful failed deferred ack blocking moderation; effectful concurrent ticket requests; effectful `AppHandlers.job` announcement.
+
+**M7 limitations:** effectful event routing is opt-in and bypasses pure event routes when enabled; immediate acknowledgement cannot open a modal after a deferred acknowledgement and cannot perform `HandlerRuntime` REST mutations before callback confirmation, but `StateBackend` writes and direct `http.Client` calls are not gated; `StateBackend.File` is single-file/single-owner with no cross-process lock; background persistence is not exactly-once; cancellation is cooperative; `Log.File` is synchronous and must not be called from Gateway heartbeat/acknowledgement paths; no SQL backend; no live Discord verification; no publication.
+
+**Not verified for M7:** authenticated live Discord operations, publication, merge, live Linux networking, GitHub Actions, and v0.15.0 work.
+
 ## Unreleased 0.14.0 M6 checkpoint (Windows x86-64, Blood 0.0.25)
 
 Branch `develop/0.14.0`; M6 commit on top of the M5 checkpoint. No publication, no authenticated Discord operations and no upstream compiler changes.
