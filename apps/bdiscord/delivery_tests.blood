@@ -303,3 +303,75 @@ test "cooperative stop reports unfinished queued jobs" {
         assert http.ClientStubCtrl.request_count() == 0
     }
 }
+
+priv fn deferred_worker_handler(ctx: CommandContext, state: StateStore) -> Result<Reply, CommandError> {
+    let plan = DeferredPlan.new()
+    plan.edit("done")
+    plan.action("POST", "/channels/2/messages", "{}")
+    .Ok(Reply.defer_plan(plan))
+}
+
+test "deferred plan runs only after acknowledgement and never duplicates the ack" {
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact,[("BDISCORD_CATEGORY_ID","")])?
+    provide { RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.Env.Fixed(move env), std.sys.SystemStdio } {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/5/tok/callback",204,"")
+        http.ClientStubCtrl.on_patch("/api/v10/webhooks/9/tok/messages/@original",200,"{}")
+        http.ClientStubCtrl.on_post("/api/v10/channels/2/messages",200,"{}")
+        let bot = Client {}
+        bot.command_typed("defer", "Defer", deferred_worker_handler)
+        let urgent = std.sync.Channel.new<Delivery>(4)
+        let jobs = std.sync.Channel.new<Delivery>(4)
+        let seen = InteractionSeen {}
+        let stream = StreamState {}
+        let .Ok(d) = decode_json("{\"id\":\"5\",\"type\":2,\"data\":{\"name\":\"defer\"},\"token\":\"tok\",\"member\":{\"user\":{\"id\":\"6\"}}}") else { assert false; return }
+        enqueue(bot,"fixture","INTERACTION_CREATE",d,"9",urgent,jobs,mut seen,mut stream)
+        let pending = std.sync.Channel.into_vec(move urgent)
+        assert pending.len() == 1u64
+        respond("fixture", pending[0].clone(), jobs)
+        assert http.ClientStubCtrl.request_count() == 1
+        let pending_jobs = std.sync.Channel.into_vec(move jobs)
+        assert pending_jobs.len() == 1u64
+        work("fixture", pending_jobs[0].clone())
+        let m = DeliveryCount.snapshot()
+        assert http.ClientStubCtrl.request_count() == 3
+        assert m.acknowledgements_succeeded == 1u64 && m.deliveries_succeeded == 2u64 && m.deliveries_failed == 0u64
+    }
+}
+
+test "deferred plan never runs when acknowledgement fails" {
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact,[("BDISCORD_CATEGORY_ID","")])?
+    provide { RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.Env.Fixed(move env), std.sys.SystemStdio } {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/5/tok/callback",400,"{}")
+        let bot = Client {}
+        bot.command_typed("defer", "Defer", deferred_worker_handler)
+        let urgent = std.sync.Channel.new<Delivery>(4)
+        let jobs = std.sync.Channel.new<Delivery>(4)
+        let seen = InteractionSeen {}
+        let stream = StreamState {}
+        let .Ok(d) = decode_json("{\"id\":\"5\",\"type\":2,\"data\":{\"name\":\"defer\"},\"token\":\"tok\",\"member\":{\"user\":{\"id\":\"6\"}}}") else { assert false; return }
+        enqueue(bot,"fixture","INTERACTION_CREATE",d,"9",urgent,jobs,mut seen,mut stream)
+        let pending = std.sync.Channel.into_vec(move urgent)
+        respond("fixture", pending[0].clone(), jobs)
+        let pending_jobs = std.sync.Channel.into_vec(move jobs)
+        let m = DeliveryCount.snapshot()
+        assert pending_jobs.len() == 0u64 && http.ClientStubCtrl.request_count() == 1
+        assert m.acknowledgements_failed == 1u64 && m.deliveries_succeeded == 0u64
+    }
+}
+
+test "planned actions report HTTP failures accurately" {
+    let cfg = http.ClientStubConfig.empty()
+    provide {RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.SystemStdio} {
+        http.ClientStubCtrl.on_post("/api/v10/channels/2/messages",500,"{}")
+        let job = Delivery {
+            expires:std.sys.Clock.now()+2_800_000_000u64,
+            actions:[RestAction { method:"POST", path:"/channels/2/messages", body:"{}" }],
+        }
+        work("stub", job)
+        let m = DeliveryCount.snapshot()
+        assert http.ClientStubCtrl.request_count() == 1
+        assert m.deliveries_failed == 1u64 && m.deliveries_succeeded == 0u64
+    }
+}

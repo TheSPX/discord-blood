@@ -311,3 +311,53 @@ pub fn bench_reply_action(mut b: std.perf.Bencher) -> u64 {
     }
     acc
 }
+
+priv fn bench_mw(ctx: bdiscord.CommandContext, state: bdiscord.StateStore) -> Result<(), bdiscord.CommandError> {
+    .Ok(())
+}
+
+priv fn bench_typed_ok(ctx: bdiscord.CommandContext, state: bdiscord.StateStore) -> Result<bdiscord.Reply, bdiscord.CommandError> {
+    .Ok(bdiscord.reply("ok"))
+}
+
+priv fn bench_component(ctx: bdiscord.ComponentContext, state: bdiscord.StateStore) -> Result<bdiscord.Reply, bdiscord.CommandError> {
+    .Ok(bdiscord.reply("ok"))
+}
+
+pub fn bench_middleware_dispatch(mut b: std.perf.Bencher) -> u64 {
+    let bot = bdiscord.Client {}
+    let m = bdiscord.CommandModule.new("bench")
+    let _ = m.middleware(bdiscord.Middleware { name:"mw", run:bench_mw })
+    let _ = m.command_typed(bdiscord.SlashBuilder.new("ping","Ping"), bdiscord.Cooldown {}, bench_typed_ok)
+    let _ = bot.mount(m)
+    let e = bdiscord.Event { kind:"slash", name:"ping", user_id:"2", guild:"7" }
+    let state = bdiscord.DispatchState.new()
+    let acc: u64 = 0u64
+    while b.step() {
+        if bot.dispatch_at(mut state, e, 0u64) is .Some(r) { acc = acc.wrapping_add(r.data.len()) }
+    }
+    acc
+}
+
+pub fn bench_component_match(mut b: std.perf.Bencher) -> u64 {
+    let bot = bdiscord.Client {}
+    let _ = bot.component_route(bdiscord.ComponentRoute.new("button", "ticket:{id}", bench_component))
+    let e = bdiscord.Event { kind:"button", name:"ticket:42", user_id:"2", guild:"7" }
+    let state = bdiscord.DispatchState.new()
+    let acc: u64 = 0u64
+    while b.step() {
+        if bot.dispatch_at(mut state, e, 0u64) is .Some(r) { acc = acc.wrapping_add(r.data.len()) }
+    }
+    acc
+}
+
+pub fn bench_deferred_plan(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0u64
+    while b.step() {
+        let p = bdiscord.DeferredPlan.new()
+        p.edit("done")
+        p.action("POST", "/channels/2/messages", "{}")
+        acc = acc.wrapping_add(p.actions.len() + 1u64)
+    }
+    acc
+}

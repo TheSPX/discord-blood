@@ -124,6 +124,16 @@ pub fn RunControl.is_stopping(c: RunControl) -> bool {
 @derive(Copy, std.Eq, std.Show)
 pub enum LifecyclePhase { Starting, Ready, Resumed, Stopping, Stopped, Failed }
 
+@derive(Copy, std.Eq, std.Show)
+pub enum ModulePhase { Load, Unload }
+
+/// Module lifecycle notification. Hooks are synchronous and run during mount/unmount/replace.
+@derive(std.Eq, std.Show)
+pub struct ModuleEvent {
+    pub name: str = "",
+    pub phase: ModulePhase = ModulePhase.Load,
+}
+
 /// Lifecycle notification. It carries no token, user, guild or channel identifiers.
 @derive(std.Eq, std.Show)
 pub struct LifecycleEvent {

@@ -196,6 +196,9 @@ pub struct Reply {
     pub delete_original: bool = false,
     /// Bounded REST actions executed by the delivery worker after the reply/ack.
     pub actions: Vec<RestAction> = [],
+    /// Acknowledgement-first deferred plan. The worker sends the callback first and only then
+    /// applies the plan; it never receives the interaction token.
+    pub deferred_plan: Option<DeferredPlan> = .None,
 }
 
 pub fn reply(text: str) -> Reply {
@@ -207,6 +210,17 @@ pub fn Reply.defer() -> Reply { Reply { kind: 5 } }
 
 /// A deferred component update acknowledgement (callback type 6).
 pub fn Reply.defer_update() -> Reply { Reply { kind: 6 } }
+
+/// Acknowledge first, then apply a bounded deferred plan on the delivery worker. The worker
+/// never applies the plan when the acknowledgement fails.
+pub fn Reply.defer_plan(plan: DeferredPlan) -> Reply {
+    Reply { kind: 5, deferred_plan: .Some(plan.clone()) }
+}
+
+/// Like [[Reply.defer_plan]], acknowledging a component update (callback type 6).
+pub fn Reply.defer_update_plan(plan: DeferredPlan) -> Reply {
+    Reply { kind: 6, deferred_plan: .Some(plan.clone()) }
+}
 
 /// Appends a public follow-up message.
 pub fn Reply.followup(mut r: Reply, text: str) {
@@ -259,6 +273,8 @@ pub struct Route {
     pub owner: str = "",
     pub cooldown: Cooldown = Cooldown {},
     pub guards: Vec<Guard> = [],
+    pub checks: Vec<Check> = [],
+    pub middleware: Vec<Middleware> = [],
     pub checked: Option<fn(Event) -> Result<Reply,str>> = .None,
     pub typed: Option<fn(CommandContext, StateStore) -> Result<Reply, CommandError>> = .None,
     pub typed_event: Option<fn(EventContext, StateStore) -> Result<Reply, CommandError>> = .None,
@@ -288,6 +304,8 @@ pub struct Client {
     pub intents: u64 = 1,
     pub prefix: str = "!",
     pub routes: Vec<Route> = [],
+    pub component_routes: Vec<ComponentRoute> = [],
+    pub module_hooks: Vec<ModuleHooks> = [],
     pub builtins: bool = false,
     pub token_env: str = "DISCORD_BOT_TOKEN",
     pub application_id_env: str = "DISCORD_APPLICATION_ID",

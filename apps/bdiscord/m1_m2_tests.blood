@@ -138,6 +138,32 @@ test "state store is bounded, expiring and atomic" {
     assert s.len() == 0u64
 }
 
+test "state store capacity and key/value limits are explicit" {
+    let s = StateStore.new(1000u64, 0u64)
+    assert s.cap() == STATE_MAX_ENTRIES
+    assert s.put("k", "v", 0u64, 0u64)
+    assert !s.put("123456789012345678901234567890123", "v", 0u64, 0u64)
+    let long = "x"
+    for i in 0..130u64 { long.push("x") }
+    assert !s.put("long", long, 0u64, 0u64)
+    assert s.get("k", 0u64) == .Some("v")
+}
+
+test "worker failure preserves unfinished work accounting" {
+    let report = RunReport {
+        ok: true,
+        established: true,
+        completion: RUN_COMPLETED,
+        unfinished_jobs: 3u64,
+        unfinished_acks: 2u64,
+    }
+    let failed = merge_worker_failure(report, WorkerStatus { acks_failed: true, sends_failed: true })
+    assert failed.completion == RUN_WORKER_FAILED && !failed.ok
+    assert failed.unfinished_jobs == 3u64 && failed.unfinished_acks == 2u64
+    let json = failed.diagnostics_json()
+    assert json.contains("\"unfinished_jobs\":3") && json.contains("\"unfinished_acks\":2")
+}
+
 test "state store increments are atomic across tasks" {
     provide { std.tasks.Tasks = std.tasks.PoolTasks } {
         let s = StateStore.new(8u64, 0u64)

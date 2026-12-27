@@ -18,6 +18,8 @@ pub struct Delivery {
     pub post_expires: u64 = 0,
     /// Bounded REST actions planned by a pure handler; executed after ack/send.
     pub actions: Vec<RestAction> = [],
+    /// Acknowledgement-first deferred plan. It runs only after the callback POST succeeds.
+    pub deferred_plan: Option<DeferredPlan> = .None,
 }
 
 pub fn accepted(result: Result<RestReply, str>) -> bool {
@@ -138,7 +140,30 @@ priv fn deliver_actions(token: str, actions: Vec<RestAction>) needs { WorkerLimi
     }
 }
 
+priv fn deliver_deferred(token: str, job: Delivery) needs { WorkerLimits, DeliveryCount, http.Client, std.sys.Clock, std.sys.Stdio } {
+    let deadline = if job.post_expires != 0u64 { job.post_expires } else { job.expires }
+    let now = std.sys.Clock.now()
+    if deadline != 0u64 && now >= deadline {
+        DeliveryCount.expired_job()
+        if job.edit.len() > 0u64 { deliver_edit(token, job.edit, message_data_text("Queue timeout. No action taken.")) }
+        return
+    }
+    let .Some(plan) = job.deferred_plan else { return }
+    let result_job = job.clone()
+    result_job.deferred_plan = .None
+    result_job.edit_original = plan.edit_original.clone()
+    result_job.delete_original = plan.delete_original
+    result_job.followups = plan.followups.clone()
+    result_job.actions = plan.actions.clone()
+    deliver_post(token, result_job)
+    if result_job.actions.len() > 0u64 { deliver_actions(token, result_job.actions) }
+}
+
 priv fn work(token: str, job: Delivery) needs { WorkerLimits, DeliveryCount, http.Client, std.sys.Clock, std.sys.Stdio } {
+    if job.deferred_plan is .Some(_) {
+        deliver_deferred(token, job)
+        return
+    }
     if job.post {
         let deadline = if job.post_expires != 0u64 { job.post_expires } else { job.expires }
         if deadline != 0u64 && std.sys.Clock.now() >= deadline {
@@ -271,8 +296,10 @@ pub fn Client.run_report_controlled(bot: Client, token: str, seconds: u64, gate:
             let outcome = listen_loop_controlled(bot,token,seconds,urgent,jobs,gate,control)
             urgent.close()
             let acks = std.tasks.Task.join(move acker)
+            if acks.is_err() { DeliveryCount.unfinished_acks(urgent.len()) }
             jobs.close()
             let sends = std.tasks.Task.join(move sender)
+            if sends.is_err() { DeliveryCount.unfinished_jobs(jobs.len()) }
             merge_worker_failure(move outcome, WorkerStatus { acks_failed: acks.is_err(), sends_failed: sends.is_err() })
         }
         let delivery: DeliveryMetrics = DeliveryCount.snapshot()
@@ -349,7 +376,7 @@ priv fn enqueue(bot: Client, token: str, t: str, d: std.json.Value, app: str, ur
         } else {
             task.body = "{\"type\":${r.kind},\"data\":${r.data}}"
         }
-        let has_post = r.followups.len() > 0u64 || r.edit_original is .Some(_) || r.delete_original
+        let has_post = r.followups.len() > 0u64 || r.edit_original is .Some(_) || r.delete_original || r.deferred_plan is .Some(_)
         if has_post && valid_id(app) {
             task.post = true
             task.deferred = r.kind == 5u64 || r.kind == 6u64
@@ -364,6 +391,11 @@ priv fn enqueue(bot: Client, token: str, t: str, d: std.json.Value, app: str, ur
             }
             if r.followups.len() > 0u64 {
                 task.followups = r.followups.clone()
+                task.followup_path = "/webhooks/${app}/${secret}"
+            }
+            if r.deferred_plan is .Some(plan) {
+                task.deferred_plan = .Some(plan.clone())
+                task.edit = "/webhooks/${app}/${secret}/messages/@original"
                 task.followup_path = "/webhooks/${app}/${secret}"
             }
         }

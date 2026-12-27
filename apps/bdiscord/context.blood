@@ -296,3 +296,161 @@ pub fn Client.command_typed(mut bot: Client, name: str, description: str, handle
         typed: .Some(handler),
     })
 }
+
+/// Composable permission/context check. Checks are evaluated before module guards and
+/// middleware; a failed check is reported as a guard failure and never consumes a cooldown.
+pub struct Check {
+    pub kind: str = "",
+    pub mask: u64 = 0u64,
+    pub custom: Option<fn(Event) -> bool> = .None,
+}
+
+pub fn Check.permission_all(mask: u64) -> Check {
+    Check { kind: "permission_all", mask: mask }
+}
+
+pub fn Check.permission_any(mask: u64) -> Check {
+    Check { kind: "permission_any", mask: mask }
+}
+
+pub fn Check.guild_only() -> Check { Check { kind: "guild_only" } }
+pub fn Check.dm_only() -> Check { Check { kind: "dm_only" } }
+
+pub fn Check.custom(check: fn(Event) -> bool) -> Check {
+    Check { kind: "custom", custom: .Some(check) }
+}
+
+pub fn Check.evaluate(c: Check, e: Event) -> bool {
+    if c.kind == "permission_all" { return has_permission(e.permissions, c.mask) }
+    if c.kind == "permission_any" {
+        if c.mask == 0u64 { return true }
+        if (e.permissions & PERM_ADMINISTRATOR) == PERM_ADMINISTRATOR { return true }
+        return (e.permissions & c.mask) != 0u64
+    }
+    if c.kind == "guild_only" { return valid_id(e.guild) }
+    if c.kind == "dm_only" { return e.guild.len() == 0u64 }
+    if c.kind == "custom" {
+        if c.custom is .Some(check) { return check(e) }
+        return false
+    }
+    false
+}
+
+/// Pure middleware. It runs after checks/guards and before cooldown consumption; returning an
+/// error short-circuits the command without consuming a cooldown slot.
+pub struct Middleware {
+    pub name: str = "",
+    pub run: fn(CommandContext, StateStore) -> Result<(), CommandError>,
+}
+
+/// Route-level policy applied to one command in a module.
+pub struct CommandPolicy {
+    pub cooldown: Cooldown = Cooldown {},
+    pub checks: Vec<Check> = [],
+    pub middleware: Vec<Middleware> = [],
+}
+
+/// Parameterized persistent component route. `pattern` is colon-delimited; `{name}` captures
+/// one segment and a final `*` captures the remainder. Ownership and authorization are checked
+/// server-side before the handler runs; custom-id parameters never replace those checks.
+pub struct ComponentRoute {
+    pub owner: str = "",
+    pub kind: str = "",
+    pub pattern: str = "",
+    pub handler: fn(ComponentContext, StateStore) -> Result<Reply, CommandError>,
+    pub owner_param: str = "",
+    pub require_permission: u64 = 0u64,
+    pub checks: Vec<Check> = [],
+}
+
+pub fn ComponentRoute.new(kind: str, pattern: str, handler: fn(ComponentContext, StateStore) -> Result<Reply, CommandError>) -> ComponentRoute {
+    ComponentRoute { kind: kind.clone(), pattern: pattern.clone(), handler: handler }
+}
+
+pub fn ComponentRoute.owner_param(mut r: ComponentRoute, name: str) -> ComponentRoute {
+    r.owner_param = name.clone()
+    r.clone()
+}
+
+pub fn ComponentRoute.require_permission(mut r: ComponentRoute, mask: u64) -> ComponentRoute {
+    r.require_permission = mask
+    r.clone()
+}
+
+pub fn ComponentRoute.check(mut r: ComponentRoute, check: Check) -> ComponentRoute {
+    r.checks.push(check.clone())
+    r.clone()
+}
+
+/// Typed component context. `params` are decoded from the custom id for routing only; handlers
+/// must still verify resource ownership and authorization through `owner_matches`, checks, or
+/// their own server-side lookups.
+pub struct ComponentContext {
+    pub event: Event,
+    pub kind: str = "",
+    pub pattern: str = "",
+    pub params: Vec<(str, str)> = [],
+    pub owner_param: str = "",
+    pub now_ms: u64 = 0u64,
+}
+
+pub fn ComponentContext.param(c: ComponentContext, name: str) -> Option<str> {
+    for p in c.params.view_of() {
+        if p.0 == name { return .Some(p.1.clone()) }
+    }
+    .None
+}
+
+pub fn ComponentContext.required_param(c: ComponentContext, name: str) -> Result<str, CommandError> {
+    if c.param(name) is .Some(v) { return .Ok(v) }
+    .Err(CommandError.validation(name, "Missing component parameter: ${name}"))
+}
+
+pub fn ComponentContext.owner_matches(c: ComponentContext) -> bool {
+    if c.owner_param.len() == 0u64 { return true }
+    if c.param(c.owner_param) is .Some(owner) { return owner == c.event.user_id }
+    false
+}
+
+/// Portable acknowledgement-first deferred plan. Blood 0.0.24 function pointers are not
+/// `Portable` and cannot cross the bounded worker queues, so deferred work is expressed as a
+/// bounded plan of edits/follow-ups/REST actions rather than an arbitrary callback.
+pub struct DeferredPlan {
+    pub edit_original: Option<str> = .None,
+    pub delete_original: bool = false,
+    pub followups: Vec<Followup> = [],
+    pub actions: Vec<RestAction> = [],
+}
+
+pub fn DeferredPlan.new() -> DeferredPlan { DeferredPlan {} }
+
+pub fn DeferredPlan.edit(mut p: DeferredPlan, text: str) -> DeferredPlan {
+    p.edit_original = .Some(message_data_text(truncate_chars(text, MAX_MESSAGE_CHARS)))
+    p.clone()
+}
+
+pub fn DeferredPlan.edit_data(mut p: DeferredPlan, data: str) -> DeferredPlan {
+    p.edit_original = .Some(data.clone())
+    p.clone()
+}
+
+pub fn DeferredPlan.followup(mut p: DeferredPlan, text: str) -> DeferredPlan {
+    p.followups.push(Followup { data: message_data_text(truncate_chars(text, MAX_MESSAGE_CHARS)) })
+    p.clone()
+}
+
+pub fn DeferredPlan.followup_ephemeral(mut p: DeferredPlan, text: str) -> DeferredPlan {
+    let content = json_string(truncate_chars(text, MAX_MESSAGE_CHARS))
+    p.followups.push(Followup { data: "{\"content\":${content},\"flags\":64,\"allowed_mentions\":{\"parse\":[]}}", ephemeral: true })
+    p.clone()
+}
+
+pub fn DeferredPlan.action(mut p: DeferredPlan, method: str, path: str, body: str) -> DeferredPlan {
+    p.actions.push(RestAction { method: method.clone(), path: path.clone(), body: body.clone() })
+    p.clone()
+}
+
+pub fn DeferredPlan.delete(mut p: DeferredPlan) -> DeferredPlan {
+    p.delete_original = true
+    p.clone()
+}
