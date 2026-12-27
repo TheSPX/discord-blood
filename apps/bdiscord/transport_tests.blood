@@ -1,0 +1,205 @@
+namespace bdiscord;
+
+/// One scripted transport step. The test layer never opens a socket.
+priv enum ScriptStep {
+    Text { text: str },
+    Closed { code: u16 },
+    Other,
+    Error { detail: str },
+    None,
+}
+
+priv struct ScriptedState {
+    next_id: u64 = 1u64,
+    connects: u64 = 0u64,
+    sent: Vec<str> = [],
+    closed: Vec<u16> = [],
+    aborted: u64 = 0u64,
+    steps: Vec<ScriptStep> = [],
+    pos: u64 = 0u64,
+    step_ns: u64 = 0u64,
+    open: bool = false,
+}
+
+priv fn scripted_shutdown(move state: std.sync.Mutex<ScriptedState>) {
+    let _ = std.sync.Mutex.into_inner(move state)
+}
+
+priv fn scripted_state_new(move steps: Vec<ScriptStep>, step_ns: u64) -> std.sync.Mutex<ScriptedState> {
+    std.sync.Mutex.new(ScriptedState { steps: steps, step_ns: step_ns })
+}
+
+priv service ScriptedGatewayCtrl {
+    fn sent() -> Vec<str>;
+    fn closed() -> Vec<u16>;
+    fn aborted() -> u64;
+    fn connects() -> u64;
+    fn remaining() -> u64;
+}
+
+/// Deterministic in-memory Gateway transport. Each `next_event` advances the simulated clock by
+/// `step_ns` before returning the next scripted step, so the production loop's timers and
+/// reconnect backoff are exercised without wall-clock sleeps or sockets.
+priv layer ScriptedGateway(move steps: Vec<ScriptStep>, step_ns: u64): GatewayTransport, ScriptedGatewayCtrl needs { std.sim.ClockCtrl } {
+    let state: std.sync.Mutex<ScriptedState> = scripted_state_new(move steps, step_ns)
+    defer scripted_shutdown(move state)
+
+    fn connect(url: str, now: u64) -> Result<u64, GatewayTransportError> {
+        let _ = url
+        let _ = now
+        std.sync.Mutex.with<ScriptedState, Result<u64, GatewayTransportError>>(state, |mut s: ScriptedState| -> Result<u64, GatewayTransportError> {
+            let id = s.next_id
+            s.next_id += 1u64
+            s.connects += 1u64
+            s.open = true
+            .Ok(id)
+        })
+    }
+
+    fn send_text(id: u64, text: str, deadline: u64) -> Result<(), GatewayTransportError> {
+        let _ = id
+        let _ = deadline
+        std.sync.Mutex.with<ScriptedState, Result<(), GatewayTransportError>>(state, |mut s: ScriptedState| -> Result<(), GatewayTransportError> {
+            if !s.open { return .Err(GatewayTransportError { detail: "closed" }) }
+            s.sent.push(text.clone())
+            .Ok(())
+        })
+    }
+
+    fn next_event(id: u64, deadline: u64) -> Result<Option<GatewayEvent>, GatewayTransportError> {
+        let _ = id
+        let _ = deadline
+        let step_ns = std.sync.Mutex.with<ScriptedState, u64>(state, |mut s: ScriptedState| -> u64 { s.step_ns })
+        if step_ns > 0u64 { std.sim.ClockCtrl.advance(step_ns) }
+        std.sync.Mutex.with<ScriptedState, Result<Option<GatewayEvent>, GatewayTransportError>>(state, |mut s: ScriptedState| -> Result<Option<GatewayEvent>, GatewayTransportError> {
+            if !s.open { return .Err(GatewayTransportError { detail: "closed" }) }
+            let step = if s.pos < s.steps.len() {
+                let old = std.mem.replace(mut s.steps[s.pos], ScriptStep.None)
+                s.pos += 1u64
+                old
+            } else { ScriptStep.None }
+            match move step {
+                ScriptStep.Text { text } => .Ok(Option.Some(GatewayEvent.Text { text: text })),
+                ScriptStep.Closed { code } => .Ok(Option.Some(GatewayEvent.Closed { code: code })),
+                ScriptStep.Other => .Ok(Option.Some(GatewayEvent.Other)),
+                ScriptStep.Error { detail } => .Err(GatewayTransportError { detail: detail }),
+                ScriptStep.None => .Ok(Option.None),
+            }
+        })
+    }
+
+    fn close(id: u64, code: u16, timeout: u64) {
+        let _ = id
+        let _ = timeout
+        std.sync.Mutex.with<ScriptedState, ()>(state, |mut s: ScriptedState| {
+            s.closed.push(code)
+            s.open = false
+        })
+    }
+
+    fn abort(id: u64) {
+        let _ = id
+        std.sync.Mutex.with<ScriptedState, ()>(state, |mut s: ScriptedState| {
+            s.aborted += 1u64
+            s.open = false
+        })
+    }
+
+    fn sent() -> Vec<str> {
+        std.sync.Mutex.with<ScriptedState, Vec<str>>(state, |mut s: ScriptedState| -> Vec<str> { s.sent.clone() })
+    }
+
+    fn closed() -> Vec<u16> {
+        std.sync.Mutex.with<ScriptedState, Vec<u16>>(state, |mut s: ScriptedState| -> Vec<u16> { s.closed.clone() })
+    }
+
+    fn aborted() -> u64 {
+        std.sync.Mutex.with<ScriptedState, u64>(state, |mut s: ScriptedState| -> u64 { s.aborted })
+    }
+
+    fn connects() -> u64 {
+        std.sync.Mutex.with<ScriptedState, u64>(state, |mut s: ScriptedState| -> u64 { s.connects })
+    }
+
+    fn remaining() -> u64 {
+        std.sync.Mutex.with<ScriptedState, u64>(state, |mut s: ScriptedState| -> u64 {
+            if s.pos >= s.steps.len() { 0u64 } else { s.steps.len() - s.pos }
+        })
+    }
+}
+
+priv fn script_hello() -> ScriptStep {
+    ScriptStep.Text { text: "{\"op\":10,\"d\":{\"heartbeat_interval\":41250}}" }
+}
+
+priv fn script_ready() -> ScriptStep {
+    ScriptStep.Text { text: "{\"op\":0,\"s\":1,\"t\":\"READY\",\"d\":{\"session_id\":\"sess\",\"resume_gateway_url\":\"wss://gateway.discord.gg/\",\"application\":{\"id\":\"9\"},\"user\":{\"username\":\"bot\",\"id\":\"1\"}}}" }
+}
+
+priv fn script_ack() -> ScriptStep {
+    ScriptStep.Text { text: "{\"op\":11}" }
+}
+
+test "production gateway loop runs on an injected transport and closes gracefully" {
+    let steps: Vec<ScriptStep> = [script_hello(), script_ready(), script_ack()]
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    provide { std.sim.SimClockStore, std.sim.SimClock, ScriptedGateway(move steps, 1_000_000_000u64), RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Env.Fixed(move env), std.sys.Stdio.Capture } {
+        std.sim.ClockCtrl.advance(10_000_000_000u64)
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let urgent = std.sync.Channel.new<Delivery>(4)
+        let jobs = std.sync.Channel.new<Delivery>(4)
+        let bot = Client {}
+        let report = listen_loop(bot, "token", 3u64, urgent, jobs, gate)
+        let sent = ScriptedGatewayCtrl.sent()
+        let closed = ScriptedGatewayCtrl.closed()
+        assert report.ok && report.established && report.completion == RUN_COMPLETED
+        assert report.close == CLOSE_REQUESTED
+        assert report.metrics.connections == 1u64 && report.metrics.ready == 1u64
+        assert report.transcript.contains("gateway ready as bot")
+        assert ScriptedGatewayCtrl.connects() == 1u64
+        assert ScriptedGatewayCtrl.aborted() == 0u64
+        assert ScriptedGatewayCtrl.remaining() == 0u64
+        assert sent.len() == 1u64 && sent[0].contains("\"op\":2") && sent[0].contains("\"token\":\"token\"")
+        assert closed.len() == 1u64 && closed[0] == 1000u16
+        let _ = std.sync.Channel.into_vec(move urgent)
+        let _ = std.sync.Channel.into_vec(move jobs)
+        let _ = std.sync.Channel.into_vec(move gate)
+    }
+}
+
+test "production gateway loop resumes after a transport close on an injected transport" {
+    let steps: Vec<ScriptStep> = [
+        script_hello(),
+        script_ready(),
+        ScriptStep.Closed { code: 4000u16 },
+        script_hello(),
+        ScriptStep.Text { text: "{\"op\":0,\"s\":2,\"t\":\"RESUMED\",\"d\":{}}" },
+        script_ack(),
+        script_ack(),
+    ]
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    provide { std.sim.SimClockStore, std.sim.SimClock, ScriptedGateway(move steps, 500_000_000u64), RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Env.Fixed(move env), std.sys.Stdio.Capture } {
+        std.sim.ClockCtrl.advance(10_000_000_000u64)
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let urgent = std.sync.Channel.new<Delivery>(4)
+        let jobs = std.sync.Channel.new<Delivery>(4)
+        let bot = Client {}
+        let report = listen_loop(bot, "token", 4u64, urgent, jobs, gate)
+        let sent = ScriptedGatewayCtrl.sent()
+        assert report.ok && report.established && report.completion == RUN_COMPLETED
+        assert report.metrics.connections == 2u64 && report.metrics.ready == 1u64 && report.metrics.resumed == 1u64
+        assert report.metrics.resume_sent == 1u64
+        assert ScriptedGatewayCtrl.connects() == 2u64
+        assert ScriptedGatewayCtrl.aborted() == 1u64
+        assert sent.len() == 2u64
+        assert sent[0].contains("\"op\":2")
+        assert sent[1].contains("\"op\":6") && sent[1].contains("\"session_id\":\"sess\"")
+        let _ = std.sync.Channel.into_vec(move urgent)
+        let _ = std.sync.Channel.into_vec(move jobs)
+        let _ = std.sync.Channel.into_vec(move gate)
+    }
+}

@@ -518,8 +518,7 @@ priv fn cap_log(mut out: str) needs { std.sys.Stdio } {
 /// heartbeat is not acknowledged; a fatal close code (bad token or intents) stops the loop.
 /// Each log line is kept in the transcript up to 32 KiB, then flushed to stdout.
 priv fn listen_loop(bot: Client, token: str, seconds: u64, urgent: std.sync.Channel<Delivery>, jobs: std.sync.Channel<Delivery>, gate: std.sync.Channel<StartGate>) -> RunReport needs {
-    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env,
-    WorkerLimits, DeliveryCount, std.sys.Stdio, http.HostLookup, http.Client
+    std.sys.Clock, std.sys.Env, WorkerLimits, DeliveryCount, std.sys.Stdio, http.Client, GatewayTransport
 } {
     let out: str = std.text.with_capacity(1024u64)
     let deadline: u64 = std.sys.Clock.now() + seconds * 1_000_000_000u64
@@ -544,13 +543,8 @@ priv fn listen_loop(bot: Client, token: str, seconds: u64, urgent: std.sync.Chan
             std.time.sleep(std.time.millis(((identify_after - clock) / 1_000_000 + 1).to_i64()))
         }
         let url: str = gateway_url_with_query(machine.resume_base)
-        let cfg: http.WsDialConfig = http.WsDialConfig {}
-        let dial: Result<http.WsConn, str> = try {
-            .Ok(http.WsConn.connect(url, [], Option.None, cfg)?)
-        } catch {
-            e => .Err("${e}"),
-        }
-        let conn: http.WsConn = match dial {
+        let dial: Result<u64, GatewayTransportError> = GatewayTransport.connect(url, std.sys.Clock.now())
+        let conn: u64 = match dial {
             .Ok(c) => c,
             .Err(m) => {
                 out.push("gateway connect failed: $m\n")
@@ -579,7 +573,7 @@ priv fn listen_loop(bot: Client, token: str, seconds: u64, urgent: std.sync.Chan
             if due == "beat" {
                 let hb: str = machine.beat(now)
                 let hb_err: Option<str> = try {
-                    conn.send_text(hb, now + 5_000_000_000u64)?
+                    GatewayTransport.send_text(conn, hb, now + 5_000_000_000u64)?
                     Option.None
                 } catch {
                     e => Option.Some("${e}")
@@ -588,13 +582,13 @@ priv fn listen_loop(bot: Client, token: str, seconds: u64, urgent: std.sync.Chan
             }
             if online && bot.shard_id == 0 && reminders.items.len() > 0 { let _ = reminders.tick(now,jobs) }
             let dl: u64 = std.sys.Clock.now() + 500_000_000u64
-            let ev: Result<Option<http.WsEvent>, str> = try {
-                .Ok(conn.next_event(dl)?)
+            let ev: Result<Option<GatewayEvent>, str> = try {
+                .Ok(GatewayTransport.next_event(conn, dl)?)
             } catch {
                 e => .Err("${e}"),
             }
             match ev {
-                .Ok(Option.Some(http.WsEvent.Message(http.WsMessage.Text(text)))) => {
+                .Ok(Option.Some(GatewayEvent.Text { text })) => {
                     let .Ok(root) = decode_json(text) else { continue }
                     let pending = machine.awaiting_ack
                     let step = machine.on_frame(root, std.sys.Clock.now())
@@ -608,7 +602,7 @@ priv fn listen_loop(bot: Client, token: str, seconds: u64, urgent: std.sync.Chan
                         let frame = machine.hello(token, std.sys.Clock.now())
                         identify_after = std.sys.Clock.now() + 5_100_000_000u64
                         let err: Option<str> = try {
-                            conn.send_text(frame, std.sys.Clock.now() + 5_000_000_000u64)?
+                            GatewayTransport.send_text(conn, frame, std.sys.Clock.now() + 5_000_000_000u64)?
                             Option.None
                         } catch {
                             e => Option.Some("${e}")
@@ -618,7 +612,7 @@ priv fn listen_loop(bot: Client, token: str, seconds: u64, urgent: std.sync.Chan
                     } else if step == "resume" {
                         let frame = machine.hello(token, std.sys.Clock.now())
                         let err: Option<str> = try {
-                            conn.send_text(frame, std.sys.Clock.now() + 5_000_000_000u64)?
+                            GatewayTransport.send_text(conn, frame, std.sys.Clock.now() + 5_000_000_000u64)?
                             Option.None
                         } catch {
                             e => Option.Some("${e}")
@@ -641,7 +635,7 @@ priv fn listen_loop(bot: Client, token: str, seconds: u64, urgent: std.sync.Chan
                         enqueue(bot, token, machine.dispatch_t, d, machine.app_id, urgent, jobs, mut seen, mut stream)
                     } else if step == "send" {
                         let err: Option<str> = try {
-                            conn.send_text(machine.frame, std.sys.Clock.now() + 5_000_000_000u64)?
+                            GatewayTransport.send_text(conn, machine.frame, std.sys.Clock.now() + 5_000_000_000u64)?
                             Option.None
                         } catch {
                             e => Option.Some("${e}")
@@ -660,14 +654,13 @@ priv fn listen_loop(bot: Client, token: str, seconds: u64, urgent: std.sync.Chan
                         out.push("${machine.reason}\n")
                     }
                 },
-                .Ok(Option.Some(http.WsEvent.Closed(closed))) => {
-                    let code: u16 = close_code(closed)
+                .Ok(Option.Some(GatewayEvent.Closed { code })) => {
                     out.push("gateway closed (code ${code})\n")
                     if machine.on_close(code) == "fatal" { out.push("fatal close code ${code} - not reconnecting\n") }
                     disc = machine.close_reason
                     break
                 },
-                .Ok(Option.Some(_)) => (),
+                .Ok(Option.Some(GatewayEvent.Other)) => (),
                 .Ok(Option.None) => {
                     out.push("gateway closed\n")
                     disc = "transport"
@@ -686,10 +679,10 @@ priv fn listen_loop(bot: Client, token: str, seconds: u64, urgent: std.sync.Chan
             // http.WsConn.close reports no handshake result: record only that a close frame was
             // requested, never that the peer confirmed it.
             close_state = "close_requested"
-            conn.close(http.WsClose.normal(), 5_000u64)
+            GatewayTransport.close(conn, 1000u16, 5_000u64)
         } else {
             close_state = "aborted"
-            http.WsConn.abort(conn)
+            GatewayTransport.abort(conn)
         }
         if !machine.stopping && std.sys.Clock.now() < deadline {
             out.push("gateway reconnecting within ${machine.backoff_ms} ms\n")

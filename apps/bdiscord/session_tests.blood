@@ -288,3 +288,28 @@ test "run completion never implies a confirmed close handshake" {
     assert failed.close == CLOSE_REQUESTED && !failed.ok && failed.completion == RUN_WORKER_FAILED
     assert RunReport.cancelled().close == CLOSE_NONE
 }
+
+test "run diagnostics JSON is structured and carries no transcript or identifiers" {
+    let report = RunReport {
+        ok: true,
+        established: true,
+        completion: RUN_COMPLETED,
+        close: CLOSE_REQUESTED,
+        transcript: "gateway ready as secret-user (id 123)\n",
+        metrics: GatewayMetrics { connections: 2u64, ready: 1u64, acks: 3u64, resume_sent: 1u64, resumed: 1u64 },
+        delivery: DeliveryMetrics { acknowledgements_succeeded: 4u64, deliveries_succeeded: 5u64, queue_saturated: 1u64 },
+    }
+    let text = report.diagnostics_json()
+    let .Ok(v) = decode_json(text) else { assert false; return }
+    assert json_bool(v, "ok") && json_bool(v, "established") && !json_bool(v, "fatal")
+    assert json_str(v, "completion") == RUN_COMPLETED && json_str(v, "close") == CLOSE_REQUESTED
+    assert json_number(v, "fatal_code") == "0"
+    let .Some(gw) = json_field(v, "gateway") else { assert false; return }
+    assert json_number(gw, "connections") == "2" && json_number(gw, "ready") == "1"
+    assert json_number(gw, "acks") == "3" && json_number(gw, "resume_sent") == "1"
+    let .Some(delivery) = json_field(v, "delivery") else { assert false; return }
+    assert json_number(delivery, "acknowledgements_succeeded") == "4"
+    assert json_number(delivery, "deliveries_succeeded") == "5"
+    assert json_number(delivery, "queue_saturated") == "1"
+    assert !text.contains("secret-user") && !text.contains("transcript") && !text.contains("123")
+}
