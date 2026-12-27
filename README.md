@@ -27,7 +27,7 @@ For a smaller example, try the [community notice board](docs/WORKSHOP.md).
 
 ## Choose a layout
 
-- **Independent project (recommended)** — install the library from the repository tag with `blood pkg add github:ayoubboto/discord-blood@v0.12.1-preview --path apps/bdiscord`. See the [installation guide](docs/INSTALL.md) for the exact manifest, grants and minimal bot.
+- **Independent project (recommended)** — install the library from the repository tag with `blood pkg add github:ayoubboto/discord-blood@v0.13.0-preview --path apps/bdiscord`. See the [installation guide](docs/INSTALL.md) for the exact manifest, grants and minimal bot.
 - **This workspace** — uses official `.Blood` packages pinned by `package.lock`; run the commands below from the directory containing `workspace.blood`. The historical vendored snapshot from [Blood commit 6e78ffe](https://github.com/anomalyco/blood/tree/6e78ffe67d85e5f98313ce158257c69db66a1db1) is preserved under `vendor/blood-6e78ffe/` for reference and is not part of the workspace build.
 - **Apps only** — select the packages under `apps` from the workspace. For an existing Blood checkout, copy the folders under its `apps` directory. Avoid overwriting local changes or keeping two copies of the same namespace. The library package resolves `http` from Blood's official `.Blood` packages, so no vendored `std` or `pkg` checkout is required.
 

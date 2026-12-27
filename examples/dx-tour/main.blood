@@ -14,7 +14,6 @@ priv fn count_middleware(ctx: bdiscord.CommandContext, state: bdiscord.StateStor
 }
 
 priv fn component(ctx: bdiscord.ComponentContext, state: bdiscord.StateStore) -> Result<bdiscord.Reply, bdiscord.CommandError> {
-    let _ = state
     let id = ctx.required_param("id")?
     .Ok(bdiscord.reply("component ${id} owner ${ctx.owner_matches()}"))
 }

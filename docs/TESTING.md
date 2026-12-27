@@ -1,5 +1,28 @@
 # Testing
 
+## 0.13.0 preview candidate — M7/M8 offline verification (Windows x86-64)
+
+Windows x86-64, Blood 0.0.24, branch `develop/0.13.0` at `9a9fe818ad9bb554a3cb2fa8eef06a8d101d7cc79` (candidate tag `v0.13.0-preview` created only in a temporary local clone; not pushed or published). No authenticated live testing was performed.
+
+| Check | Result |
+| --- | --- |
+| `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: check` |
+| `blood lint apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: 0 lint findings` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=492 executed=492 passed=492 failed=0 skipped=0 refused=0` |
+| `blood bench apps/bdiscord-bench --samples 10 --min-ms 200 --json` | 35 benchmarks, exit 0; raw results in `docs/performance-baseline-0.13.0-m6.json` |
+| `blood build --dev apps/bdiscord-cli -o bdiscord` | ok; `bdiscord 0.13.0` |
+| `blood build --dev apps/hello -o showcase` | ok; `showcase --demo` exit 0 |
+| Fresh consumer from local candidate tag | 6 verified dependencies; check ok; lint 0 findings; tests 4/4; build ok; run without token exits 2 |
+| Fresh consumer lock | `bdiscord 0.13.0`, commit `9a9fe818ad9bb554a3cb2fa8eef06a8d101d7cc79`, hash `blake3:14b723f36a95625dd557cb93fe98685b057aa6823ab578c29350badf01b871bc` |
+| `examples/dx-tour` fresh consumer | check ok; lint 0 findings; build ok; offline run exit 0 |
+| Existing examples (`minimal-bot`, `feature-tour`, `management-tour`) | 6 verified dependencies each; check ok; build ok; offline exits 2/0/0 |
+| Package integrity | lock pins exact commit and content hash; no token stored in repository; fresh consumer without token exits 2 |
+| Live 60-minute soak | **Not run**; checklist in `docs/LIVE-VERIFICATION.md`; requires separate authorization |
+
+The 485 M5–M6 checkpoint tests remain present (0 missing); 7 new M7/M8 regression tests bring the total to 492. New tests cover the 32-task bound and cancellation recovery, `max_runs`, bounded `catch_up`, saturation recovery on the next interval, caller-provided log messages not being auto-sanitized, diagnostics counts, and task timeout/initial-delay validation.
+
+**Offline vs live:** all checks above are offline. No authenticated live testing, live soak, push, tag publication, release, billing change or v0.14.0 work was performed. Live Linux networking, GitHub Actions, voice/DAVE, OAuth2 command permissions, HTTP interaction signature verification and TLS/crypto audit remain unverified/separate.
+
 ## 0.12.1 preview candidate â€” Gateway Reliability Hotfix (Windows x86-64)
 
 Windows x86-64, Blood 0.0.24, branch `hotfix/0.12.1` from `v0.12.0-preview` (`b41192a395d3c021d53d526b97250522f778d5b1`). This focused hotfix corrects the published v0.12.0 Gateway timeout-classification defect: read timeouts are now structured `GatewayTransportErrorKind.Timeout` errors and never trigger reconnects.
