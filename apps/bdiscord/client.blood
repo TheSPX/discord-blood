@@ -90,6 +90,8 @@ pub struct Event {
     pub scheduled_event_data: Option<ScheduledEvent> = .None,
     pub voice_state_data: Option<VoiceState> = .None,
     pub presence_data: Option<Presence> = .None,
+    pub automod_rule_data: Option<AutoModerationRule> = .None,
+    pub automod_execution_data: Option<AutoModerationActionExecution> = .None,
     pub attachments_data: Vec<Attachment> = [],
 }
 
@@ -124,6 +126,8 @@ pub fn Event.ban(e: Event) -> Option<Ban> { e.ban_data.clone() }
 pub fn Event.scheduled_event(e: Event) -> Option<ScheduledEvent> { e.scheduled_event_data.clone() }
 pub fn Event.voice_state(e: Event) -> Option<VoiceState> { e.voice_state_data.clone() }
 pub fn Event.presence(e: Event) -> Option<Presence> { e.presence_data.clone() }
+pub fn Event.automod_rule(e: Event) -> Option<AutoModerationRule> { e.automod_rule_data.clone() }
+pub fn Event.automod_execution(e: Event) -> Option<AutoModerationActionExecution> { e.automod_execution_data.clone() }
 pub fn Event.attachments(e: Event) -> Vec<Attachment> { e.attachments_data.clone() }
 
 /// One follow-up message sent after an interaction response. `data` is complete
@@ -566,6 +570,16 @@ pub fn event_from(t: str, d: std.json.Value, prefix: str) -> Option<Event> {
         e.guild = json_str(d,"guild_id")
     } else if t == "GUILD_INTEGRATIONS_UPDATE" {
         e.guild = json_str(d,"guild_id")
+    } else if t == "AUTO_MODERATION_RULE_CREATE" || t == "AUTO_MODERATION_RULE_UPDATE" || t == "AUTO_MODERATION_RULE_DELETE" {
+        e.guild = json_str(d,"guild_id")
+        e.id = json_str(d,"id")
+        e.automod_rule_data = AutoModerationRule.parse(d)
+    } else if t == "AUTO_MODERATION_ACTION_EXECUTION" {
+        e.guild = json_str(d,"guild_id")
+        e.id = json_str(d,"rule_id")
+        e.user_id = json_str(d,"user_id")
+        e.channel = json_str(d,"channel_id")
+        e.automod_execution_data = AutoModerationActionExecution.parse(d)
     } else if json_field(d,"user") is .Some(u) {
         e.user_id = json_str(u,"id")
         e.user = json_str(u,"username")

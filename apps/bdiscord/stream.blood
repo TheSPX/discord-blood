@@ -167,6 +167,8 @@ pub fn invalidates_rest_cache(t: str) -> bool {
         || t == "GUILD_SCHEDULED_EVENT_CREATE" || t == "GUILD_SCHEDULED_EVENT_UPDATE" || t == "GUILD_SCHEDULED_EVENT_DELETE"
         || t == "GUILD_SCHEDULED_EVENT_USER_ADD" || t == "GUILD_SCHEDULED_EVENT_USER_REMOVE"
         || t == "GUILD_INTEGRATIONS_UPDATE" || t == "WEBHOOKS_UPDATE"
+        || t == "AUTO_MODERATION_RULE_CREATE" || t == "AUTO_MODERATION_RULE_UPDATE" || t == "AUTO_MODERATION_RULE_DELETE"
+        || t == "AUTO_MODERATION_ACTION_EXECUTION"
 }
 
 /// Per connection. Cache only display names and never message bodies or credentials.

@@ -1,0 +1,188 @@
+namespace bdiscord;
+
+priv fn automod_rule_json() -> str {
+    r#"{"id":"10","guild_id":"2","name":"Keyword Filter","creator_id":"3","event_type":1,"trigger_type":1,"trigger_metadata":{"keyword_filter":["cat*","*dog"],"regex_patterns":["(b|c)at"],"allow_list":["cat"],"mention_total_limit":0,"mention_raid_protection_enabled":false},"actions":[{"type":1,"metadata":{"custom_message":"blocked"}},{"type":2,"metadata":{"channel_id":"4"}},{"type":3,"metadata":{"duration_seconds":60}}],"enabled":true,"exempt_roles":["5"],"exempt_channels":["6"]}"#
+}
+
+priv fn automod_execution_json() -> str {
+    r#"{"guild_id":"2","action":{"type":1,"metadata":{"custom_message":"blocked"}},"rule_id":"10","rule_trigger_type":1,"user_id":"3","channel_id":"4","message_id":"5","alert_system_message_id":"6","content":"bad word","matched_keyword":"bad","matched_content":"bad"}"#
+}
+
+test "automod rule and action execution parse from gateway payloads" {
+    let .Ok(d) = decode_json(automod_rule_json()) else { assert false; return }
+    let .Some(rule) = AutoModerationRule.parse(d) else { assert false; return }
+    assert rule.id == "10" && rule.guild == "2" && rule.name == "Keyword Filter" && rule.creator_id == "3"
+    assert rule.event_type == 1u64 && rule.trigger_type == 1u64 && rule.enabled
+    assert rule.trigger_metadata.keyword_filter.len() == 2u64 && rule.trigger_metadata.keyword_filter[0] == "cat*"
+    assert rule.trigger_metadata.regex_patterns.len() == 1u64 && rule.trigger_metadata.allow_list.len() == 1u64
+    assert rule.actions.len() == 3u64
+    assert rule.actions[0].kind == 1u64 && rule.actions[0].custom_message == "blocked"
+    assert rule.actions[1].kind == 2u64 && rule.actions[1].channel_id == "4"
+    assert rule.actions[2].kind == 3u64 && rule.actions[2].duration_seconds == 60u64
+    assert rule.exempt_roles.len() == 1u64 && rule.exempt_roles[0] == "5"
+    assert rule.exempt_channels.len() == 1u64 && rule.exempt_channels[0] == "6"
+
+    let .Ok(ed) = decode_json(automod_execution_json()) else { assert false; return }
+    let .Some(exec) = AutoModerationActionExecution.parse(ed) else { assert false; return }
+    assert exec.guild == "2" && exec.rule_id == "10" && exec.rule_trigger_type == 1u64
+    assert exec.user_id == "3" && exec.channel_id == "4" && exec.message_id == "5"
+    assert exec.alert_system_message_id == "6" && exec.content == "bad word"
+    assert exec.matched_keyword == "bad" && exec.matched_content == "bad"
+    assert exec.action.kind == 1u64 && exec.action.custom_message == "blocked"
+}
+
+test "automod rule builder validates trigger metadata and actions" {
+    let meta = AutoModerationTriggerMetadata { keyword_filter: ["cat*"], regex_patterns: ["(b|c)at"], allow_list: ["cat"] }
+    let b = AutoModerationRuleBuilder.new("Keyword Filter", AUTOMOD_TRIGGER_KEYWORD, [AutoModerationAction.block_message("blocked")])
+    b.metadata(meta)
+    b.enabled(true)
+    b.exempt_role("5")
+    b.exempt_channel("6")
+    b.reason("cleanup")
+    let .Ok(body) = b.build() else { assert false; return }
+    assert body.contains("\"name\":\"Keyword Filter\"") && body.contains("\"event_type\":1") && body.contains("\"trigger_type\":1")
+    assert body.contains("\"keyword_filter\":[\"cat*\"]") && body.contains("\"regex_patterns\":[\"(b|c)at\"]")
+    assert body.contains("\"actions\":[{\"type\":1,\"metadata\":{\"custom_message\":\"blocked\"}}]")
+    assert body.contains("\"enabled\":true") && body.contains("\"exempt_roles\":[\"5\"]") && body.contains("\"exempt_channels\":[\"6\"]")
+
+    assert AutoModerationRuleBuilder.new("", AUTOMOD_TRIGGER_KEYWORD, [AutoModerationAction.block_message("")]).build().is_err()
+    assert AutoModerationRuleBuilder.new("x", 99u64, [AutoModerationAction.block_message("")]).build().is_err()
+    assert AutoModerationRuleBuilder.new("x", AUTOMOD_TRIGGER_KEYWORD, []).build().is_err()
+    assert AutoModerationRuleBuilder.new("x", AUTOMOD_TRIGGER_KEYWORD, [AutoModerationAction.block_message("")]).build().is_err()
+    let no_keywords = AutoModerationRuleBuilder.new("x", AUTOMOD_TRIGGER_KEYWORD, [AutoModerationAction.block_message("")])
+    no_keywords.metadata(AutoModerationTriggerMetadata { regex_patterns: ["x"] })
+    assert no_keywords.build().is_err()
+    let long_keyword = AutoModerationRuleBuilder.new("x", AUTOMOD_TRIGGER_KEYWORD, [AutoModerationAction.block_message("")])
+    long_keyword.metadata(AutoModerationTriggerMetadata { keyword_filter: ["0123456789012345678901234567890123456789012345678901234567890"] })
+    assert long_keyword.build().is_err()
+    let long_regex = AutoModerationRuleBuilder.new("x", AUTOMOD_TRIGGER_KEYWORD, [AutoModerationAction.block_message("")])
+    long_regex.metadata(AutoModerationTriggerMetadata { keyword_filter: ["cat"], regex_patterns: ["012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901"] })
+    assert long_regex.build().is_err()
+    let too_many_keywords = AutoModerationRuleBuilder.new("x", AUTOMOD_TRIGGER_KEYWORD, [AutoModerationAction.block_message("")])
+    let keywords: Vec<str> = []
+    for i in 0..1001u64 { keywords.push("k${i}") }
+    too_many_keywords.metadata(AutoModerationTriggerMetadata { keyword_filter: keywords })
+    assert too_many_keywords.build().is_err()
+    let spam_timeout = AutoModerationRuleBuilder.new("x", AUTOMOD_TRIGGER_SPAM, [AutoModerationAction.timeout(60u64)])
+    assert spam_timeout.build().is_err()
+    let bad_timeout = AutoModerationRuleBuilder.new("x", AUTOMOD_TRIGGER_KEYWORD, [AutoModerationAction.timeout(0u64)])
+    bad_timeout.metadata(AutoModerationTriggerMetadata { keyword_filter: ["cat"] })
+    assert bad_timeout.build().is_err()
+    let huge_timeout = AutoModerationRuleBuilder.new("x", AUTOMOD_TRIGGER_KEYWORD, [AutoModerationAction.timeout(2_419_201u64)])
+    huge_timeout.metadata(AutoModerationTriggerMetadata { keyword_filter: ["cat"] })
+    assert huge_timeout.build().is_err()
+    let long_message = AutoModerationRuleBuilder.new("x", AUTOMOD_TRIGGER_KEYWORD, [AutoModerationAction.block_message("0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890")])
+    long_message.metadata(AutoModerationTriggerMetadata { keyword_filter: ["cat"] })
+    assert long_message.build().is_err()
+    let alert_missing = AutoModerationRuleBuilder.new("x", AUTOMOD_TRIGGER_KEYWORD, [AutoModerationAction.alert("")])
+    alert_missing.metadata(AutoModerationTriggerMetadata { keyword_filter: ["cat"] })
+    assert alert_missing.build().is_err()
+    let bad_exempt = AutoModerationRuleBuilder.new("x", AUTOMOD_TRIGGER_KEYWORD, [AutoModerationAction.block_message("")])
+    bad_exempt.metadata(AutoModerationTriggerMetadata { keyword_filter: ["cat"] })
+    bad_exempt.exempt_role("bad")
+    assert bad_exempt.build().is_err()
+    let profile_wrong_event = AutoModerationRuleBuilder.new("x", AUTOMOD_TRIGGER_MEMBER_PROFILE, [AutoModerationAction.block_message("")])
+    profile_wrong_event.metadata(AutoModerationTriggerMetadata { keyword_filter: ["cat"] })
+    assert profile_wrong_event.build().is_err()
+    let profile_ok = AutoModerationRuleBuilder.new("x", AUTOMOD_TRIGGER_MEMBER_PROFILE, [AutoModerationAction.block_message("")])
+    profile_ok.event_type = AUTOMOD_EVENT_MEMBER_UPDATE
+    profile_ok.metadata(AutoModerationTriggerMetadata { keyword_filter: ["cat"] })
+    assert profile_ok.build().is_ok()
+    let preset_ok = AutoModerationRuleBuilder.new("x", AUTOMOD_TRIGGER_KEYWORD_PRESET, [AutoModerationAction.block_message("")])
+    preset_ok.metadata(AutoModerationTriggerMetadata { presets: [AUTOMOD_PRESET_PROFANITY, AUTOMOD_PRESET_SLURS] })
+    assert preset_ok.build().is_ok()
+    let preset_bad = AutoModerationRuleBuilder.new("x", AUTOMOD_TRIGGER_KEYWORD_PRESET, [AutoModerationAction.block_message("")])
+    preset_bad.metadata(AutoModerationTriggerMetadata { presets: [4u64] })
+    assert preset_bad.build().is_err()
+    let mention_ok = AutoModerationRuleBuilder.new("x", AUTOMOD_TRIGGER_MENTION_SPAM, [AutoModerationAction.timeout(60u64)])
+    mention_ok.metadata(AutoModerationTriggerMetadata { mention_total_limit: 50u64, mention_raid_protection_enabled: true })
+    assert mention_ok.build().is_ok()
+    let mention_bad = AutoModerationRuleBuilder.new("x", AUTOMOD_TRIGGER_MENTION_SPAM, [AutoModerationAction.timeout(60u64)])
+    mention_bad.metadata(AutoModerationTriggerMetadata { mention_total_limit: 51u64 })
+    assert mention_bad.build().is_err()
+}
+
+test "automod rule edit builds partial JSON and rejects invalid values" {
+    let e = AutoModerationRuleEdit.new()
+    e.enabled = .Some(true)
+    let .Ok(body) = e.build() else { assert false; return }
+    assert body == "{\"enabled\":true}"
+    let e2 = AutoModerationRuleEdit.new()
+    e2.name = .Some("Renamed")
+    e2.exempt_roles = .Some(["5"])
+    e2.actions = .Some([AutoModerationAction.block_interaction()])
+    let .Ok(body2) = e2.build() else { assert false; return }
+    assert body2.contains("\"name\":\"Renamed\"") && body2.contains("\"exempt_roles\":[\"5\"]")
+    assert body2.contains("\"actions\":[{\"type\":4}]")
+    let bad = AutoModerationRuleEdit.new()
+    bad.name = .Some("")
+    assert bad.build().is_err()
+    let bad2 = AutoModerationRuleEdit.new()
+    bad2.exempt_channels = .Some(["bad"])
+    assert bad2.build().is_err()
+    let bad3 = AutoModerationRuleEdit.new()
+    bad3.actions = .Some([AutoModerationAction { kind: 9u64 }])
+    assert bad3.build().is_err()
+}
+
+test "automod endpoints list get create modify delete with audit reason" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_get("/api/v10/guilds/2/auto-moderation/rules", 200, "[${automod_rule_json()}]")
+        http.ClientStubCtrl.on_get("/api/v10/guilds/2/auto-moderation/rules/10", 200, automod_rule_json())
+        http.ClientStubCtrl.on_post("/api/v10/guilds/2/auto-moderation/rules", 200, automod_rule_json())
+        http.ClientStubCtrl.on_patch("/api/v10/guilds/2/auto-moderation/rules/10", 200, automod_rule_json())
+        http.ClientStubCtrl.on_delete("/api/v10/guilds/2/auto-moderation/rules/10", 204, "")
+        let api = Rest.new("stub")
+        let .Ok(rules) = api.automod_rules("2") else { assert false; return }
+        assert rules.len() == 1u64 && rules[0].name == "Keyword Filter"
+        let .Ok(rule) = api.automod_rule("2", "10") else { assert false; return }
+        assert rule.id == "10" && rule.actions.len() == 3u64
+        let b = AutoModerationRuleBuilder.new("Keyword Filter", AUTOMOD_TRIGGER_KEYWORD, [AutoModerationAction.block_message("blocked")])
+        b.metadata(AutoModerationTriggerMetadata { keyword_filter: ["cat*"] })
+        b.reason("cleanup")
+        let .Ok(created) = api.create_automod_rule("2", b) else { assert false; return }
+        assert created.id == "10"
+        let e = AutoModerationRuleEdit.new()
+        e.enabled = .Some(false)
+        e.reason("pause")
+        let .Ok(modified) = api.modify_automod_rule("2", "10", e) else { assert false; return }
+        assert modified.id == "10"
+        let .Ok(deleted) = api.delete_automod_rule("2", "10", "remove") else { assert false; return }
+        assert deleted.status == 204u16
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 5u64
+        let .Json { data: create_body } = sent[2].body else { assert false; return }
+        assert create_body.contains("\"keyword_filter\":[\"cat*\"]")
+        assert sent[2].headers.get("x-audit-log-reason") == .Some("cleanup")
+        let .Json { data: edit_body } = sent[3].body else { assert false; return }
+        assert edit_body == "{\"enabled\":false}"
+        assert sent[3].headers.get("x-audit-log-reason") == .Some("pause")
+        assert sent[4].headers.get("x-audit-log-reason") == .Some("remove")
+        assert api.automod_rules("bad").is_err()
+        assert api.automod_rule("2", "bad").is_err()
+        assert api.delete_automod_rule("bad", "10", "").is_err()
+        assert http.ClientStubCtrl.request_count() == 5u64
+    }
+}
+
+test "automod gateway events populate typed data and invalidate the REST cache" {
+    let .Ok(d) = decode_json(automod_rule_json()) else { assert false; return }
+    let .Some(e) = event_from("AUTO_MODERATION_RULE_CREATE", d, "!") else { assert false; return }
+    assert e.kind == "AUTO_MODERATION_RULE_CREATE" && e.guild == "2" && e.id == "10"
+    let .Some(rule) = e.automod_rule() else { assert false; return }
+    assert rule.name == "Keyword Filter" && rule.trigger_metadata.keyword_filter.len() == 2u64
+    let .Ok(ed) = decode_json(automod_execution_json()) else { assert false; return }
+    let .Some(exec_event) = event_from("AUTO_MODERATION_ACTION_EXECUTION", ed, "!") else { assert false; return }
+    assert exec_event.guild == "2" && exec_event.id == "10" && exec_event.user_id == "3" && exec_event.channel == "4"
+    let .Some(exec) = exec_event.automod_execution() else { assert false; return }
+    assert exec.content == "bad word" && exec.action.kind == 1u64
+    assert invalidates_rest_cache("AUTO_MODERATION_RULE_CREATE")
+    assert invalidates_rest_cache("AUTO_MODERATION_RULE_UPDATE")
+    assert invalidates_rest_cache("AUTO_MODERATION_RULE_DELETE")
+    assert invalidates_rest_cache("AUTO_MODERATION_ACTION_EXECUTION")
+    let state = StreamState {}
+    let before = state.rest_epoch
+    let .Some(ingested) = state.ingest("AUTO_MODERATION_RULE_UPDATE", d, "!", 1u64) else { assert false; return }
+    assert state.rest_epoch == before + 1u64 && ingested.automod_rule().is_some()
+}
