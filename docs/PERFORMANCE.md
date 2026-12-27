@@ -1,4 +1,4 @@
-# Performance baseline (0.12.0 preview candidate)
+# Performance baseline (0.12.1 preview candidate)
 
 This document records reproducible native Blood measurements for the SDK hot paths. It is a baseline, not a cross-machine comparison. Re-run on the same machine and compiler before comparing changes.
 
@@ -92,6 +92,15 @@ To separate compiler effects from SDK changes, the migration-only commit `0d3dc0
 | `bench_percent_encode` | 47.79 ns | 48.30 ns | 49.40 ns | +1.1% | +2.3% (2 allocs) |
 
 **Conclusion:** Blood 0.0.24 itself is neutral to slightly faster on the 0.11.0 code (dispatch within ±6%, audit parse -2.9%, multipart -13.6%). The remaining dispatch cost is SDK-related `Event` growth from the new 0.12 fields, not the compiler. The 100-command benchmark was investigated specifically: in three full-suite runs it moved from 726.35 ns (`0d3dc01`) to 795.96 ns (`15951ff`), **+9.6%**, and four additional dispatch-only runs measured 735.7–807.0 ns (`0d3dc01`) vs 758.8–784.8 ns (`15951ff`), a median delta of roughly +2–5%. It stays within the documented 15% tolerance; the earlier apparent >15% observation was run-to-run variance, not a reproducible regression. No broad optimization rewrite was started. The empty-handler delta (+16.7% vs migration-only, still 0 allocations) is the constant cost of copying the larger `Event` into handler calls; the lazy raw-JSON snapshots already removed most of the initial growth.
+
+### v0.12.1 Gateway hotfix benchmarks
+
+The Gateway reliability hotfix changes only error classification and loop control; it does not alter the benchmarked Gateway helpers. Re-run on the hotfix branch with Blood 0.0.24 (`blood bench apps/bdiscord-bench -k gateway --samples 10 --min-ms 200 --json`):
+
+| Benchmark | Median ns/iter | p95 ns/iter | Allocs/iter |
+| --- | ---: | ---: | ---: |
+| `bench_gateway_backoff` | 0.42 | 0.46 | 0 |
+| `bench_gateway_due` | 0.41 | 0.43 | 0 |
 
 ### Startup (process wall clock)
 

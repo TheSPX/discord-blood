@@ -9,7 +9,7 @@ The 0.9.0 preview routes Gateway deliveries through Client.dispatch_at with a Di
 | `worker_limits.blood` | Shared per-run cooldowns with no lock held across network calls |
 | `client.blood` | `Client` (routes, prefix, intents), `Event`, `Reply`, dispatch, slash metadata |
 | `gateway.blood` | WebSocket session: identify/resume, heartbeat, reconnect decisions, built-in handlers |
-| `transport.blood` | Injectable `GatewayTransport` service and `GatewayTransport.Live` (`http.WsConn`) layer; mutex held only around connection slots |
+| `transport.blood` | Injectable `GatewayTransport` service and `GatewayTransport.Live` (`http.WsConn`) layer; mutex held only around connection slots; structured `GatewayTransportErrorKind` classification (`Timeout`, `Closed`, `Transport`, `Protocol`, `Fatal`) with redacted details |
 | `session.blood` | Deterministic `GatewaySession` state machine and `RunReport` (including identifier-free `diagnostics_json`) |
 | `workers.blood` | Bounded acknowledgement and delivery workers (channels) |
 | `automod.blood` | AutoModeration models, builders, constants and REST endpoints |

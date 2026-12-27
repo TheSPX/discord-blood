@@ -5,7 +5,8 @@ priv enum ScriptStep {
     Text { text: str },
     Closed { code: u16 },
     Other,
-    Error { detail: str },
+    Error { detail: str, kind: GatewayTransportErrorKind },
+    Timeout,
     None,
 }
 
@@ -60,7 +61,7 @@ priv layer ScriptedGateway(move steps: Vec<ScriptStep>, step_ns: u64): GatewayTr
         let _ = id
         let _ = deadline
         std.sync.Mutex.with<ScriptedState, Result<(), GatewayTransportError>>(state, |mut s: ScriptedState| -> Result<(), GatewayTransportError> {
-            if !s.open { return .Err(GatewayTransportError { detail: "closed" }) }
+            if !s.open { return .Err(GatewayTransportError { detail: "closed", kind: GatewayTransportErrorKind.Closed }) }
             s.sent.push(text.clone())
             .Ok(())
         })
@@ -72,7 +73,7 @@ priv layer ScriptedGateway(move steps: Vec<ScriptStep>, step_ns: u64): GatewayTr
         let step_ns = std.sync.Mutex.with<ScriptedState, u64>(state, |mut s: ScriptedState| -> u64 { s.step_ns })
         if step_ns > 0u64 { std.sim.ClockCtrl.advance(step_ns) }
         std.sync.Mutex.with<ScriptedState, Result<Option<GatewayEvent>, GatewayTransportError>>(state, |mut s: ScriptedState| -> Result<Option<GatewayEvent>, GatewayTransportError> {
-            if !s.open { return .Err(GatewayTransportError { detail: "closed" }) }
+            if !s.open { return .Err(GatewayTransportError { detail: "closed", kind: GatewayTransportErrorKind.Closed }) }
             let step = if s.pos < s.steps.len() {
                 let old = std.mem.replace(mut s.steps[s.pos], ScriptStep.None)
                 s.pos += 1u64
@@ -82,7 +83,8 @@ priv layer ScriptedGateway(move steps: Vec<ScriptStep>, step_ns: u64): GatewayTr
                 ScriptStep.Text { text } => .Ok(Option.Some(GatewayEvent.Text { text: text })),
                 ScriptStep.Closed { code } => .Ok(Option.Some(GatewayEvent.Closed { code: code })),
                 ScriptStep.Other => .Ok(Option.Some(GatewayEvent.Other)),
-                ScriptStep.Error { detail } => .Err(GatewayTransportError { detail: detail }),
+                ScriptStep.Error { detail, kind } => .Err(GatewayTransportError { detail: detail, kind: kind }),
+                ScriptStep.Timeout => .Err(GatewayTransportError { detail: "gateway read timeout", kind: GatewayTransportErrorKind.Timeout }),
                 ScriptStep.None => .Ok(Option.None),
             }
         })
@@ -132,6 +134,10 @@ priv fn script_hello() -> ScriptStep {
     ScriptStep.Text { text: "{\"op\":10,\"d\":{\"heartbeat_interval\":41250}}" }
 }
 
+priv fn script_hello_interval(ms: u64) -> ScriptStep {
+    ScriptStep.Text { text: "{\"op\":10,\"d\":{\"heartbeat_interval\":${ms}}}" }
+}
+
 priv fn script_ready() -> ScriptStep {
     ScriptStep.Text { text: "{\"op\":0,\"s\":1,\"t\":\"READY\",\"d\":{\"session_id\":\"sess\",\"resume_gateway_url\":\"wss://gateway.discord.gg/\",\"application\":{\"id\":\"9\"},\"user\":{\"username\":\"bot\",\"id\":\"1\"}}}" }
 }
@@ -147,11 +153,251 @@ test "live transport slot lookup rejects zero and out-of-range ids and errors ar
     assert live_slot_index(5u64, 4u64) is .None
     assert live_slot_index(1u64, 0u64) is .None
     let bad = http.WsConnError.Protocol(http.WsError.BadUrl { url: "wss://gateway.discord.gg/?token=secret" })
-    let detail = gateway_transport_detail(bad)
-    assert detail == "gateway protocol error" && !detail.contains("secret") && !detail.contains("wss")
+    let e = gateway_transport_error(bad, true)
+    assert e.kind is .Protocol && e.detail == "gateway protocol error" && !e.detail.contains("secret") && !e.detail.contains("wss")
+    assert GatewayTransportError.is_protocol(e)
+    let timeout = http.WsConnError.Transport(http.FetchError.Timeout {})
+    let r = gateway_transport_error(timeout, true)
+    assert r.kind is .Timeout && r.detail == "gateway read timeout" && GatewayTransportError.is_timeout(r)
+    let w = gateway_transport_error(timeout, false)
+    assert w.kind is .Transport && w.detail == "gateway transport timeout" && GatewayTransportError.is_transport(w)
     let transport = http.WsConnError.Transport(http.FetchError.Network { err: std.sys.io_of(std.os.ECONNREFUSED, "connect") })
-    let detail2 = gateway_transport_detail(transport)
-    assert detail2 == "gateway transport error" && !detail2.contains("connect")
+    let t = gateway_transport_error(transport, true)
+    assert t.kind is .Transport && t.detail == "gateway transport error" && !t.detail.contains("connect")
+    let cancelled = http.WsConnError.Transport(http.FetchError.Cancelled {})
+    let c = gateway_transport_error(cancelled, true)
+    assert c.kind is .Closed && c.detail == "gateway connection closed" && GatewayTransportError.is_closed(c)
+    let legacy = GatewayTransportError { detail: "legacy" }
+    assert legacy.kind is .Transport
+    let fatal = GatewayTransportError { detail: "fatal gateway error", kind: GatewayTransportErrorKind.Fatal }
+    assert fatal.kind is .Fatal && GatewayTransportError.is_fatal(fatal)
+}
+
+test "repeated healthy read timeouts never reconnect and still reach READY" {
+    let steps: Vec<ScriptStep> = [
+        script_hello(),
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        script_ready(),
+        script_ack(),
+    ]
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    provide { std.sim.SimClockStore, std.sim.SimClock, ScriptedGateway(move steps, 500_000_000u64), RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Env.Fixed(move env), std.sys.Stdio.Capture } {
+        std.sim.ClockCtrl.advance(10_000_000_000u64)
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let urgent = std.sync.Channel.new<Delivery>(4)
+        let jobs = std.sync.Channel.new<Delivery>(4)
+        let bot = Client {}
+        let report = listen_loop(bot, "token", 4u64, urgent, jobs, gate)
+        assert report.ok && report.established && report.completion == RUN_COMPLETED && report.close == CLOSE_REQUESTED
+        assert report.metrics.connections == 1u64 && report.metrics.ready == 1u64
+        assert ScriptedGatewayCtrl.connects() == 1u64 && ScriptedGatewayCtrl.aborted() == 0u64
+        assert !report.transcript.contains("reconnecting")
+        let _ = std.sync.Channel.into_vec(move urgent)
+        let _ = std.sync.Channel.into_vec(move jobs)
+        let _ = std.sync.Channel.into_vec(move gate)
+    }
+}
+
+test "timeout followed by heartbeat acknowledgement keeps the session healthy" {
+    let steps: Vec<ScriptStep> = [
+        script_hello_interval(1000u64),
+        script_ready(),
+        ScriptStep.Timeout,
+        script_ack(),
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+    ]
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    provide { std.sim.SimClockStore, std.sim.SimClock, ScriptedGateway(move steps, 200_000_000u64), RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Env.Fixed(move env), std.sys.Stdio.Capture } {
+        std.sim.ClockCtrl.advance(10_000_000_000u64)
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let urgent = std.sync.Channel.new<Delivery>(4)
+        let jobs = std.sync.Channel.new<Delivery>(4)
+        let bot = Client {}
+        let report = listen_loop(bot, "token", 2u64, urgent, jobs, gate)
+        assert report.ok && report.established && report.completion == RUN_COMPLETED && report.close == CLOSE_REQUESTED
+        assert report.metrics.connections == 1u64 && report.metrics.ready == 1u64 && report.metrics.acks == 1u64
+        assert report.transcript.contains("heartbeat ack")
+        assert ScriptedGatewayCtrl.connects() == 1u64 && !report.transcript.contains("reconnecting")
+        let _ = std.sync.Channel.into_vec(move urgent)
+        let _ = std.sync.Channel.into_vec(move jobs)
+        let _ = std.sync.Channel.into_vec(move gate)
+    }
+}
+
+test "transport failure reconnects and resumes with recovery acknowledgements" {
+    let steps: Vec<ScriptStep> = [
+        script_hello_interval(2000u64),
+        script_ready(),
+        ScriptStep.Error { detail: "gateway transport error", kind: GatewayTransportErrorKind.Transport },
+        script_hello_interval(2000u64),
+        ScriptStep.Text { text: "{\"op\":0,\"s\":2,\"t\":\"RESUMED\",\"d\":{}}" },
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        script_ack(),
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+        ScriptStep.Timeout,
+    ]
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    provide { std.sim.SimClockStore, std.sim.SimClock, ScriptedGateway(move steps, 100_000_000u64), RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Env.Fixed(move env), std.sys.Stdio.Capture } {
+        std.sim.ClockCtrl.advance(10_000_000_000u64)
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let urgent = std.sync.Channel.new<Delivery>(4)
+        let jobs = std.sync.Channel.new<Delivery>(4)
+        let bot = Client {}
+        let report = listen_loop(bot, "token", 5u64, urgent, jobs, gate)
+        let sent = ScriptedGatewayCtrl.sent()
+        assert report.ok && report.established && report.completion == RUN_COMPLETED && report.close == CLOSE_REQUESTED
+        assert report.metrics.connections == 2u64 && report.metrics.ready == 1u64 && report.metrics.resumed == 1u64
+        assert report.metrics.resume_sent == 1u64
+        assert ScriptedGatewayCtrl.connects() == 2u64 && ScriptedGatewayCtrl.aborted() == 1u64
+        let saw_resume = false
+        for frame in sent.view_of() { if frame.contains("\"op\":6") { saw_resume = true } }
+        assert sent.len() >= 2u64 && sent[0].contains("\"op\":2") && saw_resume
+        let _ = std.sync.Channel.into_vec(move urgent)
+        let _ = std.sync.Channel.into_vec(move jobs)
+        let _ = std.sync.Channel.into_vec(move gate)
+    }
+}
+
+test "probe resume diagnostic recovers with post-recovery heartbeat acknowledgements" {
+    let steps: Vec<ScriptStep> = [
+        script_hello_interval(100u64),
+        script_ready(),
+        script_ack(), script_ack(), script_ack(), script_ack(), script_ack(),
+        script_ack(), script_ack(), script_ack(), script_ack(), script_ack(),
+        script_hello_interval(100u64),
+        ScriptStep.Text { text: "{\"op\":0,\"s\":2,\"t\":\"RESUMED\",\"d\":{}}" },
+        script_ack(), script_ack(), script_ack(), script_ack(), script_ack(),
+        script_ack(), script_ack(), script_ack(), script_ack(), script_ack(),
+        script_ack(), script_ack(), script_ack(), script_ack(), script_ack(),
+        script_ack(), script_ack(), script_ack(), script_ack(), script_ack(),
+        script_ack(), script_ack(), script_ack(), script_ack(), script_ack(),
+        script_ack(), script_ack(), script_ack(), script_ack(), script_ack(),
+        script_ack(), script_ack(), script_ack(), script_ack(), script_ack(),
+        script_ack(), script_ack(), script_ack(), script_ack(), script_ack(),
+        script_ack(), script_ack(), script_ack(), script_ack(), script_ack(),
+        script_ack(), script_ack(), script_ack(), script_ack(), script_ack(),
+    ]
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    provide { std.sim.SimClockStore, std.sim.SimClock, ScriptedGateway(move steps, 50_000_000u64), RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Env.Fixed(move env), std.sys.Stdio.Capture } {
+        std.sim.ClockCtrl.advance(10_000_000_000u64)
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let urgent = std.sync.Channel.new<Delivery>(4)
+        let jobs = std.sync.Channel.new<Delivery>(4)
+        let bot = Client { probe_resume: true }
+        let report = listen_loop(bot, "token", 3u64, urgent, jobs, gate)
+        assert report.resume_verified()
+        assert report.metrics.connections == 2u64 && report.metrics.ready == 1u64 && report.metrics.resumed == 1u64
+        assert report.metrics.interrupted && report.metrics.recovered && report.metrics.recovery_acks >= 1u64
+        assert report.metrics.resume_sent == 1u64 && report.metrics.acks >= 3u64
+        assert ScriptedGatewayCtrl.connects() == 2u64 && ScriptedGatewayCtrl.aborted() == 1u64
+        let _ = std.sync.Channel.into_vec(move urgent)
+        let _ = std.sync.Channel.into_vec(move jobs)
+        let _ = std.sync.Channel.into_vec(move gate)
+    }
+}
+
+test "startup deadline exhaustion reports startup_failed without READY" {
+    let steps: Vec<ScriptStep> = [
+        ScriptStep.Error { detail: "gateway transport error", kind: GatewayTransportErrorKind.Transport },
+    ]
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    provide { std.sim.SimClockStore, std.sim.SimClock, ScriptedGateway(move steps, 500_000_000u64), RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Env.Fixed(move env), std.sys.Stdio.Capture } {
+        std.sim.ClockCtrl.advance(10_000_000_000u64)
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let urgent = std.sync.Channel.new<Delivery>(4)
+        let jobs = std.sync.Channel.new<Delivery>(4)
+        let bot = Client {}
+        let report = listen_loop(bot, "token", 1u64, urgent, jobs, gate)
+        assert !report.ok && !report.established && report.completion == RUN_STARTUP_FAILED
+        assert report.close == CLOSE_ABORTED && report.metrics.connections == 1u64
+        assert ScriptedGatewayCtrl.connects() == 1u64
+        assert report.transcript.contains("gateway error")
+        let _ = std.sync.Channel.into_vec(move urgent)
+        let _ = std.sync.Channel.into_vec(move jobs)
+        let _ = std.sync.Channel.into_vec(move gate)
+    }
+}
+
+test "fatal transport error stops without reconnecting" {
+    let steps: Vec<ScriptStep> = [
+        script_hello(),
+        ScriptStep.Error { detail: "fatal gateway error", kind: GatewayTransportErrorKind.Fatal },
+    ]
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    provide { std.sim.SimClockStore, std.sim.SimClock, ScriptedGateway(move steps, 500_000_000u64), RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Env.Fixed(move env), std.sys.Stdio.Capture } {
+        std.sim.ClockCtrl.advance(10_000_000_000u64)
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let urgent = std.sync.Channel.new<Delivery>(4)
+        let jobs = std.sync.Channel.new<Delivery>(4)
+        let bot = Client {}
+        let report = listen_loop(bot, "token", 5u64, urgent, jobs, gate)
+        assert !report.ok && report.fatal && report.completion == RUN_FATAL
+        assert ScriptedGatewayCtrl.connects() == 1u64 && ScriptedGatewayCtrl.aborted() == 1u64
+        assert !report.transcript.contains("reconnecting")
+        let _ = std.sync.Channel.into_vec(move urgent)
+        let _ = std.sync.Channel.into_vec(move jobs)
+        let _ = std.sync.Channel.into_vec(move gate)
+    }
 }
 
 test "production gateway loop runs on an injected transport and closes gracefully" {

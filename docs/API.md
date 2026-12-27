@@ -1,4 +1,4 @@
-# API reference (0.12.0 preview candidate)
+# API reference (0.12.1 preview candidate)
 
 > **Packaging note (0.12.0):** the SDK is the `bdiscord` library package in `apps/bdiscord`; the `bdiscord` executable is built from the separate `apps/bdiscord-cli` package. Independent projects install the library with `blood pkg add github:ayoubboto/discord-blood@v0.12.0-preview --path apps/bdiscord`; see [Installation](INSTALL.md). The public `bdiscord` namespace and API are additive from 0.11.0. Blood 0.0.24 is required.
 
@@ -10,7 +10,7 @@ All additions are additive; existing 0.11 calls keep working.
 
 | API | Usage |
 | --- | --- |
-| `GatewayTransport`, `GatewayEvent`, `GatewayTransportError`, `GatewayTransport.Live` | Injectable Gateway socket service used by the production loop; `Live` wraps `http.WsConn` and holds its mutex only around the connection slot. |
+| `GatewayTransport`, `GatewayEvent`, `GatewayTransportError`, `GatewayTransportErrorKind`, `GatewayTransport.Live` | Injectable Gateway socket service used by the production loop; `Live` wraps `http.WsConn` and holds its mutex only around the connection slot. `GatewayTransportError.kind` classifies `Timeout`, `Closed`, `Transport`, `Protocol` and `Fatal`; `is_timeout`/`is_closed`/`is_transport`/`is_protocol`/`is_fatal` helpers are available. Ordinary read timeouts never trigger reconnects; details remain redacted. |
 | `RunReport.diagnostics_json()` | Structured, identifier-free counters and classifications for logs and metrics pipelines. |
 | `verify` test dependency | Property-style tests for backoff, session-start planning, strict decimal parsing, percent encoding and character truncation. |
 

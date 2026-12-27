@@ -582,10 +582,10 @@ priv fn listen_loop(bot: Client, token: str, seconds: u64, urgent: std.sync.Chan
             }
             if online && bot.shard_id == 0 && reminders.items.len() > 0 { let _ = reminders.tick(now,jobs) }
             let dl: u64 = std.sys.Clock.now() + 500_000_000u64
-            let ev: Result<Option<GatewayEvent>, str> = try {
+            let ev: Result<Option<GatewayEvent>, GatewayTransportError> = try {
                 .Ok(GatewayTransport.next_event(conn, dl)?)
             } catch {
-                e => .Err("${e}"),
+                e => .Err(e),
             }
             match ev {
                 .Ok(Option.Some(GatewayEvent.Text { text })) => {
@@ -667,9 +667,15 @@ priv fn listen_loop(bot: Client, token: str, seconds: u64, urgent: std.sync.Chan
                     break
                 },
                 .Err(m) => {
-                    if m.contains("timed out") { continue }
+                    if m.kind is .Timeout { continue }
                     out.push("gateway error: $m\n")
-                    disc = "transport"
+                    if m.kind is .Fatal {
+                        machine.fatal = true
+                        machine.stopping = true
+                        disc = "fatal"
+                    } else {
+                        disc = "transport"
+                    }
                     break
                 },
             }

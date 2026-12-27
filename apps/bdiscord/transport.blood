@@ -11,14 +11,47 @@ pub enum GatewayEvent {
     Other,
 }
 
-/// A transport failure with a redacted detail string. No token, URL or frame is stored.
-@derive(std.Show)
-pub struct GatewayTransportError { pub detail: str }
+/// Structured transport failure classification. Ordinary read timeouts are `Timeout` and must
+/// not trigger a reconnect; `Closed` is an already-closed connection, `Transport` is a socket or
+/// write failure, `Protocol` is a WebSocket protocol failure, and `Fatal` is a non-retryable
+/// transport failure. Fatal Gateway close codes remain `GatewayEvent.Closed` and are classified
+/// by `GatewaySession.on_close`.
+@derive(Copy, std.Eq, std.Show)
+pub enum GatewayTransportErrorKind {
+    Timeout,
+    Closed,
+    Transport,
+    Protocol,
+    Fatal,
+}
 
-priv fn gateway_transport_detail(err: http.WsConnError) -> str {
+/// A transport failure with a redacted detail string. No token, URL or frame is stored.
+/// `kind` defaults to `Transport` so existing `GatewayTransportError { detail: ... }` literals
+/// remain source-compatible.
+@derive(std.Show)
+pub struct GatewayTransportError {
+    pub detail: str,
+    pub kind: GatewayTransportErrorKind = GatewayTransportErrorKind.Transport,
+}
+
+pub fn GatewayTransportError.is_timeout(e: GatewayTransportError) -> bool { e.kind is .Timeout }
+pub fn GatewayTransportError.is_closed(e: GatewayTransportError) -> bool { e.kind is .Closed }
+pub fn GatewayTransportError.is_transport(e: GatewayTransportError) -> bool { e.kind is .Transport }
+pub fn GatewayTransportError.is_protocol(e: GatewayTransportError) -> bool { e.kind is .Protocol }
+pub fn GatewayTransportError.is_fatal(e: GatewayTransportError) -> bool { e.kind is .Fatal }
+
+priv fn gateway_transport_error(err: http.WsConnError, read: bool) -> GatewayTransportError {
     match err {
-        http.WsConnError.Protocol(_) => "gateway protocol error",
-        http.WsConnError.Transport(_) => "gateway transport error",
+        http.WsConnError.Protocol(_) => GatewayTransportError { detail: "gateway protocol error", kind: GatewayTransportErrorKind.Protocol },
+        http.WsConnError.Transport(http.FetchError.Timeout { .. }) => {
+            if read {
+                GatewayTransportError { detail: "gateway read timeout", kind: GatewayTransportErrorKind.Timeout }
+            } else {
+                GatewayTransportError { detail: "gateway transport timeout", kind: GatewayTransportErrorKind.Transport }
+            }
+        },
+        http.WsConnError.Transport(http.FetchError.Cancelled { .. }) => GatewayTransportError { detail: "gateway connection closed", kind: GatewayTransportErrorKind.Closed },
+        http.WsConnError.Transport(_) => GatewayTransportError { detail: "gateway transport error", kind: GatewayTransportErrorKind.Transport },
     }
 }
 
@@ -70,7 +103,7 @@ pub layer GatewayTransport.Live: GatewayTransport needs { std.sys.Net, std.sys.P
         let dial: Result<http.WsConn, GatewayTransportError> = try {
             .Ok(http.WsConn.connect(url, [], Option.None, cfg)?)
         } catch {
-            e => .Err(GatewayTransportError { detail: gateway_transport_detail(e) }),
+            e => .Err(gateway_transport_error(e, false)),
         }
         match dial {
             .Ok(conn) => {
@@ -98,7 +131,7 @@ pub layer GatewayTransport.Live: GatewayTransport needs { std.sys.Net, std.sys.P
                     conn.send_text(text, deadline)?
                     .Ok(())
                 } catch {
-                    e => .Err(GatewayTransportError { detail: gateway_transport_detail(e) }),
+                    e => .Err(gateway_transport_error(e, false)),
                 }
                 std.sync.Mutex.with<LiveTransportState, ()>(state, |mut s: LiveTransportState| {
                     if live_slot_index(id, s.conns.len()) is .Some(idx) {
@@ -111,7 +144,7 @@ pub layer GatewayTransport.Live: GatewayTransport needs { std.sys.Net, std.sys.P
                 })
                 result
             },
-            .None => .Err(GatewayTransportError { detail: "unknown or closed gateway connection" }),
+            .None => .Err(GatewayTransportError { detail: "unknown or closed gateway connection", kind: GatewayTransportErrorKind.Closed }),
         }
     }
 
@@ -133,7 +166,7 @@ pub layer GatewayTransport.Live: GatewayTransport needs { std.sys.Net, std.sys.P
                     }
                     .Ok(mapped)
                 } catch {
-                    e => .Err(GatewayTransportError { detail: gateway_transport_detail(e) }),
+                    e => .Err(gateway_transport_error(e, true)),
                 }
                 std.sync.Mutex.with<LiveTransportState, ()>(state, |mut s: LiveTransportState| {
                     if live_slot_index(id, s.conns.len()) is .Some(idx) {
@@ -146,7 +179,7 @@ pub layer GatewayTransport.Live: GatewayTransport needs { std.sys.Net, std.sys.P
                 })
                 result
             },
-            .None => .Err(GatewayTransportError { detail: "unknown or closed gateway connection" }),
+            .None => .Err(GatewayTransportError { detail: "unknown or closed gateway connection", kind: GatewayTransportErrorKind.Closed }),
         }
     }
 
