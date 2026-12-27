@@ -1,10 +1,10 @@
 # Discord Blood SDK
 
-**v0.13.2-preview — Blood 0.0.25 toolchain compatibility**
+**v0.14.0-preview - Effectful Runtime, Durable State and Background Jobs**
 
 [Overview](../README.md) · [Install](INSTALL.md) · [Quickstart](QUICKSTART.md) · [API](API.md) · [Architecture](ARCHITECTURE.md) · [Compatibility](COMPATIBILITY.md) · [Roadmap](ROADMAP.md) · [Upgrade](MIGRATION.md) · [Tests](TESTING.md) · [Performance](PERFORMANCE.md) · [Live verification](LIVE-VERIFICATION.md) · [History](history/README.md) · [Security](../SECURITY.md) · [Contributing](../CONTRIBUTING.md) · [Changelog](../CHANGELOG.md)
 
-> **Status:** `v0.13.2-preview` is the current published Blood 0.0.25 toolchain compatibility pre-release on top of `v0.13.1-preview`. See the [project overview](../README.md) and [0.13.2 release notes](release-notes-0.13.2-preview.md).
+> **Status:** `v0.14.0-preview` is the current published pre-release. Focused offline and guided live verification completed on Windows x86-64; Linux and GitHub Actions remain unverified because the existing billing restriction is unresolved. See the [project overview](../README.md) and [0.14.0 release notes](release-notes-0.14.0-preview.md).
 
 ## Choose a starting point
 
@@ -21,7 +21,8 @@
 | Understand the module layout | [Architecture](ARCHITECTURE.md) |
 | Upgrade an existing application | [Migration](MIGRATION.md) |
 | Review the 0.13.0 release | [0.13.0-preview notes](release-notes-0.13.0-preview.md) |
-| Review the 0.13.2 toolchain changes | [Changelog](../CHANGELOG.md) · [0.13.2-preview release notes](release-notes-0.13.2-preview.md) |
+| Review the 0.14.0 release | [Changelog](../CHANGELOG.md) - [0.14.0-preview release notes](release-notes-0.14.0-preview.md) |
+| Review the 0.13.2 toolchain changes | [Changelog](../CHANGELOG.md) - [0.13.2-preview release notes](release-notes-0.13.2-preview.md) |
 | Review the 0.13.1 hotfix changes | [0.13.1-preview release notes](release-notes-0.13.1-preview.md) |
 | Try management, moderation and attachments offline | [Management tour](../examples/management-tour/main.blood) |
 | Build a paged guide and a feedback form | [Studio](STUDIO.md) |

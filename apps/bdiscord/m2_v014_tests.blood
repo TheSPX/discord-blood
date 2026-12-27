@@ -1,0 +1,148 @@
+namespace bdiscord;
+
+test "shared rate limits keep bot interaction and webhook books separate" {
+    provide { RateLimits.Local } {
+        let now = 100u64
+        RateLimits.observe("GET", "/channels/2/messages", RestReply { status: 429, global: true, retry_after_ms: 1000 }, now)
+        assert RateLimits.wait("GET", "/channels/2/messages", now) == 1000u64
+        assert RateLimits.wait("POST", "/interactions/1/tok/callback", now) == 0u64
+        assert RateLimits.wait("PATCH", "/webhooks/1/tok/messages/@original", now) == 0u64
+        RateLimits.observe("POST", "/interactions/1/tok/callback", RestReply { status: 429, retry_after_ms: 500 }, now)
+        assert RateLimits.wait("POST", "/interactions/1/tok/callback", now) == 500u64
+        assert RateLimits.wait("PATCH", "/webhooks/1/tok/messages/@original", now) == 0u64
+        assert RateLimits.wait("GET", "/channels/2/messages", now) == 1000u64
+        RateLimits.observe("PATCH", "/webhooks/1/tok/messages/@original", RestReply { status: 429, retry_after_ms: 250 }, now)
+        assert RateLimits.wait("PATCH", "/webhooks/1/tok/messages/@original", now) == 250u64
+        assert RateLimits.wait("POST", "/interactions/1/tok/callback", now) == 500u64
+        assert RateLimits.wait("GET", "/channels/2/messages", now) == 1000u64
+    }
+}
+
+test "shared rate limits isolate buckets and expire at exact deadlines" {
+    provide { RateLimits.Local } {
+        RateLimits.observe("GET", "/channels/1/messages", RestReply { status: 200, bucket: "A", remaining: 0, reset_after_ms: 400 }, 100)
+        assert RateLimits.wait("GET", "/channels/1/messages", 100) == 400u64
+        assert RateLimits.wait("GET", "/channels/1/messages", 300) == 200u64
+        assert RateLimits.wait("GET", "/channels/1/messages", 500) == 0u64
+        assert RateLimits.wait("GET", "/channels/2/messages", 100) == 0u64
+        assert RateLimits.wait("GET", "/guilds/1/members/2", 100) == 0u64
+        RateLimits.observe("GET", "/channels/1/messages", RestReply { status: 429, retry_after_ms: 100 }, 1000)
+        assert RateLimits.wait("GET", "/channels/1/messages", 1050) == 50u64
+        assert RateLimits.wait("GET", "/channels/1/messages", 1100) == 0u64
+    }
+}
+
+test "shared rate limits handle concurrent observations and stay bounded" {
+    provide { RateLimits.Local, std.tasks.Tasks = std.tasks.PoolTasks } {
+        scope {
+            let t1 = fork { for i in 0..25u64 { RateLimits.observe("GET", "/channels/${i}/messages", RestReply { status: 429, retry_after_ms: 1000 }, 10) } }
+            let t2 = fork { for i in 25..50u64 { RateLimits.observe("GET", "/channels/${i}/messages", RestReply { status: 429, retry_after_ms: 1000 }, 10) } }
+            let t3 = fork { for i in 50..75u64 { RateLimits.observe("GET", "/channels/${i}/messages", RestReply { status: 429, retry_after_ms: 1000 }, 10) } }
+            let t4 = fork { for i in 75..100u64 { RateLimits.observe("GET", "/channels/${i}/messages", RestReply { status: 429, retry_after_ms: 1000 }, 10) } }
+            let _ = std.tasks.Task.join(move t1)
+            let _ = std.tasks.Task.join(move t2)
+            let _ = std.tasks.Task.join(move t3)
+            let _ = std.tasks.Task.join(move t4)
+        }
+        for i in 0..100u64 {
+            assert RateLimits.wait("GET", "/channels/${i}/messages", 10) == 1000u64
+        }
+        for i in 0..300u64 {
+            RateLimits.observe("GET", "/channels/${i}/messages", RestReply { status: 429, retry_after_ms: 1000 }, 10)
+        }
+        let snap = RateLimits.snapshot()
+        assert snap.bot.routes.entries.len() <= 256u64
+        assert snap.bot.deadlines.entries.len() <= 256u64
+        let diag = snap.diagnostics_json(10)
+        assert diag.contains("\"routes\":") && !diag.contains("channels/")
+    }
+}
+
+test "shared rate limits coordinate preflight REST and worker HTTP" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { RateLimits.Local, RunDelivery, http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_get("/api/v10/channels/2/messages", 429, r#"{"retry_after":65}"#)
+        let api = Rest.new("fixture")
+        let .Ok(first) = api.request_shared("GET", "/channels/2/messages", "") else { assert false; return }
+        assert first.status == 429 && http.ClientStubCtrl.request_count() == 1u64
+        assert api.book().wait_ms("GET", "/channels/2/messages", 0) > 0u64
+        let .Ok(blocked) = worker_http(RestRequest { token: "fixture", method: "GET", path: "/channels/2/messages" }) else { assert false; return }
+        assert blocked.status == 429 && blocked.retry_after_ms > 0u64
+        assert http.ClientStubCtrl.request_count() == 1u64
+        assert DeliveryCount.snapshot().rate_limited == 1u64
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.clear_requests()
+        http.ClientStubCtrl.on_get("/api/v10/channels/3/messages", 429, r#"{"retry_after":65}"#)
+        let .Ok(worker_reply) = worker_http(RestRequest { token: "fixture", method: "GET", path: "/channels/3/messages" }) else { assert false; return }
+        assert worker_reply.status == 429 && http.ClientStubCtrl.request_count() == 1u64
+        let .Ok(suppressed) = api.request_shared("GET", "/channels/3/messages", "") else { assert false; return }
+        assert suppressed.status == 429 && suppressed.retry_after_ms > 0u64
+        assert http.ClientStubCtrl.request_count() == 1u64
+    }
+}
+
+test "shared sync preflight consults shared rate limits" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { RateLimits.Local, http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        let api = Rest.new("fixture")
+        let bot = Client {}
+        bot.command("ping", "Ping", m1_sync_reply)
+        RateLimits.observe("GET", "/applications/1/guilds/2/commands", RestReply { status: 429, retry_after_ms: 65000 }, 0)
+        RateLimits.observe("GET", "/applications/1/commands", RestReply { status: 429, retry_after_ms: 65000 }, 0)
+        let .Err(reason) = bot.plan_guild_shared(mut api, "1", "2") else { assert false; return }
+        assert reason.contains("429") && http.ClientStubCtrl.request_count() == 0u64
+        let .Err(reason2) = bot.sync_global_mode_shared(mut api, "1", SyncMode.CreateOnly) else { assert false; return }
+        assert reason2.contains("429") && http.ClientStubCtrl.request_count() == 0u64
+    }
+}
+
+test "shared rate limit snapshots adopt without shortening and injectable state is isolated" {
+    let state = RateLimitState.shared()
+    provide { RateLimits.Shared(state) } {
+        RateLimits.observe("GET", "/channels/5/messages", RestReply { status: 429, retry_after_ms: 900 }, 100)
+        assert RateLimits.wait("GET", "/channels/5/messages", 100) == 900u64
+        let snap = RateLimits.snapshot()
+        assert snap.bot.wait_ms("GET", "/channels/5/messages", 100) == 900u64
+        let other = RateLimitState.shared()
+        provide { RateLimits.Shared(other) } {
+            assert RateLimits.wait("GET", "/channels/5/messages", 100) == 0u64
+            RateLimits.adopt(snap, 100)
+            assert RateLimits.wait("GET", "/channels/5/messages", 100) == 900u64
+            RateLimits.observe("GET", "/channels/5/messages", RestReply { status: 200, bucket: "X", remaining: 0, reset_after_ms: 100 }, 100)
+            RateLimits.adopt(snap, 100)
+            assert RateLimits.wait("GET", "/channels/5/messages", 100) >= 900u64
+        }
+    }
+    provide { RateLimits.Local } {
+        assert RateLimits.wait("GET", "/channels/5/messages", 100) == 0u64
+    }
+}
+
+test "shared rate limit keys and diagnostics never expose credentials" {
+    provide { RateLimits.Local } {
+        RateLimits.observe("PATCH", "/webhooks/123/secret-webhook-token/messages/@original", RestReply { status: 429, retry_after_ms: 500 }, 10)
+        RateLimits.observe("POST", "/interactions/456/secret-interaction-token/callback", RestReply { status: 429, retry_after_ms: 500 }, 10)
+        let snap = RateLimits.snapshot()
+        let shown: str = ""
+        std.Show.show(snap, mut shown)
+        assert !shown.contains("secret-webhook-token") && !shown.contains("secret-interaction-token")
+        let diag = snap.diagnostics_json(10)
+        assert !diag.contains("secret-webhook-token") && !diag.contains("secret-interaction-token")
+        assert !diag.contains("webhooks/") && !diag.contains("interactions/")
+        assert RateLimits.wait("PATCH", "/webhooks/123/secret-webhook-token/messages/@original", 10) == 500u64
+        assert RateLimits.wait("POST", "/interactions/456/secret-interaction-token/callback", 10) == 500u64
+    }
+}
+
+test "shared run entry validates before using caller rate limits" {
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    provide { RateLimits.Local, RunDelivery, http.Client.Stub(move cfg), http.LiteralLookup, std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.sys.Clock.Fixed, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Fixed, std.sys.TlsRoots.Empty, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let bot = Client {}
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let control = RunControl.new()
+        let report = bot.run_report_controlled_shared("", 0u64, gate, control)
+        assert report.invalid && report.transcript.contains("invalid token or duration")
+        let _ = std.sync.Channel.into_vec(move gate)
+    }
+}

@@ -1,0 +1,349 @@
+namespace bdiscord;
+
+priv fn m6_pure(e: Event) -> Reply { let _ = e; reply("m6") }
+
+priv layer M6App: AppHandlers needs { HandlerRuntime, StateBackend, std.Log, std.tasks.Tasks } {
+    fn slash(ctx: CommandContext) -> Result<Reply, CommandError> {
+        let _ = ctx
+        .Ok(reply("m6"))
+    }
+    fn job(job: BackgroundJobInvocation, cancel: Option<std.tasks.CancelToken>) -> BackgroundJobOutcome {
+        if HandlerRuntime.is_cancelled(cancel) { return .Cancelled }
+        if job.name == "tick" {
+            let stored = StateBackend.increment("ticks", job.started_ms, 1u64, 0u64)
+            match stored {
+                .Ok(_) => .Completed,
+                .Err(_) => .Failed { reason: "storage" },
+            }
+        } else if job.name.starts_with("slow") {
+            let slept = try { std.tasks.sleep(std.time.millis(300))?; true } catch { std.tasks.Cancelled { .. } => false }
+            if !slept || HandlerRuntime.is_cancelled(cancel) { return .Cancelled }
+            let _ = StateBackend.increment("slow_runs", job.started_ms, 1u64, 0u64)
+            .Completed
+        } else if job.name == "ambig" {
+            let res = HandlerRuntime.request("GET", "/channels/3/messages", "")
+            if res.outcome is .ConfirmedSuccess { return .Completed }
+            if res.outcome is .Ambiguous { return .Ambiguous { reason: "transport" } }
+            .Failed { reason: "rest" }
+        } else if job.name == "conditional" {
+            let cfg = HandlerRuntime.config()
+            let _ = cfg
+            let got = StateBackend.get("enabled", job.started_ms)
+            let .Ok(enabled) = got else { return .Failed { reason: "storage" } }
+            match enabled {
+                .Some(v) => {
+                    if v != "yes" { return .Skipped { reason: "disabled" } }
+                    let res = HandlerRuntime.request("POST", "/channels/4/messages", "{\"content\":\"job\"}")
+                    if res.outcome is .ConfirmedSuccess { return .Completed }
+                    if res.outcome is .Ambiguous { return .Ambiguous { reason: "transport" } }
+                    .Failed { reason: "rest" }
+                },
+                .None => .Skipped { reason: "disabled" },
+            }
+        } else if job.name == "failstore" {
+            let stored = StateBackend.put("x", "y", job.started_ms, 0u64)
+            match stored {
+                .Ok(_) => .Completed,
+                .Err(_) => .Failed { reason: "storage" },
+            }
+        } else {
+            .Completed
+        }
+    }
+}
+
+priv fn m6_config(workers: u64, queue: u64, bg_queue: u64, bg_workers: u64) -> RuntimeConfig {
+    RuntimeConfig {
+        application_id: "9",
+        guild_id: "7",
+        effect_queue_capacity: queue,
+        effect_workers: workers,
+        effect_timeout_ms: 60_000u64,
+        autocomplete_timeout_ms: 2_500u64,
+        background_queue_capacity: bg_queue,
+        background_workers: bg_workers,
+    }
+}
+
+priv fn m6_slash_json(id: str, name: str, user: str) -> str {
+    "{\"id\":\"${id}\",\"type\":2,\"data\":{\"name\":\"${name}\"},\"token\":\"tok\",\"guild_id\":\"7\",\"channel_id\":\"4\",\"member\":{\"user\":{\"id\":\"${user}\"}}}"
+}
+
+priv fn m6_steps(interactions: Vec<str>, tail: u64) -> Vec<ScriptStep> {
+    let steps: Vec<ScriptStep> = [script_hello_interval(2000u64), script_ready()]
+    let seq = 2u64
+    for text in interactions.view_of() {
+        steps.push(ScriptStep.Text { text: "{\"op\":0,\"s\":${seq},\"t\":\"INTERACTION_CREATE\",\"d\":${text}}" })
+        seq += 1u64
+    }
+    for i in 0..tail { steps.push(ScriptStep.Timeout) }
+    steps
+}
+
+priv fn m6_live_steps(interactions: Vec<str>, delays: u64) -> Vec<ScriptStep> {
+    let steps: Vec<ScriptStep> = [script_hello_interval(2000u64), script_ready()]
+    let seq = 2u64
+    for text in interactions.view_of() {
+        steps.push(ScriptStep.Text { text: "{\"op\":0,\"s\":${seq},\"t\":\"INTERACTION_CREATE\",\"d\":${text}}" })
+        seq += 1u64
+    }
+    for i in 0..delays { steps.push(ScriptStep.Delay { ms: 50u64 }) }
+    steps
+}
+
+test "background scheduler ticks coalesces missed intervals and enforces max_runs" {
+    provide { BackgroundScheduler.Local } {
+        let spec = BackgroundJobSpec.new("tick", 1000u64)
+        let spec = spec.max_runs(4u64)
+        assert BackgroundScheduler.add(spec).is_ok()
+        let first = BackgroundScheduler.tick(0u64)
+        assert first.len() == 1u64 && first[0].run == 1u64 && first[0].scheduled_ms == 0u64
+        assert BackgroundScheduler.tick(500u64).len() == 0u64
+        let second = BackgroundScheduler.tick(1000u64)
+        assert second.len() == 1u64 && second[0].run == 2u64
+        let third = BackgroundScheduler.tick(5000u64)
+        assert third.len() == 1u64 && third[0].run == 3u64
+        let fourth = BackgroundScheduler.tick(9000u64)
+        assert fourth.len() == 1u64 && fourth[0].run == 4u64
+        assert BackgroundScheduler.tick(10000u64).len() == 0u64
+        let metrics = BackgroundScheduler.metrics()
+        assert metrics.scheduled == 4u64 && metrics.coalesced >= 1u64
+        let infos = BackgroundScheduler.infos()
+        assert infos.len() == 1u64 && infos[0].runs == 4u64 && infos[0].finished
+    }
+}
+
+test "background scheduler capacity validation and cancellation" {
+    provide { BackgroundScheduler.Local } {
+        for i in 0..32u64 {
+            assert BackgroundScheduler.add(BackgroundJobSpec.new("job${i}", 1000u64)).is_ok()
+        }
+        assert BackgroundScheduler.add(BackgroundJobSpec.new("overflow", 1000u64)).is_err()
+        assert BackgroundScheduler.add(BackgroundJobSpec.new("bad name", 1000u64)).is_err()
+        assert BackgroundScheduler.add(BackgroundJobSpec.new("short", 50u64)).is_err()
+        assert BackgroundScheduler.cancel("job0")
+        assert BackgroundScheduler.is_cancelled("job0")
+        assert !BackgroundScheduler.cancel("job0")
+        let due = BackgroundScheduler.tick(0u64)
+        assert due.len() == 31u64
+        for inv in due.view_of() { assert inv.name != "job0" }
+    }
+}
+
+test "background scheduler persistent restart recovery and corrupt state" {
+    let path = "C:\\Users\\PC\\AppData\\Local\\Temp\\blood-0.14-experiments\\m6-scheduler.json"
+    provide { std.sys.SystemFs } {
+        let _ = try { std.sys.Fs.remove(path)?; true } catch { std.sys.IoError { .. } => false }
+    }
+    let cfg = StateBackendConfig { path: path.clone(), max_entries: 32u64, max_key_bytes: 64u64, max_value_bytes: 4096u64, max_total_bytes: 16384u64 }
+    provide { BackgroundScheduler.Persistent, StateBackend.File(cfg.clone()), std.sys.SystemFs } {
+        let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+        let spec = BackgroundJobSpec.new("tick", 1000u64)
+        let spec = spec.max_runs(3u64)
+        assert BackgroundScheduler.add(spec).is_ok()
+        let due = BackgroundScheduler.tick(0u64)
+        assert due.len() == 1u64 && due[0].run == 1u64
+        BackgroundScheduler.record(BackgroundJobResult { name: "tick", run: 1u64, scheduled_ms: 0u64, started_ms: 0u64, finished_ms: 10u64, outcome: "completed", detail: "" })
+        assert BackgroundScheduler.metrics().completed == 1u64
+    }
+    provide { BackgroundScheduler.Persistent, StateBackend.File(cfg.clone()), std.sys.SystemFs } {
+        let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+        let restored = BackgroundScheduler.restore(0u64)
+        assert restored == .Ok(1u64)
+        let infos = BackgroundScheduler.infos()
+        assert infos.len() == 1u64 && infos[0].runs == 1u64 && infos[0].next_due_ms == 1000u64
+        assert infos[0].last_outcome == "completed"
+        let due = BackgroundScheduler.tick(1000u64)
+        assert due.len() == 1u64 && due[0].run == 2u64
+        assert BackgroundScheduler.metrics().restored == 1u64
+    }
+    provide { StateBackend.File(cfg.clone()), std.sys.SystemFs } {
+        let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+        assert StateBackend.put(BACKGROUND_PERSIST_KEY, "not json", 0u64, 0u64).is_ok()
+    }
+    provide { BackgroundScheduler.Persistent, StateBackend.File(cfg), std.sys.SystemFs } {
+        let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+        assert BackgroundScheduler.restore(0u64).is_err()
+        assert BackgroundScheduler.metrics().persist_failed >= 1u64
+    }
+}
+
+test "background scheduler persistent storage failure is reported" {
+    let cfg = StateBackendConfig { path: "C:\\Users\\PC\\AppData\\Local\\Temp\\blood-0.14-experiments\\m6-fail.json", max_entries: 32u64, max_key_bytes: 64u64, max_value_bytes: 4096u64, max_total_bytes: 16384u64 }
+    provide { BackgroundScheduler.Persistent, StateBackend.File(cfg), std.sys.Fs.Empty } {
+        let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+        assert BackgroundScheduler.add(BackgroundJobSpec.new("tick", 1000u64)).is_err()
+        assert BackgroundScheduler.infos().len() == 0u64
+        assert BackgroundScheduler.metrics().persist_failed >= 1u64
+    }
+}
+
+test "background jobs run conditional automation and do not retry ambiguous REST" {
+    let steps = m6_live_steps([], 20u64)
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    let state_cfg = StateBackendConfig { max_entries: 32u64, max_key_bytes: 32u64, max_value_bytes: 256u64, max_total_bytes: 4096u64 }
+    provide { std.sim.SimClockStore, std.sys.Clock.Live, ScriptedGateway(move steps, 0u64), RateLimits.Local, http.Client.Stub(move cfg), http.LiteralLookup, std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Fixed, std.sys.TlsRoots.Empty, std.tasks.Tasks = std.tasks.PoolTasks, M6App, HandlerRuntime.Live("fixture", m6_config(1u64, 8u64, 8u64, 1u64)), StateBackend.Memory(state_cfg), BackgroundScheduler.Local, std.Log.Null } {
+        http.ClientStubCtrl.set_default_reply(.Some(http.StubReply.Err { kind: http.RequestError.Transport { detail: "reset" } }))
+        http.ClientStubCtrl.on_post("/api/v10/channels/4/messages", 200, "{\"id\":\"1\"}")
+        let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+        assert StateBackend.put("enabled", "yes", 0u64, 0u64).is_ok()
+        assert BackgroundScheduler.add(BackgroundJobSpec.new("ambig", 0u64)).is_ok()
+        assert BackgroundScheduler.add(BackgroundJobSpec.new("conditional", 0u64)).is_ok()
+        let bot = Client {}
+        bot.command("ping", "Ping", m6_pure)
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let control = RunControl.new()
+        let report = bot.run_report_controlled_effectful_jobs_with_transport("fixture", 1u64, gate, control)
+        let _ = std.sync.Channel.into_vec(move gate)
+        assert report.background.scheduled >= 2u64 && report.background.started >= 2u64
+        assert report.background.ambiguous == 1u64 && report.background.completed == 1u64
+        assert report.background.failed == 0u64
+        let requests = http.ClientStubCtrl.requests()
+        let ambig_hits = 0u64
+        let cond_hits = 0u64
+        for req in requests.view_of() {
+            if req.url.contains("/channels/3/messages") { ambig_hits += 1u64 }
+            if req.url.contains("/channels/4/messages") { cond_hits += 1u64 }
+        }
+        assert ambig_hits == 1u64 && cond_hits == 1u64
+        let infos = BackgroundScheduler.infos()
+        for info in infos.view_of() { assert info.runs == 1u64 }
+    }
+}
+
+test "background jobs do not starve heartbeat or interaction acknowledgements" {
+    let steps: Vec<ScriptStep> = [script_hello_interval(100u64), script_ready()]
+    steps.push(ScriptStep.Text { text: "{\"op\":0,\"s\":2,\"t\":\"INTERACTION_CREATE\",\"d\":${m6_slash_json("1", "ping", "5")}}" })
+    for i in 0..45u64 { steps.push(script_ack()) }
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    let state_cfg = StateBackendConfig { max_entries: 32u64, max_key_bytes: 32u64, max_value_bytes: 256u64, max_total_bytes: 4096u64 }
+    provide { std.sim.SimClockStore, std.sim.SimClock, ScriptedGateway(move steps, 50_000_000u64), RateLimits.Local, http.Client.Stub(move cfg), http.LiteralLookup, std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Fixed, std.sys.TlsRoots.Empty, std.tasks.Tasks = std.tasks.PoolTasks, M6App, HandlerRuntime.Live("fixture", m6_config(1u64, 8u64, 8u64, 1u64)), StateBackend.Memory(state_cfg), BackgroundScheduler.Local, std.Log.Null } {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/1/tok/callback", 204, "")
+        http.ClientStubCtrl.on_post("/api/v10/channels/4/messages", 200, "{\"id\":\"1\"}")
+        http.ClientStubCtrl.on_patch("/api/v10/webhooks/9/tok/messages/@original", 200, "{}")
+        let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+        assert BackgroundScheduler.add(BackgroundJobSpec.new("slow", 0u64)).is_ok()
+        let bot = Client {}
+        bot.command("ping", "Ping", m6_pure)
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let control = RunControl.new()
+        let report = bot.run_report_controlled_effectful_jobs_with_transport("fixture", 2u64, gate, control)
+        let _ = std.sync.Channel.into_vec(move gate)
+        assert report.metrics.acks >= 1u64
+        assert report.effect.jobs_completed == 1u64
+        assert report.background.started >= 1u64 && report.background.completed == 1u64
+        let requests = http.ClientStubCtrl.requests()
+        assert requests.len() == 2u64
+        assert requests[0].url.contains("/api/v10/interactions/1/tok/callback")
+        assert requests[1].url.contains("/api/v10/webhooks/9/tok/messages/@original")
+    }
+}
+
+test "background job cancellation stops a running job cooperatively" {
+    let steps = m6_live_steps([], 20u64)
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    let state_cfg = StateBackendConfig { max_entries: 32u64, max_key_bytes: 32u64, max_value_bytes: 256u64, max_total_bytes: 4096u64 }
+    provide { std.sim.SimClockStore, std.sys.Clock.Live, ScriptedGateway(move steps, 0u64), RateLimits.Local, http.Client.Stub(move cfg), http.LiteralLookup, std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Fixed, std.sys.TlsRoots.Empty, std.tasks.Tasks = std.tasks.PoolTasks, M6App, HandlerRuntime.Live("fixture", m6_config(1u64, 8u64, 8u64, 1u64)), StateBackend.Memory(state_cfg), BackgroundScheduler.Local, std.Log.Null } {
+        let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+        assert BackgroundScheduler.add(BackgroundJobSpec.new("slow", 0u64)).is_ok()
+        let bot = Client {}
+        bot.command("ping", "Ping", m6_pure)
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let control = RunControl.new()
+        let report = scope {
+            let canceller = fork {
+                let wait_ch = std.sync.Channel.new<u64>(1)
+                let _ = wait_ch.recv_timeout(150_000_000u64)
+                wait_ch.close()
+                let _ = std.sync.Channel.into_vec(move wait_ch)
+                let _ = BackgroundScheduler.cancel("slow")
+            }
+            let result = bot.run_report_controlled_effectful_jobs_with_transport("fixture", 1u64, gate, control)
+            let _ = std.tasks.Task.join(move canceller)
+            result
+        }
+        let _ = std.sync.Channel.into_vec(move gate)
+        assert report.background.started >= 1u64 && report.background.cancelled >= 1u64
+        assert report.background.completed == 0u64
+        assert StateBackend.get("slow_runs", 0u64) == .Ok(.None)
+    }
+}
+
+test "background cooperative stop cancels active work and reports unfinished jobs" {
+    let steps = m6_live_steps([], 80u64)
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    let state_cfg = StateBackendConfig { max_entries: 32u64, max_key_bytes: 32u64, max_value_bytes: 256u64, max_total_bytes: 4096u64 }
+    provide { std.sim.SimClockStore, std.sys.Clock.Live, ScriptedGateway(move steps, 0u64), RateLimits.Local, http.Client.Stub(move cfg), http.LiteralLookup, std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Fixed, std.sys.TlsRoots.Empty, std.tasks.Tasks = std.tasks.PoolTasks, M6App, HandlerRuntime.Live("fixture", m6_config(1u64, 8u64, 8u64, 1u64)), StateBackend.Memory(state_cfg), BackgroundScheduler.Local, std.Log.Null } {
+        let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+        for i in 1..6u64 { assert BackgroundScheduler.add(BackgroundJobSpec.new("slow${i}", 0u64)).is_ok() }
+        let bot = Client {}
+        bot.command("ping", "Ping", m6_pure)
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let control = RunControl.new()
+        let report = scope {
+            let stopper = fork {
+                let wait_ch = std.sync.Channel.new<u64>(1)
+                let _ = wait_ch.recv_timeout(150_000_000u64)
+                wait_ch.close()
+                let _ = std.sync.Channel.into_vec(move wait_ch)
+                control.stop()
+            }
+            let result = bot.run_report_controlled_effectful_jobs_with_transport("fixture", 5u64, gate, control)
+            let _ = std.tasks.Task.join(move stopper)
+            result
+        }
+        let _ = std.sync.Channel.into_vec(move gate)
+        assert report.completion == RUN_STOPPED
+        assert report.background.started >= 1u64 && report.background.cancelled >= 1u64
+        assert report.unfinished_background_jobs == 4u64
+    }
+}
+
+test "background scheduler saturation skips occurrences without catch-up burst" {
+    let steps = m6_live_steps([], 20u64)
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    let state_cfg = StateBackendConfig { max_entries: 32u64, max_key_bytes: 32u64, max_value_bytes: 256u64, max_total_bytes: 4096u64 }
+    provide { std.sim.SimClockStore, std.sys.Clock.Live, ScriptedGateway(move steps, 0u64), RateLimits.Local, http.Client.Stub(move cfg), http.LiteralLookup, std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Fixed, std.sys.TlsRoots.Empty, std.tasks.Tasks = std.tasks.PoolTasks, M6App, HandlerRuntime.Live("fixture", m6_config(1u64, 8u64, 1u64, 1u64)), StateBackend.Memory(state_cfg), BackgroundScheduler.Local, std.Log.Null } {
+        let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+        assert BackgroundScheduler.add(BackgroundJobSpec.new("slow", 100u64)).is_ok()
+        let bot = Client {}
+        bot.command("ping", "Ping", m6_pure)
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let control = RunControl.new()
+        let report = bot.run_report_controlled_effectful_jobs_with_transport("fixture", 1u64, gate, control)
+        let _ = std.sync.Channel.into_vec(move gate)
+        assert report.background.saturated >= 1u64
+        assert report.background.scheduled >= report.background.started
+        assert report.background.scheduled <= 20u64
+    }
+}
+
+test "background job storage failure is reported without crashing" {
+    let steps = m6_live_steps([], 20u64)
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    let state_cfg = StateBackendConfig { path: "C:\\Users\\PC\\AppData\\Local\\Temp\\blood-0.14-experiments\\m6-job-fail.json", max_entries: 32u64, max_key_bytes: 32u64, max_value_bytes: 256u64, max_total_bytes: 4096u64 }
+    provide { std.sim.SimClockStore, std.sys.Clock.Live, ScriptedGateway(move steps, 0u64), RateLimits.Local, http.Client.Stub(move cfg), http.LiteralLookup, std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Fixed, std.sys.TlsRoots.Empty, std.tasks.Tasks = std.tasks.PoolTasks, M6App, HandlerRuntime.Live("fixture", m6_config(1u64, 8u64, 8u64, 1u64)), StateBackend.File(state_cfg), std.sys.Fs.Empty, BackgroundScheduler.Local, std.Log.Null } {
+        let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+        assert BackgroundScheduler.add(BackgroundJobSpec.new("failstore", 0u64)).is_ok()
+        let bot = Client {}
+        bot.command("ping", "Ping", m6_pure)
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let control = RunControl.new()
+        let report = bot.run_report_controlled_effectful_jobs_with_transport("fixture", 1u64, gate, control)
+        let _ = std.sync.Channel.into_vec(move gate)
+        assert report.background.started >= 1u64 && report.background.failed >= 1u64
+        assert report.background.completed == 0u64
+    }
+}

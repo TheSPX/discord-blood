@@ -121,7 +121,7 @@ pub fn purge_channel(token: str, channel: str, count: u64) -> Result<str, str> n
     provide { RunLimits, RunDelivery } { worker_purge(token,channel,count) }
 }
 
-priv fn worker_purge(token: str, channel: str, count: u64) -> Result<str, str> needs { WorkerLimits, DeliveryCount, http.Client, std.sys.Clock } {
+priv fn worker_purge(token: str, channel: str, count: u64) -> Result<str, str> needs { RateLimits, DeliveryCount, http.Client, std.sys.Clock } {
     if !valid_id(channel) || !valid_purge_count(count) { return .Err("invalid channel or count (1-100)") }
     let path = "/channels/${channel}/messages?limit=$count"
     let listed = worker_http(RestRequest { token: token.clone(), path: path })

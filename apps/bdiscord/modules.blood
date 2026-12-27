@@ -139,6 +139,7 @@ pub fn CommandModule.policy(mut m: CommandModule, command: str, policy: CommandP
             m.routes[i].checks = policy.checks.clone()
             m.routes[i].middleware = policy.middleware.clone()
             m.routes[i].cooldown = policy.cooldown.clone()
+            m.routes[i].ack = policy.ack
             return .Ok(())
         }
     }
@@ -200,6 +201,53 @@ pub fn CommandModule.context_menu(mut m: CommandModule, spec: ContextMenuBuilder
     let kind = if spec.kind == "user" { "user_command" } else { "message_command" }
     m.routes.push(Route { kind:kind, key:spec.name.clone(), permission:spec.permission, schema:schema, handle:handler })
     .Ok(())
+}
+
+/// Register a typed USER or MESSAGE context menu command with route-level checks, middleware
+/// and cooldown. Policy runs before the handler exactly like a typed slash command.
+pub fn CommandModule.context_menu_typed(mut m: CommandModule, spec: ContextMenuBuilder, policy: CommandPolicy, handler: fn(ContextMenuContext, StateStore) -> Result<Reply, CommandError>) -> Result<(), str> {
+    if policy.cooldown.ms > 86_400_000u64 || (policy.cooldown.scope != "user" && policy.cooldown.scope != "channel" && policy.cooldown.scope != "guild") {
+        m.invalid = true
+        return .Err("invalid cooldown")
+    }
+    let schema = match spec.build() {
+        .Ok(data) => data,
+        .Err(reason) => { m.invalid = true; return .Err(reason) },
+    }
+    let kind = if spec.kind == "user" { "user_command" } else { "message_command" }
+    m.routes.push(Route {
+        kind: kind,
+        key: spec.name.clone(),
+        permission: spec.permission,
+        schema: schema,
+        handle: unavailable_event,
+        typed_menu: .Some(handler),
+        checks: policy.checks.clone(),
+        middleware: policy.middleware.clone(),
+        cooldown: policy.cooldown.clone(),
+        ack: policy.ack,
+    })
+    .Ok(())
+}
+
+/// Apply route-level checks, middleware and cooldown to an existing context menu route.
+/// `kind` accepts `user`/`user_command` or `message`/`message_command`.
+pub fn CommandModule.context_menu_policy(mut m: CommandModule, name: str, kind: str, policy: CommandPolicy) -> Result<(), str> {
+    if policy.cooldown.ms > 86_400_000u64 || (policy.cooldown.scope != "user" && policy.cooldown.scope != "channel" && policy.cooldown.scope != "guild") {
+        m.invalid = true
+        return .Err("invalid cooldown")
+    }
+    let route_kind = if kind == "user" || kind == "user_command" { "user_command" } else if kind == "message" || kind == "message_command" { "message_command" } else { return .Err("unknown context menu command") }
+    for i in 0..m.routes.len() {
+        if m.routes[i].kind == route_kind && m.routes[i].key == name {
+            m.routes[i].checks = policy.checks.clone()
+            m.routes[i].middleware = policy.middleware.clone()
+            m.routes[i].cooldown = policy.cooldown.clone()
+            m.routes[i].ack = policy.ack
+            return .Ok(())
+        }
+    }
+    .Err("unknown context menu command")
 }
 
 /// Register a persistent custom-id route. Reinstall the module at each startup.
@@ -312,6 +360,8 @@ pub struct DispatchState {
     pub capacity: u64 = 4096,
     priv entries: Vec<CacheEntry> = [],
     pub state: StateStore = StateStore.new(64u64, 0u64),
+    /// Interactions rejected by the configured interaction scope before any stateful dispatch.
+    pub scope_filtered: u64 = 0u64,
 }
 
 /// Bounded try-lock: contended dispatch returns a safe busy reply instead of spinning forever
@@ -810,7 +860,10 @@ pub fn Client.dispatch_at(bot: Client,mut state: DispatchState,e: Event,now_ms: 
 }
 
 priv fn Client.dispatch_inner(bot: Client,mut state: DispatchState,e: Event,now_ms: u64) -> Option<Reply> {
-    if interaction_event(e.kind) && !bot.accepts_interaction(e.guild,e.channel) {return .None}
+    if interaction_event(e.kind) && !bot.accepts_interaction(e.guild,e.channel) {
+        state.scope_filtered += 1u64
+        return .None
+    }
     if e.kind == "button" && e.name.starts_with("db:p:") {
         if page_click(mut state,e,now_ms) is .Some(page) {return .Some(page.clone())}
         if valid_id(e.origin_id) && e.name.starts_with("db:p:${e.origin_id}:") {return .Some(ephemeral("Panel expired. Run the command again."))}
@@ -898,6 +951,20 @@ priv fn Client.dispatch_inner(bot: Client,mut state: DispatchState,e: Event,now_
                 .Ok(answer) => answer.clone(),
                 .Err(err) => return rejected_error(bot,r.failure_handler,e,err),
             }
+        } else if r.typed_menu is .Some(handler) {
+            let input = if has_observers { bot.notify(e) } else { e.clone() }
+            let ctx = ContextMenuContext {
+                event: input.clone(),
+                command: r.key.clone(),
+                options: CommandOptions { event: input.clone() },
+                target_user: input.target_user(),
+                target_message: input.target_message(),
+                now_ms: now_ms,
+            }
+            match handler(ctx, state.state) {
+                .Ok(answer) => answer.clone(),
+                .Err(err) => return rejected_error(bot,r.failure_handler,e,err),
+            }
         } else if r.checked is .Some(handler) {
             let answer = if has_observers { handler(bot.notify(e)) } else { handler(e) }
             match answer {
@@ -980,6 +1047,151 @@ priv fn Client.dispatch_inner(bot: Client,mut state: DispatchState,e: Event,now_
     if bot.observers.len() > 0u64 { let _ = bot.notify(e) }
     if e.kind == "autocomplete" { return .Some(suggestions([])) }
     .None
+}
+
+priv struct EffectPolicyResult {
+    pub allowed: bool = false,
+    pub reason: str = "",
+    pub reply: Option<Reply> = .None,
+    pub cooldown_key: str = "",
+}
+
+priv fn effect_policy(bot: Client, mut state: DispatchState, e: Event, now_ms: u64, permission: u64, checks: Vec<Check>, guards: Vec<Guard>, middleware: Vec<Middleware>, failure_handler: Option<fn(CommandFailure) -> str>, cooldown: Cooldown, owner_param: str, owner_value: str) -> EffectPolicyResult {
+    if !has_permission(e.permissions, permission) {
+        return EffectPolicyResult { allowed: false, reason: "permission", reply: rejected_with(bot, failure_handler, e, "permission", "", 0) }
+    }
+    for c in checks.view_of() {
+        if !c.evaluate(e) {
+            return EffectPolicyResult { allowed: false, reason: "guard", reply: rejected_with(bot, failure_handler, e, "guard", "", 0) }
+        }
+    }
+    for g in guards.view_of() {
+        let check = g.check
+        if !check(e) {
+            return EffectPolicyResult { allowed: false, reason: "guard", reply: rejected_with(bot, failure_handler, e, "guard", "", 0) }
+        }
+    }
+    for mw in middleware.view_of() {
+        let ctx = CommandContext {
+            event: e.clone(),
+            command: e.name.clone(),
+            subcommand: e.subcommand.clone(),
+            options: CommandOptions { event: e.clone() },
+            now_ms: now_ms,
+        }
+        let run = mw.run
+        match run(ctx, state.state) {
+            .Ok(_) => (),
+            .Err(err) => return EffectPolicyResult { allowed: false, reason: "middleware", reply: rejected_error(bot, failure_handler, e, err) },
+        }
+    }
+    if owner_param.len() > 0u64 {
+        if owner_value.len() == 0u64 || owner_value != e.user_id {
+            return EffectPolicyResult { allowed: false, reason: "ownership", reply: rejected_error(bot, failure_handler, e, CommandError.permission("This component belongs to someone else.")) }
+        }
+    }
+    let key = ""
+    let duration = cooldown.ms
+    if duration > 0u64 {
+        key = cooldown_key(e, cooldown.scope)
+        if key.len() == 0u64 || now_ms > std.u64.MAX - duration {
+            return EffectPolicyResult { allowed: false, reason: "context", reply: rejected_with(bot, failure_handler, e, "context", "", 0) }
+        }
+        if state.capacity == 0u64 {
+            return EffectPolicyResult { allowed: false, reason: "state_required", reply: rejected_with(bot, failure_handler, e, "state_required", "", 0) }
+        }
+        let free = state.entries.len()
+        for i in 0..state.entries.len() {
+            if state.entries[i].expires_ms <= now_ms { free = i; continue }
+            if state.entries[i].key == key {
+                return EffectPolicyResult { allowed: false, reason: "cooldown", reply: rejected_with(bot, failure_handler, e, "cooldown", "", state.entries[i].expires_ms - now_ms) }
+            }
+        }
+        if free >= state.capacity {
+            return EffectPolicyResult { allowed: false, reason: "capacity", reply: rejected_with(bot, failure_handler, e, "capacity", "", 0) }
+        }
+        let slot = CacheEntry { key: key.clone(), expires_ms: now_ms + duration }
+        if free < state.entries.len() { state.entries[free] = slot } else { state.entries.push(slot) }
+    }
+    EffectPolicyResult { allowed: true, cooldown_key: key }
+}
+
+/// Effectful policy preparation. Runs permission, checks, guards, middleware, ownership and
+/// cooldown before any protected operation; reserves a cooldown slot only when allowed.
+pub fn prepare_effectful(bot: Client, mut state: DispatchState, e: Event, now_ms: u64) -> PreparedEffect {
+    if interaction_event(e.kind) && !bot.accepts_interaction(e.guild, e.channel) {
+        state.scope_filtered += 1u64
+        return PreparedEffect { allowed: false, reason: "scope" }
+    }
+    if e.kind == "autocomplete" {
+        let parent: Option<Route> = .None
+        for r in bot.routes.view_of() {
+            if r.kind == "slash" && r.key == e.name { parent = .Some(r.clone()); break }
+        }
+        let .Some(p) = parent else {
+            return PreparedEffect { allowed: false, reason: "not_found", reply: rejected_with(bot, .None, e, "guard", "", 0) }
+        }
+        let parent_policy = effect_policy(bot, mut state, e, now_ms, p.permission, p.checks, p.guards, p.middleware, p.failure_handler, Cooldown {}, "", "")
+        if !parent_policy.allowed { return PreparedEffect { allowed: false, reason: parent_policy.reason, reply: parent_policy.reply } }
+        let auto: Option<Route> = .None
+        for r in bot.routes.view_of() {
+            if r.kind == "autocomplete" && r.key == e.name { auto = .Some(r.clone()); break }
+        }
+        if auto is .Some(a) {
+            let ap = effect_policy(bot, mut state, e, now_ms, a.permission, a.checks, a.guards, a.middleware, a.failure_handler, a.cooldown, "", "")
+            if !ap.allowed { return PreparedEffect { allowed: false, reason: ap.reason, reply: ap.reply } }
+            return PreparedEffect { allowed: true, route_kind: "autocomplete", cooldown_key: ap.cooldown_key, ack: AckStrategy.Autocomplete }
+        }
+        return PreparedEffect { allowed: true, route_kind: "autocomplete", ack: AckStrategy.Autocomplete }
+    }
+    if e.kind == "slash" || e.kind == "user_command" || e.kind == "message_command" {
+        let found: Option<Route> = .None
+        for r in bot.routes.view_of() {
+            if r.kind == e.kind && r.key == e.name { found = .Some(r.clone()); break }
+        }
+        let .Some(route) = found else {
+            return PreparedEffect { allowed: false, reason: "not_found", reply: rejected_with(bot, .None, e, "guard", "", 0) }
+        }
+        let p = effect_policy(bot, mut state, e, now_ms, route.permission, route.checks, route.guards, route.middleware, route.failure_handler, route.cooldown, "", "")
+        if !p.allowed { return PreparedEffect { allowed: false, reason: p.reason, reply: p.reply } }
+        let route_kind = if e.kind == "slash" { "slash" } else { "context_menu" }
+        return PreparedEffect { allowed: true, route_kind: route_kind, cooldown_key: p.cooldown_key, ack: route.ack }
+    }
+    if e.kind == "button" || e.kind == "select" || e.kind == "modal" {
+        let exact: Option<Route> = .None
+        for r in bot.routes.view_of() {
+            if r.kind == e.kind && r.key == e.name { exact = .Some(r.clone()); break }
+        }
+        if exact is .Some(route) {
+            let p = effect_policy(bot, mut state, e, now_ms, route.permission, route.checks, route.guards, route.middleware, route.failure_handler, route.cooldown, "", "")
+            if !p.allowed { return PreparedEffect { allowed: false, reason: p.reason, reply: p.reply } }
+            let route_kind = if e.kind == "modal" { "modal" } else { "component" }
+            return PreparedEffect { allowed: true, route_kind: route_kind, cooldown_key: p.cooldown_key, ack: route.ack }
+        }
+        if component_best_match(bot, e) is .Some(matched) {
+            let route = bot.component_routes[matched.index].clone()
+            let owner_value = if route.owner_param.len() > 0u64 { component_param(matched.params, route.owner_param) } else { "" }
+            let p = effect_policy(bot, mut state, e, now_ms, route.require_permission, route.checks, route.guards, route.middleware, route.failure_handler, route.cooldown, route.owner_param, owner_value)
+            if !p.allowed { return PreparedEffect { allowed: false, reason: p.reason, reply: p.reply } }
+            let route_kind = if e.kind == "modal" { "modal" } else { "component" }
+            return PreparedEffect { allowed: true, route_kind: route_kind, pattern: route.pattern.clone(), params: matched.params.clone(), owner_param: route.owner_param.clone(), cooldown_key: p.cooldown_key, ack: route.ack }
+        }
+        return PreparedEffect { allowed: false, reason: "not_found", reply: rejected_with(bot, .None, e, "guard", "", 0) }
+    }
+    PreparedEffect { allowed: false, reason: "not_found", reply: rejected_with(bot, .None, e, "guard", "", 0) }
+}
+
+/// Release a cooldown slot reserved by [[prepare_effectful]] when the effectful job does not
+/// complete successfully.
+pub fn DispatchState.release_effect_cooldown(mut state: DispatchState, key: str) -> bool {
+    if key.len() == 0u64 { return false }
+    let kept: Vec<CacheEntry> = []
+    let removed = false
+    for i in 0..state.entries.len() {
+        if state.entries[i].key == key { removed = true } else { kept.push(state.entries[i].clone()) }
+    }
+    state.entries = kept
+    removed
 }
 
 pub fn CommandModule.new(name: str) -> CommandModule { CommandModule {name:name.clone()} }

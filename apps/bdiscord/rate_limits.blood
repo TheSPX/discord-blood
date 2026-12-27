@@ -1,0 +1,107 @@
+namespace bdiscord;
+
+/// Shared rate-limit state for one application process. Bot, interaction-callback and webhook
+/// routes are kept in separate books so a bot-wide pause never blocks interaction callbacks and
+/// webhook edits never consume interaction-callback capacity.
+@derive(std.Eq, std.Show)
+pub struct RateLimitState {
+    pub bot: RateBook = RateBook {},
+    pub interactions: RateBook = RateBook {},
+    pub webhooks: RateBook = RateBook {},
+}
+
+pub fn RateLimitState.new() -> RateLimitState { RateLimitState {} }
+
+/// Allocate injectable shared state for [[RateLimits.Shared]].
+pub fn RateLimitState.shared() -> std.sync.Shared<std.sync.Mutex<RateLimitState>> {
+    std.sync.Shared.new_mutex<RateLimitState>(RateLimitState {})
+}
+
+/// Classify a REST path for rate-limit bookkeeping. Only the path prefix is inspected; tokens,
+/// query strings and arbitrary text are never stored in rate-limit keys.
+pub fn rate_limit_category(path: str) -> str {
+    if path.starts_with("/interactions/") { return "interaction" }
+    if path.starts_with("/webhooks/") { return "webhook" }
+    "bot"
+}
+
+/// Shared rate-limit service. Operations lock only long enough to read or update the in-memory
+/// books; callers perform HTTP outside the lock. `snapshot`/`adopt` coordinate independent
+/// clients without sharing a pointer, and `adopt` never shortens an existing cooldown.
+pub shareable service RateLimits {
+    fn wait(method: str, path: str, now: u64) -> u64;
+    fn observe(method: str, path: str, reply: RestReply, now: u64);
+    fn global_waiting(path: str, now: u64) -> bool;
+    fn snapshot() -> RateLimitState;
+    fn adopt(state: RateLimitState, now: u64);
+}
+
+priv fn rl_wait_ms(state: std.sync.Shared<std.sync.Mutex<RateLimitState>>, method: str, path: str, now: u64) -> u64 {
+    let category = rate_limit_category(path)
+    std.sync.Shared.with_mutex<RateLimitState, u64>(state, |mut s: RateLimitState| -> u64 {
+        if category == "interaction" { s.interactions.wait_ms(method, path, now) }
+        else if category == "webhook" { s.webhooks.wait_ms(method, path, now) }
+        else { s.bot.wait_ms(method, path, now) }
+    })
+}
+
+priv fn rl_record(state: std.sync.Shared<std.sync.Mutex<RateLimitState>>, method: str, path: str, reply: RestReply, now: u64) {
+    let category = rate_limit_category(path)
+    std.sync.Shared.with_mutex<RateLimitState, ()>(state, |mut s: RateLimitState| {
+        if category == "interaction" { s.interactions.observe(method, path, reply, now) }
+        else if category == "webhook" { s.webhooks.observe(method, path, reply, now) }
+        else { s.bot.observe(method, path, reply, now) }
+    })
+}
+
+priv fn rl_global_waiting(state: std.sync.Shared<std.sync.Mutex<RateLimitState>>, path: str, now: u64) -> bool {
+    let category = rate_limit_category(path)
+    std.sync.Shared.with_mutex<RateLimitState, bool>(state, |mut s: RateLimitState| -> bool {
+        if category == "interaction" { s.interactions.global_waiting(now) }
+        else if category == "webhook" { s.webhooks.global_waiting(now) }
+        else { s.bot.global_waiting(now) }
+    })
+}
+
+priv fn rl_snapshot(state: std.sync.Shared<std.sync.Mutex<RateLimitState>>) -> RateLimitState {
+    std.sync.Shared.with_mutex<RateLimitState, RateLimitState>(state, |mut s: RateLimitState| -> RateLimitState { s.clone() })
+}
+
+priv fn rl_adopt(state: std.sync.Shared<std.sync.Mutex<RateLimitState>>, incoming: RateLimitState, now: u64) {
+    std.sync.Shared.with_mutex<RateLimitState, ()>(state, |mut s: RateLimitState| {
+        s.bot.absorb(incoming.bot.clone(), now)
+        s.interactions.absorb(incoming.interactions.clone(), now)
+        s.webhooks.absorb(incoming.webhooks.clone(), now)
+    })
+}
+
+/// Default per-process layer. Use [[RateLimits.Shared]] to inject shared state across preflight,
+/// runtime and workers.
+pub layer RateLimits.Local: RateLimits {
+    let state: std.sync.Shared<std.sync.Mutex<RateLimitState>> = RateLimitState.shared()
+
+    fn wait(method: str, path: str, now: u64) -> u64 { rl_wait_ms(state, method, path, now) }
+    fn observe(method: str, path: str, reply: RestReply, now: u64) { rl_record(state, method, path, reply, now) }
+    fn global_waiting(path: str, now: u64) -> bool { rl_global_waiting(state, path, now) }
+    fn snapshot() -> RateLimitState { rl_snapshot(state) }
+    fn adopt(incoming: RateLimitState, now: u64) { rl_adopt(state, incoming, now) }
+}
+
+/// Injectable layer over caller-owned shared state.
+pub layer RateLimits.Shared(move state: std.sync.Shared<std.sync.Mutex<RateLimitState>>): RateLimits {
+    fn wait(method: str, path: str, now: u64) -> u64 { rl_wait_ms(state, method, path, now) }
+    fn observe(method: str, path: str, reply: RestReply, now: u64) { rl_record(state, method, path, reply, now) }
+    fn global_waiting(path: str, now: u64) -> bool { rl_global_waiting(state, path, now) }
+    fn snapshot() -> RateLimitState { rl_snapshot(state) }
+    fn adopt(incoming: RateLimitState, now: u64) { rl_adopt(state, incoming, now) }
+}
+
+/// Identifier-free diagnostics: counts and global-wait flags only, never route keys, bucket
+/// hashes, tokens or payloads.
+pub fn RateLimitState.diagnostics_json(s: RateLimitState, now: u64) -> str {
+    let out = std.text.with_capacity(256u64)
+    out.push("{\"bot\":{\"routes\":${live_entries(s.bot.routes, now)},\"deadlines\":${live_deadlines(s.bot.deadlines, now)},\"global\":${if s.bot.global_waiting(now) { "true" } else { "false" }}}")
+    out.push(",\"interactions\":{\"routes\":${live_entries(s.interactions.routes, now)},\"deadlines\":${live_deadlines(s.interactions.deadlines, now)},\"global\":${if s.interactions.global_waiting(now) { "true" } else { "false" }}}")
+    out.push(",\"webhooks\":{\"routes\":${live_entries(s.webhooks.routes, now)},\"deadlines\":${live_deadlines(s.webhooks.deadlines, now)},\"global\":${if s.webhooks.global_waiting(now) { "true" } else { "false" }}}}")
+    out
+}

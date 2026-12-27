@@ -38,6 +38,9 @@ pub struct ClientConfig {
     pub guild_id_env: str = "DISCORD_GUILD_ID",
     pub shutdown_grace_ms: u64 = 5_000u64,
     pub log_level: LogLevel = LogLevel.Off,
+    /// Opt-in: route non-interaction Gateway events to `AppHandlers.event` in effectful runs.
+    /// Pure runs and effectful runs with this false keep the existing pure event dispatch path.
+    pub effectful_events: bool = false,
 }
 
 pub fn ClientConfig.default() -> ClientConfig { ClientConfig {} }
@@ -279,6 +282,7 @@ pub struct Route {
     pub checked: Option<fn(Event) -> Result<Reply,str>> = .None,
     pub typed: Option<fn(CommandContext, StateStore) -> Result<Reply, CommandError>> = .None,
     pub typed_event: Option<fn(EventContext, StateStore) -> Result<Reply, CommandError>> = .None,
+    pub typed_menu: Option<fn(ContextMenuContext, StateStore) -> Result<Reply, CommandError>> = .None,
     pub failure_handler: Option<fn(CommandFailure) -> str> = .None,
     pub kind: str,
     pub key: str,
@@ -287,6 +291,8 @@ pub struct Route {
     pub permission: u64 = 0,
     pub argument: str = "",
     pub schema: str = "",
+    /// Effectful acknowledgement strategy; pure dispatch ignores it.
+    pub ack: AckStrategy = AckStrategy.Defer,
 }
 
 pub struct Client {
@@ -315,6 +321,8 @@ pub struct Client {
     pub shutdown_grace_ms: u64 = 5_000u64,
     pub log_level: LogLevel = LogLevel.Off,
     pub log_handler: Option<fn(LogRecord)> = .None,
+    /// Opt-in effectful event routing; see [[ClientConfig.effectful_events]].
+    pub effectful_events: bool = false,
 }
 
 pub fn Client.new(config: ClientConfig) -> Client {
@@ -331,6 +339,7 @@ pub fn Client.new(config: ClientConfig) -> Client {
         guild_id_env: config.guild_id_env.clone(),
         shutdown_grace_ms: config.shutdown_grace_ms,
         log_level: config.log_level,
+        effectful_events: config.effectful_events,
     }
 }
 

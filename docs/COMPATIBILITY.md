@@ -6,6 +6,8 @@
 
 **v0.13.2-preview toolchain compatibility baseline:** `v0.13.1-preview`, merge commit `f9fdedc874a6b03fd1635327798a683070e01133`, 507 native tests. The 0.13.2-preview release migrates the workspace dependency lock to Blood 0.0.25 without public API changes; all 507 tests remain present.
 
+**v0.14.0-preview baseline:** `v0.13.2-preview`, merge commit `5042f3ab89472f602a59afd3ee17e411ca043aed`, 507 native tests. The 0.14.0-preview release keeps all 507 baseline tests and adds 71 additive tests (578 total) for safe command sync, shared rate limits, effectful logging, durable state, effectful handlers, background jobs and effectful event routing. Public API changes are additive; existing pure handler APIs, `StateStore`, `Rest`, `ClientConfig` and `Client` calls remain source-compatible. Focused offline and guided live verification completed on Windows x86-64; Linux and GitHub Actions remain unverified because the existing billing restriction is unresolved.
+
 ## Rules for v0.13.0
 
 1. **Additive public API only.** Do not remove or rename existing public functions, structs, fields, constants or enum variants.

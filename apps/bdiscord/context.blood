@@ -207,12 +207,39 @@ pub struct CommandContext {
     pub subcommand: str = "",
     pub options: CommandOptions,
     pub now_ms: u64 = 0u64,
+    /// Cooperative cancellation token supplied by the effectful runtime; `.None` for pure handlers.
+    pub cancel: Option<std.tasks.CancelToken> = .None,
+    /// Absolute deadline in milliseconds for effectful handlers; 0 means no deadline.
+    pub deadline_ms: u64 = 0u64,
 }
 
 /// Typed raw-event context.
 pub struct EventContext {
     pub event: Event,
     pub now_ms: u64 = 0u64,
+    pub cancel: Option<std.tasks.CancelToken> = .None,
+    pub deadline_ms: u64 = 0u64,
+}
+
+/// Typed USER/MESSAGE context-menu context. The target is decoded from the interaction's
+/// resolved data; handlers must still verify authorization and ownership server-side.
+pub struct ContextMenuContext {
+    pub event: Event = Event {},
+    pub command: str = "",
+    pub options: CommandOptions = CommandOptions { event: Event {} },
+    pub target_user: Option<UserRef> = .None,
+    pub target_message: Option<Message> = .None,
+    pub now_ms: u64 = 0u64,
+    pub cancel: Option<std.tasks.CancelToken> = .None,
+    pub deadline_ms: u64 = 0u64,
+}
+
+pub fn ContextMenuContext.target_user(c: ContextMenuContext) -> Option<UserRef> {
+    c.target_user.clone()
+}
+
+pub fn ContextMenuContext.target_message(c: ContextMenuContext) -> Option<Message> {
+    c.target_message.clone()
 }
 
 pub fn Event.context(e: Event) -> CommandContext {
@@ -297,6 +324,33 @@ pub fn Client.command_typed(mut bot: Client, name: str, description: str, handle
     })
 }
 
+/// Register a typed USER or MESSAGE context menu command directly on a client. Route-level
+/// policy and cooldowns are available through [[CommandModule.context_menu_typed]].
+pub fn Client.context_menu_typed(mut bot: Client, spec: ContextMenuBuilder, handler: fn(ContextMenuContext, StateStore) -> Result<Reply, CommandError>) -> Result<(), str> {
+    let schema = match spec.build() {
+        .Ok(data) => data,
+        .Err(reason) => return .Err(reason),
+    }
+    let kind = if spec.kind == "user" { "user_command" } else { "message_command" }
+    let count: u64 = 0u64
+    for route in bot.routes.view_of() {
+        if route.kind == kind {
+            if route.key == spec.name { return .Err("duplicate context menu command") }
+            count += 1u64
+        }
+    }
+    if count >= 15u64 { return .Err(if kind == "user_command" { "too many user commands" } else { "too many message commands" }) }
+    bot.routes.push(Route {
+        kind: kind,
+        key: spec.name.clone(),
+        permission: spec.permission,
+        schema: schema,
+        handle: unavailable_event,
+        typed_menu: .Some(handler),
+    })
+    .Ok(())
+}
+
 /// Composable permission/context check. Checks are evaluated before module guards and
 /// middleware; a failed check is reported as a guard failure and never consumes a cooldown.
 pub struct Check {
@@ -348,6 +402,8 @@ pub struct CommandPolicy {
     pub cooldown: Cooldown = Cooldown {},
     pub checks: Vec<Check> = [],
     pub middleware: Vec<Middleware> = [],
+    /// Effectful acknowledgement strategy; pure dispatch ignores it.
+    pub ack: AckStrategy = AckStrategy.Defer,
 }
 
 /// Parameterized persistent component route. `pattern` is colon-delimited; `{name}` captures
@@ -365,6 +421,10 @@ pub struct ComponentRoute {
     pub guards: Vec<Guard> = [],
     /// Module middleware copied by `Client.mount`; direct routes may set it explicitly.
     pub middleware: Vec<Middleware> = [],
+    /// Optional route cooldown used by the effectful runtime; pure dispatch ignores it.
+    pub cooldown: Cooldown = Cooldown {},
+    /// Effectful acknowledgement strategy; pure dispatch ignores it.
+    pub ack: AckStrategy = AckStrategy.Defer,
     /// Module failure renderer copied by `Client.mount`; `.None` falls back to the client handler.
     pub failure_handler: Option<fn(CommandFailure) -> str> = .None,
 }
@@ -388,6 +448,11 @@ pub fn ComponentRoute.check(mut r: ComponentRoute, check: Check) -> ComponentRou
     r.clone()
 }
 
+pub fn ComponentRoute.cooldown(mut r: ComponentRoute, limit: Cooldown) -> ComponentRoute {
+    r.cooldown = limit.clone()
+    r.clone()
+}
+
 /// Typed component context. `params` are decoded from the custom id for routing only; handlers
 /// must still verify resource ownership and authorization through `owner_matches`, checks, or
 /// their own server-side lookups.
@@ -398,6 +463,8 @@ pub struct ComponentContext {
     pub params: Vec<(str, str)> = [],
     pub owner_param: str = "",
     pub now_ms: u64 = 0u64,
+    pub cancel: Option<std.tasks.CancelToken> = .None,
+    pub deadline_ms: u64 = 0u64,
 }
 
 pub fn ComponentContext.param(c: ComponentContext, name: str) -> Option<str> {
