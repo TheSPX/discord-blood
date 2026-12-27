@@ -1,5 +1,113 @@
 # Testing
 
+## 0.10.0 preview candidate · Final release gate (Windows x86-64)
+
+Final review of the release candidate found one webhook authorization defect: the transport treated every `/webhooks/` path as a token execution path, so webhook management endpoints (`GET`/`PATCH`/`DELETE /webhooks/{id}`) omitted the bot `Authorization` header. Fixed with a shared `webhook_token_path` check: only `/webhooks/{id}/{token}...` execution paths omit Authorization and accept an empty-token `Rest`; management endpoints require a bot token and send Authorization. Regression assertions were added to the existing webhook tests, so the test count remains **344**.
+
+| Check | Result |
+| --- | --- |
+| `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: check` |
+| `blood lint apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: 0 lint findings` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=344 executed=344 passed=344 failed=0 skipped=0 refused=0` |
+| `blood bench apps/bdiscord-bench --samples 10 --min-ms 200 --json` | 16 benchmarks, exit 0 |
+| `blood build --dev apps/bdiscord-cli -o bdiscord` | ok |
+| `blood build --dev apps/hello -o showcase` | ok |
+| `./bdiscord.exe --version` | `bdiscord 0.10.0` |
+| `./showcase.exe --demo` | Components V2 panel JSON, exit 0 |
+| Fresh source ZIP extraction | check ok, lint 0 findings, 344/344 tests, both builds ok |
+| Fresh Windows ZIP extraction | `bdiscord --version` 0.10.0, `showcase --demo` exit 0, `--plan 4 2 2` exit 0 |
+
+Benchmark review: IR inspection confirmed the measured calls remain in the benchmark loop. `black_box` guards were added to `bench_dispatch_empty_handler`, `bench_cache_get_miss`, `bench_gateway_backoff` and `bench_gateway_due` where the compiler could otherwise constant-fold or eliminate the measured helper; the baseline in `docs/performance-baseline.json` and `docs/PERFORMANCE.md` was re-recorded from the guarded run.
+
+**Not verified:** Linux x86-64, GitHub Actions and live Discord operations. See the milestone sections below and `docs/release-notes-0.10.0-preview.md`.
+
+## 0.10.0 preview candidate · Milestone 1 packaging (Windows x86-64)
+
+Windows x86-64, Blood 0.0.22, branch `develop/0.10.0` from `c0ced2836e74793aa77954c91db1d0f523afe70a`. This pass separates the library (`apps/bdiscord`) from the CLI entry point (`apps/bdiscord-cli`), switches `http` to the official `.Blood` package, pins dependencies in `package.lock`, and moves the historical vendored `std`/`pkg` snapshot to `vendor/blood-6e78ffe/` (not part of the workspace build).
+
+| Check | Result |
+| --- | --- |
+| `blood pkg lock` | `pkg: 4 verified dependencies` (`http`, `schedule`, `tls`, `tls.io` at Blood `0d07ddcf8972`) |
+| `blood check apps/bdiscord apps/bdiscord-cli apps/hello` | `ok: check` |
+| `blood lint apps/bdiscord apps/bdiscord-cli apps/hello` | `ok: 0 lint findings` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=277 executed=277 passed=277 failed=0 skipped=0 refused=0` |
+| `blood build --dev apps/bdiscord-cli -o bdiscord` | ok (`bdiscord.exe`) |
+| `blood build --dev apps/hello -o showcase` | ok (`showcase.exe`) |
+| `./bdiscord.exe --version` | `bdiscord 0.10.0` |
+| `./showcase.exe --demo` | Components V2 panel JSON |
+
+**Independent Git-package consumer (outside the development workspace):** a temporary local Git repository containing the working tree was tagged `v0.10.0-preview`; a fresh `blood new` project installed `bdiscord` with `blood pkg add file:///... --tag v0.10.0-preview --path apps/bdiscord` (no workspace dependency, no local path override). Results:
+
+| Check | Result |
+| --- | --- |
+| `blood pkg add ...` | `pkg: added bdiscord` + `bdiscord 0.10.0`, `http`, `schedule`, `tls`, `tls.io` |
+| `blood pkg lock` | `pkg: 5 verified dependencies` |
+| Consumer manifest | `caps` on the `bdiscord` dep + four `Grant` lines; no `allow_ffi`, no `ffi: Ffi {}`, no `std.os.Libc` |
+| `blood check` | `ok: check` |
+| `blood build --dev -o mybot` | ok |
+| `./mybot.exe` without `DISCORD_BOT_TOKEN` | `Set DISCORD_BOT_TOKEN`, exit 2 |
+
+**Not verified in this pass:** Linux x86-64 and GitHub Actions. The workflow was updated for the new package structure and the independent consumer smoke test, but it has not been executed here. Do not treat the Windows results as cross-platform verification.
+
+## 0.10.0 preview candidate · Milestone 2 developer experience (Windows x86-64)
+
+Windows x86-64, Blood 0.0.22, branch `develop/0.10.0`. This pass adds typed client configuration/intents, deferred/follow-up/edit/delete reply helpers with worker delivery, `MessageBuilder`/`AllowedMentions`, typed `Event` accessors, complete slash option types and choices, global registration/sync, `ApiError` predicates and `CommandModule.on_failure`.
+
+| Check | Result |
+| --- | --- |
+| `blood check apps/bdiscord apps/bdiscord-cli apps/hello` | `ok: check` |
+| `blood lint apps/bdiscord apps/bdiscord-cli apps/hello` | `ok: 0 lint findings` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=303 executed=303 passed=303 failed=0 skipped=0 refused=0` |
+| `blood build --dev apps/bdiscord-cli -o bdiscord` | ok |
+| `blood build --dev apps/hello -o showcase` | ok |
+| `./bdiscord.exe --version` | `bdiscord 0.10.0` |
+| `./showcase.exe --demo` | Components V2 panel JSON |
+
+New tests: `dx_tests.blood` (5), `slash_options_tests.blood` (5), `message_builder_tests.blood` (6), `reply_followup_tests.blood` (7), `global_sync_tests.blood` (3) — 26 new tests, 303 total. The 277 baseline tests remain unchanged and pass.
+
+**Not verified in this pass:** Linux x86-64 and GitHub Actions. No live Discord operations were performed.
+
+## 0.10.0 preview candidate · Milestone 3 Discord API expansion (Windows x86-64)
+
+Windows x86-64, Blood 0.0.22, branch `develop/0.10.0`. This pass adds context menu commands, modern modal controls and modal collectors, extended selects/buttons, advanced Components V2, webhooks, threads/forums, polls, reactions and application-command metadata/localization.
+
+| Check | Result |
+| --- | --- |
+| `blood check apps/bdiscord apps/bdiscord-cli apps/hello` | `ok: check` |
+| `blood lint apps/bdiscord apps/bdiscord-cli apps/hello` | `ok: 0 lint findings` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=340 executed=340 passed=340 failed=0 skipped=0 refused=0` |
+| `blood build --dev apps/bdiscord-cli -o bdiscord` | ok |
+| `blood build --dev apps/hello -o showcase` | ok |
+| `./bdiscord.exe --version` | `bdiscord 0.10.0` |
+| `./showcase.exe --demo` | Components V2 panel JSON |
+
+New tests: `context_menu_tests.blood` (4), `command_metadata_tests.blood` (3), `modal_components_tests.blood` (6), `modal_collector_tests.blood` (4), `panel_v2_tests.blood` (3), `webhooks_tests.blood` (5), `threads_tests.blood` (6), `polls_tests.blood` (4), `reactions_tests.blood` (2) — 37 new tests, 340 total. The 277 baseline tests and the 26 Milestone 2 tests remain passing.
+
+**Not verified in this pass:** Linux x86-64 and GitHub Actions. No live Discord operations were performed. Guild/member/role management and scheduled events are deferred to 0.11.0.
+
+## 0.10.0 preview candidate · Milestone 4 performance and reliability (Windows x86-64)
+
+Windows x86-64, Blood 0.0.22, branch `develop/0.10.0`. This pass adds native Blood benchmarks, a recorded baseline and `@budget` regression tests.
+
+| Check | Result |
+| --- | --- |
+| `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: check` |
+| `blood lint apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: 0 lint findings` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=344 executed=344 passed=344 failed=0 skipped=0 refused=0` |
+| `blood bench apps/bdiscord-bench --samples 10 --min-ms 200 --json` | 16 benchmarks, saved to `docs/performance-baseline.json` |
+| `blood build --dev apps/bdiscord-cli -o bdiscord` | ok |
+| `blood build --dev apps/hello -o showcase` | ok |
+| Independent Git-package consumer (final tree) | `blood pkg add` from tagged local Git repo; 5 verified dependencies; `blood check` ok; `blood build` ok; run without token → `Set DISCORD_BOT_TOKEN`, exit 2 |
+| Feature tour example (final tree) | `blood check` ok; `blood build` ok; offline run exit 0 (8 output lines) |
+
+Benchmark environment: AMD Ryzen 7 7800X3D, Windows NT 10.0.26300.0, Blood 0.0.22, `-O3`. See [PERFORMANCE.md](PERFORMANCE.md) for the full table and reproduction commands. Highlights: deferred dispatch ~127 ns/iter with 0 allocations; `reply("ok")` dispatch ~282 ns/iter with 6 allocations / 904 bytes; 100-route scan ~775 ns/iter; cache hit ~126 ns/iter allocation-free; cache miss ~59 ns/iter allocation-free; `RateBook.wait_ms` ~127 ns/iter; `json_string` ~11 ns/iter; `next_backoff` ~0.46 ns/iter; `GatewaySession.due` ~0.52 ns/iter; benchmark peak RSS ~4 MiB. Startup medians: `showcase --demo` 5.30 ms, `bdiscord --version` 5.41 ms (10 runs, process wall clock). The benchmark functions use `black_box` where the compiler could otherwise constant-fold the measured helper; the IR was inspected to confirm the measured calls remain in the loop.
+
+The benchmark functions live in the separate `apps/bdiscord-bench` package. During final consumer verification, keeping `bench.blood` inside `apps/bdiscord` caused the consumer's `blood check` to reject `std.perf.Bencher.step` (it requires the root machine capability, which a dependency cannot be granted). Moving the benchmarks to `apps/bdiscord-bench` fixed the consumer check while keeping `blood bench apps/bdiscord-bench` working. The `@budget` tests stay in `apps/bdiscord/bench_budget_tests.blood` because they do not use `Bencher`.
+
+New tests: `bench_budget_tests.blood` (4 `@budget` tests) — 344 total. The 277 baseline tests, 26 Milestone 2 tests and 37 Milestone 3 tests remain passing.
+
+**Not verified in this pass:** Linux x86-64 and GitHub Actions. No live Discord operations were performed.
+
 ## 0.9.0 preview candidate · F-001/F-002 fixes (Windows x86-64)
 
 Windows x86-64, Blood 0.0.22, branch `review/0.9.0` worktree on top of `dbfc66f` (reviewed tree `25a6abcec41eccb4728305fc9cbd19b028e5f33d`). This pass applies the F-001 raw modal reply validation and the F-002 Unicode character-limit fixes, plus 17 focused Unicode regression tests in `apps/bdiscord/unicode_limits_tests.blood` (27 tests added in total since the reviewed tree).

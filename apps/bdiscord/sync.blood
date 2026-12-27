@@ -6,13 +6,14 @@ priv fn field_text(v: std.json.Value,k: str) -> str {
         if !(value is .Null) { return value.encode() }
     }
     if k == "autocomplete" || k == "required" || k == "nsfw" { return "false" }
-    if k == "choices" || k == "channel_types" { return "[]" }
+    if k == "choices" || k == "channel_types" || k == "contexts" || k == "integration_types" { return "[]" }
+    if k == "name_localizations" || k == "description_localizations" { return "{}" }
     "null"
 }
 
 priv fn same_schema(a: std.json.Value,b: std.json.Value,depth: u64) -> bool {
     if depth > 3 || !(a is .Object) || !(b is .Object) { return false }
-    for k in ["type","name","description","default_member_permissions","nsfw","required","autocomplete","choices","channel_types","min_length","max_length","min_value","max_value"] {
+    for k in ["type","name","description","default_member_permissions","nsfw","required","autocomplete","choices","channel_types","min_length","max_length","min_value","max_value","contexts","integration_types","name_localizations","description_localizations"] {
         if field_text(a,k) != field_text(b,k) { return false }
     }
     let left = json_field(a,"options")
@@ -55,13 +56,10 @@ priv fn valid_remote_options(node: std.json.Value,depth: u64) -> bool {
     true
 }
 
-/// Read before writing. Dry runs issue exactly one GET. Never delete unrelated guild commands.
-pub fn Client.sync_guild(bot: Client,mut api: Rest,app: str,guild: str,apply: bool) -> Result<CommandChanges,str> needs {http.Client,std.sys.Clock} {
-    if !valid_id(app) || !valid_id(guild) { return .Err("invalid application or guild id") }
+priv fn sync_at(bot: Client,mut api: Rest,path: str,apply: bool) -> Result<CommandChanges,str> needs {http.Client,std.sys.Clock} {
     let .Ok(body) = bot.commands() else {return .Err("invalid local commands")}
     let .Ok(v) = decode_json(body) else {return .Err("invalid local schema")}
     let .List {items: specs} = v else {return .Err("invalid local list")}
-    let path = "/applications/${app}/guilds/${guild}/commands"
     let .Ok(response) = api.request("GET",path,"") else {return .Err("failed to read guild commands")}
     if response.status != 200 {return .Err("guild command list HTTP ${response.status}")}
     let .Ok(remote) = decode_json(response.body) else {return .Err("invalid guild command response")}
@@ -75,12 +73,13 @@ pub fn Client.sync_guild(bot: Client,mut api: Rest,app: str,guild: str,apply: bo
     for i in 0..specs.len() {
         let spec = specs.get(i).clone()
         let key = json_str(spec,"name")
+        let spec_type = json_number(spec,"type")
         let found = false
         let same = false
         for j in 0..current.len() {
             let entry = current.get(j).clone()
-            if json_number(entry,"type") != "1" || json_str(entry,"name") != key {continue}
-            if found {return .Err("ambiguous remote slash command")}
+            if json_number(entry,"type") != spec_type || json_str(entry,"name") != key {continue}
+            if found {return .Err("ambiguous remote command")}
             found = true
             same = same_schema(spec,entry,0)
         }
@@ -96,4 +95,16 @@ pub fn Client.sync_guild(bot: Client,mut api: Rest,app: str,guild: str,apply: bo
         }
     }
     .Ok(plan)
+}
+
+/// Read before writing. Dry runs issue exactly one GET. Never delete unrelated guild commands.
+pub fn Client.sync_guild(bot: Client,mut api: Rest,app: str,guild: str,apply: bool) -> Result<CommandChanges,str> needs {http.Client,std.sys.Clock} {
+    if !valid_id(app) || !valid_id(guild) { return .Err("invalid application or guild id") }
+    sync_at(bot, mut api, "/applications/${app}/guilds/${guild}/commands", apply)
+}
+
+/// Read before writing. Dry runs issue exactly one GET. Never delete unrelated global commands.
+pub fn Client.sync_global(bot: Client,mut api: Rest,app: str,apply: bool) -> Result<CommandChanges,str> needs {http.Client,std.sys.Clock} {
+    if !valid_id(app) { return .Err("invalid application id") }
+    sync_at(bot, mut api, "/applications/${app}/commands", apply)
 }

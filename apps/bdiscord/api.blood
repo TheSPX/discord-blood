@@ -24,7 +24,7 @@ pub fn Rest.request(mut api: Rest, method: str, path: str, body: str) -> Result<
 }
 
 priv fn Rest.perform(mut api: Rest,method: str,path: str,body: str,multipart: Vec<u8>) -> Result<RestReply,str> needs { http.Client,std.sys.Clock } {
-    if api.token.len() == 0 { return .Err("missing bot token") }
+    if api.token.len() == 0 && !webhook_token_path(path) { return .Err("missing bot token") }
     let wait = api.limits.wait_ms(method,path,std.sys.Clock.now() / 1_000_000)
     if wait > MAX_RATE_WAIT_MS { return .Ok(RestReply {status:429,retry_after_ms:wait,global:api.limits.global_waiting(std.sys.Clock.now() / 1_000_000)}) }
     if wait > 0 { std.time.sleep(std.time.millis(wait.to_i64())) }
@@ -57,9 +57,7 @@ pub fn Rest.react(mut api: Rest, channel: str, id: str, emoji: str) -> Result<Re
     api.request("PUT","/channels/${channel}/messages/${id}/reactions/${percent_encode(emoji)}/@me","")
 }
 
-/// Explicit, non-pruning guild registration. Upsert only managed commands.
-pub fn Client.register(bot: Client, mut api: Rest, app: str, guild: str) -> Result<u64,str> needs { http.Client,std.sys.Clock } {
-    if !valid_id(app) || !valid_id(guild) { return .Err("invalid application or guild id") }
+priv fn register_commands(bot: Client, mut api: Rest, path: str) -> Result<u64,str> needs { http.Client,std.sys.Clock } {
     let specs = match bot.commands() {
         .Ok(body) => body,
         .Err(m) => return .Err(m),
@@ -68,13 +66,24 @@ pub fn Client.register(bot: Client, mut api: Rest, app: str, guild: str) -> Resu
     let .List { items } = v else { return .Err("expected commands") }
     for i in 0..items.len() {
         let command = items.get(i).clone()
-        let path = "/applications/${app}/guilds/${guild}/commands"
         match api.request("POST",path,command.encode()) {
             .Ok(r) => if r.status != 200 && r.status != 201 { return .Err("command $i HTTP ${r.status}") },
             .Err(m) => return .Err(m),
         }
     }
     .Ok(items.len())
+}
+
+/// Explicit, non-pruning guild registration. Upsert only managed commands.
+pub fn Client.register(bot: Client, mut api: Rest, app: str, guild: str) -> Result<u64,str> needs { http.Client,std.sys.Clock } {
+    if !valid_id(app) || !valid_id(guild) { return .Err("invalid application or guild id") }
+    register_commands(bot, mut api, "/applications/${app}/guilds/${guild}/commands")
+}
+
+/// Explicit, non-pruning global registration. Upsert only managed commands.
+pub fn Client.register_global(bot: Client, mut api: Rest, app: str) -> Result<u64,str> needs { http.Client,std.sys.Clock } {
+    if !valid_id(app) { return .Err("invalid application id") }
+    register_commands(bot, mut api, "/applications/${app}/commands")
 }
 
 /// Start a live bot with standard Blood providers. Register only when explicitly requested.

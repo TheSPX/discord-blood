@@ -1,0 +1,89 @@
+namespace bdiscord;
+
+priv fn dx_fail_client(f: CommandFailure) -> str { "client:${f.kind}" }
+priv fn dx_fail_module(f: CommandFailure) -> str { "module:${f.kind}" }
+priv fn dx_ok(e: Event) -> Result<Reply,str> { .Ok(reply("ok")) }
+priv fn dx_deny(e: Event) -> bool { false }
+
+test "named intents and client config build a client" {
+    assert INTENT_GUILDS == 1u64
+    assert INTENT_GUILD_MESSAGES == 512u64
+    assert INTENT_MESSAGE_CONTENT == 32_768u64
+    assert ClientConfig.guild_bot().intents == 33_281u64
+    let c = ClientConfig.default()
+    assert c.intents == 1u64 && c.prefix == "!" && c.shard_count == 1u64
+    assert ClientConfig.validate(c).is_ok()
+    assert ClientConfig.validate(ClientConfig { shard_count: 0u64 }).is_err()
+    assert ClientConfig.validate(ClientConfig { shard_id: 2u64, shard_count: 2u64 }).is_err()
+    assert ClientConfig.validate(ClientConfig { intents: 0u64 }).is_err()
+    assert ClientConfig.validate(ClientConfig { interaction_scope: .Some(InteractionScope { guild: "bad", channel: "2" }) }).is_err()
+    let bot = Client.new(ClientConfig { intents: INTENT_GUILDS | INTENT_GUILD_MESSAGES, prefix: "?", shard_id: 1u64, shard_count: 2u64 })
+    assert bot.intents == 513u64 && bot.prefix == "?" && bot.shard_id == 1u64 && bot.shard_count == 2u64
+}
+
+test "api error helpers classify status and transport" {
+    let e = ApiError { kind: "http", status: 429u16, retry_ms: 1500u64 }
+    assert e.is_rate_limit() && e.retry_after_ms() == 1500u64 && !e.is_not_found()
+    assert ApiError { kind: "http", status: 404u16 }.is_not_found()
+    assert ApiError { kind: "http", status: 403u16 }.is_forbidden()
+    assert ApiError { kind: "http", status: 503u16 }.is_server_error()
+    assert ApiError { kind: "transport" }.is_transport()
+    assert ApiError { kind: "rate_limit" }.is_rate_limit()
+    assert !ApiError { kind: "http", status: 200u16 }.is_server_error()
+}
+
+test "event typed accessors and multi-value fields" {
+    let e = Event { keys: ["a","b","a"], values: ["1","2","3"] }
+    let a = e.values_for("a")
+    assert a.len() == 2u64 && a[0] == "1" && a[1] == "3"
+    assert e.values_for("missing").len() == 0u64
+    assert e.values_for("").len() == 0u64
+    let m = Member { id: "1", guild: "2", username: "u", nick: "n" }
+    let ev = Event { member_data: .Some(m) }
+    let .Some(got) = ev.member() else { assert false; return }
+    assert got.display() == "n"
+    let msg = Message { id: "10", channel: "20", author: "30", content: "hi", timestamp: "2026" }
+    let em = Event { message_data: .Some(msg) }
+    let .Some(got_msg) = em.message() else { assert false; return }
+    assert got_msg.id == "10" && got_msg.content == "hi"
+    let role = Role { id: "70", name: "Mod", bits: 8192u64, position: "3" }
+    let er = Event { role_data: .Some(role) }
+    let .Some(got_role) = er.role() else { assert false; return }
+    assert got_role.id == "70" && got_role.has(8192u64)
+}
+
+test "event_from populates typed message member and role data" {
+    let .Ok(msg) = decode_json(r#"{"id":"10","channel_id":"20","author":{"id":"30"},"content":"hi","timestamp":"2026"}"#) else { assert false; return }
+    let .Some(me) = event_from("MESSAGE_CREATE", msg, "!") else { assert false; return }
+    let .Some(m) = me.message() else { assert false; return }
+    assert m.id == "10" && m.content == "hi" && m.author == "30"
+    let .Ok(mem) = decode_json(r#"{"guild_id":"40","user":{"id":"50","username":"alice"},"nick":"Ali","roles":["60"]}"#) else { assert false; return }
+    let .Some(ev) = event_from("GUILD_MEMBER_ADD", mem, "!") else { assert false; return }
+    let .Some(got) = ev.member() else { assert false; return }
+    assert got.id == "50" && got.display() == "Ali" && got.has_role("60")
+    let .Ok(role) = decode_json(r#"{"role":{"id":"70","name":"Mod","permissions":"8192","position":3}}"#) else { assert false; return }
+    let .Some(re) = event_from("GUILD_ROLE_CREATE", role, "!") else { assert false; return }
+    let .Some(r) = re.role() else { assert false; return }
+    assert r.id == "70" && r.name == "Mod" && r.has(8192u64)
+}
+
+test "command module failure handler takes precedence over client handler" {
+    let bot = Client {}
+    bot.on_failure(dx_fail_client)
+    let m = CommandModule.new("team")
+    m.on_failure(dx_fail_module)
+    m.guard(dx_deny)
+    assert m.command(SlashBuilder.new("post","Post"), Cooldown {}, dx_ok).is_ok()
+    assert bot.mount(m).is_ok()
+    let .Some(r) = bot.dispatch(Event { kind:"slash", name:"post", user_id:"2", guild:"7" }) else { assert false; return }
+    assert r.data.contains("module:guard") && r.data.contains("\"flags\":64")
+
+    let bot2 = Client {}
+    bot2.on_failure(dx_fail_client)
+    let m2 = CommandModule.new("other")
+    m2.guard(dx_deny)
+    assert m2.command(SlashBuilder.new("post","Post"), Cooldown {}, dx_ok).is_ok()
+    assert bot2.mount(m2).is_ok()
+    let .Some(r2) = bot2.dispatch(Event { kind:"slash", name:"post", user_id:"2", guild:"7" }) else { assert false; return }
+    assert r2.data.contains("client:guard")
+}

@@ -1,0 +1,22 @@
+/// Process entry point for the `bdiscord` CLI. The command implementations and
+/// their tests stay in the `bdiscord` library package.
+namespace bdiscord_cli;
+
+pub fn main() -> u8 {
+    provide {
+        std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio,
+        std.sys.Clock.Live, std.os.Libc,
+        std.sys.Net.Live, std.sys.Dns.Live, std.sys.Poll.Live, std.sys.Random.Live,
+        std.sys.TlsRoots.Live,
+        http.DnsLookup,
+        http.ClientFetch(http.ClientFetchConfig.default()),
+        std.tasks.Tasks = std.tasks.PoolTasks,
+    } {
+        let args: Vec<std.bytes.Bytes> = std.os.args_bytes()
+        let words: Vec<str> = Vec.with_capacity(args.len())
+        for a in args.view_of() {
+            words.push(std.text.from_utf8_lossy(a.view_of()))
+        }
+        bdiscord.exec_words(words)
+    }
+}

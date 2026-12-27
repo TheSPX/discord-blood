@@ -1,0 +1,84 @@
+namespace bdiscord;
+
+test "poll builder validates limits and serializes answers" {
+    let p = PollBuilder.new("Lunch?")
+    p.answer("Pizza", "")
+    p.answer("Tacos", "🌮")
+    p.duration(24u64)
+    p.multiselect(true)
+    let .Ok(json) = p.build() else { assert false; return }
+    assert json.contains("\"question\":{\"text\":\"Lunch?\"}")
+    assert json.contains("\"answers\":[{\"poll_media\":{\"text\":\"Pizza\"}},{\"poll_media\":{\"text\":\"Tacos\",\"emoji\":{\"name\":\"🌮\"}}}]")
+    assert json.contains("\"duration\":24,\"allow_multiselect\":true,\"layout_type\":1")
+    assert PollBuilder.new("").build().is_err()
+    assert PollBuilder.new(std.text.repeat("q", 301u64)).build().is_err()
+    let no_answers = PollBuilder.new("Q")
+    assert no_answers.build().is_err()
+    let many = PollBuilder.new("Q")
+    for i in 0..11u64 { many.answer("a${i}", "") }
+    assert many.build().is_err()
+    let long = PollBuilder.new("Q")
+    long.answer(std.text.repeat("a", 56u64), "")
+    assert long.build().is_err()
+    let bad_duration = PollBuilder.new("Q")
+    bad_duration.answer("A", "")
+    bad_duration.duration(0u64)
+    assert bad_duration.build().is_err()
+    let bad_duration2 = PollBuilder.new("Q")
+    bad_duration2.answer("A", "")
+    bad_duration2.duration(769u64)
+    assert bad_duration2.build().is_err()
+    let bad_emoji = PollBuilder.new("Q")
+    bad_emoji.answer("A", "name:bad")
+    assert bad_emoji.build().is_err()
+}
+
+test "message builder carries a poll and rejects mixing" {
+    let p = PollBuilder.new("Lunch?")
+    p.answer("Pizza", "")
+    let m = MessageBuilder.new()
+    m.poll(p)
+    let .Ok(json) = m.build() else { assert false; return }
+    assert json.contains("\"poll\":{\"question\":{\"text\":\"Lunch?\"}")
+    let m2 = MessageBuilder.new()
+    m2.poll(p)
+    m2.poll(p)
+    assert m2.build().is_err()
+    let panel = PanelBuilder.new()
+    panel.text("Hi")
+    let m3 = MessageBuilder.new()
+    m3.poll(p)
+    m3.panel(panel)
+    assert m3.build().is_err()
+}
+
+test "poll parsing and message event accessor" {
+    let .Ok(d) = decode_json(r#"{"id":"10","channel_id":"20","author":{"id":"30"},"content":"","timestamp":"2026","poll":{"question":{"text":"Lunch?"},"answers":[{"answer_id":1,"poll_media":{"text":"Pizza"}},{"answer_id":2,"poll_media":{"text":"Tacos","emoji":{"name":"🌮"}}}],"expiry":"2026-12-28T00:00:00+00:00","allow_multiselect":true,"results":{"is_finalized":false,"answer_counts":[{"id":1,"count":3,"me_voted":true}]}}}"#) else { assert false; return }
+    let .Some(msg) = Message.parse(d) else { assert false; return }
+    let .Some(poll) = msg.poll else { assert false; return }
+    assert poll.question == "Lunch?" && poll.answers.len() == 2u64 && poll.answers[1].emoji == "🌮"
+    assert poll.allow_multiselect && !poll.finalized && poll.results.len() == 1u64 && poll.results[0].count == 3u64 && poll.results[0].me_voted
+    let .Some(e) = event_from("MESSAGE_CREATE", d, "!") else { assert false; return }
+    let .Some(ep) = e.poll() else { assert false; return }
+    assert ep.question == "Lunch?" && ep.answers[0].answer_id == 1u64
+}
+
+test "poll endpoints validate inputs and use exact routes" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_post("/api/v10/channels/2/polls/9/expire",200,"{}")
+        http.ClientStubCtrl.on_get("/api/v10/channels/2/polls/9/answers/1",200,"{\"users\":[]}")
+        let api = Rest.new("stub")
+        assert api.end_poll("2", "9").is_ok()
+        assert api.poll_voters("2", "9", 1u64, "", 25u64).is_ok()
+        assert api.poll_voters("2", "9", 1u64, "55", 100u64).is_ok()
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[1].url.contains("/answers/1?limit=25")
+        assert sent[2].url.contains("/answers/1?limit=100&after=55")
+        assert api.end_poll("bad", "9").is_err()
+        assert api.poll_voters("2", "9", 0u64, "", 25u64).is_err()
+        assert api.poll_voters("2", "9", 1u64, "bad", 25u64).is_err()
+        assert api.poll_voters("2", "9", 1u64, "", 101u64).is_err()
+        assert http.ClientStubCtrl.request_count() == 3u64
+    }
+}

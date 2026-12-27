@@ -1,0 +1,175 @@
+/// Native Blood benchmarks for the SDK hot paths. Run with:
+///   blood bench apps/bdiscord-bench
+/// Each function is public, takes `mut b: std.perf.Bencher`, returns `u64` and has no
+/// `needs`, `fails`, `requires` or type parameters (the `blood bench` contract).
+namespace bdiscord_bench;
+
+priv fn bench_reply(e: bdiscord.Event) -> bdiscord.Reply { bdiscord.reply("ok") }
+priv fn bench_empty(e: bdiscord.Event) -> bdiscord.Reply { bdiscord.Reply { kind: 5 } }
+
+pub fn bench_dispatch_slash_1(mut b: std.perf.Bencher) -> u64 {
+    let bot = bdiscord.Client {}
+    bot.command("ping", "Ping", bench_reply)
+    let e = bdiscord.Event { kind:"slash", name:"ping", user_id:"2", guild:"7" }
+    let state = bdiscord.DispatchState.new()
+    let acc: u64 = 0u64
+    while b.step() {
+        if bot.dispatch_at(mut state, e, 0u64) is .Some(r) { acc = acc.wrapping_add(r.data.len()) }
+    }
+    acc
+}
+
+pub fn bench_dispatch_slash_10(mut b: std.perf.Bencher) -> u64 {
+    let bot = bdiscord.Client {}
+    for i in 0..10u64 { bot.command("c${i}", "C", bench_reply) }
+    let e = bdiscord.Event { kind:"slash", name:"c9", user_id:"2", guild:"7" }
+    let state = bdiscord.DispatchState.new()
+    let acc: u64 = 0u64
+    while b.step() {
+        if bot.dispatch_at(mut state, e, 0u64) is .Some(r) { acc = acc.wrapping_add(r.data.len()) }
+    }
+    acc
+}
+
+pub fn bench_dispatch_slash_100(mut b: std.perf.Bencher) -> u64 {
+    let bot = bdiscord.Client {}
+    for i in 0..100u64 { bot.command("c${i}", "C", bench_reply) }
+    let e = bdiscord.Event { kind:"slash", name:"c99", user_id:"2", guild:"7" }
+    let state = bdiscord.DispatchState.new()
+    let acc: u64 = 0u64
+    while b.step() {
+        if bot.dispatch_at(mut state, e, 0u64) is .Some(r) { acc = acc.wrapping_add(r.data.len()) }
+    }
+    acc
+}
+
+pub fn bench_dispatch_button(mut b: std.perf.Bencher) -> u64 {
+    let bot = bdiscord.Client {}
+    bot.on("button", "press", bench_reply)
+    let e = bdiscord.Event { kind:"button", name:"press", user_id:"2", guild:"7" }
+    let state = bdiscord.DispatchState.new()
+    let acc: u64 = 0u64
+    while b.step() {
+        if bot.dispatch_at(mut state, e, 0u64) is .Some(r) { acc = acc.wrapping_add(r.data.len()) }
+    }
+    acc
+}
+
+pub fn bench_dispatch_modal(mut b: std.perf.Bencher) -> u64 {
+    let bot = bdiscord.Client {}
+    bot.on("modal", "form", bench_reply)
+    let e = bdiscord.Event { kind:"modal", name:"form", user_id:"2", guild:"7", source_message:"55" }
+    let state = bdiscord.DispatchState.new()
+    let acc: u64 = 0u64
+    while b.step() {
+        if bot.dispatch_at(mut state, e, 0u64) is .Some(r) { acc = acc.wrapping_add(r.data.len()) }
+    }
+    acc
+}
+
+pub fn bench_dispatch_empty_handler(mut b: std.perf.Bencher) -> u64 {
+    let bot = bdiscord.Client {}
+    bot.command("ping", "Ping", bench_empty)
+    let e = bdiscord.Event { kind:"slash", name:"ping", user_id:"2", guild:"7" }
+    let state = bdiscord.DispatchState.new()
+    let acc: u64 = 0u64
+    while b.step() {
+        if bot.dispatch_at(mut state, e, 0u64) is .Some(r) { acc = acc.wrapping_add(r.kind.black_box()) }
+    }
+    acc
+}
+
+pub fn bench_cache_get_hit(mut b: std.perf.Bencher) -> u64 {
+    let c = bdiscord.Cache.new(128u64, 60_000u64)
+    for i in 0..128u64 { c.put("k${i}", "value-${i}", 0u64) }
+    let acc: u64 = 0u64
+    while b.step() {
+        if c.get("k64", 0u64) is .Some(v) { acc = acc.wrapping_add(v.len()) }
+    }
+    acc
+}
+
+pub fn bench_cache_get_miss(mut b: std.perf.Bencher) -> u64 {
+    let c = bdiscord.Cache.new(128u64, 60_000u64)
+    for i in 0..128u64 { c.put("k${i}", "value-${i}", 0u64) }
+    let acc: u64 = 0u64
+    while b.step() {
+        if c.get("missing", 0u64) is .Some(v) { acc = acc.wrapping_add(v.len()) } else { acc = acc.wrapping_add(1u64.black_box()) }
+    }
+    acc
+}
+
+pub fn bench_cache_put(mut b: std.perf.Bencher) -> u64 {
+    let c = bdiscord.Cache.new(128u64, 60_000u64)
+    let acc: u64 = 0u64
+    while b.step() {
+        c.put("k${acc}", "value", 0u64)
+        acc = acc.wrapping_add(1u64)
+    }
+    acc
+}
+
+pub fn bench_rate_wait(mut b: std.perf.Bencher) -> u64 {
+    let book = bdiscord.RateBook {}
+    book.observe("GET", "/channels/2/messages", bdiscord.RestReply { status:429u16, retry_after_ms:1000u64 }, 0u64)
+    let acc: u64 = 0u64
+    while b.step() {
+        acc = acc.wrapping_add(book.wait_ms("GET", "/channels/2/messages", 10u64))
+    }
+    acc
+}
+
+pub fn bench_rate_observe(mut b: std.perf.Bencher) -> u64 {
+    let book = bdiscord.RateBook {}
+    let acc: u64 = 0u64
+    while b.step() {
+        book.observe("GET", "/channels/2/messages", bdiscord.RestReply { status:200u16 }, 0u64)
+        acc = acc.wrapping_add(1u64)
+    }
+    acc
+}
+
+pub fn bench_json_decode(mut b: std.perf.Bencher) -> u64 {
+    let text = "{\"id\":\"123\",\"name\":\"bench\",\"values\":[1,2,3]}"
+    let acc: u64 = 0u64
+    while b.step() {
+        if bdiscord.decode_json(text) is .Ok(v) { acc = acc.wrapping_add(bdiscord.json_str(v, "name").len()) }
+    }
+    acc
+}
+
+pub fn bench_json_string(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0u64
+    while b.step() {
+        acc = acc.wrapping_add(bdiscord.json_string("hello world").len())
+    }
+    acc
+}
+
+pub fn bench_percent_encode(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0u64
+    while b.step() {
+        acc = acc.wrapping_add(bdiscord.percent_encode("👍 custom:123").len())
+    }
+    acc
+}
+
+pub fn bench_gateway_backoff(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0u64
+    while b.step() {
+        let ms = 1000u64.black_box()
+        acc = acc.wrapping_add(bdiscord.next_backoff(ms))
+    }
+    acc
+}
+
+pub fn bench_gateway_due(mut b: std.perf.Bencher) -> u64 {
+    let s = bdiscord.GatewaySession.new(0u64, 1u64, 1u64)
+    s.begin(0u64)
+    let acc: u64 = 0u64
+    while b.step() {
+        let now = 1000u64.black_box()
+        acc = acc.wrapping_add(s.due(now).len())
+    }
+    acc
+}

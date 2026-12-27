@@ -31,13 +31,23 @@ pub fn Client.on_failure(mut bot: Client, handler: fn(CommandFailure) -> str) {
     bot.failure_handler = .Some(handler)
 }
 
-priv fn rejected(bot: Client,e: Event,kind: str,detail: str,wait: u64) -> Option<Reply> {
+priv fn rejected_with(bot: Client,handler: Option<fn(CommandFailure) -> str>,e: Event,kind: str,detail: str,wait: u64) -> Option<Reply> {
     if e.kind == "autocomplete" { return .Some(suggestions([])) }
     let failure = CommandFailure {kind:kind.clone(),command:e.name.clone(),detail:detail.clone(),retry_ms:wait}
-    let message = if bot.failure_handler is .Some(render) { render(failure).clone() } else { default_failure(failure) }
+    let message = if handler is .Some(render) {
+        render(failure).clone()
+    } else if bot.failure_handler is .Some(render) {
+        render(failure).clone()
+    } else {
+        default_failure(failure)
+    }
     let safe = if message.len() == 0 { "Command unavailable." } else { message.clone() }
-    if e.kind == "slash" || e.kind == "button" || e.kind == "select" || e.kind == "modal" { return .Some(ephemeral(safe)) }
+    if e.kind == "slash" || e.kind == "user_command" || e.kind == "message_command" || e.kind == "button" || e.kind == "select" || e.kind == "modal" { return .Some(ephemeral(safe)) }
     .Some(Reply {})
+}
+
+priv fn rejected(bot: Client,e: Event,kind: str,detail: str,wait: u64) -> Option<Reply> {
+    rejected_with(bot,.None,e,kind,detail,wait)
 }
 
 /// A named, statically linked extension. Only mount after configuration.
@@ -46,11 +56,18 @@ pub struct CommandModule {
     priv routes: Vec<Route> = [],
     priv guards: Vec<Guard> = [],
     priv reminders: Schedule = Schedule {},
+    priv failure_handler: Option<fn(CommandFailure) -> str> = .None,
     priv invalid: bool = false,
 }
 
 pub fn CommandModule.guard(mut m: CommandModule, check: fn(Event) -> bool) {
     m.guards.push(Guard {check:check})
+}
+
+/// Per-module failure renderer. It takes precedence over `Client.on_failure` for
+/// routes owned by this module; the client handler remains the fallback.
+pub fn CommandModule.on_failure(mut m: CommandModule, handler: fn(CommandFailure) -> str) {
+    m.failure_handler = .Some(handler)
 }
 
 priv fn unavailable(e: Event) -> Reply { ephemeral("Command unavailable.") }
@@ -67,6 +84,17 @@ pub fn CommandModule.command(mut m: CommandModule,spec: SlashBuilder,limit: Cool
     }
     m.routes.push(Route {kind:"slash",key:spec.name.clone(),description:spec.description.clone(),permission:spec.permission,
         schema:schema,handle:unavailable,checked:.Some(handler),cooldown:limit.clone()})
+    .Ok(())
+}
+
+/// Register a USER or MESSAGE context menu command owned by this module.
+pub fn CommandModule.context_menu(mut m: CommandModule, spec: ContextMenuBuilder, handler: fn(Event) -> Reply) -> Result<(),str> {
+    let schema = match spec.build() {
+        .Ok(data) => data,
+        .Err(reason) => { m.invalid = true; return .Err(reason) },
+    }
+    let kind = if spec.kind == "user" { "user_command" } else { "message_command" }
+    m.routes.push(Route { kind:kind, key:spec.name.clone(), permission:spec.permission, schema:schema, handle:handler })
     .Ok(())
 }
 
@@ -94,6 +122,7 @@ pub fn Client.mount(mut bot: Client,m: CommandModule) -> Result<(),str> {
         let route = next
         route.owner = m.name.clone()
         route.guards = m.guards.clone()
+        route.failure_handler = m.failure_handler
         staged.routes.push(route)
     }
     if staged.commands() is .Err(reason) { return .Err(reason) }
@@ -138,7 +167,7 @@ priv fn permitted(r: Route,e: Event) -> bool {
 
 /// Event kinds that carry an interaction callback token.
 priv fn interaction_event(kind: str) -> bool {
-    kind == "slash" || kind == "autocomplete" || kind == "button" || kind == "select" || kind == "modal"
+    kind == "slash" || kind == "user_command" || kind == "message_command" || kind == "autocomplete" || kind == "button" || kind == "select" || kind == "modal"
 }
 
 /// Interaction callback types whose `data` field may be omitted (deferred acknowledgements).
@@ -152,7 +181,7 @@ priv fn reply_needs_data(kind: u64) -> bool { kind == 4u64 || kind == 7u64 || ki
 /// 8 answers only autocomplete. 9 opens a modal, so it cannot answer a modal submission.
 priv fn callback_kind_valid(e: Event, kind: u64) -> bool {
     if e.kind == "autocomplete" { return kind == 8u64 }
-    if e.kind == "slash" { return kind == 4u64 || kind == 5u64 || kind == 9u64 }
+    if e.kind == "slash" || e.kind == "user_command" || e.kind == "message_command" { return kind == 4u64 || kind == 5u64 || kind == 9u64 }
     if e.kind == "button" || e.kind == "select" {
         return kind == 4u64 || kind == 5u64 || kind == 6u64 || kind == 7u64 || kind == 9u64
     }
@@ -171,36 +200,117 @@ priv fn modal_field_ok(v: std.json.Value, key: str, limit: u64) -> bool {
     n > 0 && n <= limit
 }
 
+priv fn modal_bool_ok(v: std.json.Value, key: str) -> bool {
+    if json_field(v,key) is .Some(x) { return x.is_bool() }
+    true
+}
+
+priv fn modal_number_ok(v: std.json.Value, key: str, low: u64, high: u64) -> bool {
+    let .Some(x) = json_field(v,key) else { return true }
+    if !(x is .Number) { return false }
+    let text = json_number(v,key)
+    let n = strict_decimal(text)
+    "${n}" == text && n >= low && n <= high
+}
+
+priv fn modal_options_ok(v: std.json.Value, min_opts: u64, max_opts: u64) -> bool {
+    let .Some(options) = json_field(v,"options") else { return false }
+    let .List {items} = options else { return false }
+    if items.len() < min_opts || items.len() > max_opts { return false }
+    for i in 0..items.len() {
+        let item = items.get(i).clone()
+        if !(item is .Object) || !modal_field_ok(item,"label",100) || !modal_field_ok(item,"value",100) { return false }
+        if json_field(item,"description") is .Some(d) {
+            if !(d is .Null) && (!(d is .Str) || std.text.char_count(json_str(item,"description")) > 100u64) { return false }
+        }
+        if json_field(item,"default") is .Some(x) { if !x.is_bool() { return false } }
+        if json_field(item,"emoji") is .Some(e) { if !(e is .Null) && !(e is .Object) { return false } }
+    }
+    true
+}
+
 /// A Label wraps one interactive control. Text Display belongs at the top level.
 priv fn modal_control_ok(v: std.json.Value) -> bool {
     if !(v is .Object) || !modal_field_ok(v,"custom_id",100) { return false }
     let kind = json_number(v,"type")
     if kind == "4" {
         let style = json_number(v,"style")
-        return style == "1" || style == "2"
-    }
-    if kind == "3" || kind == "21" || kind == "22" {
-        let .Some(options) = json_field(v,"options") else { return false }
-        let .List {items} = options else { return false }
-        if items.len() == 0 || items.len() > 25 { return false }
-        if kind != "3" && items.len() > 10 { return false }
-        if kind == "21" && items.len() < 2 { return false }
-        for i in 0..items.len() {
-            let item = items.get(i).clone()
-            if !(item is .Object) || !modal_field_ok(item,"label",100) || !modal_field_ok(item,"value",100) { return false }
+        if style != "1" && style != "2" { return false }
+        if !modal_bool_ok(v,"required") { return false }
+        if !modal_number_ok(v,"min_length",0u64,4000u64) || !modal_number_ok(v,"max_length",1u64,4000u64) { return false }
+        if json_field(v,"placeholder") is .Some(p) {
+            if !(p is .Null) && (!(p is .Str) || std.text.char_count(json_str(v,"placeholder")) > 100u64) { return false }
         }
         return true
     }
-    kind == "5" || kind == "6" || kind == "7" || kind == "8" ||
-        kind == "19" || kind == "23" || kind == "28"
+    if kind == "3" {
+        if !modal_options_ok(v,1u64,25u64) || !modal_bool_ok(v,"required") { return false }
+        if !modal_number_ok(v,"min_values",0u64,25u64) || !modal_number_ok(v,"max_values",1u64,25u64) { return false }
+        if json_field(v,"min_values") is .Some(_) && json_field(v,"max_values") is .Some(_) {
+            if strict_decimal(json_number(v,"min_values")) > strict_decimal(json_number(v,"max_values")) { return false }
+        }
+        if json_bool(v,"required") && json_field(v,"min_values") is .Some(_) && strict_decimal(json_number(v,"min_values")) == 0u64 { return false }
+        if json_field(v,"placeholder") is .Some(p) {
+            if !(p is .Null) && (!(p is .Str) || std.text.char_count(json_str(v,"placeholder")) > 150u64) { return false }
+        }
+        return true
+    }
+    if kind == "5" || kind == "6" || kind == "7" { return modal_bool_ok(v,"required") }
+    if kind == "8" {
+        if !modal_bool_ok(v,"required") { return false }
+        if json_field(v,"channel_types") is .Some(ct) {
+            let .List {items} = ct else { return false }
+            for i in 0..items.len() {
+                let t = items.get(i).clone()
+                match t {
+                    std.json.Value.Number { value } => { if strict_decimal(value.text) > 16u64 { return false } },
+                    _ => return false,
+                }
+            }
+        }
+        return true
+    }
+    if kind == "19" {
+        if !modal_bool_ok(v,"required") { return false }
+        if !modal_number_ok(v,"min_values",0u64,10u64) || !modal_number_ok(v,"max_values",1u64,10u64) { return false }
+        if json_field(v,"min_values") is .Some(_) && json_field(v,"max_values") is .Some(_) {
+            if strict_decimal(json_number(v,"min_values")) > strict_decimal(json_number(v,"max_values")) { return false }
+        }
+        return true
+    }
+    if kind == "21" { return modal_options_ok(v,2u64,10u64) && modal_bool_ok(v,"required") }
+    if kind == "22" {
+        if !modal_options_ok(v,1u64,10u64) || !modal_bool_ok(v,"required") { return false }
+        if !modal_number_ok(v,"min_values",0u64,10u64) || !modal_number_ok(v,"max_values",1u64,10u64) { return false }
+        if json_field(v,"min_values") is .Some(_) && json_field(v,"max_values") is .Some(_) {
+            if strict_decimal(json_number(v,"min_values")) > strict_decimal(json_number(v,"max_values")) { return false }
+        }
+        if json_bool(v,"required") && json_field(v,"min_values") is .Some(_) && strict_decimal(json_number(v,"min_values")) == 0u64 { return false }
+        return true
+    }
+    if kind == "23" { return modal_bool_ok(v,"default") }
+    if kind == "28" {
+        if !modal_bool_ok(v,"required") { return false }
+        if json_field(v,"default") is .Some(d) {
+            if !(d is .Number) || strict_decimal(json_number(v,"default")) > 16_777_215u64 { return false }
+        }
+        return true
+    }
+    false
 }
 
 priv fn modal_component_ok(v: std.json.Value) -> bool {
     if !(v is .Object) { return false }
     let kind = json_number(v,"type")
-    if kind == "10" { return json_str(v,"content").len() > 0 }
+    if kind == "10" {
+        let n = std.text.char_count(json_str(v,"content"))
+        return n > 0u64 && n <= 4000u64
+    }
     if kind == "18" {
         if !modal_field_ok(v,"label",45) { return false }
+        if json_field(v,"description") is .Some(d) {
+            if !(d is .Null) && (!(d is .Str) || std.text.char_count(json_str(v,"description")) > 100u64) { return false }
+        }
         let .Some(child) = json_field(v,"component") else { return false }
         return modal_control_ok(child)
     }
@@ -255,14 +365,34 @@ priv fn callback_data_valid(kind: u64, data: str) -> bool {
     }
 }
 
+priv fn message_data_valid(data: str) -> bool {
+    if data.len() == 0 { return false }
+    let .Ok(v) = decode_json(data) else { return false }
+    v is .Object
+}
+
 /// Whether `r` is a usable reply for `e`. Non-interaction events may stay silent (empty data).
 /// An interaction reply must use a callback type Discord accepts for that interaction and valid
 /// JSON data; deferred acknowledgements may omit data. Autocomplete always answers with choices.
+/// Follow-ups, edit-original and delete-original are allowed only for callback kinds 4/5/6/7;
+/// edit and delete cannot be combined, and follow-ups are bounded by MAX_FOLLOWUPS.
 priv fn reply_valid_for(e: Event,r: Reply) -> bool {
     if !interaction_event(e.kind) { return true }
     if !callback_kind_valid(e,r.kind) { return false }
-    if r.data.len() == 0 { return reply_allows_no_data(r.kind) && !reply_needs_data(r.kind) }
-    callback_data_valid(r.kind,r.data)
+    if r.data.len() == 0 {
+        if !(reply_allows_no_data(r.kind) && !reply_needs_data(r.kind)) { return false }
+    } else if !callback_data_valid(r.kind,r.data) {
+        return false
+    }
+    let has_post = r.followups.len() > 0u64 || r.edit_original is .Some(_) || r.delete_original
+    if has_post {
+        if r.kind != 4u64 && r.kind != 5u64 && r.kind != 6u64 && r.kind != 7u64 { return false }
+        if r.edit_original is .Some(_) && r.delete_original { return false }
+        if r.followups.len() > MAX_FOLLOWUPS { return false }
+        if r.edit_original is .Some(data) { if !message_data_valid(data) { return false } }
+        for f in r.followups.view_of() { if !message_data_valid(f.data) { return false } }
+    }
+    true
 }
 
 /// Order is permission, guards, cooldown, observers, responder. Only success consumes a slot.
@@ -281,30 +411,30 @@ pub fn Client.dispatch_at(bot: Client,mut state: DispatchState,e: Event,now_ms: 
     }
     for r in bot.routes.view_of() {
         if r.kind != e.kind || r.key != e.name { continue }
-        if !has_permission(e.permissions,r.permission) { return rejected(bot,e,"permission","",0) }
-        if !permitted(r,e) { return rejected(bot,e,"guard","",0) }
+        if !has_permission(e.permissions,r.permission) { return rejected_with(bot,r.failure_handler,e,"permission","",0) }
+        if !permitted(r,e) { return rejected_with(bot,r.failure_handler,e,"guard","",0) }
         let key = ""
         let free = state.entries.len()
         let duration = r.cooldown.ms
         if duration > 0 {
             key = cooldown_key(e,r.cooldown.scope)
-            if key.len() == 0 || now_ms > std.u64.MAX - duration { return rejected(bot,e,"context","",0) }
-            if state.capacity == 0 { return rejected(bot,e,"state_required","",0) }
+            if key.len() == 0 || now_ms > std.u64.MAX - duration { return rejected_with(bot,r.failure_handler,e,"context","",0) }
+            if state.capacity == 0 { return rejected_with(bot,r.failure_handler,e,"state_required","",0) }
             // Reuse expired slots without rebuilding the entire table. A denied
             // attempt must not evict or extend another user's active deadline.
             for i in 0..state.entries.len() {
                 if state.entries[i].expires_ms <= now_ms { free = i; continue }
                 if state.entries[i].key == key {
-                    return rejected(bot,e,"cooldown","",state.entries[i].expires_ms-now_ms)
+                    return rejected_with(bot,r.failure_handler,e,"cooldown","",state.entries[i].expires_ms-now_ms)
                 }
             }
-            if free >= state.capacity { return rejected(bot,e,"capacity","",0) }
+            if free >= state.capacity { return rejected_with(bot,r.failure_handler,e,"capacity","",0) }
         }
         let observed = bot.notify(e)
         let result = if r.checked is .Some(handler) {
             match handler(observed) {
                 .Ok(answer) => answer.clone(),
-                .Err(reason) => return rejected(bot,e,"handler",reason,0),
+                .Err(reason) => return rejected_with(bot,r.failure_handler,e,"handler",reason,0),
             }
         } else {
             let run = r.handle
@@ -313,9 +443,9 @@ pub fn Client.dispatch_at(bot: Client,mut state: DispatchState,e: Event,now_ms: 
         // Validate the reply before committing a cooldown slot: an unusable interaction reply
         // gets one safe ephemeral fallback and must not consume the cooldown. Autocomplete
         // failures become an empty choice list through `rejected`.
-        if !reply_valid_for(e,result) { return rejected(bot,e,"handler","empty_reply",0) }
+        if !reply_valid_for(e,result) { return rejected_with(bot,r.failure_handler,e,"handler","empty_reply",0) }
         if result.pager is .Some(deck) {
-            if !start_page(mut state,e,deck,now_ms) {return rejected(bot,e,"capacity","",0)}
+            if !start_page(mut state,e,deck,now_ms) {return rejected_with(bot,r.failure_handler,e,"capacity","",0)}
         }
         if duration > 0 {
             let slot = CacheEntry {key:key,expires_ms:now_ms+duration}

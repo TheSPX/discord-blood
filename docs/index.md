@@ -1,6 +1,6 @@
 # Discord Blood SDK
 
-**0.9.0 preview candidate** · [Start here](../README.md) · [API](API.md) · [Upgrade](MIGRATION.md) · [Internals](ARCHITECTURE.md) · [Tests](TESTING.md)
+**0.10.0 preview candidate** · [Install](INSTALL.md) · [Start here](../README.md) · [API](API.md) · [Roadmap](ROADMAP.md) · [Upgrade](MIGRATION.md) · [Internals](ARCHITECTURE.md) · [Tests](TESTING.md)
 
 [New in 0.9 · Studio and recovery](STUDIO.md)
 
@@ -8,12 +8,13 @@
 
 | Goal | Guide |
 | --- | --- |
+| Install the SDK in an independent project | [Installation](INSTALL.md) |
 | Try a complete bot without credentials | [Community notice board](WORKSHOP.md) |
 | Read the implementation | [Workshop source](../apps/hello/workshop.blood) |
 | Add commands and handlers | [Client package](../apps/bdiscord/README.md) |
 | Upgrade an existing application | [Migration](MIGRATION.md) |
 | Review the previous release | [0.8.0-preview notes](release-notes-0.8.0-preview.md) |
-| Review the current candidate | [0.9 preview notes](release-notes-0.9.0-preview.md) |
+| Review the current candidate | [0.10.0 preview notes](release-notes-0.10.0-preview.md) |
 | Build a paged guide and a feedback form | [Studio](STUDIO.md) |
 
 ## Run your first example

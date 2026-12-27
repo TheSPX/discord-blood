@@ -1,0 +1,55 @@
+namespace bdiscord;
+
+test "advanced panel builds spoiler action row and section accessories" {
+    let p = PanelBuilder.new()
+    p.accent(0xE74C3Cu64)
+    p.spoiler(true)
+    p.text("Welcome")
+    p.section_thumbnail("Read the docs", "https://cdn.discordapp.com/embed/avatars/0.png")
+    p.section_link("Open the guide", "Guide", "https://discord.com/developers/docs")
+    let row = RowBuilder.new()
+    row.button_emoji("ok", "OK", 3u64, "✅", false)
+    row.link_emoji("Docs", "https://discord.com/developers/docs", "📚")
+    p.action_row(row)
+    p.separator(true, 2u64)
+    let .Ok(json) = p.build() else { assert false; return }
+    assert json.contains("\"type\":17,\"accent_color\":15158332,\"spoiler\":true")
+    assert json.contains("\"accessory\":{\"type\":11,\"media\":{\"url\":\"https://cdn.discordapp.com/embed/avatars/0.png\"}}")
+    assert json.contains("\"accessory\":{\"type\":2,\"style\":5,\"label\":\"Guide\",\"url\":\"https://discord.com/developers/docs\"}")
+    assert json.contains("\"type\":1,\"components\":[{\"type\":2,\"style\":3")
+    assert json.contains("\"emoji\":{\"name\":\"✅\"}")
+}
+
+test "panel enforces 40 components and 4000 aggregate text characters" {
+    let p = PanelBuilder.new()
+    for i in 0..13u64 { p.section("Section ${i}", "b${i}", "B") }
+    p.text("Last")
+    assert p.build().is_ok()
+    p.separator(true, 1u64)
+    assert p.build().is_err()
+
+    let t = PanelBuilder.new()
+    t.text(std.text.repeat("a", 2000u64))
+    t.text(std.text.repeat("b", 2000u64))
+    assert t.build_checked().is_ok()
+    t.text("c")
+    assert t.build_checked().is_err()
+    assert t.reply().data.contains("\"flags\":64")
+}
+
+test "panel rejects invalid section accessories" {
+    let p = PanelBuilder.new()
+    p.section_thumbnail("Text", "ftp://nope")
+    assert p.build().is_err()
+    let p2 = PanelBuilder.new()
+    p2.section_link("Text", "Label", "not a url")
+    assert p2.build().is_err()
+    let p3 = PanelBuilder.new()
+    p3.section_link("Text", "", "https://discord.com/developers/docs")
+    assert p3.build().is_err()
+    let p4 = PanelBuilder.new()
+    let row = RowBuilder.new()
+    row.button("", "Bad", 1u64)
+    p4.action_row(row)
+    assert p4.build().is_err()
+}

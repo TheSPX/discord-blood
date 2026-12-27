@@ -1,0 +1,13 @@
+/// `bdiscord_cli`: the command-line entry point for the Discord Blood SDK.
+/// The SDK itself lives in the `bdiscord` library package; this package only
+/// provides the process entry point and forwards arguments to `bdiscord.exec_words`.
+Package {
+    name: "bdiscord_cli"
+    version: "0.10.0"
+    entry: "bdiscord_cli.main"
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "bdiscord", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+    ]
+    ffi: Ffi {}
+}

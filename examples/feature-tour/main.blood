@@ -1,0 +1,77 @@
+/// Offline tour of the 0.10.0 SDK additions. It builds payloads and dispatches a context
+/// menu event without a token, network request or Discord connection.
+namespace feature_tour;
+
+priv fn inspect_user(e: bdiscord.Event) -> bdiscord.Reply {
+    let .Some(target) = e.target_user() else { return bdiscord.ephemeral("Missing target.") }
+    bdiscord.ephemeral("User ${target.id}")
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemStdio } {
+        let client = bdiscord.Client.new(bdiscord.ClientConfig.default())
+        let _ = client.context_menu(bdiscord.ContextMenuBuilder.new("Inspect user", "user"), inspect_user)
+        let .Some(reply) = client.dispatch(bdiscord.Event {
+            kind:"user_command", name:"Inspect user", user_id:"6", guild:"7",
+            target_user_data:.Some(bdiscord.UserRef { id:"42" }),
+        }) else { return 1 }
+        std.sys.Stdio.eprintln("context: ${reply.data}")
+
+        let modal = bdiscord.ModalBuilder.new("review", "Feedback")
+        modal.select("topic", "Topic", "Choose", [
+            bdiscord.SelectOption { label: "Commands", value: "commands", description: "Slash commands" },
+            bdiscord.SelectOption { label: "Components", value: "components", emoji: "🧩" },
+        ], bdiscord.ModalSelectOptions { required:true, multiple:false })
+        modal.radio("priority", "Priority", [
+            bdiscord.SelectOption { label: "Low", value: "low" },
+            bdiscord.SelectOption { label: "High", value: "high" },
+        ], true)
+        let .Ok(modal_json) = modal.build() else { return 1 }
+        std.sys.Stdio.eprintln("modal: ${modal_json}")
+
+        let select_row = bdiscord.RowBuilder.new()
+        select_row.select_options("topic", "Pick", [
+            bdiscord.SelectOption { label: "Commands", value: "commands", description: "Slash commands", emoji: "🧩", default: true },
+            bdiscord.SelectOption { label: "Components", value: "components" },
+        ], 1u64, 2u64)
+        let .Ok(select_json) = select_row.build() else { return 1 }
+        std.sys.Stdio.eprintln("row: ${select_json}")
+        let button_row = bdiscord.RowBuilder.new()
+        button_row.button_emoji("ok", "OK", 3u64, "✅", false)
+
+        let panel = bdiscord.PanelBuilder.new()
+        panel.spoiler(true)
+        panel.text("Welcome")
+        panel.section_thumbnail("Read the docs", "https://cdn.discordapp.com/embed/avatars/0.png")
+        panel.section_link("Open the guide", "Guide", "https://discord.com/developers/docs")
+        panel.action_row(select_row)
+        panel.action_row(button_row)
+        let .Ok(panel_json) = panel.build_checked() else { return 1 }
+        std.sys.Stdio.eprintln("panel: ${panel_json}")
+
+        let poll = bdiscord.PollBuilder.new("Lunch?")
+        poll.answer("Pizza", "")
+        poll.answer("Tacos", "🌮")
+        poll.duration(24u64)
+        let msg = bdiscord.MessageBuilder.new()
+        msg.poll(poll)
+        let .Ok(msg_json) = msg.build() else { return 1 }
+        std.sys.Stdio.eprintln("poll: ${msg_json}")
+
+        let .Ok(hook) = bdiscord.Webhook.from_url("https://discord.com/api/webhooks/123/token") else { return 1 }
+        std.sys.Stdio.eprintln("webhook: ${hook.id}")
+
+        let .Ok(thread_json) = bdiscord.decode_json(r#"{"id":"10","guild_id":"3","parent_id":"2","name":"Release notes","owner_id":"4","type":11,"thread_metadata":{"archived":false,"locked":false,"auto_archive_duration":1440}}"#) else { return 1 }
+        let .Some(thread) = bdiscord.Thread.parse(thread_json) else { return 1 }
+        std.sys.Stdio.eprintln("thread: ${thread.name}")
+
+        let spec = bdiscord.SlashBuilder.new("guide", "Guide")
+        spec.contexts([0u64, 1u64])
+        spec.localize_name("fr", "Guide")
+        spec.text_option("topic", "Topic", false, 100u64)
+        spec.choice("topic", "Commands", "commands")
+        let .Ok(spec_json) = spec.build() else { return 1 }
+        std.sys.Stdio.eprintln("slash: ${spec_json}")
+        0
+    }
+}

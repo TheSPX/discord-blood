@@ -1,0 +1,193 @@
+/// Webhook execution and management. Incoming webhooks execute without a bot token;
+/// `Rest.new("")` is accepted for `/webhooks/` paths and the transport omits Authorization.
+namespace bdiscord;
+
+@derive(std.Eq, std.Show)
+pub struct Webhook {
+    pub id: str,
+    pub token: str,
+}
+
+@derive(std.Eq, std.Show)
+pub struct WebhookOptions {
+    pub username: str = "",
+    pub avatar_url: str = "",
+    pub thread_id: str = "",
+    pub thread_name: str = "",
+    pub applied_tags: Vec<str> = [],
+    pub wait: bool = true,
+    pub with_components: bool = false,
+}
+
+pub fn Webhook.new(id: str, token: str) -> Webhook {
+    Webhook { id: id.clone(), token: token.clone() }
+}
+
+pub fn Webhook.from_url(url: str) -> Result<Webhook, str> {
+    if !url.contains("/webhooks/") { return .Err("invalid webhook url") }
+    let at = std.text.find(url, "/webhooks/") ?? 0u64
+    let tail = url[at + 10u64..url.len()].clone()
+    let parts = tail.split("/")
+    if parts.len() < 2u64 { return .Err("invalid webhook url") }
+    let id = parts.get(0) ?? ""
+    let token = parts.get(1) ?? ""
+    if !valid_id(id) || token.len() == 0u64 { return .Err("invalid webhook url") }
+    .Ok(Webhook { id: id.clone(), token: token.clone() })
+}
+
+priv fn valid_webhook(w: Webhook) -> bool {
+    valid_id(w.id) && w.token.len() > 0u64
+}
+
+priv fn webhook_message_ok(message: MessageBuilder) -> Result<(), str> {
+    if message.ephemeral { return .Err("webhook messages cannot be ephemeral") }
+    if message.reply_to.len() > 0u64 { return .Err("webhook messages cannot use reply references") }
+    .Ok(())
+}
+
+pub fn Webhook.execute(w: Webhook, mut api: Rest, message: MessageBuilder, options: WebhookOptions) -> Result<RestReply, str> needs { http.Client, std.sys.Clock } {
+    if !valid_webhook(w) { return .Err("invalid webhook") }
+    if webhook_message_ok(message) is .Err(reason) { return .Err(reason) }
+    if options.thread_id.len() > 0u64 && !valid_id(options.thread_id) { return .Err("invalid thread id") }
+    if options.thread_name.len() > 0u64 && std.text.char_count(options.thread_name) > 100u64 { return .Err("thread name too long") }
+    if options.applied_tags.len() > 0u64 && options.thread_name.len() == 0u64 { return .Err("applied_tags require thread_name") }
+    for tag in options.applied_tags.view_of() { if !valid_id(tag) { return .Err("invalid applied tag") } }
+    if options.username.len() > 0u64 && std.text.char_count(options.username) > 80u64 { return .Err("webhook username too long") }
+    if options.avatar_url.len() > 0u64 && !valid_url(options.avatar_url) { return .Err("invalid avatar url") }
+    let body = match message.build() {
+        .Ok(b) => b,
+        .Err(reason) => return .Err(reason),
+    }
+    let extra = std.text.with_capacity(128u64)
+    if options.username.len() > 0u64 { extra.push(",\"username\":${json_string(options.username)}") }
+    if options.avatar_url.len() > 0u64 { extra.push(",\"avatar_url\":${json_string(options.avatar_url)}") }
+    if options.thread_name.len() > 0u64 { extra.push(",\"thread_name\":${json_string(options.thread_name)}") }
+    if options.applied_tags.len() > 0u64 {
+        extra.push(",\"applied_tags\":[")
+        for i in 0..options.applied_tags.len() {
+            if i > 0u64 { extra.push(",") }
+            extra.push(json_string(options.applied_tags[i]))
+        }
+        extra.push("]")
+    }
+    let final_body = if extra.len() > 0u64 { "${body[0..body.len()-1u64]}${extra}}" } else { body }
+    let query = std.text.with_capacity(64u64)
+    if options.wait { query.push("wait=true") }
+    if options.thread_id.len() > 0u64 {
+        if query.len() > 0u64 { query.push("&") }
+        query.push("thread_id=${options.thread_id}")
+    }
+    if options.with_components {
+        if query.len() > 0u64 { query.push("&") }
+        query.push("with_components=true")
+    }
+    let path = if query.len() > 0u64 { "/webhooks/${w.id}/${w.token}?${query}" } else { "/webhooks/${w.id}/${w.token}" }
+    api.request("POST", path, final_body)
+}
+
+pub fn Webhook.edit_message(w: Webhook, mut api: Rest, message_id: str, message: MessageBuilder) -> Result<RestReply, str> needs { http.Client, std.sys.Clock } {
+    if !valid_webhook(w) || !valid_id(message_id) { return .Err("invalid webhook message") }
+    if webhook_message_ok(message) is .Err(reason) { return .Err(reason) }
+    let body = match message.build() {
+        .Ok(b) => b,
+        .Err(reason) => return .Err(reason),
+    }
+    let path = if message.has_components() {
+        "/webhooks/${w.id}/${w.token}/messages/${message_id}?with_components=true"
+    } else {
+        "/webhooks/${w.id}/${w.token}/messages/${message_id}"
+    }
+    api.request("PATCH", path, body)
+}
+
+pub fn Webhook.delete_message(w: Webhook, mut api: Rest, message_id: str) -> Result<RestReply, str> needs { http.Client, std.sys.Clock } {
+    if !valid_webhook(w) || !valid_id(message_id) { return .Err("invalid webhook message") }
+    api.request("DELETE", "/webhooks/${w.id}/${w.token}/messages/${message_id}", "")
+}
+
+pub fn Webhook.get_message(w: Webhook, mut api: Rest, message_id: str) -> Result<RestReply, str> needs { http.Client, std.sys.Clock } {
+    if !valid_webhook(w) || !valid_id(message_id) { return .Err("invalid webhook message") }
+    api.request("GET", "/webhooks/${w.id}/${w.token}/messages/${message_id}", "")
+}
+
+priv fn ascii_lower(c: u8) -> u8 {
+    if c >= 'A' && c <= 'Z' { c + 32u8 } else { c }
+}
+
+priv fn contains_ci(s: str, needle: str) -> bool {
+    if needle.len() == 0u64 || needle.len() > s.len() { return false }
+    let found = for i in 0..(s.len() - needle.len() + 1u64) {
+        let ok = for j in 0..needle.len() {
+            if ascii_lower(s.byte(i + j)) != ascii_lower(needle.byte(j)) { break false }
+        } else { true }
+        if ok { break true }
+    } else { false }
+    found
+}
+
+priv fn valid_webhook_name(name: str) -> bool {
+    let n = std.text.char_count(name)
+    if n == 0u64 || n > 80u64 { return false }
+    if contains_ci(name, "clyde") || contains_ci(name, "discord") { return false }
+    true
+}
+
+pub fn Rest.create_webhook(mut api: Rest, channel: str, name: str, avatar: str) -> Result<RestReply, str> needs { http.Client, std.sys.Clock } {
+    if !valid_id(channel) || !valid_webhook_name(name) { return .Err("invalid webhook channel or name") }
+    let body = if avatar.len() > 0u64 {
+        "{\"name\":${json_string(name)},\"avatar\":${json_string(avatar)}}"
+    } else {
+        "{\"name\":${json_string(name)}}"
+    }
+    api.request("POST", "/channels/${channel}/webhooks", body)
+}
+
+pub fn Rest.channel_webhooks(mut api: Rest, channel: str) -> Result<RestReply, str> needs { http.Client, std.sys.Clock } {
+    if !valid_id(channel) { return .Err("invalid channel") }
+    api.request("GET", "/channels/${channel}/webhooks", "")
+}
+
+pub fn Rest.guild_webhooks(mut api: Rest, guild: str) -> Result<RestReply, str> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) { return .Err("invalid guild") }
+    api.request("GET", "/guilds/${guild}/webhooks", "")
+}
+
+pub fn Rest.webhook(mut api: Rest, id: str) -> Result<RestReply, str> needs { http.Client, std.sys.Clock } {
+    if !valid_id(id) { return .Err("invalid webhook") }
+    api.request("GET", "/webhooks/${id}", "")
+}
+
+@derive(std.Eq, std.Show)
+pub struct WebhookEdit {
+    pub name: str = "",
+    pub avatar: str = "",
+    pub channel: str = "",
+}
+
+pub fn Rest.modify_webhook(mut api: Rest, id: str, spec: WebhookEdit) -> Result<RestReply, str> needs { http.Client, std.sys.Clock } {
+    if !valid_id(id) { return .Err("invalid webhook") }
+    if spec.name.len() > 0u64 && !valid_webhook_name(spec.name) { return .Err("invalid webhook name") }
+    if spec.channel.len() > 0u64 && !valid_id(spec.channel) { return .Err("invalid webhook channel") }
+    let body = std.text.with_capacity(128u64)
+    body.push("{")
+    let first = true
+    if spec.name.len() > 0u64 { body.push("\"name\":${json_string(spec.name)}"); first = false }
+    if spec.avatar.len() > 0u64 {
+        if !first { body.push(",") }
+        body.push("\"avatar\":${json_string(spec.avatar)}")
+        first = false
+    }
+    if spec.channel.len() > 0u64 {
+        if !first { body.push(",") }
+        body.push("\"channel_id\":${json_string(spec.channel)}")
+        first = false
+    }
+    if first { return .Err("empty webhook update") }
+    body.push("}")
+    api.request("PATCH", "/webhooks/${id}", body)
+}
+
+pub fn Rest.delete_webhook(mut api: Rest, id: str) -> Result<RestReply, str> needs { http.Client, std.sys.Clock } {
+    if !valid_id(id) { return .Err("invalid webhook") }
+    api.request("DELETE", "/webhooks/${id}", "")
+}

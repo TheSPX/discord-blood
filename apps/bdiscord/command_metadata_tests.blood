@@ -1,0 +1,71 @@
+namespace bdiscord;
+
+priv fn md_reply(e: Event) -> Reply { reply("ok") }
+
+test "slash builder emits contexts integration types nsfw and localizations" {
+    let s = SlashBuilder.new("guide", "Guide")
+    s.contexts([0u64, 1u64])
+    s.integration_types([0u64, 1u64])
+    s.nsfw(true)
+    s.localize_name("fr", "Guide")
+    s.localize_description("fr", "Aide")
+    s.text_option("topic", "Topic", false, 100u64)
+    s.localize_option_name("topic", "fr", "Sujet")
+    s.localize_option_description("topic", "fr", "Choisir un sujet")
+    s.choice("topic", "A", "a")
+    s.localize_option_name("topic", "de", "Thema")
+    let .Ok(json) = s.build() else { assert false; return }
+    assert json.contains("\"nsfw\":true")
+    assert json.contains("\"contexts\":[0,1]")
+    assert json.contains("\"integration_types\":[0,1]")
+    assert json.contains("\"name_localizations\":{\"fr\":\"Guide\"}")
+    assert json.contains("\"description_localizations\":{\"fr\":\"Aide\"}")
+    assert json.contains("\"name_localizations\":{\"fr\":\"Sujet\",\"de\":\"Thema\"}")
+    assert json.contains("\"description_localizations\":{\"fr\":\"Choisir un sujet\"}")
+    assert json.contains("\"choices\":[{\"name\":\"A\",\"value\":\"a\"}]")
+}
+
+test "slash metadata and localization reject invalid values and replace duplicates" {
+    let s = SlashBuilder.new("guide", "Guide")
+    s.localize_name("fr", "Premier")
+    s.localize_name("fr", "Second")
+    let .Ok(json) = s.build() else { assert false; return }
+    assert json.contains("\"name_localizations\":{\"fr\":\"Second\"}")
+    assert !json.contains("Premier")
+    let bad = SlashBuilder.new("guide", "Guide")
+    bad.localize_name("xx", "X")
+    assert bad.build().is_err()
+    let bad2 = SlashBuilder.new("guide", "Guide")
+    bad2.localize_description("fr", std.text.repeat("a", 101u64))
+    assert bad2.build().is_err()
+    let bad3 = SlashBuilder.new("guide", "Guide")
+    bad3.contexts([3u64])
+    assert bad3.build().is_err()
+    let bad4 = SlashBuilder.new("guide", "Guide")
+    bad4.integration_types([2u64])
+    assert bad4.build().is_err()
+    let bad5 = SlashBuilder.new("guide", "Guide")
+    bad5.text_option("topic", "Topic", false, 100u64)
+    bad5.localize_option_name("missing", "fr", "Sujet")
+    assert bad5.build().is_err()
+}
+
+test "sync detects localization and context changes" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        let api = Rest.new("stub")
+        let bot = Client {}
+        let s = SlashBuilder.new("guide", "Guide")
+        s.localize_name("fr", "Guide")
+        s.contexts([0u64])
+        assert bot.slash(s, md_reply).is_ok()
+        http.ClientStubCtrl.on_get("/api/v10/applications/1/commands",200,r#"[{"name":"guide","description":"Guide","type":1,"name_localizations":{"fr":"Guide"},"contexts":[0]}]"#)
+        let .Ok(plan) = bot.sync_global(mut api,"1",false) else { assert false; return }
+        assert plan.unchanged == 1u64 && plan.update.len() == 0u64
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.clear_requests()
+        http.ClientStubCtrl.on_get("/api/v10/applications/1/commands",200,r#"[{"name":"guide","description":"Guide","type":1}]"#)
+        let .Ok(plan2) = bot.sync_global(mut api,"1",false) else { assert false; return }
+        assert plan2.update.len() == 1u64 && plan2.update[0] == "guide"
+    }
+}

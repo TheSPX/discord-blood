@@ -2,11 +2,11 @@
 
 # Discord Blood
 
-**0.9.0 preview candidate · Made with ♥ by Ayouboto**
-[API guide](docs/API.md) · [Migration](docs/MIGRATION.md) · [Test results](docs/TESTING.md) · [Studio](docs/STUDIO.md) · [0.9 preview notes](docs/release-notes-0.9.0-preview.md)
+**0.10.0 preview candidate · Made with ♥ by Ayouboto**
+[Install](docs/INSTALL.md) · [API guide](docs/API.md) · [Roadmap](docs/ROADMAP.md) · [Migration](docs/MIGRATION.md) · [Test results](docs/TESTING.md) · [Studio](docs/STUDIO.md) · [0.9 preview notes](docs/release-notes-0.9.0-preview.md)
 
 
-Build a Discord bot in Blood. Start with [the sample bot](apps/hello/main.blood), then read the [client and CLI guide](apps/bdiscord/README.md). The [Architecture](docs/ARCHITECTURE.md) covers what changed and what still needs testing.
+Build a Discord bot in Blood. Start with the [minimal bot](examples/minimal-bot/main.blood) and the [installation guide](docs/INSTALL.md), or read the [sample bot](apps/hello/main.blood) and the [client and CLI guide](apps/bdiscord/README.md). The [Architecture](docs/ARCHITECTURE.md) covers what changed and what still needs testing.
 
 ## Try the new Studio demo
 
@@ -21,27 +21,28 @@ blood build --dev apps/hello -o showcase
 
 All three commands run offline. The first shows what the reader sees, including a private denial for a different user. The second prints the two command definitions. The third shows how replacing a module changes its scheduled reminder.
 
-The reviewed source passed **250 native tests on Linux and Windows x86-64**; with the F-001 modal fix and F-002 Unicode limits, **277 native tests pass on Windows x86-64**. The public probe returned HTTP 200 on Windows and stopped at DNS resolution on Linux. The live recovery test used an earlier build (`a5824e4`). See [test results](docs/TESTING.md) for details.
+The reviewed 0.9 source passed **250 native tests on Linux and Windows x86-64**; with the F-001 modal fix and F-002 Unicode limits, **277 native tests pass on Windows x86-64**. The 0.10.0 Milestone 1 packaging pass re-ran the full suite with official `.Blood` packages on Windows x86-64: **277/277 native tests passed**, and an independent Git-package consumer passed check, build and the no-token startup check. Milestone 2 adds 26 developer-experience tests, Milestone 3 adds 37 Discord API tests and Milestone 4 adds 4 `@budget` tests: **344/344 native tests pass on Windows x86-64**. Native benchmarks and the recorded baseline are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md). Linux and GitHub Actions verification for 0.10.0 have not been run yet. The public probe returned HTTP 200 on Windows and stopped at DNS resolution on Linux. The live recovery test used an earlier build (`a5824e4`). See [test results](docs/TESTING.md) for details.
 
 For a smaller example, try the [community notice board](docs/WORKSHOP.md).
 
 ## Choose a layout
 
-- **This workspace archive** includes workspace.blood, std and pkg source. Extract to a new folder. Run the commands below from the directory containing workspace.blood.
-- **Apps only** — select the two packages under apps from the workspace. For an existing Blood checkout, copy both folders under its apps directory. Avoid overwriting local changes or keeping two copies of the same namespace. For an exact upstream snapshot, use [Blood commit 6e78ffe](https://github.com/anomalyco/blood/tree/6e78ffe67d85e5f98313ce158257c69db66a1db1). The workspace archive is the tested layout.
+- **Independent project (recommended)** — install the library from the repository tag with `blood pkg add github:ayoubboto/discord-blood@v0.10.0-preview --path apps/bdiscord`. See the [installation guide](docs/INSTALL.md) for the exact manifest, grants and minimal bot.
+- **This workspace** — uses official `.Blood` packages pinned by `package.lock`; run the commands below from the directory containing `workspace.blood`. The historical vendored snapshot from [Blood commit 6e78ffe](https://github.com/anomalyco/blood/tree/6e78ffe67d85e5f98313ce158257c69db66a1db1) is preserved under `vendor/blood-6e78ffe/` for reference and is not part of the workspace build.
+- **Apps only** — select the packages under `apps` from the workspace. For an existing Blood checkout, copy the folders under its `apps` directory. Avoid overwriting local changes or keeping two copies of the same namespace. The library package resolves `http` from Blood's official `.Blood` packages, so no vendored `std` or `pkg` checkout is required.
 
-Both require [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22) and a working native linker toolchain. The Linux verification used Clang 19; the Windows x86-64 verification used the MSVC linker through Blood 0.0.22. Blood uses the native toolchain at build time. All application, example and test source is Blood. No external language runtime, embedded credentials, compiled binaries or local stores are included.
+All layouts require [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22) and a working native linker toolchain. The Linux verification used Clang 19; the Windows x86-64 verification used the MSVC linker through Blood 0.0.22. Blood uses the native toolchain at build time. All application, example and test source is Blood. No external language runtime, embedded credentials, compiled binaries or local stores are included.
 
 ## Try it offline first
 
 Run these commands at the workspace root. The last command renders the interactive panel as JSON without a token or network request.
 
 ```
-blood check apps/bdiscord apps/hello
-blood lint apps/bdiscord apps/hello
-blood test --engine native apps/bdiscord apps/hello
+blood check apps/bdiscord apps/bdiscord-cli apps/hello
+blood lint apps/bdiscord apps/bdiscord-cli apps/hello
+blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello
 blood build --dev apps/hello -o showcase
-blood build --dev apps/bdiscord -o bdiscord
+blood build --dev apps/bdiscord-cli -o bdiscord
 ./showcase --demo
 ```
 
@@ -79,5 +80,10 @@ Blood's TLS implementation is unaudited. Use an isolated development application
 | apps/bdiscord/workers.blood | Bounded delivery and acknowledgement workers |
 | apps/bdiscord/discord.blood, ratelimit.blood | HTTP transport and delay parsing |
 | apps/bdiscord/permissions.blood, purge.blood, interactions.blood | Validation, moderation planning and duplicate tracking |
+| apps/bdiscord/main.blood | CLI command implementations and tests (library package) |
+| apps/bdiscord-cli/main.blood | Process entry point for the `bdiscord` executable |
+| examples/minimal-bot/ | Minimal independent-project bot template |
+| package.lock | Pins the official `.Blood` packages used by the workspace |
+| vendor/blood-6e78ffe/ | Preserved historical `std`/`pkg` snapshot (not used by the build) |
 
-The original source archive had no license file. The upstream notices in the workspace archive apply to the bundled Blood dependencies. Keep your project's existing license when merging.
+The original source archive had no license file. The upstream notices in the workspace archive and the preserved `vendor/blood-6e78ffe/` snapshot apply to the bundled Blood dependencies. Keep your project's existing license when merging.

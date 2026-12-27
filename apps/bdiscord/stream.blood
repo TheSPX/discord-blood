@@ -8,13 +8,36 @@ pub struct Collector {
     pub until_ms: u64,
     pub limit: u64,
     /// Empty kind collects messages. Components require an exact custom id and source message.
+    /// `modal` collects modal submissions by custom id; `source_message`/`origin_id` are optional filters.
     pub kind: str = "",
     pub custom_id: str = "",
     pub source_message: str = "",
+    pub origin_id: str = "",
     pub ids: Vec<str> = [],
     pub texts: Vec<str> = [],
     pub cancelled: bool = false,
     pub complete: bool = false,
+}
+
+@derive(std.Eq, std.Show)
+pub struct CollectorScope {
+    pub channel: str,
+    pub author: str,
+}
+
+/// Build a collector for messages (`kind` ""), a button/select custom id, or a modal custom id.
+pub fn Collector.new(kind: str, key: str, scope: CollectorScope, until_ms: u64, limit: u64) -> Collector {
+    Collector { kind: kind.clone(), custom_id: key.clone(), channel: scope.channel.clone(), author: scope.author.clone(), until_ms: until_ms, limit: limit }
+}
+
+/// Register a validated collector on this client before starting. Returns false for invalid input.
+pub fn Client.collect(mut bot: Client, c: Collector) -> bool {
+    if !valid_id(c.channel) || !valid_id(c.author) || c.until_ms == 0u64 || c.limit == 0u64 || c.limit > 100u64 { return false }
+    if c.kind != "" && c.kind != "button" && c.kind != "select" && c.kind != "modal" { return false }
+    if c.kind != "" && (c.custom_id.len() == 0u64 || std.text.char_count(c.custom_id) > 100u64) { return false }
+    if (c.kind == "button" || c.kind == "select") && !valid_id(c.source_message) { return false }
+    bot.collectors.push(c.clone())
+    true
 }
 
 /// Whether this collector accepts nothing more: cancelled, complete or past its deadline.
@@ -31,6 +54,10 @@ pub fn Collector.accept(mut c: Collector,e: Event,now: u64) -> bool {
     if c.cancelled || c.complete || now >= c.until_ms || c.limit > 100 || c.ids.len() >= c.limit { return false }
     if c.kind.len() == 0 {
         if e.kind != "MESSAGE_CREATE" && e.kind != "prefix" { return false }
+    } else if c.kind == "modal" {
+        if e.kind != "modal" || c.custom_id.len() == 0 || c.custom_id != e.name { return false }
+        if c.source_message.len() > 0u64 && c.source_message != e.source_message { return false }
+        if c.origin_id.len() > 0u64 && c.origin_id != e.origin_id { return false }
     } else {
         if c.kind != "button" && c.kind != "select" { return false }
         if c.kind != e.kind || c.custom_id.len() == 0 || c.custom_id != e.name { return false }
@@ -39,7 +66,11 @@ pub fn Collector.accept(mut c: Collector,e: Event,now: u64) -> bool {
     if !valid_id(e.id) || !valid_id(c.channel) || !valid_id(c.author) || e.channel != c.channel || e.user_id != c.author { return false }
     for id in c.ids.view_of() { if id == e.id { return false } }
     c.ids.push(e.id.clone())
-    c.texts.push(truncate_chars(if c.kind == "button" { e.name.clone() } else { e.text.clone() },2000))
+    if c.kind == "modal" {
+        for v in e.values.view_of() { c.texts.push(truncate_chars(v, 2000)) }
+    } else {
+        c.texts.push(truncate_chars(if c.kind == "button" { e.name.clone() } else { e.text.clone() },2000))
+    }
     if c.ids.len() >= c.limit { c.complete = true }
     true
 }

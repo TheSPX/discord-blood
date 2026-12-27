@@ -1,0 +1,198 @@
+namespace bdiscord;
+
+priv fn rf_report(e: Event) -> Result<Reply,str> {
+    let r = Reply.defer()
+    r.edit_original("final")
+    r.followup("one")
+    r.followup_ephemeral("two")
+    .Ok(r)
+}
+
+priv fn rf_delete(e: Event) -> Result<Reply,str> {
+    let r = reply("posted")
+    r.delete_original()
+    .Ok(r)
+}
+
+test "reply helpers build defer followup edit and delete plans" {
+    let r = Reply.defer()
+    r.followup("done")
+    r.followup_ephemeral("secret")
+    r.edit_original("final")
+    assert r.kind == 5 && r.followups.len() == 2u64 && r.edit_original is .Some(_)
+    let r2 = Reply.defer_update()
+    r2.delete_original()
+    assert r2.kind == 6 && r2.delete_original
+    let r3 = Reply.defer()
+    r3.followup_data("{\"content\":\"raw\"}", false)
+    assert r3.followups.len() == 1u64 && r3.followups[0].data.contains("raw")
+}
+
+test "reply validation accepts post plans only for callback kinds 4 5 6 7" {
+    let slash = Event { kind:"slash", name:"x", user_id:"2", guild:"7" }
+    let button = Event { kind:"button", name:"x", user_id:"2", guild:"7" }
+    let r = Reply.defer()
+    r.followup("done")
+    r.edit_original("final")
+    assert reply_valid_for(slash, r)
+    let r6 = Reply.defer_update()
+    r6.followup("done")
+    assert reply_valid_for(button, r6)
+    let r7 = Reply { kind: 7, data: "{\"content\":\"updated\"}" }
+    r7.edit_original("final")
+    assert reply_valid_for(button, r7)
+
+    let m = ModalBuilder.new("form","Form")
+    m.input("text","Text",1u64,true,100u64)
+    let r9 = m.reply()
+    r9.followup("x")
+    assert !reply_valid_for(slash, r9)
+    let r8 = Reply { kind: 8, data: "{\"choices\":[]}" }
+    r8.followup("x")
+    assert !reply_valid_for(Event { kind:"autocomplete", name:"x" }, r8)
+
+    let both = Reply.defer()
+    both.edit_original("x")
+    both.delete_original()
+    assert !reply_valid_for(slash, both)
+
+    let too_many = Reply.defer()
+    for i in 0..26u64 { too_many.followup("x") }
+    assert !reply_valid_for(slash, too_many)
+    let max_ok = Reply.defer()
+    for i in 0..25u64 { max_ok.followup("x") }
+    assert reply_valid_for(slash, max_ok)
+
+    let bad_follow = Reply.defer()
+    bad_follow.followup_data("{bad", false)
+    assert !reply_valid_for(slash, bad_follow)
+    let bad_edit = Reply.defer()
+    bad_edit.edit_original_data("[]")
+    assert !reply_valid_for(slash, bad_edit)
+
+    let non_interaction = Reply.defer()
+    non_interaction.followup("x")
+    assert reply_valid_for(Event { kind:"prefix", name:"x" }, non_interaction)
+}
+
+test "follow-up worker delivers callback edit and follow-ups in order" {
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact,[("BDISCORD_CATEGORY_ID","")])?
+    provide { RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.Env.Fixed(move env), std.sys.SystemStdio } {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/5/tok/callback",204,"")
+        http.ClientStubCtrl.on_patch("/api/v10/webhooks/9/tok/messages/@original",200,"{}")
+        http.ClientStubCtrl.on_post("/api/v10/webhooks/9/tok",200,"{}")
+        let bot = Client {}
+        let m = CommandModule.new("team")
+        assert m.command(SlashBuilder.new("report","Report"), Cooldown {}, rf_report).is_ok()
+        assert bot.mount(m).is_ok()
+        let urgent = std.sync.Channel.new<Delivery>(4)
+        let jobs = std.sync.Channel.new<Delivery>(4)
+        let seen = InteractionSeen {}
+        let stream = StreamState {}
+        let .Ok(d) = decode_json("{\"id\":\"5\",\"type\":2,\"data\":{\"name\":\"report\"},\"token\":\"tok\",\"member\":{\"user\":{\"id\":\"6\"}}}") else { assert false; return }
+        enqueue(bot,"fixture","INTERACTION_CREATE",d,"9",urgent,jobs,mut seen,mut stream)
+        let pending = std.sync.Channel.into_vec(move urgent)
+        assert pending.len() == 1u64 && pending[0].post && pending[0].edit_original is .Some(_) && pending[0].followups.len() == 2u64
+        let out = std.sync.Channel.new<Delivery>(4)
+        respond("stub", pending[0].clone(), out)
+        let queued = std.sync.Channel.into_vec(move out)
+        assert queued.len() == 1u64 && queued[0].post
+        work("stub", queued[0].clone())
+        let m = DeliveryCount.snapshot()
+        assert m.acknowledgements_succeeded == 1u64 && m.deliveries_succeeded == 3u64 && m.deliveries_failed == 0u64
+        assert http.ClientStubCtrl.request_count() == 4u64
+        let _ = std.sync.Channel.into_vec(move jobs)
+    }
+}
+
+test "failed callback skips follow-ups and edits" {
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact,[("BDISCORD_CATEGORY_ID","")])?
+    provide { RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.Env.Fixed(move env), std.sys.SystemStdio } {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/5/tok/callback",400,"{}")
+        let bot = Client {}
+        let m = CommandModule.new("team")
+        assert m.command(SlashBuilder.new("report","Report"), Cooldown {}, rf_report).is_ok()
+        assert bot.mount(m).is_ok()
+        let urgent = std.sync.Channel.new<Delivery>(4)
+        let jobs = std.sync.Channel.new<Delivery>(4)
+        let seen = InteractionSeen {}
+        let stream = StreamState {}
+        let .Ok(d) = decode_json("{\"id\":\"5\",\"type\":2,\"data\":{\"name\":\"report\"},\"token\":\"tok\",\"member\":{\"user\":{\"id\":\"6\"}}}") else { assert false; return }
+        enqueue(bot,"fixture","INTERACTION_CREATE",d,"9",urgent,jobs,mut seen,mut stream)
+        let pending = std.sync.Channel.into_vec(move urgent)
+        let out = std.sync.Channel.new<Delivery>(4)
+        respond("stub", pending[0].clone(), out)
+        let queued = std.sync.Channel.into_vec(move out)
+        let m = DeliveryCount.snapshot()
+        assert queued.len() == 0u64 && m.acknowledgements_failed == 1u64 && m.deliveries_succeeded == 0u64
+        assert http.ClientStubCtrl.request_count() == 1u64
+        let _ = std.sync.Channel.into_vec(move jobs)
+    }
+}
+
+test "queue overflow for a deferred post plan sends one busy edit" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.SystemStdio } {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/1/test/callback",204,"")
+        http.ClientStubCtrl.on_patch("/api/v10/webhooks/3/test/messages/@original",200,"{}")
+        let jobs = std.sync.Channel.new<Delivery>(1)
+        assert jobs.try_send(Delivery {}).is_ok()
+        let now = std.sys.Clock.now()
+        let job = Delivery {
+            path:"/interactions/1/test/callback", body:callback_deferred(), edit:"/webhooks/3/test/messages/@original",
+            expires: now + 2_800_000_000u64, post:true, deferred:true,
+            edit_original:.Some(message_data_text("final")), post_expires: now + 60_000_000_000u64,
+        }
+        respond("stub", job, jobs)
+        let pending = std.sync.Channel.into_vec(move jobs)
+        let m = DeliveryCount.snapshot()
+        assert pending.len() == 1u64 && http.ClientStubCtrl.request_count() == 2u64
+        assert m.queue_saturated == 1u64 && m.acknowledgements_succeeded == 1u64
+        assert m.deliveries_succeeded == 1u64 && m.deliveries_failed == 0u64
+    }
+}
+
+test "delete original runs after the callback" {
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact,[("BDISCORD_CATEGORY_ID","")])?
+    provide { RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.Env.Fixed(move env), std.sys.SystemStdio } {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/5/tok/callback",204,"")
+        http.ClientStubCtrl.on_delete("/api/v10/webhooks/9/tok/messages/@original",204,"")
+        let bot = Client {}
+        let m = CommandModule.new("team")
+        assert m.command(SlashBuilder.new("remove","Remove"), Cooldown {}, rf_delete).is_ok()
+        assert bot.mount(m).is_ok()
+        let urgent = std.sync.Channel.new<Delivery>(4)
+        let jobs = std.sync.Channel.new<Delivery>(4)
+        let seen = InteractionSeen {}
+        let stream = StreamState {}
+        let .Ok(d) = decode_json("{\"id\":\"5\",\"type\":2,\"data\":{\"name\":\"remove\"},\"token\":\"tok\",\"member\":{\"user\":{\"id\":\"6\"}}}") else { assert false; return }
+        enqueue(bot,"fixture","INTERACTION_CREATE",d,"9",urgent,jobs,mut seen,mut stream)
+        let pending = std.sync.Channel.into_vec(move urgent)
+        assert pending.len() == 1u64 && pending[0].delete_original
+        let out = std.sync.Channel.new<Delivery>(4)
+        respond("stub", pending[0].clone(), out)
+        let queued = std.sync.Channel.into_vec(move out)
+        work("stub", queued[0].clone())
+        let m = DeliveryCount.snapshot()
+        assert m.acknowledgements_succeeded == 1u64 && m.deliveries_succeeded == 1u64
+        assert http.ClientStubCtrl.request_count() == 2u64
+        let _ = std.sync.Channel.into_vec(move jobs)
+    }
+}
+
+test "expired post plan is dropped without HTTP" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Clock.Test, std.sys.SystemStdio } {
+        std.sys.Clock.Test.advance(std.time.seconds(20))
+        work("stub", Delivery {
+            post:true, post_expires:1u64, expires:1u64,
+            edit:"/webhooks/9/secret/messages/@original",
+            edit_original:.Some(message_data_text("x")),
+        })
+        let m = DeliveryCount.snapshot()
+        assert m.expired_jobs == 1u64 && m.deliveries_succeeded == 0u64 && http.ClientStubCtrl.request_count() == 0u64
+    }
+}

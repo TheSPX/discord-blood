@@ -1,0 +1,115 @@
+namespace bdiscord;
+
+priv fn th_thread_json() -> str {
+    r#"{"id":"10","guild_id":"3","parent_id":"2","name":"Release notes","owner_id":"4","type":11,"thread_metadata":{"archived":false,"locked":false,"auto_archive_duration":1440},"applied_tags":["7"],"message_count":2,"member_count":1}"#
+}
+
+test "thread and forum channel parsing" {
+    let .Ok(v) = decode_json(th_thread_json()) else { assert false; return }
+    let .Some(t) = Thread.parse(v) else { assert false; return }
+    assert t.id == "10" && t.guild == "3" && t.parent == "2" && t.name == "Release notes" && t.owner == "4"
+    assert t.kind == "public" && !t.archived && !t.locked && t.auto_archive_duration == 1440u64
+    assert t.applied_tags.len() == 1u64 && t.applied_tags[0] == "7" && t.message_count == 2u64 && t.member_count == 1u64
+    let .Ok(c) = decode_json(r#"{"id":"2","guild_id":"3","name":"forum","type":15,"flags":16,"topic":"Guidelines","default_auto_archive_duration":4320,"default_thread_rate_limit_per_user":5,"available_tags":[{"id":"7","name":"Bug","moderated":true,"emoji":{"name":"bug","id":"88"}}]}"#) else { assert false; return }
+    let .Some(ch) = Channel.parse(c) else { assert false; return }
+    assert ch.kind == "15" && ch.flags == 16u64 && ch.topic == "Guidelines"
+    assert ch.default_auto_archive_duration == 4320u64 && ch.default_thread_rate_limit_per_user == 5u64
+    assert ch.available_tags.len() == 1u64 && ch.available_tags[0].id == "7" && ch.available_tags[0].moderated && ch.available_tags[0].emoji == "bug:88"
+}
+
+test "start thread from channel and from message" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_post("/api/v10/channels/2/threads",201,th_thread_json())
+        http.ClientStubCtrl.on_post("/api/v10/channels/2/messages/9/threads",201,th_thread_json())
+        let api = Rest.new("stub")
+        let ch = Channel { id:"2", guild:"3", name:"general", kind:"0", parent:"" }
+        let .Ok(t) = ch.start_thread(mut api, "Release notes", "public", 1440u64) else { assert false; return }
+        assert t.id == "10" && t.name == "Release notes"
+        let .Ok(t2) = ch.start_thread(mut api, "Private notes", "private", 60u64) else { assert false; return }
+        assert t2.id == "10"
+        let .Ok(t3) = ch.start_thread_from_message(mut api, "9", "From message", 4320u64) else { assert false; return }
+        assert t3.id == "10"
+        let sent = http.ClientStubCtrl.requests()
+        let .Json { data } = sent[0].body else { assert false; return }
+        assert data.contains("\"type\":11") && data.contains("\"auto_archive_duration\":1440")
+        let .Json { data: d2 } = sent[1].body else { assert false; return }
+        assert d2.contains("\"type\":12")
+        let .Json { data: d3 } = sent[2].body else { assert false; return }
+        assert d3.contains("\"name\":\"From message\"")
+        assert ch.start_thread(mut api, "", "public", 1440u64).is_err()
+        assert ch.start_thread(mut api, "x", "forum", 1440u64).is_err()
+        assert ch.start_thread(mut api, "x", "public", 123u64).is_err()
+        assert ch.start_thread_from_message(mut api, "bad", "x", 1440u64).is_err()
+        assert http.ClientStubCtrl.request_count() == 3u64
+    }
+}
+
+test "start forum thread validates tags and content" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_post("/api/v10/channels/2/threads",201,th_thread_json())
+        let api = Rest.new("stub")
+        let forum = Channel { id:"2", guild:"3", name:"forum", kind:"15", parent:"", flags:16u64 }
+        let .Ok(t) = forum.start_forum_thread(mut api, "Bug report", "Details", ["7"], 1440u64) else { assert false; return }
+        assert t.id == "10"
+        let sent = http.ClientStubCtrl.requests()
+        let .Json { data } = sent[0].body else { assert false; return }
+        assert data.contains("\"message\":{\"content\":\"Details\"}") && data.contains("\"applied_tags\":[\"7\"]")
+        assert forum.start_forum_thread(mut api, "Bug report", "Details", [], 1440u64).is_err()
+        assert forum.start_forum_thread(mut api, "Bug report", "Details", ["bad"], 1440u64).is_err()
+        assert forum.start_forum_thread(mut api, "Bug report", std.text.repeat("x", 2001u64), ["7"], 1440u64).is_err()
+        assert http.ClientStubCtrl.request_count() == 1u64
+    }
+}
+
+test "thread edit join leave and member endpoints" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_patch("/api/v10/channels/10",200,"{}")
+        http.ClientStubCtrl.on_put("/api/v10/channels/10/thread-members/@me",204,"")
+        http.ClientStubCtrl.on_delete("/api/v10/channels/10/thread-members/@me",204,"")
+        http.ClientStubCtrl.on_put("/api/v10/channels/10/thread-members/55",204,"")
+        http.ClientStubCtrl.on_delete("/api/v10/channels/10/thread-members/55",204,"")
+        let api = Rest.new("stub")
+        let t = Thread { id:"10", guild:"3", parent:"2", name:"Release notes", owner:"4", kind:"public" }
+        assert t.edit(mut api, ThreadEdit { name:"Renamed", archived:true, locked:true, auto_archive_duration:10080u64 }).is_ok()
+        assert t.join(mut api).is_ok()
+        assert t.leave(mut api).is_ok()
+        assert t.add_member(mut api, "55").is_ok()
+        assert t.remove_member(mut api, "55").is_ok()
+        let sent = http.ClientStubCtrl.requests()
+        let .Json { data } = sent[0].body else { assert false; return }
+        assert data.contains("\"name\":\"Renamed\"") && data.contains("\"archived\":true") && data.contains("\"locked\":true")
+        assert t.edit(mut api, ThreadEdit { name:"", archived:true, locked:false, auto_archive_duration:1440u64 }).is_err()
+        assert t.add_member(mut api, "bad").is_err()
+        assert http.ClientStubCtrl.request_count() == 5u64
+    }
+}
+
+test "active and archived thread listings" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_get("/api/v10/guilds/3/threads/active",200,"{\"threads\":[{\"id\":\"10\",\"guild_id\":\"3\",\"parent_id\":\"2\",\"name\":\"Release notes\",\"type\":11}]}")
+        http.ClientStubCtrl.on_get("/api/v10/channels/2/threads/archived/public",200,"{\"threads\":[],\"has_more\":false}")
+        http.ClientStubCtrl.on_get("/api/v10/channels/2/threads/archived/private",200,"{\"threads\":[],\"has_more\":false}")
+        let api = Rest.new("stub")
+        let ch = Channel { id:"2", guild:"3", name:"general", kind:"0", parent:"" }
+        let .Ok(list) = ch.active_threads(mut api) else { assert false; return }
+        assert list.len() == 1u64 && list[0].id == "10"
+        assert ch.archived_threads(mut api, "public", "", 50u64).is_ok()
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[1].url.contains("/threads/archived/public?limit=50")
+        assert ch.archived_threads(mut api, "private", "99", 10u64).is_ok()
+        assert ch.archived_threads(mut api, "other", "", 10u64).is_err()
+        assert ch.archived_threads(mut api, "public", "bad", 10u64).is_err()
+        assert ch.archived_threads(mut api, "public", "", 0u64).is_err()
+    }
+}
+
+test "thread gateway event exposes typed thread" {
+    let .Ok(d) = decode_json(th_thread_json()) else { assert false; return }
+    let .Some(e) = event_from("THREAD_CREATE", d, "!") else { assert false; return }
+    let .Some(t) = e.thread() else { assert false; return }
+    assert t.id == "10" && t.name == "Release notes" && e.channel == "10" && e.guild == "3"
+}

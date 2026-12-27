@@ -1,4 +1,245 @@
-# API reference (0.9.0 preview candidate)
+# API reference (0.10.0 preview candidate)
+
+> **Packaging note (0.10.0 Milestone 1):** the SDK is the `bdiscord` library package in `apps/bdiscord`; the `bdiscord` executable is built from the separate `apps/bdiscord-cli` package. Independent projects install the library with `blood pkg add github:ayoubboto/discord-blood@v0.10.0-preview --path apps/bdiscord`; see [Installation](INSTALL.md). The public `bdiscord` namespace and API are unchanged from 0.9.0.
+
+## Framework additions in 0.10 (Milestone 2)
+
+All additions are additive; existing 0.9 calls keep working.
+
+| API | Usage |
+| --- | --- |
+| `INTENT_*` constants, `ClientConfig`, `Client.new(config)` | Named Gateway intents and typed client configuration. `ClientConfig.default()` requests only GUILDS; `ClientConfig.guild_bot()` adds GUILD_MESSAGES and MESSAGE_CONTENT (33281). `ClientConfig.validate()` checks intents, shard ids, interaction scope and prefix length. |
+| `Reply.defer()`, `Reply.defer_update()` | First-class deferred message (type 5) and deferred component update (type 6) acknowledgements. |
+| `Reply.followup(text)`, `Reply.followup_ephemeral(text)`, `Reply.followup_data(data, ephemeral)` | Queue follow-up messages after the interaction callback. Up to `MAX_FOLLOWUPS` (25) per reply; Discord additionally limits user-installed apps not in a guild to 5. |
+| `Reply.edit_original(text)`, `Reply.edit_original_data(data)`, `Reply.delete_original()` | Edit or delete the original interaction response after the callback. Edit and delete cannot be combined. |
+| `EmbedBuilder.update()`, `RowBuilder.update()`, `PanelBuilder.update()`, `MessageBuilder.update()`, `update(data)` | Kind-7 update replies for component interactions. |
+| `MessageBuilder` | Combines content (≤2000 chars), up to 10 embeds (6000 chars total), up to 5 action rows, or one Components V2 panel; supports `reply_to`, `ephemeral`, `suppress_notifications`, `allowed_mentions`, `build`, `reply`, `update`, `send`. |
+| `AllowedMentions` | Explicit mention policy: `none()`, `users(ids)`, `roles(ids)`, `everyone()`, `reply_user(bool)`. Defaults to `{"parse":[]}`. |
+| `Event.values_for(key)`, `Event.member()`, `Event.message()`, `Event.role()` | Multi-value field access and typed snapshots populated by `event_from` for message, member and role events. |
+| `SlashBuilder.user_option`, `channel_option`, `role_option`, `mentionable_option`, `number_option`, `signed_integer_option` | Remaining Discord option types (6, 7, 8, 9, 10 and signed 4). |
+| `SlashBuilder.choice`, `integer_choice`, `number_choice`, `min_length` | Up to 25 choices per string/integer/number option and string `min_length` (0–6000, not above `max_length`). Choices cannot be combined with autocomplete. |
+| `Client.register_global(api, app)`, `Client.sync_global(api, app, apply)` | Global command upsert and read-before-write sync. `sync_guild`/`sync_global` share the same non-destructive comparison. |
+| `ApiError.is_rate_limit()`, `is_not_found()`, `is_forbidden()`, `is_server_error()`, `is_transport()`, `retry_after_ms()` | Typed error predicates and retry accessor. |
+| `CommandModule.on_failure(handler)` | Per-module failure renderer; takes precedence over `Client.on_failure` for routes owned by the module. |
+
+### Example: deferred reply with edit and follow-ups
+
+```blood
+priv fn report(e: bdiscord.Event) -> bdiscord.Reply {
+    let r = bdiscord.Reply.defer()
+    r.edit_original("Report ready.")
+    r.followup("Full report: 42 rows.")
+    r.followup_ephemeral("Only you can see this detail.")
+    r
+}
+```
+
+The callback worker sends the type-5 acknowledgement, then the delivery worker edits `@original` and posts the follow-ups in order. Interaction tokens stay in the worker. If the callback fails, the edit and follow-ups are skipped; if the work queue is full, a deferred reply gets one "Busy" edit and follow-ups are dropped. All requests use the run's worker rate book.
+
+### Example: MessageBuilder
+
+```blood
+let status = bdiscord.EmbedBuilder.new()
+status.title("Status")
+status.description("All systems operational")
+let row = bdiscord.RowBuilder.new()
+row.button("refresh", "Refresh", 2u64)
+let msg = bdiscord.MessageBuilder.new()
+msg.content("Current status")
+msg.embed(status)
+msg.row(row)
+msg.reply_to(message_id) // a real message snowflake, not an interaction id
+msg.send(mut api, e.channel)
+```
+
+### Example: complete slash options and choices
+
+```blood
+let spec = bdiscord.SlashBuilder.new("assign", "Assign work")
+spec.user_option("user", "Who", true)
+spec.channel_option("channel", "Where", false, [0u64, 15u64])
+spec.text_option("priority", "Priority", false, 20)
+spec.choice("priority", "Low", "low")
+spec.choice("priority", "High", "high")
+spec.number_option("weight", "Weight", false, 0.5, 10.0)
+if client.slash(spec, assign).is_err() { return bdiscord.Client {} }
+```
+
+### Example: ClientConfig and typed events
+
+```blood
+let client = bdiscord.Client.new(bdiscord.ClientConfig {
+    intents: bdiscord.INTENT_GUILDS | bdiscord.INTENT_GUILD_MESSAGES | bdiscord.INTENT_MESSAGE_CONTENT,
+})
+```
+
+```blood
+priv fn welcome(e: bdiscord.Event) -> bdiscord.Reply {
+    let .Some(member) = e.member() else { return bdiscord.Reply {} }
+    bdiscord.announce(e.channel, "Welcome ${member.display()}!")
+}
+```
+
+## Framework additions in 0.10 (Milestone 3)
+
+All additions are additive; existing 0.9 calls keep working. Guild/member/role management and scheduled events are deferred to 0.11.0.
+
+### Context menu commands
+
+```blood
+let user_cmd = bdiscord.ContextMenuBuilder.new("Inspect user", "user")
+user_cmd.permission(8192u64)
+if client.context_menu(user_cmd, inspect_user).is_err() { return bdiscord.Client {} }
+let msg_cmd = bdiscord.ContextMenuBuilder.new("Quote message", "message")
+if client.context_menu(msg_cmd, quote_message).is_err() { return bdiscord.Client {} }
+```
+
+- `ContextMenuBuilder.new(name, kind)` accepts `"user"` or `"message"`; names are 1–32 characters and may contain mixed case and spaces.
+- `permission`, `nsfw`, `contexts`, `integration_types`, `localize_name` and `build` mirror the slash metadata.
+- `Client.context_menu` and `CommandModule.context_menu` register routes of kind `"user_command"` / `"message_command"`; `Client.commands()` emits types 2/3 and enforces 15 USER + 15 MESSAGE commands.
+- `event_from` sets `Event.command_type`, `Event.target_id`, `Event.target_user()` and `Event.target_message()` from `data.target_id` and `data.resolved`.
+- `sync_guild`/`sync_global` compare `(type, name)` and metadata for all command types.
+
+### Modern modal components
+
+```blood
+let m = bdiscord.ModalBuilder.new("review", "Feedback")
+m.input("text", "What changed?", 2u64, true, 1800u64)
+m.select("topic", "Topic", "Choose", [
+    bdiscord.SelectOption { label: "Commands", value: "commands", description: "Slash commands" },
+    bdiscord.SelectOption { label: "Components", value: "components", emoji: "🧩" },
+], bdiscord.ModalSelectOptions { required: true, multiple: false })
+m.radio("priority", "Priority", [
+    bdiscord.SelectOption { label: "Low", value: "low" },
+    bdiscord.SelectOption { label: "High", value: "high" },
+], true)
+m.checkbox("contact", "Contact me", false)
+m.color("accent", "Accent", false, .Some(0x5865F2u64))
+m.reply()
+```
+
+- `ModalBuilder` adds `select` (with `ModalSelectOptions { required, multiple }`), `user_select`, `role_select`, `mentionable_select`, `channel_select`, `radio`, `checkbox_group`, `checkbox` and `color`; each wraps one control in a Label and respects the 5-component modal limit.
+- `SelectOption { label, value, description, emoji, default }`; `value` defaults to `label`.
+- Modal submissions expose values through `Event.option`, `Event.values_for`, `Event.required_text`, `Event.uint` and `Event.boolean`; multi-value controls repeat their key and `values_for` returns every value.
+- Raw modal replies are validated for option counts, lengths, min/max values, required rules, colour defaults and the 1–5 component limit before a cooldown is committed.
+
+### Modal collectors
+
+```blood
+let c = bdiscord.Collector.new("modal", "review", bdiscord.CollectorScope { channel: e.channel, author: e.user_id }, deadline_ms, 1u64)
+client.collect(c)
+```
+
+- `Collector.new(kind, key, CollectorScope { channel, author }, until_ms, limit)` builds a collector; `Client.collect` validates and registers it.
+- `kind: "modal"` matches modal submissions by custom id, author and channel; optional `source_message` and `origin_id` filters are available. Collected field values appear in `Event.collected`; `Event.collection_complete` marks the limit.
+- Existing message/button/select collectors are unchanged; `StreamState.sweep` and `cancel_all` release retained values.
+
+### Extended select menus and buttons
+
+```blood
+let row = bdiscord.RowBuilder.new()
+row.select_options("topic", "Pick", [
+    bdiscord.SelectOption { label: "Commands", value: "commands", description: "Slash commands", emoji: "🧩", default: true },
+    bdiscord.SelectOption { label: "Components", value: "components" },
+], 1u64, 2u64)
+row.role_select("role", "Role")
+row.mentionable_select("target", "Target")
+row.channel_select("channel", "Channel", [0u64, 15u64])
+row.button_emoji("ok", "OK", 3u64, "✅", false)
+row.link_emoji("Docs", "https://discord.com/developers/docs", "📚")
+```
+
+- `RowBuilder.select_options` supports descriptions, emoji, defaults and `min_values`/`max_values`; `role_select`, `mentionable_select` and `channel_select` add types 6–8.
+- `button_emoji` adds emoji and disabled state; `link_emoji` adds emoji to link buttons. `emoji_json` accepts a Unicode emoji or `name:id` for custom emoji.
+
+### Advanced Components V2
+
+```blood
+let p = bdiscord.PanelBuilder.new()
+p.accent(0xE74C3Cu64)
+p.spoiler(true)
+p.text("Welcome")
+p.section_thumbnail("Read the docs", "https://cdn.discordapp.com/embed/avatars/0.png")
+p.section_link("Open the guide", "Guide", "https://discord.com/developers/docs")
+p.action_row(actions_row)
+p.reply()
+```
+
+- `PanelBuilder` adds `spoiler`, `action_row`, `section_thumbnail` and `section_link`; it enforces 40 total components (nested included).
+- `PanelBuilder.build_checked` (also used by `reply`, `update` and `MessageBuilder.panel`) enforces Discord's 4000-character aggregate text limit. `PanelBuilder.build` keeps the 0.9 per-text behaviour for backward compatibility with existing callers/tests.
+
+### Webhooks
+
+```blood
+let hook = bdiscord.Webhook.new(webhook_id, webhook_token)
+let msg = bdiscord.MessageBuilder.new()
+msg.content("Deploy finished")
+let .Ok(reply) = hook.execute(mut api, msg, bdiscord.WebhookOptions { username: "CI", thread_id: thread_id }) else { ... }
+```
+
+- `Webhook.new`, `Webhook.from_url`, `execute`, `edit_message`, `delete_message`, `get_message`.
+- `WebhookOptions` supports `username`, `avatar_url`, `thread_id`, `thread_name`, `applied_tags`, `wait` and `with_components`.
+- `Rest.create_webhook`, `channel_webhooks`, `guild_webhooks`, `webhook`, `modify_webhook(api, id, WebhookEdit { name, avatar, channel })`, `delete_webhook`.
+- Incoming webhooks execute without a bot token: `Rest.new("")` is accepted for webhook token execution paths (`/webhooks/{id}/{token}...`) and Authorization is omitted. Webhook management endpoints (`GET`/`PATCH`/`DELETE /webhooks/{id}`) still require a bot token and send Authorization. Incoming webhook messages reject `ephemeral` and `reply_to`; webhook names reject `clyde`/`discord` (case-insensitive).
+
+### Threads and forums
+
+```blood
+let .Ok(thread) = channel.start_thread(mut api, "Release notes", "public", 1440u64) else { ... }
+let .Ok(post) = forum.start_forum_thread(mut api, "Bug report", "Details", [tag_id], 1440u64) else { ... }
+```
+
+- `Thread`, `Thread.parse`, `ForumTag`; `Channel` gains `topic`, `flags`, `available_tags`, `default_auto_archive_duration`, `default_thread_rate_limit_per_user`.
+- `Channel.start_thread`, `start_thread_from_message`, `start_forum_thread`, `active_threads`, `archived_threads`.
+- `Thread.edit(api, ThreadEdit { name, archived, locked, auto_archive_duration })`, `join`, `leave`, `add_member`, `remove_member`.
+- `Event.thread()` exposes `THREAD_CREATE`/`THREAD_UPDATE`/`THREAD_DELETE` snapshots. Forum `REQUIRE_TAG` (flag 16) is enforced before HTTP.
+
+### Polls
+
+```blood
+let poll = bdiscord.PollBuilder.new("Lunch?")
+poll.answer("Pizza", "")
+poll.answer("Tacos", "🌮")
+poll.duration(24u64)
+let msg = bdiscord.MessageBuilder.new()
+msg.poll(poll)
+msg.send(mut api, channel)
+```
+
+- `PollBuilder` validates question 1–300 chars, 1–10 answers of 1–55 chars, duration 1–768 hours and optional emoji.
+- `MessageBuilder.poll` attaches one poll; polls cannot be mixed with Components V2 panels.
+- `Poll.parse`, `Message.poll`, `Event.poll()`, `Rest.end_poll` and `Rest.poll_voters` (limit 1–100, optional `after`).
+
+### Reactions
+
+```blood
+let target = bdiscord.ReactionTarget { channel: channel, message: message, emoji: "👍" }
+let _ = api.remove_reaction(channel, message, "👍")
+let _ = api.clear_reactions(channel, message)
+let _ = api.reaction_users(target, "", 100u64)
+```
+
+- `Rest.remove_reaction`, `remove_user_reaction(api, ReactionTarget { channel, message, emoji }, user)`, `clear_reactions`, `clear_emoji_reactions`, `reaction_users(api, ReactionTarget { channel, message, emoji }, after, limit)`.
+- `Reaction { emoji, count, me }`; `Message.reactions` is populated by `Message.parse`.
+- `MESSAGE_REACTION_REMOVE_ALL` and `MESSAGE_REACTION_REMOVE_EMOJI` are decoded by `event_from`.
+
+### Application-command metadata and localization
+
+```blood
+let spec = bdiscord.SlashBuilder.new("guide", "Guide")
+spec.contexts([0u64, 1u64])
+spec.integration_types([0u64, 1u64])
+spec.nsfw(true)
+spec.localize_name("fr", "Guide")
+spec.localize_description("fr", "Aide")
+spec.text_option("topic", "Topic", false, 100u64)
+spec.localize_option_name("topic", "fr", "Sujet")
+spec.localize_option_description("topic", "fr", "Choisir un sujet")
+```
+
+- `SlashBuilder.contexts`, `integration_types`, `nsfw`, `localize_name`, `localize_description`, `localize_option_name`, `localize_option_description`.
+- `ContextMenuBuilder.localize_name`; `ContextMenuBuilder.contexts`, `integration_types`, `nsfw`.
+- Locale keys are validated against Discord's supported locales; duplicate locale entries replace the previous value. `sync_guild`/`sync_global` compare localization and context metadata.
 
 ## Framework additions in 0.9
 

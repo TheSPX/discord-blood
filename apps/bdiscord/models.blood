@@ -8,6 +8,13 @@ pub struct ApiError {
     pub retry_ms: u64 = 0,
 }
 
+pub fn ApiError.is_rate_limit(e: ApiError) -> bool { e.kind == "rate_limit" || e.status == 429u16 }
+pub fn ApiError.is_not_found(e: ApiError) -> bool { e.status == 404u16 }
+pub fn ApiError.is_forbidden(e: ApiError) -> bool { e.status == 403u16 }
+pub fn ApiError.is_server_error(e: ApiError) -> bool { e.status >= 500u16 && e.status < 600u16 }
+pub fn ApiError.is_transport(e: ApiError) -> bool { e.status == 0u16 }
+pub fn ApiError.retry_after_ms(e: ApiError) -> u64 { e.retry_ms }
+
 pub fn Rest.checked(mut api: Rest, method: str, path: str, body: str) -> Result<RestReply,ApiError> needs { http.Client,std.sys.Clock } {
     let r = match api.request(method,path,body) {
         .Ok(r) => r,
@@ -21,10 +28,23 @@ pub fn Rest.checked(mut api: Rest, method: str, path: str, body: str) -> Result<
 pub struct Guild { pub id: str, pub name: str, pub owner: str, pub roles: Vec<Role> = [] }
 /// One channel permission overwrite: `kind` is "0" for a role, "1" for a member.
 pub struct Overwrite { pub target: str, pub kind: str, pub allow: u64, pub deny: u64 }
-pub struct Channel { pub id: str, pub guild: str, pub name: str, pub kind: str, pub parent: str, pub overwrites: Vec<Overwrite> = [] }
+pub struct ForumTag { pub id: str, pub name: str, pub moderated: bool = false, pub emoji: str = "" }
+pub struct Channel {
+    pub id: str,
+    pub guild: str,
+    pub name: str,
+    pub kind: str,
+    pub parent: str,
+    pub overwrites: Vec<Overwrite> = [],
+    pub topic: str = "",
+    pub flags: u64 = 0u64,
+    pub available_tags: Vec<ForumTag> = [],
+    pub default_auto_archive_duration: u64 = 0u64,
+    pub default_thread_rate_limit_per_user: u64 = 0u64,
+}
 pub struct Member { pub id: str, pub guild: str, pub username: str, pub nick: str, pub roles: Vec<str> = [] }
 pub struct Role { pub id: str, pub name: str, pub bits: u64, pub position: str }
-pub struct Message { pub id: str, pub channel: str, pub author: str, pub content: str, pub timestamp: str }
+pub struct Message { pub id: str, pub channel: str, pub author: str, pub content: str, pub timestamp: str, pub poll: Option<Poll> = .None, pub reactions: Vec<Reaction> = [] }
 
 pub fn Guild.parse(d: std.json.Value) -> Option<Guild> {
     let id = json_str(d,"id")
@@ -48,6 +68,12 @@ pub fn Guild.role(g: Guild, id: str) -> Option<Role> {
 }
 
 pub fn Role.has(r: Role, bit: u64) -> bool { has_permission(r.bits,bit) }
+
+pub fn Role.parse(d: std.json.Value) -> Option<Role> {
+    let id = json_str(d,"id")
+    if !valid_id(id) { return .None }
+    .Some(Role {id:id,name:json_str(d,"name"),bits:strict_decimal(json_str(d,"permissions")),position:json_number(d,"position")})
+}
 
 pub fn Member.parse(guild: str,d: std.json.Value) -> Option<Member> {
     let .Some(user) = json_field(d,"user") else { return .None }
@@ -74,7 +100,17 @@ pub fn Member.has_role(m: Member,id: str) -> bool {
 pub fn Channel.parse(d: std.json.Value) -> Option<Channel> {
     let id = json_str(d,"id")
     if !valid_id(id) { return .None }
-    let c = Channel {id:id,guild:json_str(d,"guild_id"),name:json_str(d,"name"),kind:json_number(d,"type"),parent:json_str(d,"parent_id")}
+    let c = Channel {
+        id:id,
+        guild:json_str(d,"guild_id"),
+        name:json_str(d,"name"),
+        kind:json_number(d,"type"),
+        parent:json_str(d,"parent_id"),
+        topic:json_str(d,"topic"),
+        flags:strict_decimal(json_number(d,"flags")),
+        default_auto_archive_duration:strict_decimal(json_number(d,"default_auto_archive_duration")),
+        default_thread_rate_limit_per_user:strict_decimal(json_number(d,"default_thread_rate_limit_per_user")),
+    }
     if json_field(d,"permission_overwrites") is .Some(list) {
         if list is .List {items} {
             for i in 0..items.len() {
@@ -82,6 +118,22 @@ pub fn Channel.parse(d: std.json.Value) -> Option<Channel> {
                 let target = json_str(o,"id")
                 if valid_id(target) {
                     c.overwrites.push(Overwrite {target:target,kind:json_number(o,"type"),allow:strict_decimal(json_str(o,"allow")),deny:strict_decimal(json_str(o,"deny"))})
+                }
+            }
+        }
+    }
+    if json_field(d,"available_tags") is .Some(list) {
+        if list is .List {items} {
+            for i in 0..items.len() {
+                let tag = items.get(i).clone()
+                let tid = json_str(tag,"id")
+                if valid_id(tid) {
+                    let emoji = if json_field(tag,"emoji") is .Some(e) {
+                        let name = json_str(e,"name")
+                        let eid = json_str(e,"id")
+                        if eid.len() > 0u64 { "${name}:${eid}" } else { name }
+                    } else { "" }
+                    c.available_tags.push(ForumTag { id:tid, name:json_str(tag,"name"), moderated:json_bool(tag,"moderated"), emoji:emoji })
                 }
             }
         }
@@ -164,7 +216,22 @@ pub fn Message.parse(d: std.json.Value) -> Option<Message> {
     let channel = json_str(d,"channel_id")
     if !valid_id(id) || !valid_id(channel) { return .None }
     let author = if json_field(d,"author") is .Some(a) { json_str(a,"id") } else { "" }
-    .Some(Message {id:id,channel:channel,author:author,content:json_str(d,"content"),timestamp:json_str(d,"timestamp")})
+    let m = Message {id:id,channel:channel,author:author,content:json_str(d,"content"),timestamp:json_str(d,"timestamp")}
+    if json_field(d,"poll") is .Some(p) { m.poll = Poll.parse(p) }
+    if json_field(d,"reactions") is .Some(list) {
+        if list is .List {items} {
+            for i in 0..items.len() {
+                let r = items.get(i).clone()
+                let emoji = if json_field(r,"emoji") is .Some(e) {
+                    let name = json_str(e,"name")
+                    let eid = json_str(e,"id")
+                    if eid.len() > 0u64 { "${name}:${eid}" } else { name }
+                } else { "" }
+                m.reactions.push(Reaction { emoji:emoji, count:strict_decimal(json_number(r,"count")), me:json_bool(r,"me") })
+            }
+        }
+    }
+    .Some(m)
 }
 
 pub fn Message.link(m: Message,guild: str) -> str {
