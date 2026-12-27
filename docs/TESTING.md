@@ -13,8 +13,8 @@ Branch `develop/0.14.0`; M7 candidate on top of the M6 checkpoint. Offline relea
 | `blood build --dev apps/hello -o showcase` | ok |
 | Benchmarks | 44 preserved: 35 original + 6 effectful + 3 scheduler; raw M7 runs in `docs/performance-baseline-0.14.0-m7.json`, `...-m7-effect.json`, `...-m7-scheduler.json` |
 | Standalone `blood-guild-bot` | `blood check` ok; `blood lint` 0 findings; `63/63` native tests (49 original preserved + 14 new; run 3 times); build ok |
-| Independent consumer | pending final candidate tag verification |
-| Source and Windows archives | pending final candidate archive generation and SHA-256 verification |
+| Independent consumer | `blood pkg add` from local tagged repo: 6 verified dependencies; `blood check` ok; `blood lint` 0 findings; `7/7` tests (4 dependency + 3 consumer: effectful handler/state/REST/restart, background job, effectful event + immediate guard); build ok; run exit 0 |
+| Source and Windows archives | fresh extraction verified; source archive check ok, lint 0 findings, `578/578` tests, both builds; Windows archive `bdiscord 0.14.0` and `showcase --demo` exit 0; SHA-256 checksums verified |
 
 **M7 SDK scope delivered:** additive `ClientConfig.effectful_events`/`Client.effectful_events` opt-in routing of non-interaction Gateway events to `AppHandlers.event` in effectful runs (`READY`/`RESUMED` ingested but not dispatched; event replies delivered to `/channels/<channel>/messages`; event jobs counted in `RunReport.effect` without acknowledgement counters); additive default `HandlerRuntime` ops `begin_immediate`/`end_immediate`/`immediate_active`; `HandlerRuntime.Live` blocks mutating REST methods during `AckStrategy.Immediate` handler execution before callback confirmation with `RestOutcome.NotSent` and `error: "ack_pending"`.
 

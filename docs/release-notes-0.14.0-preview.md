@@ -37,8 +37,8 @@ The bot preserves its 49 original tests and adds 14 M7 tests (63 total). See the
 | CLI and showcase builds | ok (`bdiscord 0.14.0`, `showcase`) |
 | Benchmarks | 44 preserved: 35 original + 6 effectful + 3 scheduler; raw results in `docs/performance-baseline-0.14.0-m7*.json` |
 | Standalone bot | `blood check` ok; `blood lint` 0 findings; `63/63` native tests (49 original preserved + 14 new; run 3 times); build ok |
-| Independent consumer | pending final candidate tag verification |
-| Source and Windows archives | pending final candidate archive generation and SHA-256 verification |
+| Independent consumer | `blood pkg add` from local tagged repo: 6 verified dependencies; `blood check` ok; `blood lint` 0 findings; `7/7` tests (4 dependency + 3 consumer: effectful handler/state/REST/restart, background job, effectful event + immediate guard); build ok; run exit 0 |
+| Source and Windows archives | fresh extraction verified; source archive check ok, lint 0 findings, `578/578` tests, both builds; Windows archive `bdiscord 0.14.0` and `showcase --demo` exit 0; SHA-256 checksums verified |
 
 ### M7 SDK tests
 
