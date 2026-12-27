@@ -9,7 +9,15 @@ The 0.9.0 preview routes Gateway deliveries through Client.dispatch_at with a Di
 | `worker_limits.blood` | Shared per-run cooldowns with no lock held across network calls |
 | `client.blood` | `Client` (routes, prefix, intents), `Event`, `Reply`, dispatch, slash metadata |
 | `gateway.blood` | WebSocket session: identify/resume, heartbeat, reconnect decisions, built-in handlers |
+| `transport.blood` | Injectable `GatewayTransport` service and `GatewayTransport.Live` (`http.WsConn`) layer; mutex held only around connection slots |
+| `session.blood` | Deterministic `GatewaySession` state machine and `RunReport` (including identifier-free `diagnostics_json`) |
 | `workers.blood` | Bounded acknowledgement and delivery workers (channels) |
+| `automod.blood` | AutoModeration models, builders, constants and REST endpoints |
+| `guild_settings.blood` | Welcome screen, widgets, vanity URL, templates, onboarding, integrations and incidents |
+| `stage_soundboard.blood` | Stage instances, soundboard sounds, application emojis and sticker packs |
+| `monetization.blood` | Entitlements, SKUs and subscriptions |
+| `channels.blood` | Channel extras: computed member/role permissions, voice status, channel following and Group DM recipients |
+| `audit.blood` | Typed audit-log parsing using borrowed JSON views |
 | `discord.blood` | REST transport, JSON helpers, payload builders, `slash_commands_json` |
 | `ratelimit.blood` | Rate-limit header parsing, fractional delays, jittered backoff |
 | `api.blood` | `Rest` facade (send/edit/delete/react, `get_cached`), `Client.register`, `Client.start` |

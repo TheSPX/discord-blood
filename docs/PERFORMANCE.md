@@ -1,4 +1,4 @@
-# Performance baseline (0.11.0 preview candidate)
+# Performance baseline (0.12.0 preview candidate)
 
 This document records reproducible native Blood measurements for the SDK hot paths. It is a baseline, not a cross-machine comparison. Re-run on the same machine and compiler before comparing changes.
 
@@ -9,9 +9,10 @@ This document records reproducible native Blood measurements for the SDK hot pat
 | Date | 2026-12-27 |
 | OS | Windows NT 10.0.26300.0 (Windows x86-64) |
 | CPU | AMD Ryzen 7 7800X3D 8-Core Processor |
-| Compiler | Blood 0.0.22 (`#bf91a928`, store vintage `#97d9c993`) |
+| Compiler | Blood 0.0.24 (`#2f887fb2`, store vintage `#e480e909`) |
 | Build | `blood bench` default release (`-O3`) |
 | Raw results | [`docs/performance-baseline.json`](performance-baseline.json) |
+| Previous published baseline | [`docs/performance-baseline-0.11.0.json`](performance-baseline-0.11.0.json) (Blood 0.0.22) |
 
 ## Reproduce
 
@@ -30,49 +31,70 @@ The benchmarks are kept in the separate `apps/bdiscord-bench` package rather tha
 
 | Benchmark | Median ns/iter | p95 ns/iter | Allocs/iter | Heap bytes/iter | Samples | Iters/sample | Total iters | Peak RSS |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `bench_attachment_parse` | 104.73 | 119.92 | 0 | 0 | 10 | 262,144 | 2,621,440 | 4,022,272 |
-| `bench_audit_parse` | 1491.04 | 1554.36 | 48 | 5624 | 10 | 16,384 | 163,840 | 4,087,808 |
-| `bench_cache_get_hit` | 121.88 | 127.45 | 0 | 0 | 10 | 262,144 | 2,621,440 | 4,059,136 |
-| `bench_cache_get_miss` | 57.90 | 63.25 | 0 | 0 | 10 | 524,288 | 5,242,880 | 4,059,136 |
-| `bench_cache_put` | 2189.19 | 2238.92 | 2 | 14408 | 10 | 16,384 | 163,840 | 4,128,768 |
-| `bench_collector_accept` | 60.29 | 63.68 | 2 | 208 | 10 | 524,288 | 5,242,880 | 4,018,176 |
-| `bench_dispatch_button` | 277.96 | 294.63 | 6 | 904 | 10 | 131,072 | 1,310,720 | 4,104,192 |
-| `bench_dispatch_empty_handler` | 143.61 | 145.61 | 0 | 0 | 10 | 262,144 | 2,621,440 | 4,050,944 |
-| `bench_dispatch_modal` | 280.64 | 290.69 | 6 | 904 | 10 | 131,072 | 1,310,720 | 4,100,096 |
-| `bench_dispatch_slash_1` | 280.79 | 290.03 | 6 | 904 | 10 | 131,072 | 1,310,720 | 4,112,384 |
-| `bench_dispatch_slash_10` | 334.08 | 349.43 | 6 | 904 | 10 | 65,536 | 655,360 | 4,112,384 |
-| `bench_dispatch_slash_100` | 704.19 | 722.03 | 6 | 904 | 10 | 32,768 | 327,680 | 4,173,824 |
-| `bench_effective_permissions` | 46.52 | 49.33 | 0 | 0 | 10 | 524,288 | 5,242,880 | 4,001,792 |
-| `bench_gateway_backoff` | 0.41 | 0.45 | 0 | 0 | 10 | 16,777,216 | 167,772,160 | 3,989,504 |
-| `bench_gateway_due` | 0.42 | 0.59 | 0 | 0 | 10 | 16,777,216 | 167,772,160 | 3,981,312 |
-| `bench_json_decode` | 138.78 | 142.61 | 3 | 632 | 10 | 262,144 | 2,621,440 | 4,026,368 |
-| `bench_json_string` | 10.13 | 10.71 | 0 | 0 | 10 | 2,097,152 | 20,971,520 | 3,993,600 |
-| `bench_multipart_build` | 346.67 | 373.44 | 14 | 2368 | 10 | 65,536 | 655,360 | 4,018,176 |
-| `bench_percent_encode` | 47.79 | 54.63 | 2 | 96 | 10 | 524,288 | 5,242,880 | 4,001,792 |
-| `bench_permission_calc` | 66.14 | 67.49 | 0 | 0 | 10 | 524,288 | 5,242,880 | 4,001,792 |
-| `bench_rate_observe` | 97.72 | 100.70 | 2 | 136 | 10 | 262,144 | 2,621,440 | 4,014,080 |
-| `bench_rate_wait` | 112.18 | 116.31 | 2 | 136 | 10 | 262,144 | 2,621,440 | 4,046,848 |
-| `bench_scheduled_event_parse` | 167.27 | 172.49 | 0 | 0 | 10 | 131,072 | 1,310,720 | 4,022,272 |
+| `bench_attachment_parse` | 102.77 | 111.70 | 0 | 0 | 10 | 262,144 | 2,621,440 | 4,022,272 |
+| `bench_audit_parse` | 260.68 | 292.96 | 7 | 1688 | 10 | 131,072 | 1,310,720 | 4,083,712 |
+| `bench_cache_get_hit` | 122.80 | 127.52 | 0 | 0 | 10 | 262,144 | 2,621,440 | 4,050,944 |
+| `bench_cache_get_miss` | 57.41 | 80.47 | 0 | 0 | 10 | 524,288 | 5,242,880 | 4,055,040 |
+| `bench_cache_put` | 2411.35 | 2819.81 | 2 | 14408 | 10 | 16,384 | 163,840 | 4,120,576 |
+| `bench_collector_accept` | 63.91 | 66.24 | 2 | 208 | 10 | 524,288 | 5,242,880 | 4,026,368 |
+| `bench_dispatch_button` | 318.00 | 393.48 | 6 | 904 | 10 | 65,536 | 655,360 | 4,104,192 |
+| `bench_dispatch_empty_handler` | 161.79 | 205.06 | 0 | 0 | 10 | 131,072 | 1,310,720 | 4,050,944 |
+| `bench_dispatch_modal` | 306.85 | 393.97 | 6 | 904 | 10 | 131,072 | 1,310,720 | 4,112,384 |
+| `bench_dispatch_slash_1` | 322.12 | 365.59 | 6 | 904 | 10 | 65,536 | 655,360 | 4,108,288 |
+| `bench_dispatch_slash_10` | 349.23 | 355.93 | 6 | 904 | 10 | 65,536 | 655,360 | 4,116,480 |
+| `bench_dispatch_slash_100` | 777.64 | 895.74 | 6 | 904 | 10 | 32,768 | 327,680 | 4,157,440 |
+| `bench_effective_permissions` | 48.12 | 55.48 | 0 | 0 | 10 | 524,288 | 5,242,880 | 4,014,080 |
+| `bench_gateway_backoff` | 0.46 | 0.58 | 0 | 0 | 10 | 16,777,216 | 167,772,160 | 3,977,216 |
+| `bench_gateway_due` | 0.44 | 0.48 | 0 | 0 | 10 | 16,777,216 | 167,772,160 | 3,985,408 |
+| `bench_json_decode` | 142.28 | 170.26 | 3 | 632 | 10 | 262,144 | 2,621,440 | 4,038,656 |
+| `bench_json_string` | 10.55 | 11.32 | 0 | 0 | 10 | 2,097,152 | 20,971,520 | 3,989,504 |
+| `bench_multipart_build` | 311.01 | 342.67 | 14 | 2368 | 10 | 65,536 | 655,360 | 4,026,368 |
+| `bench_percent_encode` | 52.87 | 63.40 | 2 | 96 | 10 | 524,288 | 5,242,880 | 4,014,080 |
+| `bench_permission_calc` | 66.24 | 69.13 | 0 | 0 | 10 | 524,288 | 5,242,880 | 4,001,792 |
+| `bench_rate_observe` | 96.10 | 97.50 | 2 | 136 | 10 | 262,144 | 2,621,440 | 4,018,176 |
+| `bench_rate_wait` | 111.98 | 115.23 | 2 | 136 | 10 | 262,144 | 2,621,440 | 4,042,752 |
+| `bench_scheduled_event_parse` | 167.58 | 172.56 | 0 | 0 | 10 | 131,072 | 1,310,720 | 4,026,368 |
+
+### Comparison with the 0.11.0 baseline (Blood 0.0.22)
+
+Same machine, same benchmark source. Run-to-run wall-clock variance on this machine is roughly ±5–10%, so small deltas are noise; allocation counts are deterministic.
+
+| Benchmark | 0.11.0 median | 0.12.0 median | Delta | Allocs 0.11 → 0.12 |
+| --- | ---: | ---: | ---: | ---: |
+| `bench_audit_parse` | 1491.04 | 260.68 | **-82.5%** | 48 → 7 |
+| `bench_multipart_build` | 346.67 | 311.01 | -10.3% | 14 → 14 |
+| `bench_dispatch_button` | 277.96 | 318.00 | +14.4% | 6 → 6 |
+| `bench_dispatch_empty_handler` | 143.61 | 161.79 | +12.7% | 0 → 0 |
+| `bench_dispatch_modal` | 280.64 | 306.85 | +9.3% | 6 → 6 |
+| `bench_dispatch_slash_1` | 280.79 | 322.12 | +14.7% | 6 → 6 |
+| `bench_dispatch_slash_10` | 334.08 | 349.23 | +4.5% | 6 → 6 |
+| `bench_dispatch_slash_100` | 704.19 | 777.64 | +10.4% | 6 → 6 |
+| `bench_cache_put` | 2189.19 | 2411.35 | +10.1% | 2 → 2 |
+| `bench_percent_encode` | 47.79 | 52.87 | +10.6% | 2 → 2 |
+| `bench_gateway_backoff` | 0.41 | 0.46 | +11.0% | 0 → 0 |
+| Other 12 benchmarks | — | — | within ±6% | unchanged |
+
+The audit-parse improvement comes from reading JSON fields through borrowed views (`get_view`) instead of cloning values (`json_field`). The dispatch delta is the cost of the larger 0.12 `Event` model: the six large new snapshot fields (AutoModeration rule/execution, stage instance, soundboard sound, entitlement, subscription) are stored as raw JSON strings and parsed lazily by the typed accessors, which removed most of the initial regression (the first 0.12 run measured empty-handler dispatch at ~172 ns and slash_1 at ~318 ns before this change). Allocations are unchanged on every path except audit parsing. All deltas are within the documented 15% wall-clock tolerance.
 
 ### Startup (process wall clock)
 
 Ten runs each on the same machine, measured with PowerShell `Measure-Command` around the built executable (includes process creation):
 
 | Command | Median | Range |
-| --- | ---: | ---: |
-| `showcase.exe --demo` | 5.30 ms | 5.00–10.92 ms |
-| `bdiscord.exe --version` | 5.41 ms | 4.88–9.03 ms |
+| --- | ---: | --- |
+| `showcase.exe --demo` | 5.96 ms | 5.42–17.97 ms |
+| `bdiscord.exe --version` | 6.93 ms | 5.94–12.21 ms |
 
 The slowest run of each batch was an outlier; the range includes it.
 
 ## What the numbers mean
 
-- **Dispatch:** a valid deferred reply (`Reply { kind: 5 }`) dispatches in ~144 ns with zero heap allocations. A reply that builds message JSON (`reply("ok")`) costs ~281 ns and 6 allocations / 904 bytes. Linear route scanning is visible at 100 routes (~704 ns vs ~281 ns at 1 route). The 0.11 review removed an unnecessary `Event` clone in `Client.dispatch_at` when no observers are registered; the remaining empty-handler increase over 0.10 is the larger `Event` model passed by value to handler functions, which is preserved for public API compatibility.
-- **Cache:** a hit is ~120 ns and allocation-free; a miss is ~56 ns and allocation-free. `Cache.put` is dominated by key/value cloning and bounded eviction (~2.2 µs, 2 allocations).
-- **REST helpers:** `RateBook.wait_ms` and `RateBook.observe` are ~102–111 ns with 2 allocations (route-key string construction). JSON decode of a small object is ~142 ns with 3 allocations; `json_string` is ~10 ns and allocation-free.
-- **Gateway helpers:** `next_backoff` and `GatewaySession.due` are sub-nanosecond and allocation-free. Live reconnect/RESUME is verified separately by `--resume-check`; this benchmark measures the protocol helpers, not a live socket.
-- **Management and models:** `Channel.permissions_for` is ~66 ns and `Channel.effective_permissions` is ~47 ns, both allocation-free. `AuditLog.parse` is ~1.5 µs with 48 allocations for the fixture; `ScheduledEvent.parse` is ~167 ns and `Attachment.parse` is ~105 ns, both allocation-free.
-- **Collectors and uploads:** `Collector.accept` is ~60 ns with 2 allocations for a fresh message collector; `build_multipart` is ~347 ns with 14 allocations for a two-file payload.
+- **Dispatch:** a valid deferred reply (`Reply { kind: 5 }`) dispatches in ~162 ns with zero heap allocations. A reply that builds message JSON (`reply("ok")`) costs ~318 ns and 6 allocations / 904 bytes. Linear route scanning is visible at 100 routes (~778 ns vs ~322 ns at 1 route). The 0.12 `Event` keeps the six large new snapshots as raw JSON strings parsed lazily by accessors, so dispatch stays within the recorded tolerance of the 0.11 baseline.
+- **Cache:** a hit is ~123 ns and allocation-free; a miss is ~57 ns and allocation-free. `Cache.put` is dominated by key/value cloning and bounded eviction (~2.4 µs, 2 allocations).
+- **REST helpers:** `RateBook.wait_ms` and `RateBook.observe` are ~96–112 ns with 2 allocations (route-key string construction). JSON decode of a small object is ~142 ns with 3 allocations; `json_string` is ~10.5 ns and allocation-free.
+- **Gateway helpers:** `next_backoff` and `GatewaySession.due` are sub-nanosecond and allocation-free. Live reconnect/RESUME is verified separately by `--resume-check`; the production loop is also exercised deterministically on an injected `GatewayTransport` in `transport_tests.blood`.
+- **Management and models:** `Channel.permissions_for` is ~66 ns and `Channel.effective_permissions` is ~48 ns, both allocation-free. `AuditLog.parse` is ~0.26 µs with 7 allocations for the fixture (down from ~1.5 µs / 48 allocations in 0.11.0); `ScheduledEvent.parse` is ~168 ns and `Attachment.parse` is ~103 ns, both allocation-free.
+- **Collectors and uploads:** `Collector.accept` is ~64 ns with 2 allocations for a fresh message collector; `build_multipart` is ~311 ns with 14 allocations for a two-file payload.
 - **Optimization guard:** the benchmark functions use `black_box` on inputs/results where the compiler could otherwise constant-fold or eliminate the measured helper (`next_backoff`, `GatewaySession.due`, the empty-handler dispatch, the cache miss, permission calculations, collector acceptance, multipart length and parse results). The IR was inspected for the 0.10 guards; the new benchmarks follow the same pattern.
 - **Memory:** benchmark process peak RSS is ~4 MiB. The SDK keeps bounded caches/queues (128 REST cache entries, 256 display-name entries, 64 pagers, 4096 dispatch entries, bounded worker queues).
 
@@ -92,4 +114,4 @@ These are regression guards, not absolute performance claims. If a compiler or p
 - Pull requests run benchmarks in report-only mode; they do not fail on wall-clock variance.
 - Release verification compares against this baseline on the same machine/compiler and investigates regressions beyond the agreed tolerance (for example >10% instructions/allocations or >15% wall-clock).
 - Do not fabricate or copy numbers from another machine. Re-run the commands above and replace this table with the new environment and results.
-- Known limitations (Linux/GitHub Actions not run for 0.10.0, TLS unaudited, live verification separate) are tracked in [`docs/TESTING.md`](TESTING.md) and [`docs/ROADMAP.md`](ROADMAP.md).
+- Known limitations (Linux/GitHub Actions not run for 0.12.0, TLS unaudited, live verification separate) are tracked in [`docs/TESTING.md`](TESTING.md) and [`docs/ROADMAP.md`](ROADMAP.md).

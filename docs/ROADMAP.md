@@ -1,10 +1,28 @@
-# Discord Blood v0.10.0 Roadmap — Developer Experience & API Expansion
+# Discord Blood Roadmap — v0.12.0 Platform & Scale
 
-**Status:** `v0.10.0-preview` published; `v0.11.0-preview` release candidate prepared on branch `develop/0.11.0` (uncommitted working tree). No commits, pushes, tags or publication have been made for v0.11.0.
-**Published baseline:** `v0.10.0-preview` at `741e28dbab3924e29b8c471fe17984b1a2c7253b` (344 passing native tests).
-**Target:** `v0.11.0-preview` (release channel naming to be confirmed).
+**Status:** `v0.11.0-preview` published at `c62ad6042b7962c41b9926c817c9385c77670738` (393 passing native tests); `v0.12.0-preview` release candidate prepared on branch `develop/0.12.0`. No push, tag or publication has been made for v0.12.0.
+**Published baseline:** `v0.11.0-preview` at `c62ad6042b7962c41b9926c817c9385c77670738` (393 passing native tests, Blood 0.0.22).
+**Target:** `v0.12.0-preview` (Blood 0.0.24).
 **Prepared:** 2026-12-27.
 **Scope:** Discord Blood SDK and its Blood regression tests only. No standalone Studio application, no external runtime dependencies, no unrelated refactoring.
+
+## v0.12.0 progress record
+
+- **Branch:** `develop/0.12.0`, created from `c62ad6042b7962c41b9926c817c9385c77670738` (`v0.11.0-preview`).
+- **M0 — Blood 0.0.24 compatibility and dependency migration: completed.** Migrated toolchain and dependencies to Blood 0.0.24; `package.lock` pins `http`, `schedule`, `tls`, `tls.io` and the test-only `verify` package at the v0.0.24 release commit. Blood 0.0.22 was preserved for rollback.
+- **M1 — Blood-native production Gateway transport testing: completed.** Added `GatewayTransport`/`GatewayEvent`/`GatewayTransportError`/`GatewayTransport.Live`; the production loop runs on the injectable service; deterministic tests cover graceful close and RESUME; `verify` tests cover backoff, session-start planning, strict decimal parsing, percent encoding and character truncation.
+- **M2 — Concurrency and lifetime reliability: completed.** `GatewayTransport.Live` holds its mutex only around the connection slot, never across blocking socket operations, and aborts remaining connections on shutdown. Added `RunReport.diagnostics_json()` with identifier-free structured diagnostics.
+- **M3 — AutoModeration: completed.** Added rule/action/trigger/execution models, builders, constants, REST endpoints, gateway events, typed accessors and cache invalidation.
+- **M4 — Advanced guild management: completed.** Added welcome screen, widgets, vanity URL, guild templates, onboarding, integrations and incident actions.
+- **M5 — Stage instances and soundboard: completed.** Added stage instance and soundboard models/builders/endpoints, application emojis, sticker packs, forum `available_tags`, gateway events and accessors.
+- **M6 — Application expressions: completed.** Application emoji CRUD, sticker pack listing/lookup, emoji/sticker gateway events and forum tags.
+- **M7 — Entitlements, SKUs and subscriptions: completed.** Added models, constants, REST endpoints, monetization gateway events and accessors.
+- **M8 — File Upload modal components: completed.** `ModalBuilder.file_upload` builds type 19 inside Label (type 18) with validation; modal submissions resolve uploaded attachments through `Event.values_for`/`Event.attachments`.
+- **M9 — Remaining message and channel API coverage: completed.** Message forwards, stickers, shared client themes, attachment spoilers, expanded message parsing, channel member/role permissions, voice status, channel following, Group DM recipients and `VOICE_CHANNEL_STATUS_UPDATE`.
+- **M10 — Performance investigation and optimization: completed.** Audit parsing now uses borrowed JSON views (`bench_audit_parse` ~1.49 µs/48 allocs → ~0.26 µs/7 allocs); large new `Event` snapshots are stored as raw JSON and parsed lazily by accessors; all 23 benchmarks re-run on Blood 0.0.24 and compared with the 0.11.0 baseline.
+- **M11 — Documentation and release preparation: completed.** Updated API/MIGRATION/TESTING/PERFORMANCE/ROADMAP/README/CHANGELOG/INSTALL and added 0.12.0 release notes; prepared local source and Windows archives with SHA-256 checksums.
+- **Verification (Windows x86-64, Blood 0.0.24):** `blood check` ok; `blood lint` 0 findings; **429/429 native tests passed** (393 baseline + 36 new); 23 benchmarks; CLI and showcase builds; independent consumer verification. Linux and GitHub Actions remain unverified because the GitHub Actions billing restriction is unresolved.
+- **Deferred / separate feasibility milestones:** OAuth2 command permissions, HTTP interaction signature verification and voice/DAVE remain separate security-sensitive feasibility milestones and are not claimed as supported. Live Discord operations were not performed.
 
 ## v0.11.0 progress record
 
@@ -1864,12 +1882,13 @@ Packaging, DX foundation, context menus, modern modals (no file upload), follow-
 
 ### 11.3 v0.12.0 — Platform & Scale
 
-- Sharding supervisor / multi-process coordination (if Blood runtime supports it; otherwise documented process-local limits).
-- HTTP interactions server mode (stateless deployment) and webhook events.
-- Metrics/tracing export (structured, redacted) and optional durable state adapters (no external runtime dependency by default).
-- Plugin/extension loading only if Blood supports it; otherwise keep compile-time modules.
-- Voice feasibility: only if Blood gains Opus/MLS/DAVE/XChaCha20-Poly1305 or an optional FFI voice module is approved; otherwise remain blocked and documented.
-- Performance hardening: memory/throughput targets, startup optimization, release build tuning (`--lto`, `--opt`, PGO where useful).
+- Sharding supervisor / multi-process coordination (if Blood runtime supports it; otherwise documented process-local limits). **Status:** process-local coordination and documented limits remain; no multi-process supervisor was added.
+- HTTP interactions server mode (stateless deployment) and webhook events. **Status:** deferred; HTTP interaction signature verification remains a separate security-sensitive feasibility milestone.
+- Metrics/tracing export (structured, redacted) and optional durable state adapters (no external runtime dependency by default). **Status:** structured, identifier-free `RunReport.diagnostics_json()` added; durable state adapters deferred.
+- Plugin/extension loading only if Blood supports it; otherwise keep compile-time modules. **Status:** compile-time modules retained.
+- Voice feasibility: only if Blood gains Opus/MLS/DAVE/XChaCha20-Poly1305 or an optional FFI voice module is approved; otherwise remain blocked and documented. **Status:** remains blocked and documented; not claimed as supported.
+- Performance hardening: memory/throughput targets, startup optimization, release build tuning (`--lto`, `--opt`, PGO where useful). **Status:** audit parse optimization and lazy Event snapshots completed; benchmarks re-run on Blood 0.0.24; startup measured; no PGO/LTO tuning added.
+- **Delivered in 0.12.0 beyond the original 11.3 list:** Blood 0.0.24 migration, injectable Gateway transport, AutoModeration, advanced guild settings, stage instances/soundboard, application expressions, entitlements/SKUs/subscriptions, File Upload modal components, message forwards/stickers/themes, and remaining message/channel API coverage.
 
 ### 11.4 v1.0.0 — Stable SDK
 

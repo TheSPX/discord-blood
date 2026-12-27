@@ -90,15 +90,17 @@ pub struct Event {
     pub scheduled_event_data: Option<ScheduledEvent> = .None,
     pub voice_state_data: Option<VoiceState> = .None,
     pub presence_data: Option<Presence> = .None,
-    pub automod_rule_data: Option<AutoModerationRule> = .None,
-    pub automod_execution_data: Option<AutoModerationActionExecution> = .None,
-    pub stage_instance_data: Option<StageInstance> = .None,
-    pub soundboard_sound_data: Option<SoundboardSound> = .None,
+    /// Raw JSON snapshots for the large 0.12 event models, parsed lazily by the accessors so
+    /// `Event` stays small when passed to handlers. Empty when the event carries no snapshot.
+    pub automod_rule_data: str = "",
+    pub automod_execution_data: str = "",
+    pub stage_instance_data: str = "",
+    pub soundboard_sound_data: str = "",
     pub soundboard_sounds_data: Vec<SoundboardSound> = [],
     pub emojis_data: Vec<Emoji> = [],
     pub stickers_data: Vec<Sticker> = [],
-    pub entitlement_data: Option<Entitlement> = .None,
-    pub subscription_data: Option<Subscription> = .None,
+    pub entitlement_data: str = "",
+    pub subscription_data: str = "",
     pub attachments_data: Vec<Attachment> = [],
 }
 
@@ -133,15 +135,39 @@ pub fn Event.ban(e: Event) -> Option<Ban> { e.ban_data.clone() }
 pub fn Event.scheduled_event(e: Event) -> Option<ScheduledEvent> { e.scheduled_event_data.clone() }
 pub fn Event.voice_state(e: Event) -> Option<VoiceState> { e.voice_state_data.clone() }
 pub fn Event.presence(e: Event) -> Option<Presence> { e.presence_data.clone() }
-pub fn Event.automod_rule(e: Event) -> Option<AutoModerationRule> { e.automod_rule_data.clone() }
-pub fn Event.automod_execution(e: Event) -> Option<AutoModerationActionExecution> { e.automod_execution_data.clone() }
-pub fn Event.stage_instance(e: Event) -> Option<StageInstance> { e.stage_instance_data.clone() }
-pub fn Event.soundboard_sound(e: Event) -> Option<SoundboardSound> { e.soundboard_sound_data.clone() }
+pub fn Event.automod_rule(e: Event) -> Option<AutoModerationRule> {
+    if e.automod_rule_data.len() == 0u64 { return .None }
+    let .Ok(d) = decode_json(e.automod_rule_data) else { return .None }
+    AutoModerationRule.parse(d)
+}
+pub fn Event.automod_execution(e: Event) -> Option<AutoModerationActionExecution> {
+    if e.automod_execution_data.len() == 0u64 { return .None }
+    let .Ok(d) = decode_json(e.automod_execution_data) else { return .None }
+    AutoModerationActionExecution.parse(d)
+}
+pub fn Event.stage_instance(e: Event) -> Option<StageInstance> {
+    if e.stage_instance_data.len() == 0u64 { return .None }
+    let .Ok(d) = decode_json(e.stage_instance_data) else { return .None }
+    StageInstance.parse(d)
+}
+pub fn Event.soundboard_sound(e: Event) -> Option<SoundboardSound> {
+    if e.soundboard_sound_data.len() == 0u64 { return .None }
+    let .Ok(d) = decode_json(e.soundboard_sound_data) else { return .None }
+    SoundboardSound.parse(d)
+}
 pub fn Event.soundboard_sounds(e: Event) -> Vec<SoundboardSound> { e.soundboard_sounds_data.clone() }
 pub fn Event.emojis(e: Event) -> Vec<Emoji> { e.emojis_data.clone() }
 pub fn Event.stickers(e: Event) -> Vec<Sticker> { e.stickers_data.clone() }
-pub fn Event.entitlement(e: Event) -> Option<Entitlement> { e.entitlement_data.clone() }
-pub fn Event.subscription(e: Event) -> Option<Subscription> { e.subscription_data.clone() }
+pub fn Event.entitlement(e: Event) -> Option<Entitlement> {
+    if e.entitlement_data.len() == 0u64 { return .None }
+    let .Ok(d) = decode_json(e.entitlement_data) else { return .None }
+    Entitlement.parse(d)
+}
+pub fn Event.subscription(e: Event) -> Option<Subscription> {
+    if e.subscription_data.len() == 0u64 { return .None }
+    let .Ok(d) = decode_json(e.subscription_data) else { return .None }
+    Subscription.parse(d)
+}
 pub fn Event.attachments(e: Event) -> Vec<Attachment> { e.attachments_data.clone() }
 
 /// One follow-up message sent after an interaction response. `data` is complete
@@ -587,22 +613,22 @@ pub fn event_from(t: str, d: std.json.Value, prefix: str) -> Option<Event> {
     } else if t == "AUTO_MODERATION_RULE_CREATE" || t == "AUTO_MODERATION_RULE_UPDATE" || t == "AUTO_MODERATION_RULE_DELETE" {
         e.guild = json_str(d,"guild_id")
         e.id = json_str(d,"id")
-        e.automod_rule_data = AutoModerationRule.parse(d)
+        e.automod_rule_data = d.encode()
     } else if t == "AUTO_MODERATION_ACTION_EXECUTION" {
         e.guild = json_str(d,"guild_id")
         e.id = json_str(d,"rule_id")
         e.user_id = json_str(d,"user_id")
         e.channel = json_str(d,"channel_id")
-        e.automod_execution_data = AutoModerationActionExecution.parse(d)
+        e.automod_execution_data = d.encode()
     } else if t == "STAGE_INSTANCE_CREATE" || t == "STAGE_INSTANCE_UPDATE" || t == "STAGE_INSTANCE_DELETE" {
         e.guild = json_str(d,"guild_id")
         e.channel = json_str(d,"channel_id")
         e.id = json_str(d,"id")
-        e.stage_instance_data = StageInstance.parse(d)
+        e.stage_instance_data = d.encode()
     } else if t == "GUILD_SOUNDBOARD_SOUND_CREATE" || t == "GUILD_SOUNDBOARD_SOUND_UPDATE" {
         e.guild = json_str(d,"guild_id")
         e.id = json_str(d,"sound_id")
-        e.soundboard_sound_data = SoundboardSound.parse(d)
+        e.soundboard_sound_data = d.encode()
     } else if t == "GUILD_SOUNDBOARD_SOUND_DELETE" {
         e.guild = json_str(d,"guild_id")
         e.id = json_str(d,"sound_id")
@@ -637,11 +663,11 @@ pub fn event_from(t: str, d: std.json.Value, prefix: str) -> Option<Event> {
         e.id = json_str(d,"id")
         e.user_id = json_str(d,"user_id")
         e.guild = json_str(d,"guild_id")
-        e.entitlement_data = Entitlement.parse(d)
+        e.entitlement_data = d.encode()
     } else if t == "SUBSCRIPTION_CREATE" || t == "SUBSCRIPTION_UPDATE" || t == "SUBSCRIPTION_DELETE" {
         e.id = json_str(d,"id")
         e.user_id = json_str(d,"user_id")
-        e.subscription_data = Subscription.parse(d)
+        e.subscription_data = d.encode()
     } else if t == "VOICE_CHANNEL_STATUS_UPDATE" {
         e.channel = json_str(d,"id")
         e.guild = json_str(d,"guild_id")
