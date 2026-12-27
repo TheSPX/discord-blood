@@ -1,4 +1,4 @@
-# Discord Blood v0.12.0-preview — Platform & Scale
+﻿# Discord Blood v0.12.0-preview â€” Platform & Scale
 
 Discord Blood is a Discord SDK and bot CLI written entirely in Blood. Version 0.12.0-preview builds on the published 0.11.0-preview release with Blood 0.0.24 compatibility, an injectable Gateway transport, AutoModeration, advanced guild settings, stage instances and soundboard, application emojis and sticker packs, entitlements/SKUs/subscriptions, message forwards/stickers/themes, File Upload modal components, remaining message/channel API coverage, and performance work.
 
@@ -60,12 +60,20 @@ Discord Blood is a Discord SDK and bot CLI written entirely in Blood. Version 0.
 - Gateway event `VOICE_CHANNEL_STATUS_UPDATE` populates `Event.channel`/`guild`/`text` and invalidates the REST cache.
 
 ### Performance investigation and optimization
-- `AuditLog.parse`/`AuditEntry.parse`/`AuditChange.parse` now read JSON fields through borrowed views instead of cloning values: `bench_audit_parse` dropped from ~1.49 µs / 48 allocations to ~0.26 µs / 7 allocations on the same machine.
+- `AuditLog.parse`/`AuditEntry.parse`/`AuditChange.parse` now read JSON fields through borrowed views instead of cloning values: `bench_audit_parse` dropped from ~1.49 Âµs / 48 allocations to ~0.26 Âµs / 7 allocations on the same machine.
 - Large 0.12 `Event` snapshots (AutoModeration rule/execution, stage instance, soundboard sound, entitlement, subscription) are stored as raw JSON strings and parsed lazily by the existing accessors, keeping `Event` small for dispatch and preserving `Event.clone()`.
 - All 23 benchmarks were re-run on Blood 0.0.24 and compared with the published 0.11.0 baseline; results are recorded in `docs/PERFORMANCE.md` and `docs/performance-baseline.json` (the 0.11.0 raw baseline is preserved as `docs/performance-baseline-0.11.0.json`).
 
+### Final engineering review fixes
+- `GroupDmRecipient` Show output now redacts `access_token` (matching `Webhook` token redaction).
+- AutoModeration keyword-preset metadata now parses numeric `presets` correctly; rule edits validate per-action metadata (timeout bounds, alert channel ids, custom message limits).
+- Raw modal validation now enforces File Upload `required`/`min_values` rules and validates `file_types` (max 10, `image`/`video`/`audio` or dot-prefixed extensions).
+- `GatewayTransport.Live` rejects connection id `0` without unsigned underflow and maps WebSocket errors to redacted detail labels (no URL, host or token).
+- `MessageSnapshot.parse` rejects non-object payloads; `Message.referenced_message` stays empty for JSON `null`.
+- Added 5 focused regression tests (434 total).
+
 ### Examples, benchmarks and docs
-- Added 36 new native tests (429 total), including `automod_tests.blood`, `guild_settings_tests.blood`, `stage_soundboard_tests.blood`, `monetization_tests.blood`, `transport_tests.blood`, `verify_tests.blood`, `message_extras_tests.blood` and `channel_extras_tests.blood`.
+- Added 41 new native tests (434 total), including `automod_tests.blood`, `guild_settings_tests.blood`, `stage_soundboard_tests.blood`, `monetization_tests.blood`, `transport_tests.blood`, `verify_tests.blood`, `message_extras_tests.blood` and `channel_extras_tests.blood`.
 - Updated `docs/API.md`, `docs/MIGRATION.md`, `docs/PERFORMANCE.md`, `docs/TESTING.md`, `docs/ROADMAP.md`, `README.md`, `CHANGELOG.md` and `docs/INSTALL.md`.
 
 ## Verification
@@ -76,7 +84,7 @@ Windows x86-64, Blood 0.0.24:
 | --- | --- |
 | `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: check` |
 | `blood lint apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: 0 lint findings` |
-| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=429 executed=429 passed=429 failed=0 skipped=0 refused=0` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=434 executed=434 passed=434 failed=0 skipped=0 refused=0` |
 | `blood bench apps/bdiscord-bench --samples 10 --min-ms 200 --json` | 23 benchmarks, exit 0 |
 | `blood build --dev apps/bdiscord-cli -o bdiscord` | ok |
 | `blood build --dev apps/hello -o showcase` | ok |
@@ -85,7 +93,7 @@ Windows x86-64, Blood 0.0.24:
 | Independent Git-package consumer | 6 verified dependencies, check ok, lint `ok: 0 lint findings`, tests 4/4, build ok, run without token exits 2 |
 | Management tour | check/build/offline run ok |
 
-The 393 v0.11.0 baseline tests remain present (0 missing); 36 new tests bring the total to 429.
+The 393 v0.11.0 baseline tests remain present (0 missing); 41 new tests bring the total to 434.
 
 **Not verified:** Linux x86-64 and GitHub Actions. The GitHub Actions billing restriction is unresolved; CI workflows were preserved but not executed. Live Discord operations were not performed. Do not treat Windows results as cross-platform verification.
 

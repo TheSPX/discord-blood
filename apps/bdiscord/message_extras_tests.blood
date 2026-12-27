@@ -30,6 +30,16 @@ test "message parse exposes references snapshots stickers themes and attachments
     assert m.referenced_message.contains("original")
 }
 
+test "message snapshot rejects non-object payloads and null references stay empty" {
+    let .Ok(bad) = decode_json(r#"{"message":null}"#) else { assert false; return }
+    assert MessageSnapshot.parse(bad) is .None
+    let .Ok(bad2) = decode_json(r#"{"message":"text"}"#) else { assert false; return }
+    assert MessageSnapshot.parse(bad2) is .None
+    let .Ok(d) = decode_json(r#"{"id":"10","channel_id":"20","author":{"id":"30"},"content":"hi","timestamp":"2026","referenced_message":null}"#) else { assert false; return }
+    let .Some(m) = Message.parse(d) else { assert false; return }
+    assert m.referenced_message == ""
+}
+
 test "message builder supports forwards stickers themes and attachment spoilers" {
     let f = MessageBuilder.new()
     f.forward("60", "70")

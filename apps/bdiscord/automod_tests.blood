@@ -31,6 +31,15 @@ test "automod rule and action execution parse from gateway payloads" {
     assert exec.action.kind == 1u64 && exec.action.custom_message == "blocked"
 }
 
+test "automod keyword preset metadata parses numeric presets" {
+    let .Ok(d) = decode_json(r#"{"id":"10","guild_id":"2","name":"Preset Filter","event_type":1,"trigger_type":4,"trigger_metadata":{"presets":[1,3,9],"allow_list":["ok"]},"actions":[{"type":1}],"enabled":true}"#) else { assert false; return }
+    let .Some(rule) = AutoModerationRule.parse(d) else { assert false; return }
+    assert rule.trigger_type == AUTOMOD_TRIGGER_KEYWORD_PRESET
+    assert rule.trigger_metadata.presets.len() == 2u64
+    assert rule.trigger_metadata.presets[0] == AUTOMOD_PRESET_PROFANITY && rule.trigger_metadata.presets[1] == AUTOMOD_PRESET_SLURS
+    assert rule.trigger_metadata.allow_list.len() == 1u64 && rule.trigger_metadata.allow_list[0] == "ok"
+}
+
 test "automod rule builder validates trigger metadata and actions" {
     let meta = AutoModerationTriggerMetadata { keyword_filter: ["cat*"], regex_patterns: ["(b|c)at"], allow_list: ["cat"] }
     let b = AutoModerationRuleBuilder.new("Keyword Filter", AUTOMOD_TRIGGER_KEYWORD, [AutoModerationAction.block_message("blocked")])
@@ -123,6 +132,15 @@ test "automod rule edit builds partial JSON and rejects invalid values" {
     let bad3 = AutoModerationRuleEdit.new()
     bad3.actions = .Some([AutoModerationAction { kind: 9u64 }])
     assert bad3.build().is_err()
+    let bad4 = AutoModerationRuleEdit.new()
+    bad4.actions = .Some([AutoModerationAction.timeout(0u64)])
+    assert bad4.build().is_err()
+    let bad5 = AutoModerationRuleEdit.new()
+    bad5.actions = .Some([AutoModerationAction.alert("")])
+    assert bad5.build().is_err()
+    let good = AutoModerationRuleEdit.new()
+    good.actions = .Some([AutoModerationAction.timeout(60u64), AutoModerationAction.alert("4")])
+    assert good.build().is_ok()
 }
 
 test "automod endpoints list get create modify delete with audit reason" {

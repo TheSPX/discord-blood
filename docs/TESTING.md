@@ -1,6 +1,6 @@
-# Testing
+﻿# Testing
 
-## 0.12.0 preview candidate — Platform & Scale (Windows x86-64)
+## 0.12.0 preview candidate â€” Platform & Scale (Windows x86-64)
 
 Windows x86-64, Blood 0.0.24, branch `develop/0.12.0` from `c62ad6042b7962c41b9926c817c9385c77670738` (`v0.11.0-preview`). This pass adds Blood 0.0.24 compatibility, an injectable Gateway transport, AutoModeration, advanced guild settings, stage instances/soundboard, application expressions, entitlements/SKUs/subscriptions, File Upload modal components, message forwards/stickers/themes, remaining message/channel API coverage and performance work.
 
@@ -8,7 +8,7 @@ Windows x86-64, Blood 0.0.24, branch `develop/0.12.0` from `c62ad6042b7962c41b99
 | --- | --- |
 | `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: check` |
 | `blood lint apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: 0 lint findings` |
-| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=429 executed=429 passed=429 failed=0 skipped=0 refused=0` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=434 executed=434 passed=434 failed=0 skipped=0 refused=0` |
 | `blood bench apps/bdiscord-bench --samples 10 --min-ms 200 --json` | 23 benchmarks, exit 0 |
 | `blood build --dev apps/bdiscord-cli -o bdiscord` | ok |
 | `blood build --dev apps/hello -o showcase` | ok |
@@ -17,13 +17,15 @@ Windows x86-64, Blood 0.0.24, branch `develop/0.12.0` from `c62ad6042b7962c41b99
 | Independent Git-package consumer | local Git repo tagged `v0.12.0-preview-candidate`; 6 verified dependencies; check ok; lint `ok: 0 lint findings`; test 4/4; build ok; run without token exits 2 |
 | Management tour | check ok; build ok; offline run exit 0 |
 
-The 393 v0.11.0 baseline tests remain present (0 missing); 36 new tests bring the total to 429. The 23 benchmarks were re-run on Blood 0.0.24; the recorded baseline is in `docs/performance-baseline.json` and `docs/PERFORMANCE.md`, with the 0.11.0 raw baseline preserved as `docs/performance-baseline-0.11.0.json`. `bench_audit_parse` improved from ~1.49 µs / 48 allocations to ~0.26 µs / 7 allocations; dispatch allocations are unchanged and wall-clock deltas are within the documented tolerance.
+The 393 v0.11.0 baseline tests remain present (0 missing); 41 new tests bring the total to 434. The 23 benchmarks were re-run on Blood 0.0.24; the recorded baseline is in `docs/performance-baseline.json` and `docs/PERFORMANCE.md`, with the 0.11.0 raw baseline preserved as `docs/performance-baseline-0.11.0.json`. `bench_audit_parse` improved from ~1.49 Âµs / 48 allocations to ~0.26 Âµs / 7 allocations; dispatch allocations are unchanged and wall-clock deltas are within the documented tolerance.
+
+Final engineering review fixes (5 new regression tests): `GroupDmRecipient` Show redacts `access_token`; AutoModeration keyword-preset parsing reads numeric presets and rule edits validate action metadata; raw modal validation enforces File Upload required/min-values and `file_types` rules; `GatewayTransport.Live` rejects id `0` without underflow and redacts WebSocket error details; `MessageSnapshot.parse` rejects non-object payloads and null `referenced_message` stays empty.
 
 **Not verified:** Linux x86-64 and GitHub Actions. The GitHub Actions billing restriction is unresolved; CI workflows were preserved but not executed. Live Discord operations were not performed. Do not treat Windows results as cross-platform verification.
 
 **Deferred / separate feasibility milestones:** OAuth2 command permissions, HTTP interaction signature verification and voice/DAVE remain separate security-sensitive feasibility milestones and are not claimed as supported. Live multi-sharding, live worker rate limits, Studio live modes and moderation remain unverified.
 
-## 0.11.0 preview candidate · Management, Events & Attachments (Windows x86-64)
+## 0.11.0 preview candidate Â· Management, Events & Attachments (Windows x86-64)
 
 Windows x86-64, Blood 0.0.22, branch `develop/0.11.0` from `741e28dbab3924e29b8c471fe17984b1a2c7253b` (`v0.10.0-preview`). This pass adds permissions/hierarchy helpers, guild/channel/member/role management, moderation and audit logs, scheduled events, expanded event models, reaction collectors, multi-file attachments, invites, emojis/stickers, channel/message utilities and thread members.
 
@@ -46,7 +48,7 @@ The 344 v0.10.0 baseline tests remain present (0 missing); 49 new tests bring th
 
 **Deferred:** scheduled-event recurrence rules, File Upload modal component, AutoMod, advanced guild settings, soundboard, stage instances, entitlements, HTTP interaction servers, command permissions requiring Bearer/OAuth2, and voice/DAVE.
 
-## 0.10.0 preview candidate · Final release gate (Windows x86-64)
+## 0.10.0 preview candidate Â· Final release gate (Windows x86-64)
 
 Final review of the release candidate found one webhook authorization defect: the transport treated every `/webhooks/` path as a token execution path, so webhook management endpoints (`GET`/`PATCH`/`DELETE /webhooks/{id}`) omitted the bot `Authorization` header. Fixed with a shared `webhook_token_path` check: only `/webhooks/{id}/{token}...` execution paths omit Authorization and accept an empty-token `Rest`; management endpoints require a bot token and send Authorization. Regression assertions were added to the existing webhook tests, so the test count remains **344**.
 
@@ -67,7 +69,7 @@ Benchmark review: IR inspection confirmed the measured calls remain in the bench
 
 **Not verified:** Linux x86-64, GitHub Actions and live Discord operations. See the milestone sections below and `docs/release-notes-0.10.0-preview.md`.
 
-## 0.10.0 preview candidate · Milestone 1 packaging (Windows x86-64)
+## 0.10.0 preview candidate Â· Milestone 1 packaging (Windows x86-64)
 
 Windows x86-64, Blood 0.0.22, branch `develop/0.10.0` from `c0ced2836e74793aa77954c91db1d0f523afe70a`. This pass separates the library (`apps/bdiscord`) from the CLI entry point (`apps/bdiscord-cli`), switches `http` to the official `.Blood` package, pins dependencies in `package.lock`, and moves the historical vendored `std`/`pkg` snapshot to `vendor/blood-6e78ffe/` (not part of the workspace build).
 
@@ -95,7 +97,7 @@ Windows x86-64, Blood 0.0.22, branch `develop/0.10.0` from `c0ced2836e74793aa779
 
 **Not verified in this pass:** Linux x86-64 and GitHub Actions. The workflow was updated for the new package structure and the independent consumer smoke test, but it has not been executed here. Do not treat the Windows results as cross-platform verification.
 
-## 0.10.0 preview candidate · Milestone 2 developer experience (Windows x86-64)
+## 0.10.0 preview candidate Â· Milestone 2 developer experience (Windows x86-64)
 
 Windows x86-64, Blood 0.0.22, branch `develop/0.10.0`. This pass adds typed client configuration/intents, deferred/follow-up/edit/delete reply helpers with worker delivery, `MessageBuilder`/`AllowedMentions`, typed `Event` accessors, complete slash option types and choices, global registration/sync, `ApiError` predicates and `CommandModule.on_failure`.
 
@@ -109,11 +111,11 @@ Windows x86-64, Blood 0.0.22, branch `develop/0.10.0`. This pass adds typed clie
 | `./bdiscord.exe --version` | `bdiscord 0.10.0` |
 | `./showcase.exe --demo` | Components V2 panel JSON |
 
-New tests: `dx_tests.blood` (5), `slash_options_tests.blood` (5), `message_builder_tests.blood` (6), `reply_followup_tests.blood` (7), `global_sync_tests.blood` (3) — 26 new tests, 303 total. The 277 baseline tests remain unchanged and pass.
+New tests: `dx_tests.blood` (5), `slash_options_tests.blood` (5), `message_builder_tests.blood` (6), `reply_followup_tests.blood` (7), `global_sync_tests.blood` (3) â€” 26 new tests, 303 total. The 277 baseline tests remain unchanged and pass.
 
 **Not verified in this pass:** Linux x86-64 and GitHub Actions. No live Discord operations were performed.
 
-## 0.10.0 preview candidate · Milestone 3 Discord API expansion (Windows x86-64)
+## 0.10.0 preview candidate Â· Milestone 3 Discord API expansion (Windows x86-64)
 
 Windows x86-64, Blood 0.0.22, branch `develop/0.10.0`. This pass adds context menu commands, modern modal controls and modal collectors, extended selects/buttons, advanced Components V2, webhooks, threads/forums, polls, reactions and application-command metadata/localization.
 
@@ -127,11 +129,11 @@ Windows x86-64, Blood 0.0.22, branch `develop/0.10.0`. This pass adds context me
 | `./bdiscord.exe --version` | `bdiscord 0.10.0` |
 | `./showcase.exe --demo` | Components V2 panel JSON |
 
-New tests: `context_menu_tests.blood` (4), `command_metadata_tests.blood` (3), `modal_components_tests.blood` (6), `modal_collector_tests.blood` (4), `panel_v2_tests.blood` (3), `webhooks_tests.blood` (5), `threads_tests.blood` (6), `polls_tests.blood` (4), `reactions_tests.blood` (2) — 37 new tests, 340 total. The 277 baseline tests and the 26 Milestone 2 tests remain passing.
+New tests: `context_menu_tests.blood` (4), `command_metadata_tests.blood` (3), `modal_components_tests.blood` (6), `modal_collector_tests.blood` (4), `panel_v2_tests.blood` (3), `webhooks_tests.blood` (5), `threads_tests.blood` (6), `polls_tests.blood` (4), `reactions_tests.blood` (2) â€” 37 new tests, 340 total. The 277 baseline tests and the 26 Milestone 2 tests remain passing.
 
 **Not verified in this pass:** Linux x86-64 and GitHub Actions. No live Discord operations were performed. Guild/member/role management and scheduled events are deferred to 0.11.0.
 
-## 0.10.0 preview candidate · Milestone 4 performance and reliability (Windows x86-64)
+## 0.10.0 preview candidate Â· Milestone 4 performance and reliability (Windows x86-64)
 
 Windows x86-64, Blood 0.0.22, branch `develop/0.10.0`. This pass adds native Blood benchmarks, a recorded baseline and `@budget` regression tests.
 
@@ -143,18 +145,18 @@ Windows x86-64, Blood 0.0.22, branch `develop/0.10.0`. This pass adds native Blo
 | `blood bench apps/bdiscord-bench --samples 10 --min-ms 200 --json` | 16 benchmarks, saved to `docs/performance-baseline.json` |
 | `blood build --dev apps/bdiscord-cli -o bdiscord` | ok |
 | `blood build --dev apps/hello -o showcase` | ok |
-| Independent Git-package consumer (final tree) | `blood pkg add` from tagged local Git repo; 5 verified dependencies; `blood check` ok; `blood build` ok; run without token → `Set DISCORD_BOT_TOKEN`, exit 2 |
+| Independent Git-package consumer (final tree) | `blood pkg add` from tagged local Git repo; 5 verified dependencies; `blood check` ok; `blood build` ok; run without token â†’ `Set DISCORD_BOT_TOKEN`, exit 2 |
 | Feature tour example (final tree) | `blood check` ok; `blood build` ok; offline run exit 0 (8 output lines) |
 
 Benchmark environment: AMD Ryzen 7 7800X3D, Windows NT 10.0.26300.0, Blood 0.0.22, `-O3`. See [PERFORMANCE.md](PERFORMANCE.md) for the full table and reproduction commands. Highlights: deferred dispatch ~127 ns/iter with 0 allocations; `reply("ok")` dispatch ~282 ns/iter with 6 allocations / 904 bytes; 100-route scan ~775 ns/iter; cache hit ~126 ns/iter allocation-free; cache miss ~59 ns/iter allocation-free; `RateBook.wait_ms` ~127 ns/iter; `json_string` ~11 ns/iter; `next_backoff` ~0.46 ns/iter; `GatewaySession.due` ~0.52 ns/iter; benchmark peak RSS ~4 MiB. Startup medians: `showcase --demo` 5.30 ms, `bdiscord --version` 5.41 ms (10 runs, process wall clock). The benchmark functions use `black_box` where the compiler could otherwise constant-fold the measured helper; the IR was inspected to confirm the measured calls remain in the loop.
 
 The benchmark functions live in the separate `apps/bdiscord-bench` package. During final consumer verification, keeping `bench.blood` inside `apps/bdiscord` caused the consumer's `blood check` to reject `std.perf.Bencher.step` (it requires the root machine capability, which a dependency cannot be granted). Moving the benchmarks to `apps/bdiscord-bench` fixed the consumer check while keeping `blood bench apps/bdiscord-bench` working. The `@budget` tests stay in `apps/bdiscord/bench_budget_tests.blood` because they do not use `Bencher`.
 
-New tests: `bench_budget_tests.blood` (4 `@budget` tests) — 344 total. The 277 baseline tests, 26 Milestone 2 tests and 37 Milestone 3 tests remain passing.
+New tests: `bench_budget_tests.blood` (4 `@budget` tests) â€” 344 total. The 277 baseline tests, 26 Milestone 2 tests and 37 Milestone 3 tests remain passing.
 
 **Not verified in this pass:** Linux x86-64 and GitHub Actions. No live Discord operations were performed.
 
-## 0.9.0 preview candidate · F-001/F-002 fixes (Windows x86-64)
+## 0.9.0 preview candidate Â· F-001/F-002 fixes (Windows x86-64)
 
 Windows x86-64, Blood 0.0.22, branch `review/0.9.0` worktree on top of `dbfc66f` (reviewed tree `25a6abcec41eccb4728305fc9cbd19b028e5f33d`). This pass applies the F-001 raw modal reply validation and the F-002 Unicode character-limit fixes, plus 17 focused Unicode regression tests in `apps/bdiscord/unicode_limits_tests.blood` (27 tests added in total since the reviewed tree).
 
@@ -173,7 +175,7 @@ Windows x86-64, Blood 0.0.22, branch `review/0.9.0` worktree on top of `dbfc66f`
 
 The F-001/F-002 changes are covered by `callback_audit_tests.blood` (4 tests), `modal_validation_tests.blood` (6 tests) and `unicode_limits_tests.blood` (17 tests). Character limits use `std.text.char_count`; intentional byte budgets (`Event.required_text` / `TextForm`, upload filenames, URLs, `truncate_chars`) remain byte-based and are asserted as such.
 
-## 0.9.0 reviewed source · Linux x86-64
+## 0.9.0 reviewed source Â· Linux x86-64
 
 The uploaded workspace based on `5f4f94e` passed 245 native tests before this review. Four additional assertions failed on that implementation. Two exposed missing outcomes for queue-full edits, one reproduced a late bucket assignment hiding 980 ms of remaining cooldown, and one caught a deferred deadline wrapping near the clock ceiling. A fifth test checks HTTP 429 accounting.
 
@@ -194,7 +196,7 @@ blood build --dev apps/hello -o showcase
 
 The Windows checks below used the same source tree. An earlier Windows run at `5f4f94e` passed check, lint and 245 native tests.
 
-## 0.9.0 reviewed source · Windows x86-64
+## 0.9.0 reviewed source Â· Windows x86-64
 
 Blood 0.0.22, commit `3d391c6`, tree `406be7360dcdafc6e45ca4dc63112a7c160a3cab`. The check, lint, native test and development build commands above also passed on Windows.
 
@@ -216,7 +218,7 @@ The CLI checks used an offline placeholder for the first two groups and removed 
 
 The public probe checks HTTPS reachability. Live Studio and production recovery remain pending on this revision. The successful live recovery record below applies to `a5824e4`. Peer confirmation of the close handshake remains unverified.
 
-## 0.9.0 preview candidate · review pass 2 (Windows x86-64)
+## 0.9.0 preview candidate Â· review pass 2 (Windows x86-64)
 
 Blood 0.0.22, Windows x64, branch `review/0.9.0` on top of the candidate (`7c71112`), the review
 fix (`a5824e4`) and the live-recovery record (`99205a0`). This pass restores the public
@@ -257,7 +259,7 @@ The live production recovery record below was produced on `a5824e4`. Gateway rec
 recovery metrics are unchanged since then; the changes here only add counters, the restored
 public wrapper and a CLI dry-run command.
 
-## 0.9.0 preview candidate · Windows x86-64 and live production recovery
+## 0.9.0 preview candidate Â· Windows x86-64 and live production recovery
 
 Blood 0.0.22, Windows x64, branch `review/0.9.0` (candidate `7c71112` plus the review fix
 `a5824e4`). `blood check` passed, `blood lint` reported 0 findings and the native suite executed
@@ -278,7 +280,7 @@ Blood 0.0.22, Windows x64, branch `review/0.9.0` (candidate `7c71112` plus the r
 | `./showcase.exe --probe` | `Gateway probe HTTP 200` |
 | `--studio`, `--studio-plan`, `--resume-check` without credentials | exit 2 |
 
-### Live production recovery (RESUME) — PASS
+### Live production recovery (RESUME) â€” PASS
 
 Run with an isolated test bot and no other listener through a local hidden-input launcher
 (`showcase.exe --resume-check`, shipped `listen_loop`, commit `a5824e4`). Sanitized counters:
@@ -310,7 +312,7 @@ remains **UNVERIFIED**: `http.WsConn.close` returns no status.
 Not verified live in 0.9: multi-sharding, live worker rate limits, the Studio live modes
 (`--studio`, `--studio-plan`) and moderation paths.
 
-## 0.9.0 candidate · Linux x86-64
+## 0.9.0 candidate Â· Linux x86-64
 
 Blood 0.0.22 on fresh source copies. Check passed, lint reported zero findings, and the native suite executed 226 tests with 226 passes, zero skips, refusals or failures. The previous 206 cases remain, with the worker test fixtures updated for the shared provider. Both development builds succeeded. The CLI reports 0.9.0.
 
@@ -331,7 +333,7 @@ Studio, extension, workshop, schedule and original showcase demo outputs parsed 
 The public probe failed at DNS before HTTP. This Linux record claims no authenticated tests, Windows builds or production-loop reconnect results; see the Windows and live production recovery record above. All Windows and Discord records below refer to earlier versions. See [how to verify recovery](STUDIO.md).
 
 
-## 0.8.0 preview candidate · Windows x86-64 (review verification)
+## 0.8.0 preview candidate Â· Windows x86-64 (review verification)
 
 Blood 0.0.22, Windows x64, branch `review/0.8.0`. Check passed, zero lint findings, 206 native
 tests passed with zero failed, skipped or refused (150 from 0.7.0, 21 from the 0.8.0 candidate,
@@ -422,7 +424,7 @@ one-hop `http.Client` layer over `http.Client.Stub`, every declaration `priv`). 
 files are not part of a production build: `blood build` ignores them while `blood check` and
 `blood test` cover them. The vendored `pkg/http` is unchanged.
 
-## 0.8.0 preview candidate · Windows x86-64 live verification (automated)
+## 0.8.0 preview candidate Â· Windows x86-64 live verification (automated)
 
 Run 2026-12-25 with a dedicated test bot in a dedicated test guild through a temporary Blood-only
 harness kept outside the repository (hidden token input, token never stored; guild, category and
@@ -456,7 +458,7 @@ Distinctions that matter:
   only that a 1000 close frame was requested (`RunReport.close = close_requested`). Exit code 0
   covers the required checks; the UNVERIFIED line is an optional diagnostic.
 
-## 0.8.0 preview candidate · Windows x86-64 interactive workshop verification
+## 0.8.0 preview candidate Â· Windows x86-64 interactive workshop verification
 
 Run 2026-12-25 after the automated run, with the same dedicated test bot and guild, through the
 temporary workshop launcher kept outside the repository (hidden token input, token never stored;
@@ -484,7 +486,7 @@ the pre-dispatch filter are not part of the repository.
 Not verified live: production-loop reconnection and RESUME, multi-sharding, the repository
 showcase registration path (`--workshop-register`), moderation and upload paths.
 
-## 0.8.0 preview candidate · Linux x86-64 (independent review)
+## 0.8.0 preview candidate Â· Linux x86-64 (independent review)
 
 Blood 0.0.22 and Clang 19. The reviewed source at `d41a1e4` passed 183 native tests on that host;
 after the two fixes it passed 186. Check and lint passed. The original Linux applications built
@@ -494,7 +496,7 @@ demo-derived embed, read it back, edited it and verified the edit. No authentica
 Gateway session, command registration, moderation action, live scheduler, button interaction or
 reconnect test took place.
 
-## 0.8.0 preview candidate · Linux x86-64
+## 0.8.0 preview candidate Â· Linux x86-64
 
 Blood 0.0.22, Clang 19. Check passed, zero lint findings, 171 native tests passed including the original 150. Both development builds succeeded. CLI help and the JSON output from --demo, --workshop-schema, --workshop-demo and --schedule-demo were checked. Shard plans 4 2 2, 4 2 4 and 2 1 1 produced two, four and one row respectively. Without credentials --sync-plan, --sync-changes, --workshop, --workshop-register and --smoke exited with code 2.
 
@@ -502,7 +504,7 @@ The new tests cover module collisions, observer removal, permissions, autocomple
 
 The public probe stopped at DNS resolution on that host. Windows, authenticated interactions, actual guild writes, reconnect and RESUME remained unverified on that host; the Windows live record above applies to the named run only. The earlier results below apply only to their named versions.
 
-## 0.7.0 · Windows x86-64 (release verification)
+## 0.7.0 Â· Windows x86-64 (release verification)
 
 Blood 0.0.22, Windows x64, branch `review/0.7.0`.
 
@@ -552,7 +554,7 @@ below.
 GitHub Actions did not run for this commit (account billing lock); the same commands pass locally
 as recorded above.
 
-## 0.7.0 · Windows x86-64 (review fixes)
+## 0.7.0 Â· Windows x86-64 (review fixes)
 
 Blood 0.0.22, Windows x64. `blood check` passed, `blood lint` reported 0 findings, `blood test
 --engine native` executed 140 tests with 140 passed and zero failed, skipped or refused (131 from
@@ -579,7 +581,7 @@ Review fixes covered by new tests (9):
   when no local direct deadline would be shadowed; `Rest.adopt` merges instead of replacing and
   needs the clock.
 
-## 0.7.0 · Windows x86-64 (final stabilization pass)
+## 0.7.0 Â· Windows x86-64 (final stabilization pass)
 
 Blood 0.0.22, Windows x64. `blood check` passed, `blood lint` reported 0 findings, `blood test
 --engine native` executed 150 tests: 150 passed, zero failed, skipped or refused (146 from the
@@ -606,7 +608,7 @@ Final stabilization fixes covered by new tests (4):
   mapping, and genuinely active cooldowns are preserved (later incoming deadline wins, shorter is
   ignored).
 
-## 0.7.0 · Windows x86-64 (second review pass)
+## 0.7.0 Â· Windows x86-64 (second review pass)
 
 Blood 0.0.22, Windows x64. `blood check` passed, `blood lint` reported 0 findings, `blood test
 --engine native` executed 146 tests: 146 passed, zero failed, skipped or refused (140 from the
@@ -631,7 +633,7 @@ Second review fixes covered by new tests (6):
   deadlines and elapsed global deadlines, and never evicts an active local mapping or cooldown
   from a full cache.
 
-## 0.7.0 · Windows x86-64 (maintenance pass)
+## 0.7.0 Â· Windows x86-64 (maintenance pass)
 
 Blood 0.0.22, Windows x64. `blood check` passed, `blood lint` reported 0 findings, `blood test
 --engine native` executed 131 tests with 131 passed and zero failed, skipped or refused (109
@@ -672,13 +674,13 @@ WebSocket transport is still exercised only by the wire tests; blocking channel 
 (`acquire_identify`, `refresh_gate`, `gate_may_retry`) need VM fibers and are covered only through
 their pure `StartGate` counterparts.
 
-## 0.7.0 · Linux x86-64
+## 0.7.0 Â· Linux x86-64
 
 Blood 0.0.22 and Clang 19. Check passed, lint reported zero findings, and 109 native tests passed with no skips or refusals. Both development builds succeeded. The CLI help, JSON demo and offline plans for 4 shards with budgets of 2 and 4 succeeded. The automatic launcher rejected a missing token.
 
 The public HTTPS probe stopped at DNS resolution in the build environment. No authenticated sessions were started. The wire test sends an HTTP upgrade and fragmented frames through the native WebSocket parser in memory. It does not run the live socket loop. Windows builds, actual Discord command registration, multi-shard operation, uploads and audit access still require separate verification.
 
-## 0.7.0 · Windows x86-64
+## 0.7.0 Â· Windows x86-64
 
 Blood 0.0.22, Windows x64. `blood check apps/bdiscord apps/hello` passed, `blood lint` reported zero
 findings, `blood test --engine native apps/bdiscord apps/hello` executed 111 tests with 111 passed and
@@ -702,13 +704,13 @@ Defect found during review and fixed: `StartGate.new` built zero concurrency slo
 least one bucket; `start gate treats zero concurrency as one bucket` and
 `gateway opcodes reject strings and negative numbers` are the two regression tests.
 
-## 0.6.1 preview candidate · Linux x86-64
+## 0.6.1 preview candidate Â· Linux x86-64
 
 Blood 0.0.22 and Clang 19. Type check passed, lint reported zero findings, and all 98 native tests passed with none skipped or refused. Both development builds succeeded. CLI help, the offline Components V2 demo and the 4/2/2 shard plan ran. The previous source passed 89 tests. Nine new tests cover interaction validation, permission context, expiration, cache refresh and retry behavior. Two previous tests now expect cache invalidation on new messages and READY.
 
 The native public Gateway probe reported a DNS failure. Host name resolution also failed in the test environment. A separate REST client verified bot identity, channel scope, cursor pagination and sending, editing and reading back a version of the demo panel with disabled buttons. This does not establish live native Gateway or interaction behavior.
 
-## 0.6.1 preview candidate · Windows x86-64
+## 0.6.1 preview candidate Â· Windows x86-64
 
 Blood 0.0.22, Windows x64. `blood check apps/bdiscord apps/hello` passed, `blood lint` reported zero
 findings, `blood test --engine native apps/bdiscord apps/hello` executed 98 tests with 98 passed and
@@ -729,7 +731,7 @@ cache lifetime, not CPU: a client that syncs before each cached read in a busy c
 often (documented in MIGRATION.md).
 
 
-## 0.6.0 preview · Windows x86-64
+## 0.6.0 preview Â· Windows x86-64
 
 Blood 0.0.22, Windows x64. `blood check apps/bdiscord apps/hello` passed, `blood lint` reported
 zero findings, `blood test --engine native apps/bdiscord apps/hello` executed 89 tests with 89
@@ -765,7 +767,7 @@ functions (`enqueue`, `respond`, `work`, `callbacks`, `rest_call_nowait`) rather
 socket. Shard session-start coordination is a deterministic planner; each process still runs one
 shard and the operator schedules them.
 
-## 0.5.0 preview · Linux x86-64
+## 0.5.0 preview Â· Linux x86-64
 
 ## 0.4.0 preview verification
 
@@ -782,11 +784,11 @@ blood test --engine native apps/bdiscord apps/hello
 
 Previous 0.3.0 result on Windows x86-64, Blood 0.0.22: **42 passed, 0 failed, 0 skipped, 0 refused**.
 
-- `bdiscord_tests.blood` — payloads, JSON helpers, rate limits, permissions, purge, gateway
+- `bdiscord_tests.blood` â€” payloads, JSON helpers, rate limits, permissions, purge, gateway
   decisions, slash commands.
-- `client_tests.blood` — dispatch, events, registration metadata, prefix parsing.
-- `builders_tests.blood` — embed/row/modal/panel/slash builders and the cache.
-- `apps/hello/main.blood` — the example's modal dispatch.
+- `client_tests.blood` â€” dispatch, events, registration metadata, prefix parsing.
+- `builders_tests.blood` â€” embed/row/modal/panel/slash builders and the cache.
+- `apps/hello/main.blood` â€” the example's modal dispatch.
 
 Tests that touch workers/channels need the native engine (`--engine native`).
 

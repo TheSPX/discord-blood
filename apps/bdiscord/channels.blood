@@ -215,11 +215,21 @@ pub fn Rest.follow_channel(mut api: Rest, channel: str, webhook_channel_id: str,
     }
 }
 
-@derive(std.Eq, std.Show)
+@derive(std.Eq)
 pub struct GroupDmRecipient {
     pub user: str,
     pub access_token: str,
     pub nick: str = "",
+}
+
+impl std.Show for GroupDmRecipient {
+    fn show(x: GroupDmRecipient, mut s: str) {
+        s.push("GroupDmRecipient { user: ")
+        s.push(x.user)
+        s.push(", access_token: <redacted>, nick: ")
+        s.push(x.nick)
+        s.push(" }")
+    }
 }
 
 pub fn GroupDmRecipient.new(user: str, access_token: str) -> GroupDmRecipient {

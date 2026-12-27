@@ -223,6 +223,7 @@ pub struct MessageSnapshot {
 
 pub fn MessageSnapshot.parse(d: std.json.Value) -> Option<MessageSnapshot> {
     let .Some(msg) = d.get_view("message") else { return .None }
+    if !(msg is .Object) { return .None }
     let snap = MessageSnapshot {
         kind: strict_decimal(json_number(msg, "type")),
         content: json_str(msg, "content"),
@@ -567,7 +568,9 @@ pub fn Message.parse(d: std.json.Value) -> Option<Message> {
         }
     }
     if d.get_view("shared_client_theme") is .Some(t) { m.shared_client_theme = .Some(SharedClientTheme.parse(t)) }
-    if d.get_view("referenced_message") is .Some(r) { m.referenced_message = r.encode() }
+    if d.get_view("referenced_message") is .Some(r) {
+        if !(r is .Null) { m.referenced_message = r.encode() }
+    }
     .Some(m)
 }
 

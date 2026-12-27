@@ -140,6 +140,20 @@ priv fn script_ack() -> ScriptStep {
     ScriptStep.Text { text: "{\"op\":11}" }
 }
 
+test "live transport slot lookup rejects zero and out-of-range ids and errors are redacted" {
+    assert live_slot_index(0u64, 4u64) is .None
+    assert live_slot_index(1u64, 4u64) == .Some(0u64)
+    assert live_slot_index(4u64, 4u64) == .Some(3u64)
+    assert live_slot_index(5u64, 4u64) is .None
+    assert live_slot_index(1u64, 0u64) is .None
+    let bad = http.WsConnError.Protocol(http.WsError.BadUrl { url: "wss://gateway.discord.gg/?token=secret" })
+    let detail = gateway_transport_detail(bad)
+    assert detail == "gateway protocol error" && !detail.contains("secret") && !detail.contains("wss")
+    let transport = http.WsConnError.Transport(http.FetchError.Network { err: std.sys.io_of(std.os.ECONNREFUSED, "connect") })
+    let detail2 = gateway_transport_detail(transport)
+    assert detail2 == "gateway transport error" && !detail2.contains("connect")
+}
+
 test "production gateway loop runs on an injected transport and closes gracefully" {
     let steps: Vec<ScriptStep> = [script_hello(), script_ready(), script_ack()]
     let cfg = http.ClientStubConfig.empty()

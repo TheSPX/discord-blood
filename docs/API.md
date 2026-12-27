@@ -70,7 +70,7 @@ All additions are additive; existing 0.11 calls keep working.
 | `Rest.channel_member_permissions`, `Rest.channel_role_permissions` | Computed member/role permissions with `implicit` query flag. |
 | `Rest.set_voice_status` | Set or clear a voice channel status (≤ 500 characters, audit-log reason). |
 | `Rest.follow_channel`, `FollowedChannel` | Follow an announcement channel into a target channel. |
-| `Rest.add_group_recipient`, `Rest.remove_group_recipient`, `GroupDmRecipient` | Group DM recipient management (`GroupDmRecipient { user, access_token, nick }`). |
+| `Rest.add_group_recipient`, `Rest.remove_group_recipient`, `GroupDmRecipient` | Group DM recipient management (`GroupDmRecipient { user, access_token, nick }`); Show output redacts `access_token`. |
 | `VOICE_CHANNEL_STATUS_UPDATE` | Populates `Event.channel`/`guild`/`text` and invalidates the REST cache. |
 
 ```blood

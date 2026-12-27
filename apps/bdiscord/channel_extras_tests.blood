@@ -18,6 +18,12 @@ test "followed channel parses and validates ids" {
     assert FollowedChannel.parse(bad2) is .None
 }
 
+test "group dm recipient show redacts the access token" {
+    let r = GroupDmRecipient { user:"3", access_token:"secret-user-token", nick:"nick" }
+    let text = "${r}"
+    assert text.contains("3") && text.contains("nick") && text.contains("<redacted>") && !text.contains("secret-user-token")
+}
+
 test "channel permission endpoints use exact routes and parse bitfields" {
     let cfg = http.ClientStubConfig.empty()
     provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {

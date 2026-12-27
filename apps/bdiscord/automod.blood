@@ -65,6 +65,13 @@ pub struct AutoModerationTriggerMetadata {
     pub mention_raid_protection_enabled: bool = false,
 }
 
+priv fn automod_value_number(v: std.json.Value) -> u64 {
+    match v {
+        std.json.Value.Number { value } => strict_decimal(value.text),
+        _ => 0u64,
+    }
+}
+
 pub fn AutoModerationTriggerMetadata.parse(d: std.json.Value) -> AutoModerationTriggerMetadata {
     let meta = AutoModerationTriggerMetadata {}
     if d.get_view("keyword_filter") is .Some(list) {
@@ -84,7 +91,7 @@ pub fn AutoModerationTriggerMetadata.parse(d: std.json.Value) -> AutoModerationT
     if d.get_view("presets") is .Some(list) {
         if list is .List { items } {
             for i in 0..items.len() {
-                let n = strict_decimal(json_number(items.get(i), "value"))
+                let n = automod_value_number(items.get(i))
                 if n >= AUTOMOD_PRESET_PROFANITY && n <= AUTOMOD_PRESET_SLURS { meta.presets.push(n) }
             }
         }
@@ -259,7 +266,7 @@ priv fn automod_valid_metadata(trigger_type: u64, meta: AutoModerationTriggerMet
     true
 }
 
-priv fn automod_valid_action(action: AutoModerationAction, trigger_type: u64) -> bool {
+priv fn automod_valid_action_fields(action: AutoModerationAction) -> bool {
     if action.kind == AUTOMOD_ACTION_BLOCK_MESSAGE {
         return action.channel_id.len() == 0u64 && action.duration_seconds == 0u64 && std.text.char_count(action.custom_message) <= 150u64
     }
@@ -267,13 +274,17 @@ priv fn automod_valid_action(action: AutoModerationAction, trigger_type: u64) ->
         return valid_id(action.channel_id) && action.duration_seconds == 0u64 && action.custom_message.len() == 0u64
     }
     if action.kind == AUTOMOD_ACTION_TIMEOUT {
-        if trigger_type != AUTOMOD_TRIGGER_KEYWORD && trigger_type != AUTOMOD_TRIGGER_MENTION_SPAM { return false }
         return action.duration_seconds >= 1u64 && action.duration_seconds <= 2_419_200u64 && action.channel_id.len() == 0u64 && action.custom_message.len() == 0u64
     }
     if action.kind == AUTOMOD_ACTION_BLOCK_MEMBER_INTERACTION {
         return action.channel_id.len() == 0u64 && action.duration_seconds == 0u64 && action.custom_message.len() == 0u64
     }
     false
+}
+
+priv fn automod_valid_action(action: AutoModerationAction, trigger_type: u64) -> bool {
+    if action.kind == AUTOMOD_ACTION_TIMEOUT && trigger_type != AUTOMOD_TRIGGER_KEYWORD && trigger_type != AUTOMOD_TRIGGER_MENTION_SPAM { return false }
+    automod_valid_action_fields(action)
 }
 
 priv fn automod_valid_actions(actions: Vec<AutoModerationAction>, trigger_type: u64) -> bool {
@@ -445,6 +456,7 @@ pub fn AutoModerationRuleEdit.build(e: AutoModerationRuleEdit) -> Result<str, st
         if actions.len() == 0u64 || actions.len() > 5u64 { return .Err("invalid actions") }
         for i in 0..actions.len() {
             if actions[i].kind < AUTOMOD_ACTION_BLOCK_MESSAGE || actions[i].kind > AUTOMOD_ACTION_BLOCK_MEMBER_INTERACTION { return .Err("invalid action type") }
+            if !automod_valid_action_fields(actions[i]) { return .Err("invalid action metadata") }
         }
     }
     if e.exempt_roles is .Some(ids) { if !automod_valid_id_list(ids, 20u64) { return .Err("invalid exempt roles") } }

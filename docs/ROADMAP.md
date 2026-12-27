@@ -1,4 +1,4 @@
-# Discord Blood Roadmap — v0.12.0 Platform & Scale
+﻿# Discord Blood Roadmap â€” v0.12.0 Platform & Scale
 
 **Status:** `v0.11.0-preview` published at `c62ad6042b7962c41b9926c817c9385c77670738` (393 passing native tests); `v0.12.0-preview` release candidate prepared on branch `develop/0.12.0`. No push, tag or publication has been made for v0.12.0.
 **Published baseline:** `v0.11.0-preview` at `c62ad6042b7962c41b9926c817c9385c77670738` (393 passing native tests, Blood 0.0.22).
@@ -9,30 +9,30 @@
 ## v0.12.0 progress record
 
 - **Branch:** `develop/0.12.0`, created from `c62ad6042b7962c41b9926c817c9385c77670738` (`v0.11.0-preview`).
-- **M0 — Blood 0.0.24 compatibility and dependency migration: completed.** Migrated toolchain and dependencies to Blood 0.0.24; `package.lock` pins `http`, `schedule`, `tls`, `tls.io` and the test-only `verify` package at the v0.0.24 release commit. Blood 0.0.22 was preserved for rollback.
-- **M1 — Blood-native production Gateway transport testing: completed.** Added `GatewayTransport`/`GatewayEvent`/`GatewayTransportError`/`GatewayTransport.Live`; the production loop runs on the injectable service; deterministic tests cover graceful close and RESUME; `verify` tests cover backoff, session-start planning, strict decimal parsing, percent encoding and character truncation.
-- **M2 — Concurrency and lifetime reliability: completed.** `GatewayTransport.Live` holds its mutex only around the connection slot, never across blocking socket operations, and aborts remaining connections on shutdown. Added `RunReport.diagnostics_json()` with identifier-free structured diagnostics.
-- **M3 — AutoModeration: completed.** Added rule/action/trigger/execution models, builders, constants, REST endpoints, gateway events, typed accessors and cache invalidation.
-- **M4 — Advanced guild management: completed.** Added welcome screen, widgets, vanity URL, guild templates, onboarding, integrations and incident actions.
-- **M5 — Stage instances and soundboard: completed.** Added stage instance and soundboard models/builders/endpoints, application emojis, sticker packs, forum `available_tags`, gateway events and accessors.
-- **M6 — Application expressions: completed.** Application emoji CRUD, sticker pack listing/lookup, emoji/sticker gateway events and forum tags.
-- **M7 — Entitlements, SKUs and subscriptions: completed.** Added models, constants, REST endpoints, monetization gateway events and accessors.
-- **M8 — File Upload modal components: completed.** `ModalBuilder.file_upload` builds type 19 inside Label (type 18) with validation; modal submissions resolve uploaded attachments through `Event.values_for`/`Event.attachments`.
-- **M9 — Remaining message and channel API coverage: completed.** Message forwards, stickers, shared client themes, attachment spoilers, expanded message parsing, channel member/role permissions, voice status, channel following, Group DM recipients and `VOICE_CHANNEL_STATUS_UPDATE`.
-- **M10 — Performance investigation and optimization: completed.** Audit parsing now uses borrowed JSON views (`bench_audit_parse` ~1.49 µs/48 allocs → ~0.26 µs/7 allocs); large new `Event` snapshots are stored as raw JSON and parsed lazily by accessors; all 23 benchmarks re-run on Blood 0.0.24 and compared with the 0.11.0 baseline.
-- **M11 — Documentation and release preparation: completed.** Updated API/MIGRATION/TESTING/PERFORMANCE/ROADMAP/README/CHANGELOG/INSTALL and added 0.12.0 release notes; prepared local source and Windows archives with SHA-256 checksums.
-- **Verification (Windows x86-64, Blood 0.0.24):** `blood check` ok; `blood lint` 0 findings; **429/429 native tests passed** (393 baseline + 36 new); 23 benchmarks; CLI and showcase builds; independent consumer verification. Linux and GitHub Actions remain unverified because the GitHub Actions billing restriction is unresolved.
+- **M0 â€” Blood 0.0.24 compatibility and dependency migration: completed.** Migrated toolchain and dependencies to Blood 0.0.24; `package.lock` pins `http`, `schedule`, `tls`, `tls.io` and the test-only `verify` package at the v0.0.24 release commit. Blood 0.0.22 was preserved for rollback.
+- **M1 â€” Blood-native production Gateway transport testing: completed.** Added `GatewayTransport`/`GatewayEvent`/`GatewayTransportError`/`GatewayTransport.Live`; the production loop runs on the injectable service; deterministic tests cover graceful close and RESUME; `verify` tests cover backoff, session-start planning, strict decimal parsing, percent encoding and character truncation.
+- **M2 â€” Concurrency and lifetime reliability: completed.** `GatewayTransport.Live` holds its mutex only around the connection slot, never across blocking socket operations, and aborts remaining connections on shutdown. Added `RunReport.diagnostics_json()` with identifier-free structured diagnostics.
+- **M3 â€” AutoModeration: completed.** Added rule/action/trigger/execution models, builders, constants, REST endpoints, gateway events, typed accessors and cache invalidation.
+- **M4 â€” Advanced guild management: completed.** Added welcome screen, widgets, vanity URL, guild templates, onboarding, integrations and incident actions.
+- **M5 â€” Stage instances and soundboard: completed.** Added stage instance and soundboard models/builders/endpoints, application emojis, sticker packs, forum `available_tags`, gateway events and accessors.
+- **M6 â€” Application expressions: completed.** Application emoji CRUD, sticker pack listing/lookup, emoji/sticker gateway events and forum tags.
+- **M7 â€” Entitlements, SKUs and subscriptions: completed.** Added models, constants, REST endpoints, monetization gateway events and accessors.
+- **M8 â€” File Upload modal components: completed.** `ModalBuilder.file_upload` builds type 19 inside Label (type 18) with validation; modal submissions resolve uploaded attachments through `Event.values_for`/`Event.attachments`.
+- **M9 â€” Remaining message and channel API coverage: completed.** Message forwards, stickers, shared client themes, attachment spoilers, expanded message parsing, channel member/role permissions, voice status, channel following, Group DM recipients and `VOICE_CHANNEL_STATUS_UPDATE`.
+- **M10 â€” Performance investigation and optimization: completed.** Audit parsing now uses borrowed JSON views (`bench_audit_parse` ~1.49 Âµs/48 allocs â†’ ~0.26 Âµs/7 allocs); large new `Event` snapshots are stored as raw JSON and parsed lazily by accessors; all 23 benchmarks re-run on Blood 0.0.24 and compared with the 0.11.0 baseline.
+- **M11 â€” Documentation and release preparation: completed.** Updated API/MIGRATION/TESTING/PERFORMANCE/ROADMAP/README/CHANGELOG/INSTALL and added 0.12.0 release notes; prepared local source and Windows archives with SHA-256 checksums.
+- **Verification (Windows x86-64, Blood 0.0.24):** `blood check` ok; `blood lint` 0 findings; **434/434 native tests passed** (393 baseline + 41 new); 23 benchmarks; CLI and showcase builds; independent consumer verification. Linux and GitHub Actions remain unverified because the GitHub Actions billing restriction is unresolved.
 - **Deferred / separate feasibility milestones:** OAuth2 command permissions, HTTP interaction signature verification and voice/DAVE remain separate security-sensitive feasibility milestones and are not claimed as supported. Live Discord operations were not performed.
 
 ## v0.11.0 progress record
 
 - **Branch:** `develop/0.11.0`, created from `main` at `741e28dbab3924e29b8c471fe17984b1a2c7253b`.
-- **M0 — Shared plumbing: completed.** Added `RestRequest.reason`, `Rest.request_reason`/`checked_reason` with `X-Audit-Log-Reason` encoding and validation, complete Discord `PERM_*` constants, `permission_name`/`permission_bit_label`, and shared validators.
-- **M1 — Guild, channel, member, role management and permissions: completed.** Added extended models, `GuildEdit`/`ChannelEdit`/`MemberEdit`/`RoleEdit`/`RolePosition`/`GuildPreview`, guild/channel/member/role CRUD endpoints, overwrite endpoints, `Channel.effective_permissions`/`effective_permissions_in_thread`, timeout handling, thread-specific permissions, hierarchy helpers and managed-role checks.
-- **M2 — Moderation and audit logs: completed.** Added bans, bulk bans, timeouts, pruning, bulk message deletion (preserving 2–100 and 14-day rules), typed `AuditLog`/`AuditEntry`/`AuditChange` and `Rest.audit_log`.
-- **M3 — Scheduled events, expanded events and collectors: completed.** Added `ScheduledEvent`/builder/edit/user models, CRUD/status/users endpoints, `VoiceState`/`Presence`, expanded `Event` snapshots and `event_from` coverage, and reaction collectors with remove/readd-safe deduplication.
-- **M4 — Attachments and additional coverage: completed.** Added `Attachment`, `FileUpload`, multi-file multipart, `MessageBuilder.attach`, `Rest.send_message`, webhook files, invites, emojis, stickers, channel/message reads, pins, typing, crossposting and thread members. Upload limits follow current Discord defaults: 20 MiB default per file (higher limits may apply for Nitro/boosted servers), 25 MiB per request, up to 10 files.
-- **M5 — Docs, example, benchmarks and release candidate: completed.** Added `examples/management-tour/`, 7 new native benchmarks (23 total) with `black_box` guards, updated API/MIGRATION/TESTING/PERFORMANCE/README/CHANGELOG/release notes, and prepared local release archives.
+- **M0 â€” Shared plumbing: completed.** Added `RestRequest.reason`, `Rest.request_reason`/`checked_reason` with `X-Audit-Log-Reason` encoding and validation, complete Discord `PERM_*` constants, `permission_name`/`permission_bit_label`, and shared validators.
+- **M1 â€” Guild, channel, member, role management and permissions: completed.** Added extended models, `GuildEdit`/`ChannelEdit`/`MemberEdit`/`RoleEdit`/`RolePosition`/`GuildPreview`, guild/channel/member/role CRUD endpoints, overwrite endpoints, `Channel.effective_permissions`/`effective_permissions_in_thread`, timeout handling, thread-specific permissions, hierarchy helpers and managed-role checks.
+- **M2 â€” Moderation and audit logs: completed.** Added bans, bulk bans, timeouts, pruning, bulk message deletion (preserving 2â€“100 and 14-day rules), typed `AuditLog`/`AuditEntry`/`AuditChange` and `Rest.audit_log`.
+- **M3 â€” Scheduled events, expanded events and collectors: completed.** Added `ScheduledEvent`/builder/edit/user models, CRUD/status/users endpoints, `VoiceState`/`Presence`, expanded `Event` snapshots and `event_from` coverage, and reaction collectors with remove/readd-safe deduplication.
+- **M4 â€” Attachments and additional coverage: completed.** Added `Attachment`, `FileUpload`, multi-file multipart, `MessageBuilder.attach`, `Rest.send_message`, webhook files, invites, emojis, stickers, channel/message reads, pins, typing, crossposting and thread members. Upload limits follow current Discord defaults: 20 MiB default per file (higher limits may apply for Nitro/boosted servers), 25 MiB per request, up to 10 files.
+- **M5 â€” Docs, example, benchmarks and release candidate: completed.** Added `examples/management-tour/`, 7 new native benchmarks (23 total) with `black_box` guards, updated API/MIGRATION/TESTING/PERFORMANCE/README/CHANGELOG/release notes, and prepared local release archives.
 - **Verification (Windows x86-64, Blood 0.0.22):** `blood check` ok; `blood lint` 0 findings; **393/393 native tests passed** (344 baseline + 49 new); 23 benchmarks; CLI and showcase builds; independent consumer verification. Linux and GitHub Actions remain unverified because the GitHub Actions billing restriction is unresolved.
 - **Deferred:** scheduled-event recurrence rules, File Upload modal component, AutoMod, advanced guild settings, soundboard, stage instances, entitlements, voice/DAVE, HTTP interaction servers and command permissions requiring Bearer/OAuth2.
 
@@ -51,19 +51,19 @@ Every code block marked *Proposed* is a design sketch, not a claim that the API 
 **Progress record**
 
 - **Branch:** `develop/0.10.0`, created from the published baseline `c0ced2836e74793aa77954c91db1d0f523afe70a`.
-- **Milestone 1 — Independent package installation: completed (Windows x86-64 local verification; Linux/GitHub Actions not run yet).**
+- **Milestone 1 â€” Independent package installation: completed (Windows x86-64 local verification; Linux/GitHub Actions not run yet).**
   - `apps/bdiscord` is now a library package (no `entry`, no `ffi`) with `http` from official `.Blood` packages; `apps/bdiscord-cli` is the CLI wrapper (`entry: "bdiscord_cli.main"`, `ffi: Ffi {}`, dep `bdiscord`). The `bdiscord` namespace, CLI commands and executable name are unchanged.
   - `workspace.blood` now lists `apps/*` and the `http -> schedule/tls/tls.io` grants; `package.lock` pins `http`, `schedule`, `tls`, `tls.io` at Blood `0d07ddcf8972`.
   - The historical vendored `std/` and `pkg/` snapshot was **moved, not deleted**, to `vendor/blood-6e78ffe/`. Impact: the workspace no longer builds against the 6e78ffe snapshot; Blood 0.0.22 auto-detects a root `std/` directory and then rejects the official `.Blood` packages, so the snapshot cannot stay at the root while using official packages. The files remain available for reference and upstream notices.
   - Added `docs/INSTALL.md`, `examples/minimal-bot/`, updated `README.md`, `apps/bdiscord/README.md`, `docs/index.md`, `docs/API.md`, `CHANGELOG.md`, `docs/TESTING.md` and `.github/workflows/ci.yml`.
-  - Verified on Windows x86-64 with Blood 0.0.22: `blood pkg lock` (4 verified dependencies), `blood check` (ok), `blood lint` (0 findings), `blood test --engine native` (**277/277 passed**), `blood build --dev apps/bdiscord-cli -o bdiscord` (ok, `bdiscord --version` → `bdiscord 0.10.0`), `blood build --dev apps/hello -o showcase` (ok, `--demo` JSON).
-  - Independent Git-package consumer verified outside the workspace: a temporary local Git repo tagged `v0.10.0-preview`; `blood pkg add file:///... --tag v0.10.0-preview --path apps/bdiscord`; `blood pkg lock` (5 verified dependencies); consumer `blood check` (ok); `blood build --dev -o mybot` (ok); run without token → `Set DISCORD_BOT_TOKEN`, exit 2. No `allow_ffi`, `ffi` declaration or `std.os.Libc` in the consumer.
+  - Verified on Windows x86-64 with Blood 0.0.22: `blood pkg lock` (4 verified dependencies), `blood check` (ok), `blood lint` (0 findings), `blood test --engine native` (**277/277 passed**), `blood build --dev apps/bdiscord-cli -o bdiscord` (ok, `bdiscord --version` â†’ `bdiscord 0.10.0`), `blood build --dev apps/hello -o showcase` (ok, `--demo` JSON).
+  - Independent Git-package consumer verified outside the workspace: a temporary local Git repo tagged `v0.10.0-preview`; `blood pkg add file:///... --tag v0.10.0-preview --path apps/bdiscord`; `blood pkg lock` (5 verified dependencies); consumer `blood check` (ok); `blood build --dev -o mybot` (ok); run without token â†’ `Set DISCORD_BOT_TOKEN`, exit 2. No `allow_ffi`, `ffi` declaration or `std.os.Libc` in the consumer.
   - Not verified: Linux x86-64 and GitHub Actions. The CI workflow was updated but not executed here.
   - No commits, pushes, tags or live Discord operations were performed.
-- **Milestone 2 — Developer experience: completed (Windows x86-64 local verification; Linux/GitHub Actions not run yet).**
+- **Milestone 2 â€” Developer experience: completed (Windows x86-64 local verification; Linux/GitHub Actions not run yet).**
   - Added `INTENT_*` constants, `ClientConfig` (`default`, `guild_bot`, `validate`) and `Client.new`; default intents remain GUILDS only.
   - Added `Reply.defer`, `Reply.defer_update`, `Reply.followup`, `Reply.followup_ephemeral`, `Reply.followup_data`, `Reply.edit_original`, `Reply.edit_original_data`, `Reply.delete_original`, `MAX_FOLLOWUPS` (25), and builder `.update()` helpers (`EmbedBuilder`, `RowBuilder`, `PanelBuilder`, `MessageBuilder`, `update(data)`).
-  - Extended the delivery worker with a post-response plan: callback → edit/delete original → ordered follow-ups, using the run worker rate book, bounded queues, expiry and existing delivery counters; tokens stay in the worker. `reply_valid_for` allows post plans only for callback kinds 4/5/6/7, rejects edit+delete conflicts, invalid JSON and more than 25 follow-ups.
+  - Extended the delivery worker with a post-response plan: callback â†’ edit/delete original â†’ ordered follow-ups, using the run worker rate book, bounded queues, expiry and existing delivery counters; tokens stay in the worker. `reply_valid_for` allows post plans only for callback kinds 4/5/6/7, rejects edit+delete conflicts, invalid JSON and more than 25 follow-ups.
   - Added `MessageBuilder` (content, up to 10 embeds with 6000-char aggregate, up to 5 action rows, or one Components V2 panel; `reply_to`, `ephemeral`, `suppress_notifications`, `allowed_mentions`, `build`, `reply`, `update`, `send`) and `AllowedMentions` (`none`, `users`, `roles`, `everyone`, `reply_user`).
   - Added typed `Event` accessors (`values_for`, `member`, `message`, `role`) and populated message/member/role snapshots in `event_from`; added `Role.parse`.
   - Added `SlashBuilder` options `user_option`, `channel_option`, `role_option`, `mentionable_option`, `number_option`, `signed_integer_option`, choices `choice`, `integer_choice`, `number_choice`, and `min_length`; fixed duplicate-option detection so choice names do not collide with later option names.
@@ -72,7 +72,7 @@ Every code block marked *Proposed* is a design sketch, not a claim that the API 
   - Added 26 native tests in `dx_tests.blood`, `slash_options_tests.blood`, `message_builder_tests.blood`, `reply_followup_tests.blood` and `global_sync_tests.blood`.
   - Verified on Windows x86-64 with Blood 0.0.22: `blood check` (ok), `blood lint` (0 findings), `blood test --engine native` (**303/303 passed**), `blood build --dev apps/bdiscord-cli -o bdiscord` (ok, `bdiscord 0.10.0`), `blood build --dev apps/hello -o showcase` (ok, `--demo` JSON).
   - Not verified: Linux x86-64 and GitHub Actions. No commits, pushes, tags or live Discord operations were performed.
-- **Milestone 3 — Discord API expansion: completed (Windows x86-64 local verification; Linux/GitHub Actions not run yet).**
+- **Milestone 3 â€” Discord API expansion: completed (Windows x86-64 local verification; Linux/GitHub Actions not run yet).**
   - **Context menus:** `ContextMenuBuilder`, `Client.context_menu`, `CommandModule.context_menu`, `Event.command_type`/`target_id`/`target_user()`/`target_message()`, `Client.commands()` types 2/3 with 15+15 limits, `sync_guild`/`sync_global` compare `(type, name)` and metadata.
   - **Modern modals and modal collectors:** `ModalBuilder.select`, `user_select`, `role_select`, `mentionable_select`, `channel_select`, `radio`, `checkbox_group`, `checkbox`, `color`; `SelectOption`; nested Label parsing in `read_fields`; extended modal validation; `Collector.new`, `Client.collect`, modal collector matching (`source_message`/`origin_id` optional), `Event.collected` values.
   - **Extended selects/buttons:** `RowBuilder.select_options`, `role_select`, `mentionable_select`, `channel_select`, `button_emoji`, `link_emoji`, `emoji_json`.
@@ -86,33 +86,33 @@ Every code block marked *Proposed* is a design sketch, not a claim that the API 
   - Added 37 native tests in `context_menu_tests.blood`, `command_metadata_tests.blood`, `modal_components_tests.blood`, `modal_collector_tests.blood`, `panel_v2_tests.blood`, `webhooks_tests.blood`, `threads_tests.blood`, `polls_tests.blood` and `reactions_tests.blood`; total **340 native tests**.
   - Verified on Windows x86-64 with Blood 0.0.22: `blood check` (ok), `blood lint` (0 findings), `blood test --engine native` (**340/340 passed**), `blood build --dev apps/bdiscord-cli -o bdiscord` (ok, `bdiscord 0.10.0`), `blood build --dev apps/hello -o showcase` (ok, `--demo` JSON).
   - Not verified: Linux x86-64 and GitHub Actions. No commits, pushes, tags or live Discord operations were performed.
-- **Milestone 4 — Performance and reliability: completed (Windows x86-64 local verification; Linux/GitHub Actions not run yet).**
+- **Milestone 4 â€” Performance and reliability: completed (Windows x86-64 local verification; Linux/GitHub Actions not run yet).**
   - Added 16 native Blood benchmarks in `apps/bdiscord-bench/bench.blood` covering dispatch (slash 1/10/100 routes, button, modal, deferred empty reply), cache hit/miss/put, rate book wait/observe, JSON decode/string, percent encoding, Gateway backoff/due. The benchmarks live in a separate `apps/bdiscord-bench` package because `std.perf.Bencher.step` requires the root machine capability; keeping them in the library package made independent consumer `blood check` fail. `blood bench apps/bdiscord-bench` runs them.
   - Recorded the raw baseline in `docs/performance-baseline.json` and the methodology/results in `docs/PERFORMANCE.md` (AMD Ryzen 7 7800X3D, Windows NT 10.0.26300.0, Blood 0.0.22, `-O3`). Highlights: deferred dispatch ~127 ns/iter with 0 allocations; `reply("ok")` dispatch ~282 ns/iter with 6 allocations / 904 bytes; 100-route scan ~775 ns/iter; cache hit ~126 ns/iter allocation-free; cache miss ~59 ns/iter allocation-free; `RateBook.wait_ms` ~127 ns/iter; `json_string` ~11 ns/iter; `next_backoff` ~0.46 ns/iter; `GatewaySession.due` ~0.52 ns/iter; benchmark peak RSS ~4 MiB. Startup medians: `showcase --demo` 5.30 ms, `bdiscord --version` 5.41 ms (10 runs, process wall clock). The benchmark functions use `black_box` where the compiler could otherwise constant-fold the measured helper; the IR was inspected to confirm the measured calls remain in the loop.
   - Added 4 `@budget` tests in `apps/bdiscord/bench_budget_tests.blood` for dispatch, cache hit, rate wait, Gateway helpers and `json_string`; total **344 native tests**.
-  - Verified on Windows x86-64 with Blood 0.0.22: `blood check` (ok), `blood lint` (0 findings), `blood test --engine native` (**344/344 passed**), `blood bench apps/bdiscord-bench` (16 benchmarks), `blood build --dev apps/bdiscord-cli -o bdiscord` (ok, `bdiscord 0.10.0`), `blood build --dev apps/hello -o showcase` (ok, `--demo` JSON). Independent Git-package consumer (final tree): `blood pkg add`, `blood pkg lock` (5 verified dependencies), `blood check` ok, `blood build` ok, run without token → exit 2; feature-tour example check/build/offline run ok (exit 0).
+  - Verified on Windows x86-64 with Blood 0.0.22: `blood check` (ok), `blood lint` (0 findings), `blood test --engine native` (**344/344 passed**), `blood bench apps/bdiscord-bench` (16 benchmarks), `blood build --dev apps/bdiscord-cli -o bdiscord` (ok, `bdiscord 0.10.0`), `blood build --dev apps/hello -o showcase` (ok, `--demo` JSON). Independent Git-package consumer (final tree): `blood pkg add`, `blood pkg lock` (5 verified dependencies), `blood check` ok, `blood build` ok, run without token â†’ exit 2; feature-tour example check/build/offline run ok (exit 0).
   - Not verified: Linux x86-64 and GitHub Actions. No commits, pushes, tags or live Discord operations were performed.
-- **Release candidate prepared (uncommitted, awaiting approval).** Local artifacts: `discord-blood-0.10.0-preview-source.tar.gz` (source tree, no binaries/credentials/local stores), `discord-blood-0.10.0-preview-windows-x86_64.zip` (Windows binaries + source workspace + docs + examples + licenses) and `SHA256SUMS`. The source archive was extracted and re-verified (`blood check` ok, 344/344 tests); the Windows package was extracted and its binaries ran (`bdiscord --version` → `bdiscord 0.10.0`, `showcase --demo` ok). A Linux x86-64 package was not built in this Windows-only pass. Live verification remains a separate phase requiring explicit authorization.
+- **Release candidate prepared (uncommitted, awaiting approval).** Local artifacts: `discord-blood-0.10.0-preview-source.tar.gz` (source tree, no binaries/credentials/local stores), `discord-blood-0.10.0-preview-windows-x86_64.zip` (Windows binaries + source workspace + docs + examples + licenses) and `SHA256SUMS`. The source archive was extracted and re-verified (`blood check` ok, 344/344 tests); the Windows package was extracted and its binaries ran (`bdiscord --version` â†’ `bdiscord 0.10.0`, `showcase --demo` ok). A Linux x86-64 package was not built in this Windows-only pass. Live verification remains a separate phase requiring explicit authorization.
 
 **Contents**
 
 1. [Executive summary](#1-executive-summary)
 2. [Baseline: what v0.9.0-preview already provides](#2-baseline-what-v090-preview-already-provides)
 3. [Competitive feature comparison](#3-competitive-feature-comparison)
-4. [Priority 1 — Package installation](#4-priority-1--package-installation)
-5. [Priority 2 — Developer experience](#5-priority-2--developer-experience)
-6. [Priority 3 — New Discord capabilities](#6-priority-3--new-discord-capabilities)
-7. [Priority 4 — Performance and reliability](#7-priority-4--performance-and-reliability)
+4. [Priority 1 â€” Package installation](#4-priority-1--package-installation)
+5. [Priority 2 â€” Developer experience](#5-priority-2--developer-experience)
+6. [Priority 3 â€” New Discord capabilities](#6-priority-3--new-discord-capabilities)
+7. [Priority 4 â€” Performance and reliability](#7-priority-4--performance-and-reliability)
 8. [Implementation milestones](#8-implementation-milestones)
 9. [Acceptance criteria](#9-acceptance-criteria)
 10. [Risks and mitigations](#10-risks-and-mitigations)
 11. [Proposed v1.0.0 roadmap](#11-proposed-v100-roadmap)
 12. [Open questions for approval](#12-open-questions-for-approval)
-- [Appendix A — Baseline verification record and known limitations](#appendix-a--baseline-verification-record-and-known-limitations)
-- [Appendix B — Blood 0.0.22 constraints cheat sheet](#appendix-b--blood-0022-constraints-cheat-sheet-for-api-design)
-- [Appendix C — Research sources](#appendix-c--research-sources-accessed-2026-12-27)
-- [Appendix D — Proposed file/module layout](#appendix-d--proposed-filemodule-layout-for-0100)
-- [Appendix E — Glossary](#appendix-e--glossary)
+- [Appendix A â€” Baseline verification record and known limitations](#appendix-a--baseline-verification-record-and-known-limitations)
+- [Appendix B â€” Blood 0.0.22 constraints cheat sheet](#appendix-b--blood-0022-constraints-cheat-sheet-for-api-design)
+- [Appendix C â€” Research sources](#appendix-c--research-sources-accessed-2026-12-27)
+- [Appendix D â€” Proposed file/module layout](#appendix-d--proposed-filemodule-layout-for-0100)
+- [Appendix E â€” Glossary](#appendix-e--glossary)
 
 ---
 
@@ -155,9 +155,9 @@ This section is deliberately precise so the roadmap does not claim that shipped 
 
 | Area | Shipped in 0.9.0-preview | Notes / limits |
 | --- | --- | --- |
-| REST transport | `Rest.new(token)`, `Rest.request`, `Rest.send`, `Rest.edit`, `Rest.delete_message`, `Rest.react`, `Rest.upload`, `Rest.audit`, `Rest.checked` (typed `ApiError`), `Rest.get_cached`, `Rest.clear_cache`, `Rest.prune_cache`, `Rest.sync_epoch`, `Rest.apply_event`, `Rest.book`, `Rest.adopt` | API v10; 30 s max rate wait; 3 retries; 128-entry, 60 s GET cache; single-file upload up to 10 MiB; audit page 1–100; `Rest.checked` returns kind/status/Discord code/retry ms. |
+| REST transport | `Rest.new(token)`, `Rest.request`, `Rest.send`, `Rest.edit`, `Rest.delete_message`, `Rest.react`, `Rest.upload`, `Rest.audit`, `Rest.checked` (typed `ApiError`), `Rest.get_cached`, `Rest.clear_cache`, `Rest.prune_cache`, `Rest.sync_epoch`, `Rest.apply_event`, `Rest.book`, `Rest.adopt` | API v10; 30 s max rate wait; 3 retries; 128-entry, 60 s GET cache; single-file upload up to 10 MiB; audit page 1â€“100; `Rest.checked` returns kind/status/Discord code/retry ms. |
 | Rate limiting | `RateBook`, `RateLimit`, `rate_limit_of`, `retry_after_ms`, `seconds_to_ms`, `backoff_ms`, `jitter_offset`, `WorkerLimits` | Per-route, bucket and global deadlines; shared worker book per run; no lock held across HTTP; retained `Rest` clients have independent books. |
-| Gateway | `GatewaySession` state machine, `identify_payload`, `identify_for`, `shard_identify`, `resume_payload`, `heartbeat_payload`, `hello_interval`, `gateway_opcode`, `trusted_resume`, `is_fatal_close`, `fresh_session`, `next_backoff` | Gateway v10; identify/resume/heartbeat; missing-ACK guard; reconnect backoff 1→2→4→8→10 s; fatal close classification (4004, 4010–4014); normal close only on graceful exit. |
+| Gateway | `GatewaySession` state machine, `identify_payload`, `identify_for`, `shard_identify`, `resume_payload`, `heartbeat_payload`, `hello_interval`, `gateway_opcode`, `trusted_resume`, `is_fatal_close`, `fresh_session`, `next_backoff` | Gateway v10; identify/resume/heartbeat; missing-ACK guard; reconnect backoff 1â†’2â†’4â†’8â†’10 s; fatal close classification (4004, 4010â€“4014); normal close only on graceful exit. |
 | Sharding | `Client.shard_id`, `Client.shard_count`, `SessionStartLimit`, `session_start_plan`, `Discovery.parse`, `StartGate`, `acquire_identify`, `refresh_gate`, `gate_gate`, `should_retry`, `gate_should_retry`, `MAX_SHARD_ATTEMPTS` | Manual `--shard` and `--auto-shards` launcher; process-local coordination; live multi-sharding unverified. |
 | Run lifecycle | `Client.run`, `Client.run_managed`, `Client.run_report`, `RunReport`, `RunSignals`, `run_completion`, `outcome_report`, `merge_worker_failure`, `GatewayMetrics`, `RunReport.resume_verified`, `probe_resume`, `--resume-check` | Structured completion (`completed`, `startup_failed`, `transport_exhausted`, `cancelled`, `fatal`, `worker_failed`); close state (`none`, `aborted`, `close_requested`); recovery diagnostic. |
 | Delivery workers | `Delivery`, `accepted`, `late_deferral`, `LATE_DEFERRAL_NS`, `DeliveryMetrics` (8 counters), bounded ack/work FIFOs | Interaction callback and deferred edit are separate outcomes; queue saturation, expiry, local rate-limit suppression and duplicate interactions are counted. |
@@ -168,16 +168,16 @@ This section is deliberately precise so the roadmap does not claim that shipped 
 | Area | Shipped in 0.9.0-preview | Notes / limits |
 | --- | --- | --- |
 | Slash commands | `Client.command`, `Client.on_command`, `Client.slash`, `SlashBuilder` (`text_option`, `bool_option`, `integer_option`, `attachment_option`, `sub`, `group`, `suggest_text`, `permission`), `suggestions`, autocomplete route | Chat-input commands only; text/bool/integer/attachment options; subcommands and one group level; required-before-optional; guild registration/sync. |
-| Context menu commands | — | Not supported: no builder, no registration type 2/3, no target decoding. |
-| Buttons | `RowBuilder.button` (styles 1–4), `RowBuilder.link` (style 5), `Card.button` | Labels 1–80 chars; custom IDs 1–100 chars; up to 5 per row; no emoji/disabled/premium buttons. |
-| Select menus | `RowBuilder.select` (string, labels only), `RowBuilder.user_select`, `Card.select` | String select 1–25 options; user select; no role/mentionable/channel selects, no descriptions/emoji/defaults, no min/max values, no multi-select. |
+| Context menu commands | â€” | Not supported: no builder, no registration type 2/3, no target decoding. |
+| Buttons | `RowBuilder.button` (styles 1â€“4), `RowBuilder.link` (style 5), `Card.button` | Labels 1â€“80 chars; custom IDs 1â€“100 chars; up to 5 per row; no emoji/disabled/premium buttons. |
+| Select menus | `RowBuilder.select` (string, labels only), `RowBuilder.user_select`, `Card.select` | String select 1â€“25 options; user select; no role/mentionable/channel selects, no descriptions/emoji/defaults, no min/max values, no multi-select. |
 | Modals | `ModalBuilder` (Label + text input only), `modal()` legacy helper, `TextForm` (up to 5 required text fields), `Event.required_text`, `Event.uint`, `Event.boolean` | Text inputs only in builders; validation already accepts more modal control types (3, 21, 22, 23, 28) but builders/parsing do not expose them. |
 | Components V2 | `PanelBuilder` (Container 17, Text Display 10, Separator 14, Section 9 with primary button accessory, Media Gallery 12), flag 32768 | No thumbnail, file, action row inside container, spoiler, collapsible, overflow menu; no aggregate 40-component or 4000-char text check. |
 | Embeds | `EmbedBuilder` (title, description, author name/link, URL, colour, footer text, image, thumbnail, up to 25 fields, 6000-char total) | One embed per `Card`/reply; no timestamp, footer icon, author icon, multiple embeds. |
 | Cards | `Card` (content, one embed, up to 5 buttons, one string select, private reply) | Legacy convenience builder; mention-safe. |
-| Pagers | `Pager` (2–12 pages, title ≤200 chars, page ≤2000 chars, TTL ≤900,000 ms), `Pager.open`, `DispatchState.prune_views` | Owner/guild/channel/origin/message-bound; `db:p:` prefix reserved; max 64 panels; lost on replacement READY/shutdown/restart. |
+| Pagers | `Pager` (2â€“12 pages, title â‰¤200 chars, page â‰¤2000 chars, TTL â‰¤900,000 ms), `Pager.open`, `DispatchState.prune_views` | Owner/guild/channel/origin/message-bound; `db:p:` prefix reserved; max 64 panels; lost on replacement READY/shutdown/restart. |
 | Observers | `Client.listen`, `Client.subscribe`, `Client.unsubscribe`, `Event.notes` | Synchronous, ordered, return a note string; no reply capability. |
-| Collectors | `Collector` (messages, button, select), `Collector.accept`, `Collector.cancel`, `Collector.ended`, `StreamState.sweep`, `StreamState.cancel_all` | Fixed author/channel scope; limit ≤100; no modal or reaction collectors; no callbacks (state via `Event.collected`/`collection_complete`). |
+| Collectors | `Collector` (messages, button, select), `Collector.accept`, `Collector.cancel`, `Collector.ended`, `StreamState.sweep`, `StreamState.cancel_all` | Fixed author/channel scope; limit â‰¤100; no modal or reaction collectors; no callbacks (state via `Event.collected`/`collection_complete`). |
 | Replies | `Reply` (kind 4/5/6/7/8/9, data, channel, pager), `reply`, `ephemeral`, `announce`, builders `.reply()`, `suggestions` | Deferred kinds 5/6 are possible via `Reply { kind: 5 }`; no first-class follow-up/edit-original/delete-original/update helpers. |
 
 ### 2.3 Developer surface
@@ -243,11 +243,11 @@ Legend: **Yes** = first-class, documented support; **Partial** = some support or
 | Client init / config | Partial (`Client { intents: 33281 }`, public fields) | Yes (`new Client({ intents })`) | Yes (`commands.Bot(...)`) | n/a | P2 adds `ClientConfig`/intent constants. |
 | Slash commands | Yes (chat input; text/bool/int/attachment options; subcommands/groups; autocomplete) | Yes | Yes | Yes | 0.10 adds remaining option types/choices/localization/contexts. |
 | Context menu commands (USER/MESSAGE) | **No** | Yes (`ContextMenuCommandBuilder`) | Yes (`app_commands.ContextMenu`) | Yes (types 2/3) | 0.10. |
-| Application command option types | Partial (3, 5, 11; integer 4; sub/group 1/2) | Yes (all 1–11) | Yes (all) | Yes (1–11) | 0.10 adds user/channel/role/mentionable/number. |
+| Application command option types | Partial (3, 5, 11; integer 4; sub/group 1/2) | Yes (all 1â€“11) | Yes (all) | Yes (1â€“11) | 0.10 adds user/channel/role/mentionable/number. |
 | Choices / min length / localization / contexts / integration types / NSFW | **No** | Yes | Yes | Yes | 0.10 adds choices/min length/contexts/integration types/NSFW/localization. |
 | Global command registration/sync | **No** (guild only) | Yes | Yes | Yes | 0.10 adds `register_global`/`sync_global`. |
 | Command permissions (per user/role/channel) | **No** | Partial (REST/manager) | Yes (`app_commands` permissions) | Yes (Bearer token required) | Deferred 0.11 (needs OAuth2/Bearer token). |
-| Buttons | Yes (styles 1–5; no emoji/disabled) | Yes | Yes | Yes | 0.10 adds emoji/disabled. |
+| Buttons | Yes (styles 1â€“5; no emoji/disabled) | Yes | Yes | Yes | 0.10 adds emoji/disabled. |
 | Select menus | Partial (string labels only, user select) | Yes (string/user/role/mentionable/channel, multi, options) | Yes | Yes | 0.10 adds options, role/mentionable/channel, multi-select. |
 | Components V2 | Partial (container, text, separator, section+button, gallery) | Yes (recent v14 builders) | Yes (2.7 `LayoutView` etc.) | Yes | 0.10 adds action rows, section accessories, thumbnail, spoiler, aggregate limits. |
 | Modern modals (Label + select/file/radio/checkbox/colour) | Partial (text inputs only; validation accepts more) | Yes (`LabelBuilder` + modal builders) | Yes (2.7 UI kit) | Yes | 0.10 adds select/radio/checkbox/colour; file upload deferred 0.11. |
@@ -281,7 +281,7 @@ Legend: **Yes** = first-class, documented support; **Partial** = some support or
 - Gateway v10 session state machine: identify, resume, heartbeat, missing-ACK guard, reconnect backoff, fatal close classification, graceful close request.
 - Sharding: manual shard id/count, discovery, session-start planning, process-local identify gate, bounded retry.
 - Slash commands: chat-input commands, text/boolean/integer/attachment options, subcommands, one group level, string autocomplete, permissions, guild registration and non-destructive guild sync.
-- Interactions: buttons (styles 1–5), string select (labels), user select, modals (text inputs), Components V2 panel subset, embeds, cards, pagers, typed forms.
+- Interactions: buttons (styles 1â€“5), string select (labels), user select, modals (text inputs), Components V2 panel subset, embeds, cards, pagers, typed forms.
 - Dispatch: permissions, module guards, cooldowns, observers, single responder, failure handler, interaction scope filtering, duplicate interaction dedupe.
 - Modules: atomic mount/unmount/replace, owned reminders, component routes, module guards.
 - Models and permissions: Guild, Channel, Member, Role, Message, overwrite resolution, role hierarchy, channel history pagination.
@@ -361,7 +361,7 @@ Legend: **Yes** = first-class, documented support; **Partial** = some support or
 
 ---
 
-## 4. Priority 1 — Package installation
+## 4. Priority 1 â€” Package installation
 
 ### 4.1 What was tested (actual commands and results)
 
@@ -396,9 +396,9 @@ Dep { name: "bdiscord", source: .Git { url: "https://github.com/ayoubboto/discor
 
 Then `blood check` failed with three errors:
 
-1. `[check] rejected service_wiring: this call needs std.os.Libc, which the enclosing definition does not hold ... at .blood/pkgs/.../main.blood:940:5` — the fetched package's CLI entry `bdiscord.main` provides `std.os.Libc` at its root, which is not allowed when the package is an external dependency.
-2. `[check] rejected unsupported_pattern: a bare Some is no variant of the matched type ... (http.TraceContext.to_span_context) at .blood/pkgs/.../algebra.blood:264:5` — the fetched `http` is the repository's vendored `pkg/http` snapshot.
-3. `[check] rejected argument_arity_mismatch: expected 4 arguments, got 5 ... (html.Url.with_query) at .blood/pkgs/.../url.blood:170:5` — the fetched `html` is the repository's vendored `pkg/html` snapshot.
+1. `[check] rejected service_wiring: this call needs std.os.Libc, which the enclosing definition does not hold ... at .blood/pkgs/.../main.blood:940:5` â€” the fetched package's CLI entry `bdiscord.main` provides `std.os.Libc` at its root, which is not allowed when the package is an external dependency.
+2. `[check] rejected unsupported_pattern: a bare Some is no variant of the matched type ... (http.TraceContext.to_span_context) at .blood/pkgs/.../algebra.blood:264:5` â€” the fetched `http` is the repository's vendored `pkg/http` snapshot.
+3. `[check] rejected argument_arity_mismatch: expected 4 arguments, got 5 ... (html.Url.with_query) at .blood/pkgs/.../url.blood:170:5` â€” the fetched `html` is the repository's vendored `pkg/html` snapshot.
 
 ### 4.2 Root causes
 
@@ -432,9 +432,9 @@ Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
 
 Results:
 
-- `blood check app` → `ok: check`
-- `blood build --dev app -o probe` → `ok: built app.main -> probe.exe`
-- running `probe.exe` without `DISCORD_BOT_TOKEN` → `Set DISCORD_BOT_TOKEN`, exit 2 (expected)
+- `blood check app` â†’ `ok: check`
+- `blood build --dev app -o probe` â†’ `ok: built app.main -> probe.exe`
+- running `probe.exe` without `DISCORD_BOT_TOKEN` â†’ `Set DISCORD_BOT_TOKEN`, exit 2 (expected)
 - the consumer package did **not** need `std.os.Libc` in its `provide` block, did **not** need `ffi: Ffi {}`, and did **not** need `allow_ffi: true` on the `bdiscord` dependency when the library manifest had no `ffi`/`entry`.
 
 A separate CLI wrapper package was also verified:
@@ -460,11 +460,11 @@ The **full proposed layout** was then verified in a temporary workspace using of
 
 Results:
 
-- `blood pkg lock` → `pkg: 4 verified dependencies`
-- `blood check apps/bdiscord apps/bdiscord-cli apps/hello` → `ok: check`
-- `blood test --engine native apps/bdiscord apps/hello` → `picked=277 executed=277 passed=277 failed=0 skipped=0 refused=0`
-- `blood build --dev apps/bdiscord-cli -o bdiscord-cli` → ok; `bdiscord-cli.exe --version` → `bdiscord 0.9.0`
-- `blood build --dev apps/hello -o showcase` → ok
+- `blood pkg lock` â†’ `pkg: 4 verified dependencies`
+- `blood check apps/bdiscord apps/bdiscord-cli apps/hello` â†’ `ok: check`
+- `blood test --engine native apps/bdiscord apps/hello` â†’ `picked=277 executed=277 passed=277 failed=0 skipped=0 refused=0`
+- `blood build --dev apps/bdiscord-cli -o bdiscord-cli` â†’ ok; `bdiscord-cli.exe --version` â†’ `bdiscord 0.9.0`
+- `blood build --dev apps/hello -o showcase` â†’ ok
 
 ### 4.4 Proposed package layout for 0.10.0
 
@@ -591,7 +591,7 @@ This exact program was checked and built in the temporary workspace (`ok: check`
 
 ---
 
-## 5. Priority 2 — Developer experience
+## 5. Priority 2 â€” Developer experience
 
 ### 5.1 Current friction points
 
@@ -607,7 +607,7 @@ This exact program was checked and built in the temporary workspace (`ok: check`
 | Reusable components | `EmbedBuilder`, `RowBuilder`, `ModalBuilder`, `PanelBuilder`, `Card` | Limited component set; labels-only selects; one embed; no `MessageBuilder`. | Extended builders; `SelectOption`; `MessageBuilder`; `PanelBuilder` advanced; `ModalBuilder` modern. |
 | Boilerplate | Repeated `provide` block; manual JSON for advanced replies; manual option parsing in examples. | New users copy a lot of code before their first command. | Minimal bot template; `ClientConfig`; `MessageBuilder`; `Reply` helpers; typed event accessors. |
 
-### 5.2 D1 — Client initialization and configuration (Proposed)
+### 5.2 D1 â€” Client initialization and configuration (Proposed)
 
 ```blood
 pub const INTENT_GUILDS: u64 = 1u64 << 0;
@@ -657,7 +657,7 @@ let client = bdiscord.Client.new(bdiscord.ClientConfig.guild_bot())
 
 `Client.new` sets the existing public fields; `Client.start` keeps its signature and validation. `ClientConfig.validate()` rejects `shard_count == 0`, `shard_id >= shard_count`, invalid prefix/scope and unknown intent bits (or warns). No breaking change: `Client { ... }` still works.
 
-### 5.3 D2 — Command registration and application command completeness (Proposed)
+### 5.3 D2 â€” Command registration and application command completeness (Proposed)
 
 New `SlashBuilder` methods (additive; existing methods unchanged):
 
@@ -708,9 +708,9 @@ spec.contexts([0u64, 1u64])
 if client.slash(spec, ticket).is_err() { return bdiscord.Client {} }
 ```
 
-Limits enforced by the builder: 25 options, 25 choices per option, option name 1–32 (chat input regex), description 1–100, string `min_length` 0–6000, `max_length` 1–6000, integer/number bounds within Discord's safe range, localization keys from Discord's locale list, contexts 0–2, integration types 0–1, NSFW boolean. Required options still must precede optional options.
+Limits enforced by the builder: 25 options, 25 choices per option, option name 1â€“32 (chat input regex), description 1â€“100, string `min_length` 0â€“6000, `max_length` 1â€“6000, integer/number bounds within Discord's safe range, localization keys from Discord's locale list, contexts 0â€“2, integration types 0â€“1, NSFW boolean. Required options still must precede optional options.
 
-### 5.4 D3 — Event handling and typed accessors (Proposed)
+### 5.4 D3 â€” Event handling and typed accessors (Proposed)
 
 Constants:
 
@@ -790,7 +790,7 @@ priv fn welcome(e: bdiscord.Event) -> bdiscord.Reply {
 }
 ```
 
-### 5.5 D4 — Interaction responses, deferrals and follow-ups (Proposed)
+### 5.5 D4 â€” Interaction responses, deferrals and follow-ups (Proposed)
 
 `Reply` additions (additive, defaults preserve existing behavior):
 
@@ -859,7 +859,7 @@ priv fn report(e: bdiscord.Event) -> bdiscord.Reply {
 }
 ```
 
-### 5.6 D5 — Error handling (Proposed)
+### 5.6 D5 â€” Error handling (Proposed)
 
 ```blood
 pub const FAILURE_PERMISSION: str = "permission";
@@ -911,7 +911,7 @@ match api.checked_reason("PATCH", "/guilds/${g}/members/${u}", body, "Timeout fo
 }
 ```
 
-### 5.7 D6 — Command modules (Proposed)
+### 5.7 D6 â€” Command modules (Proposed)
 
 ```blood
 pub fn CommandModule.context_menu(mut m: CommandModule, spec: ContextMenuBuilder, handler: fn(Event) -> Reply) -> Result<(), str>
@@ -949,7 +949,7 @@ if board.context_menu(quote, quote_notice) is .Err(err) { return .Err(err) }
 client.mount(board)
 ```
 
-### 5.8 D7 — Reusable components and `MessageBuilder` (Proposed)
+### 5.8 D7 â€” Reusable components and `MessageBuilder` (Proposed)
 
 `SelectOption`:
 
@@ -1010,7 +1010,7 @@ pub fn MessageBuilder.update(m: MessageBuilder) -> Reply
 pub fn MessageBuilder.send(m: MessageBuilder, mut api: Rest, channel: str) -> Result<RestReply, str> needs { http.Client, std.sys.Clock }
 ```
 
-`MessageBuilder` validates: content ≤2000 chars; ≤10 embeds; aggregate embed text ≤6000 chars across all embeds in the message (Discord's documented message-level limit); Components V2 cannot be mixed with content, embeds, poll or stickers (Discord rejects that), while files are allowed only when referenced by File/MediaGallery components; files ≤10 MiB each and ASCII basenames; poll limits; reply reference is a valid snowflake; allowed mentions are explicit.
+`MessageBuilder` validates: content â‰¤2000 chars; â‰¤10 embeds; aggregate embed text â‰¤6000 chars across all embeds in the message (Discord's documented message-level limit); Components V2 cannot be mixed with content, embeds, poll or stickers (Discord rejects that), while files are allowed only when referenced by File/MediaGallery components; files â‰¤10 MiB each and ASCII basenames; poll limits; reply reference is a valid snowflake; allowed mentions are explicit.
 
 ```blood
 pub struct FileUpload { pub name: str, pub data: Vec<u8> }
@@ -1049,7 +1049,7 @@ msg.reply_to(e.id)
 msg.send(mut api, e.channel)
 ```
 
-### 5.9 D8 — Reducing boilerplate: a before/after example
+### 5.9 D8 â€” Reducing boilerplate: a before/after example
 
 Before (actual 0.9 style, based on `apps/hello/main.blood` and `workshop.blood`):
 
@@ -1061,7 +1061,7 @@ priv fn feedback(e: bdiscord.Event) -> bdiscord.Reply {
 }
 
 priv fn confirm(e: bdiscord.Event) -> bdiscord.Reply {
-    bdiscord.ephemeral("Preview only • ${e.option("text")}")
+    bdiscord.ephemeral("Preview only â€¢ ${e.option("text")}")
 }
 
 priv fn bot() -> bdiscord.Client {
@@ -1089,7 +1089,7 @@ priv fn feedback(e: bdiscord.Event) -> bdiscord.Reply {
 priv fn confirm(e: bdiscord.Event) -> bdiscord.Reply {
     let .Ok(text) = e.required_text("text", 1800) else { return bdiscord.ephemeral("Missing feedback.") }
     let .Ok(priority) = e.required_text("priority", 100) else { return bdiscord.ephemeral("Missing priority.") }
-    bdiscord.ephemeral("Preview only • ${priority} • ${text}")
+    bdiscord.ephemeral("Preview only â€¢ ${priority} â€¢ ${text}")
 }
 
 priv fn bot() -> bdiscord.Client {
@@ -1114,7 +1114,7 @@ priv fn bot() -> bdiscord.Client {
 
 ---
 
-## 6. Priority 3 — New Discord capabilities
+## 6. Priority 3 â€” New Discord capabilities
 
 ### 6.1 Prioritization matrix
 
@@ -1142,7 +1142,7 @@ priv fn bot() -> bdiscord.Client {
 
 ### 6.2 Context menu commands (Proposed, 0.10.0)
 
-**Discord API:** application command types `USER` (2) and `MESSAGE` (3); names 1–32 characters, mixed case and spaces allowed; `data.target_id` identifies the target user/message; `data.resolved.users`/`data.resolved.messages` carry the resolved objects. Global limits: 15 USER + 15 MESSAGE commands; guild limits are the same per guild.
+**Discord API:** application command types `USER` (2) and `MESSAGE` (3); names 1â€“32 characters, mixed case and spaces allowed; `data.target_id` identifies the target user/message; `data.resolved.users`/`data.resolved.messages` carry the resolved objects. Global limits: 15 USER + 15 MESSAGE commands; guild limits are the same per guild.
 
 **Proposed API:**
 
@@ -1168,7 +1168,7 @@ pub fn Client.context_menu(mut bot: Client, spec: ContextMenuBuilder, handler: f
 pub fn CommandModule.context_menu(mut m: CommandModule, spec: ContextMenuBuilder, handler: fn(Event) -> Reply) -> Result<(), str>
 ```
 
-`event_from` changes: for interaction type 2, read `data.type`; type 1 → `kind = "slash"`, type 2 → `kind = "user_command"`, type 3 → `kind = "message_command"`; read `data.target_id`; parse `data.resolved.users[target_id]` into `Event.target_user()` and `data.resolved.messages[target_id]` into `Event.target_message()`. `Client.commands()` emits `{"type":2,"name":...}` / `{"type":3,"name":...}`. `sync_guild`/`sync_global` match `(type, name)` and compare name/permission/nsfw/contexts/integration_types.
+`event_from` changes: for interaction type 2, read `data.type`; type 1 â†’ `kind = "slash"`, type 2 â†’ `kind = "user_command"`, type 3 â†’ `kind = "message_command"`; read `data.target_id`; parse `data.resolved.users[target_id]` into `Event.target_user()` and `data.resolved.messages[target_id]` into `Event.target_message()`. `Client.commands()` emits `{"type":2,"name":...}` / `{"type":3,"name":...}`. `sync_guild`/`sync_global` match `(type, name)` and compare name/permission/nsfw/contexts/integration_types.
 
 **Before (actual 0.9):** not possible; raw REST registration and manual interaction JSON parsing.
 
@@ -1191,13 +1191,13 @@ let msg_cmd = bdiscord.ContextMenuBuilder.new("Quote message", "message")
 if client.context_menu(msg_cmd, quote_message).is_err() { return bdiscord.Client {} }
 ```
 
-**Feasibility:** low risk. Changes are confined to `builders.blood`/`client.blood`/`modules.blood`/`sync.blood`/`main.blood` (CLI registration) and tests. Name validation uses `std.text.char_count` (1–32 chars) and rejects control characters; chat-input names keep the strict lowercase regex.
+**Feasibility:** low risk. Changes are confined to `builders.blood`/`client.blood`/`modules.blood`/`sync.blood`/`main.blood` (CLI registration) and tests. Name validation uses `std.text.char_count` (1â€“32 chars) and rejects control characters; chat-input names keep the strict lowercase regex.
 
 **Tests:** builder limits (name length Unicode, kind, permissions, contexts), schema JSON, event decoding for USER/MESSAGE with resolved data, dispatch, duplicate/collision rejection, sync diff for types 2/3, module mount/replace, Unicode names.
 
 ### 6.3 Modern modal components (Proposed, 0.10.0)
 
-**Discord API:** modals have 1–5 top-level components; `Label` (type 18) wraps one control with a label (≤45 chars) and optional description (≤100 chars). Supported controls: Text Input (4), String Select (3), User/Role/Mentionable/Channel Select (5–8), File Upload (19), Radio Group (21), Checkbox Group (22), Checkbox (23), Color Picker (28). Text Input: `custom_id` 1–100, style 1/2, `min_length` 0–4000, `max_length` 1–4000, `required`, `value`, `placeholder`. String Select: 1–25 options, `min_values`/`max_values`, `required`. Radio Group: 2–10 options, `required`. Checkbox Group: 1–10 options, `min_values`/`max_values`, `required`. Checkbox: `default`. Color Picker: `required`, `default` 0–0xFFFFFF. File Upload: `min_values` 0–10, `max_values` 1–10, `required` (deferred to 0.11).
+**Discord API:** modals have 1â€“5 top-level components; `Label` (type 18) wraps one control with a label (â‰¤45 chars) and optional description (â‰¤100 chars). Supported controls: Text Input (4), String Select (3), User/Role/Mentionable/Channel Select (5â€“8), File Upload (19), Radio Group (21), Checkbox Group (22), Checkbox (23), Color Picker (28). Text Input: `custom_id` 1â€“100, style 1/2, `min_length` 0â€“4000, `max_length` 1â€“4000, `required`, `value`, `placeholder`. String Select: 1â€“25 options, `min_values`/`max_values`, `required`. Radio Group: 2â€“10 options, `required`. Checkbox Group: 1â€“10 options, `min_values`/`max_values`, `required`. Checkbox: `default`. Color Picker: `required`, `default` 0â€“0xFFFFFF. File Upload: `min_values` 0â€“10, `max_values` 1â€“10, `required` (deferred to 0.11).
 
 **Proposed API:**
 
@@ -1215,15 +1215,15 @@ pub fn ModalBuilder.color(mut m: ModalBuilder, id: str, label: str, required: bo
 
 `ModalBuilder` keeps `input` and `build`; `TextForm` remains for text-only forms. `Event` parsing changes in `read_fields`:
 
-- Label (18) → nested `component`:
-  - Text Input (4) → key/value from `value`;
-  - String Select (3), User/Role/Mentionable/Channel Select (5–8), Checkbox Group (22), File Upload (19) → one key/value pair per entry in `values`;
-  - Radio Group (21) → key/value from `value`;
-  - Checkbox (23) → key/value `"true"`/`"false"` from boolean `value`;
-  - Color Picker (28) → key/value decimal string from integer `value` (empty if null).
+- Label (18) â†’ nested `component`:
+  - Text Input (4) â†’ key/value from `value`;
+  - String Select (3), User/Role/Mentionable/Channel Select (5â€“8), Checkbox Group (22), File Upload (19) â†’ one key/value pair per entry in `values`;
+  - Radio Group (21) â†’ key/value from `value`;
+  - Checkbox (23) â†’ key/value `"true"`/`"false"` from boolean `value`;
+  - Color Picker (28) â†’ key/value decimal string from integer `value` (empty if null).
 - `Event.option(key)` returns the first value; `Event.values_for(key)` returns all values; `Event.required_text`/`uint`/`boolean` keep rejecting duplicate keys.
 
-`reply_valid_for`/`modal_control_ok` validation is extended to check: label/description lengths, option counts (string 1–25, radio 2–10, checkbox group 1–10), option label/value lengths (≤100), `min_values`/`max_values` ranges, `required`, `default` ranges, and the 1–5 top-level component limit. The existing F-001 fallback behavior (one safe ephemeral reply, no cooldown consumed) is preserved.
+`reply_valid_for`/`modal_control_ok` validation is extended to check: label/description lengths, option counts (string 1â€“25, radio 2â€“10, checkbox group 1â€“10), option label/value lengths (â‰¤100), `min_values`/`max_values` ranges, `required`, `default` ranges, and the 1â€“5 top-level component limit. The existing F-001 fallback behavior (one safe ephemeral reply, no cooldown consumed) is preserved.
 
 **Before (actual 0.9):**
 
@@ -1257,7 +1257,7 @@ priv fn review(e: bdiscord.Event) -> bdiscord.Reply {
     let .Ok(priority) = e.required_text("priority", 100) else { return bdiscord.ephemeral("Missing priority.") }
     let contact = e.boolean("contact") ?? false
     let accent = e.option("accent")
-    bdiscord.ephemeral("${topic} • ${priority} • contact=${contact} • accent=${accent}")
+    bdiscord.ephemeral("${topic} â€¢ ${priority} â€¢ contact=${contact} â€¢ accent=${accent}")
 }
 ```
 
@@ -1269,7 +1269,7 @@ priv fn review(e: bdiscord.Event) -> bdiscord.Reply {
 
 Covered in Section 5.5 from the DX angle; the capability details:
 
-- **Deferred message:** `Reply.defer()` → callback type 5; `Reply.defer_update()` → callback type 6.
+- **Deferred message:** `Reply.defer()` â†’ callback type 5; `Reply.defer_update()` â†’ callback type 6.
 - **Edit original:** `PATCH /webhooks/{application_id}/{interaction_token}/messages/@original`; `Reply.edit_original(text)` or `edit_original_data(json)`.
 - **Delete original:** `DELETE /webhooks/{application_id}/{interaction_token}/messages/@original`; `Reply.delete_original()`.
 - **Follow-up:** `POST /webhooks/{application_id}/{interaction_token}` with `wait=true`; `Reply.followup(text)`, `followup_ephemeral(text)`, `followup_data(json, ephemeral)`.
@@ -1277,7 +1277,7 @@ Covered in Section 5.5 from the DX angle; the capability details:
 - **Limits:** interaction tokens are valid for 15 minutes; initial response within 3 seconds; user-installed apps not installed in a guild are limited to 5 follow-ups per interaction (Discord API); follow-ups are sent in order; no replay of non-idempotent actions; queue saturation/expiry counted.
 - **Low-level REST helpers (proposed):** `Rest.followup(app, token, data)`, `Rest.edit_original(app, token, data)`, `Rest.delete_original(app, token)` for advanced callers; tokens are sensitive and must not be logged. The handler-facing API stays `Reply`-based so tokens never enter `Event`.
 
-**Worker design:** extend `Delivery` with `followups: Vec<Followup>`, `edit_original: Option<str>`, `delete_original: bool`; the work worker executes callback → edit/delete → follow-ups in order; each HTTP call uses the run worker book and updates delivery counters; a failed callback skips the rest; a failed edit/follow-up does not retry non-idempotent POSTs (the existing no-replay rule). Offline tests use the existing HTTP stub; live verification is tracked separately.
+**Worker design:** extend `Delivery` with `followups: Vec<Followup>`, `edit_original: Option<str>`, `delete_original: bool`; the work worker executes callback â†’ edit/delete â†’ follow-ups in order; each HTTP call uses the run worker book and updates delivery counters; a failed callback skips the rest; a failed edit/follow-up does not retry non-idempotent POSTs (the existing no-replay rule). Offline tests use the existing HTTP stub; live verification is tracked separately.
 
 **Tests:** callback type 5/6 validation, edit/delete/follow-up ordering, callback failure skips follow-ups, queue saturation, expiry, rate-limit suppression, delivery counters, no token in `Event`/errors, Unicode text limits, follow-up limit validation.
 
@@ -1350,7 +1350,7 @@ pub fn Rest.modify_webhook(mut api: Rest, id: str, name: str, avatar: str, chann
 pub fn Rest.delete_webhook(mut api: Rest, id: str) -> Result<RestReply, str> needs { http.Client, std.sys.Clock }
 ```
 
-**Transport detail:** `Rest.perform` currently rejects an empty token. For webhook execution without a bot token, `Rest.perform` should allow an empty token only for `/webhooks/` paths (the transport already omits `Authorization` for `/webhooks/` and `/interactions/`). `Webhook.execute` validates id/token, `thread_id`/`thread_name` mutual rules, `applied_tags` only with `thread_name`, and `with_components` semantics (application-owned webhooks can always send components; non-application-owned webhooks need `with_components` and can only use non-interactive components). `Rest.create_webhook` validates the name (1–80 chars, must not contain `clyde` or `discord`, case-insensitive). Incoming webhook execution rejects `MessageBuilder.ephemeral` and `MessageBuilder.reply_to` (webhooks cannot send ephemeral messages or reply references); interaction follow-ups may be ephemeral. Webhook files are deferred to 0.11.0; content/embeds/components/poll are supported in 0.10.0.
+**Transport detail:** `Rest.perform` currently rejects an empty token. For webhook execution without a bot token, `Rest.perform` should allow an empty token only for `/webhooks/` paths (the transport already omits `Authorization` for `/webhooks/` and `/interactions/`). `Webhook.execute` validates id/token, `thread_id`/`thread_name` mutual rules, `applied_tags` only with `thread_name`, and `with_components` semantics (application-owned webhooks can always send components; non-application-owned webhooks need `with_components` and can only use non-interactive components). `Rest.create_webhook` validates the name (1â€“80 chars, must not contain `clyde` or `discord`, case-insensitive). Incoming webhook execution rejects `MessageBuilder.ephemeral` and `MessageBuilder.reply_to` (webhooks cannot send ephemeral messages or reply references); interaction follow-ups may be ephemeral. Webhook files are deferred to 0.11.0; content/embeds/components/poll are supported in 0.10.0.
 
 **Before (actual 0.9):**
 
@@ -1406,7 +1406,7 @@ pub fn Channel.active_threads(mut c: Channel, mut api: Rest) -> Result<Vec<Threa
 pub fn Channel.archived_threads(mut c: Channel, mut api: Rest, kind: str, before: str, limit: u64) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock }
 ```
 
-`Channel` gains additive fields: `topic`, `flags`, `available_tags: Vec<ForumTag>`, `default_auto_archive_duration`, `default_thread_rate_limit_per_user`. `ForumTag { id, name, moderated, emoji }`. `Event.thread()` returns `Option<Thread>` for thread events. `Thread.edit` validates `auto_archive_duration` ∈ {60, 1440, 4320, 10080} and name 1–100 chars; `rate_limit_per_user` and `applied_tags` editing are deferred to 0.11.0. `start_thread` accepts `kind` `"public"` or `"private"`; `start_thread_from_message` creates a public/announcement thread from an existing message; `start_forum_thread` requires a non-empty name (1–100), content ≤2000, valid tag IDs, and respects `REQUIRE_TAG`.
+`Channel` gains additive fields: `topic`, `flags`, `available_tags: Vec<ForumTag>`, `default_auto_archive_duration`, `default_thread_rate_limit_per_user`. `ForumTag { id, name, moderated, emoji }`. `Event.thread()` returns `Option<Thread>` for thread events. `Thread.edit` validates `auto_archive_duration` âˆˆ {60, 1440, 4320, 10080} and name 1â€“100 chars; `rate_limit_per_user` and `applied_tags` editing are deferred to 0.11.0. `start_thread` accepts `kind` `"public"` or `"private"`; `start_thread_from_message` creates a public/announcement thread from an existing message; `start_forum_thread` requires a non-empty name (1â€“100), content â‰¤2000, valid tag IDs, and respects `REQUIRE_TAG`.
 
 **Before (actual 0.9):**
 
@@ -1425,7 +1425,7 @@ let .Ok(post) = forum.start_forum_thread(mut api, "Bug report", "Details...", [t
 
 ### 6.8 Polls (Proposed, 0.10.0)
 
-**Discord API:** poll create request: question text 1–300 chars, 1–10 answers (text 1–55 chars, optional emoji), `duration` 1–768 hours (default 24), `allow_multiselect` (default false), `layout_type` 1; polls are sent with a message; bots cannot vote; `GET /channels/{id}/polls/{message_id}/answers/{answer_id}` lists voters (1–100, `after`); `POST /channels/{id}/polls/{message_id}/expire` ends a poll; poll results include `is_finalized` and `answer_counts`.
+**Discord API:** poll create request: question text 1â€“300 chars, 1â€“10 answers (text 1â€“55 chars, optional emoji), `duration` 1â€“768 hours (default 24), `allow_multiselect` (default false), `layout_type` 1; polls are sent with a message; bots cannot vote; `GET /channels/{id}/polls/{message_id}/answers/{answer_id}` lists voters (1â€“100, `after`); `POST /channels/{id}/polls/{message_id}/expire` ends a poll; poll results include `is_finalized` and `answer_counts`.
 
 **Proposed API:**
 
@@ -1453,7 +1453,7 @@ pub fn Rest.end_poll(mut api: Rest, channel: str, message: str) -> Result<RestRe
 pub fn Rest.poll_voters(mut api: Rest, channel: str, message: str, answer_id: u64, after: str, limit: u64) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock }
 ```
 
-`MessageBuilder.poll(poll)` attaches the poll; `Message.parse` gains `poll: Option<Poll>`; `Event.poll()` returns it for `MESSAGE_CREATE`/`MESSAGE_UPDATE`. Limits: question 1–300 chars, answers 1–10, answer text 1–55 chars, duration 1–768 hours, `answer_id` ≥1, limit 1–100.
+`MessageBuilder.poll(poll)` attaches the poll; `Message.parse` gains `poll: Option<Poll>`; `Event.poll()` returns it for `MESSAGE_CREATE`/`MESSAGE_UPDATE`. Limits: question 1â€“300 chars, answers 1â€“10, answer text 1â€“55 chars, duration 1â€“768 hours, `answer_id` â‰¥1, limit 1â€“100.
 
 **Before (actual 0.9):** raw JSON via `Rest.request`.
 
@@ -1492,22 +1492,22 @@ Event decoding adds `MESSAGE_REACTION_REMOVE_ALL` and `MESSAGE_REACTION_REMOVE_E
 **After (proposed):**
 
 ```blood
-let _ = api.remove_reaction(channel, message, "👍")
+let _ = api.remove_reaction(channel, message, "ðŸ‘")
 let _ = api.clear_reactions(channel, message)
-let _ = api.reaction_users(channel, message, "👍", "", 100)
+let _ = api.reaction_users(channel, message, "ðŸ‘", "", 100)
 ```
 
-**Tests:** each endpoint path/method/encoding, validation (IDs, emoji non-empty, limit 1–100, after snowflake), event decoding, Unicode emoji encoding, error statuses.
+**Tests:** each endpoint path/method/encoding, validation (IDs, emoji non-empty, limit 1â€“100, after snowflake), event decoding, Unicode emoji encoding, error statuses.
 
 ### 6.10 Application command completeness (Proposed, 0.10.0)
 
 Covered in Section 5.3. Summary of what 0.10.0 adds:
 
 - Option types: USER (6), CHANNEL (7, with `channel_types`), ROLE (8), MENTIONABLE (9), NUMBER (10, with min/max), in addition to existing STRING/INTEGER/BOOLEAN/ATTACHMENT and SUB_COMMAND/SUB_COMMAND_GROUP.
-- Choices for STRING/INTEGER/NUMBER (≤25 per option, name 1–100, string value ≤100, integer/number within safe range).
-- `min_length` for STRING (0–6000), `max_length` (1–6000).
+- Choices for STRING/INTEGER/NUMBER (â‰¤25 per option, name 1â€“100, string value â‰¤100, integer/number within safe range).
+- `min_length` for STRING (0â€“6000), `max_length` (1â€“6000).
 - Localizations for command/option name and description (Discord locale keys; values follow the same length rules).
-- `contexts` (0–2), `integration_types` (0–1), `nsfw`.
+- `contexts` (0â€“2), `integration_types` (0â€“1), `nsfw`.
 - Global registration/sync (`Client.register_global`, `Client.sync_global`) and guild sync for all command types.
 - `Client.commands()` emits all types; `sync_guild`/`sync_global` compare all types.
 - Command permissions (per-user/role/channel) require a Bearer token with `applications.commands.permissions.update`; deferred to 0.11.0 (OAuth2/Bearer token support is out of scope for 0.10.0).
@@ -1516,7 +1516,7 @@ Covered in Section 5.3. Summary of what 0.10.0 adds:
 
 ### 6.11 Advanced Components V2 (Proposed, 0.10.0)
 
-**Discord API:** Components V2 flag `1 << 15`; messages allow up to 40 total components (nested included); text across all Text Display components ≤4000 characters; content/embeds/poll/stickers are disabled when the flag is set; Container (17) children: Action Row, Text Display, Section, Media Gallery, Separator, File, Collapsible; Section (9) accessory: Button or Thumbnail; Thumbnail (11); File (13); Separator (14); Container `spoiler`; Action Row (1) with buttons/selects; new 2026 components Collapsible (24), Overflow Menu (25), Menu Action Item (26).
+**Discord API:** Components V2 flag `1 << 15`; messages allow up to 40 total components (nested included); text across all Text Display components â‰¤4000 characters; content/embeds/poll/stickers are disabled when the flag is set; Container (17) children: Action Row, Text Display, Section, Media Gallery, Separator, File, Collapsible; Section (9) accessory: Button or Thumbnail; Thumbnail (11); File (13); Separator (14); Container `spoiler`; Action Row (1) with buttons/selects; new 2026 components Collapsible (24), Overflow Menu (25), Menu Action Item (26).
 
 **Proposed 0.10.0 additions to `PanelBuilder`:**
 
@@ -1577,7 +1577,7 @@ pub fn Guild.unban(mut g: Guild, mut api: Rest, user: str, reason: str) -> Resul
 pub fn Guild.bans(mut g: Guild, mut api: Rest, limit: u64, before: str) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock }
 ```
 
-**Feasibility:** medium. Endpoints are straightforward; the main work is validation (snowflakes, role hierarchy, timeout ISO8601, ban delete seconds 0–604800, limit 1–1000), audit-log reasons (`X-Audit-Log-Reason`), permission checks and tests. `Member.edit` should not let the bot act above its own highest role; the SDK can validate hierarchy using `Guild.outranks` when the guild/member snapshots are available, and otherwise document that Discord enforces it. `Member.edit` with `roles` replaces the member's roles (Discord semantics); provide `add_role`/`remove_role` for single changes.
+**Feasibility:** medium. Endpoints are straightforward; the main work is validation (snowflakes, role hierarchy, timeout ISO8601, ban delete seconds 0â€“604800, limit 1â€“1000), audit-log reasons (`X-Audit-Log-Reason`), permission checks and tests. `Member.edit` should not let the bot act above its own highest role; the SDK can validate hierarchy using `Guild.outranks` when the guild/member snapshots are available, and otherwise document that Discord enforces it. `Member.edit` with `roles` replaces the member's roles (Discord semantics); provide `add_role`/`remove_role` for single changes.
 
 **Before (actual 0.9):**
 
@@ -1605,7 +1605,7 @@ pub fn Role.delete(mut r: Role, mut api: Rest, reason: str) -> Result<RestReply,
 pub fn Guild.set_role_positions(mut g: Guild, mut api: Rest, positions: Vec<RolePosition>, reason: str) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock }
 ```
 
-`RolePosition { id: str, position: u64 }`. Validation: name 1–100 chars, colour 0–0xFFFFFF, permissions within Discord's bitfield, role position list ≤ guild roles, audit reason. `Role` model gains `color`, `hoist`, `mentionable`, `managed`, `position` (additive fields with defaults). `Guild.roles` returns typed `Vec<Role>`; `Guild.role(id)` already exists.
+`RolePosition { id: str, position: u64 }`. Validation: name 1â€“100 chars, colour 0â€“0xFFFFFF, permissions within Discord's bitfield, role position list â‰¤ guild roles, audit reason. `Role` model gains `color`, `hoist`, `mentionable`, `managed`, `position` (additive fields with defaults). `Guild.roles` returns typed `Vec<Role>`; `Guild.role(id)` already exists.
 
 **Before (actual 0.9):** raw REST/CLI (`role-create`, `role-delete`, `role-give`, `role-take`).
 
@@ -1620,7 +1620,7 @@ let _ = role.edit(mut api, "Verified", bdiscord.PERM_MANAGE_MESSAGES, 0x2ECC71, 
 
 ### 6.14 Scheduled events (Proposed; 0.10.0 stretch / 0.11.0)
 
-**Scope for the first cut:** list/create/get/modify/delete events, list subscribed users, status transitions (SCHEDULED → ACTIVE → COMPLETED, SCHEDULED → CANCELED), entity types STAGE_INSTANCE (1), VOICE (2), EXTERNAL (3), privacy GUILD_ONLY (2), name 1–100, description 1–1000, external location 1–100, max 100 active/scheduled events per guild. Recurrence rules are deferred to 0.11.0 (complex iCalendar subset with many Discord restrictions).
+**Scope for the first cut:** list/create/get/modify/delete events, list subscribed users, status transitions (SCHEDULED â†’ ACTIVE â†’ COMPLETED, SCHEDULED â†’ CANCELED), entity types STAGE_INSTANCE (1), VOICE (2), EXTERNAL (3), privacy GUILD_ONLY (2), name 1â€“100, description 1â€“1000, external location 1â€“100, max 100 active/scheduled events per guild. Recurrence rules are deferred to 0.11.0 (complex iCalendar subset with many Discord restrictions).
 
 ```blood
 pub struct ScheduledEvent { ... }
@@ -1699,7 +1699,7 @@ let .Ok(event) = guild.create_event(mut api, spec) else { ... }
 
 ---
 
-## 7. Priority 4 — Performance and reliability
+## 7. Priority 4 â€” Performance and reliability
 
 ### 7.1 Principles
 
@@ -1717,7 +1717,7 @@ let .Ok(event) = guild.create_event(mut api, spec) else { ... }
 | Event dispatch throughput | Events/sec and ns/event for slash, button, select, modal, prefix, message events with 1, 10, 100 routes | `bench_dispatch_*` functions in `bench/`; `Client.dispatch_at` with a reusable `DispatchState`; `black_box` results | Record baseline; linear route scan expected; no allocations per dispatch beyond the reply | Release gate on >10% instructions/allocations |
 | Concurrent interactions | Ack latency, queue saturation, delivery counters, duplicate acks for 1/10/100/1000 jobs | Worker stress tests with stub HTTP; `DeliveryMetrics` snapshots; bounded queues | No duplicate acks; saturation counted; no lock held across HTTP; counters exact | Deterministic test gate (must pass) |
 | REST request handling | Requests/sec, p50/p95/p99 latency, cache hit ratio, 429 retry behavior, memory per retained `Rest` | Local stub HTTP server; `Rest.request`/`get_cached`/`checked`; rate book hit/miss; `blood bench` where possible | Record baseline; cache hit avoids HTTP; 429 respects deadlines; no unbounded growth | Release gate on >10% regression |
-| Gateway recovery | Reconnect/backoff timing, resume success, heartbeat ack, close reason | Deterministic `GatewaySession` tests with virtual clock; `blood bench` for state transitions; live `--resume-check` tracked separately | Existing 0.9 behavior preserved; backoff 1→2→4→8→10 s; RESUME needs no IDENTIFY permit | Deterministic test gate; live verification separate |
+| Gateway recovery | Reconnect/backoff timing, resume success, heartbeat ack, close reason | Deterministic `GatewaySession` tests with virtual clock; `blood bench` for state transitions; live `--resume-check` tracked separately | Existing 0.9 behavior preserved; backoff 1â†’2â†’4â†’8â†’10 s; RESUME needs no IDENTIFY permit | Deterministic test gate; live verification separate |
 | Cache efficiency | Get/put/prune cost, hit rate, eviction, memory per entry | `bench_cache_*` for `Cache` (128/256 caps, TTL, prune); `Rest.get_cached` hit/miss | Record baseline; prune reclaims expired entries; disabled cache stores nothing | Release gate on >10% regression |
 | Startup performance | Process start to first dispatch/READY with stub gateway; binary size; dev/release build time | Timed harness around the built binary with a stub gateway; `blood build --dev`/`--release` timing; `blood profile` | Record baseline; no new startup dependencies; binary size within 10% | Report-only; release note |
 
@@ -1783,15 +1783,15 @@ Estimates assume one maintainer familiar with the codebase, no live Discord depe
 
 | Milestone | Scope | Deliverables | Exit criteria | Estimate |
 | --- | --- | --- | --- | --- |
-| **M0 — Baseline & branch** | Freeze 0.9 baseline; create working branch after approval; record 277 tests and benchmark baseline. | Branch, baseline notes, `bench/` skeleton, install smoke test failing first. | Baseline commands pass; install smoke test reproduces the current failure. | 0.5 day |
+| **M0 â€” Baseline & branch** | Freeze 0.9 baseline; create working branch after approval; record 277 tests and benchmark baseline. | Branch, baseline notes, `bench/` skeleton, install smoke test failing first. | Baseline commands pass; install smoke test reproduces the current failure. | 0.5 day |
 | **M1 - Packaging (P1)** | Split library/CLI wrapper; `http` source `.Blood`; update workspace archive to official `.Blood` packages (`members: ["apps/*"]` + grants); grants/docs; minimal bot template; CI install smoke test (Linux + Windows). | `apps/bdiscord` library manifest, `apps/bdiscord-cli` wrapper, updated `workspace.blood`/`apps/hello/package.blood`, README/docs, CI jobs. | Fresh `blood new` + `blood pkg add` + `blood pkg lock` + `blood check` + `blood build` + run (exit 2 without token) passes on Windows and Linux; 277 tests pass with official `.Blood` packages; CLI builds and `--version` works. | 2-3 days |
-| **M2 — DX foundation (P2)** | `ClientConfig`/intents; `Reply` helpers + worker follow-up/edit/delete; `MessageBuilder`; `Event` typed accessors/constants; `SlashBuilder` completeness; global register/sync; `ApiError` helpers; `CommandModule` additions. | Code, tests, `docs/API.md` updates, before/after examples. | New tests pass; 277 existing tests pass; check/lint/builds pass; no breaking changes. | 4–5 days |
-| **M3 — Interactions & components (P3-A)** | Context menus; modern modals (select/radio/checkbox/colour); modal collectors; advanced Components V2; `RowBuilder`/`EmbedBuilder` additions. | Code, tests, docs, example updates. | Builder/validation/event/dispatch tests pass; F-001 fallback preserved; 277+ tests pass. | 4–5 days |
-| **M4 — Discord resources (P3-A)** | Webhooks; threads/forums; polls; reactions; application command completeness (if not fully in M2); stretch: selected guild/member/role management and scheduled events. | Code, tests, docs, examples. | REST stub tests, model/event tests, Unicode tests; stretch features only if complete. | 4–5 days |
-| **M5 — Performance & reliability (P4)** | Benchmarks, baselines, `@budget` tests, worker stress tests, CI bench job, known-limitations update. | `bench/`, `docs/PERFORMANCE.md`, CI updates, stress tests. | Benchmarks recorded; no unexplained regression; stress tests pass. | 2–3 days |
-| **M6 — Docs & release candidate** | API reference, migration notes, changelog, release notes, README, package docs, release artifacts, SHA-256 checksums, Windows/Linux verification, live verification checklist. | Release candidate package + docs. | Check/lint/tests/builds pass; install smoke test passes; docs match implementation; candidate presented for approval. | 2 days |
+| **M2 â€” DX foundation (P2)** | `ClientConfig`/intents; `Reply` helpers + worker follow-up/edit/delete; `MessageBuilder`; `Event` typed accessors/constants; `SlashBuilder` completeness; global register/sync; `ApiError` helpers; `CommandModule` additions. | Code, tests, `docs/API.md` updates, before/after examples. | New tests pass; 277 existing tests pass; check/lint/builds pass; no breaking changes. | 4â€“5 days |
+| **M3 â€” Interactions & components (P3-A)** | Context menus; modern modals (select/radio/checkbox/colour); modal collectors; advanced Components V2; `RowBuilder`/`EmbedBuilder` additions. | Code, tests, docs, example updates. | Builder/validation/event/dispatch tests pass; F-001 fallback preserved; 277+ tests pass. | 4â€“5 days |
+| **M4 â€” Discord resources (P3-A)** | Webhooks; threads/forums; polls; reactions; application command completeness (if not fully in M2); stretch: selected guild/member/role management and scheduled events. | Code, tests, docs, examples. | REST stub tests, model/event tests, Unicode tests; stretch features only if complete. | 4â€“5 days |
+| **M5 â€” Performance & reliability (P4)** | Benchmarks, baselines, `@budget` tests, worker stress tests, CI bench job, known-limitations update. | `bench/`, `docs/PERFORMANCE.md`, CI updates, stress tests. | Benchmarks recorded; no unexplained regression; stress tests pass. | 2â€“3 days |
+| **M6 â€” Docs & release candidate** | API reference, migration notes, changelog, release notes, README, package docs, release artifacts, SHA-256 checksums, Windows/Linux verification, live verification checklist. | Release candidate package + docs. | Check/lint/tests/builds pass; install smoke test passes; docs match implementation; candidate presented for approval. | 2 days |
 
-**Total:** approximately 18–23 working days (3.5–4.5 weeks) for the committed scope; stretch features may add 3–5 days or move to 0.11.0. No commits, pushes, tags or publication until the roadmap is approved; after approval, work proceeds on a dedicated branch with small commits and the 277-test gate.
+**Total:** approximately 18â€“23 working days (3.5â€“4.5 weeks) for the committed scope; stretch features may add 3â€“5 days or move to 0.11.0. No commits, pushes, tags or publication until the roadmap is approved; after approval, work proceeds on a dedicated branch with small commits and the 277-test gate.
 
 ---
 
@@ -1800,7 +1800,7 @@ Estimates assume one maintainer familiar with the codebase, no live Discord depe
 ### 9.1 Global release gates
 
 1. **Existing tests:** all 277 native tests from `c0ced283` pass unchanged (no deletions, no weakened assertions). Any test file move (e.g., CLI wrapper) preserves the same test count and coverage.
-2. **New tests:** every new public function/type has at least one native test; target ≥100 new tests across packaging, DX, capabilities and benchmarks.
+2. **New tests:** every new public function/type has at least one native test; target â‰¥100 new tests across packaging, DX, capabilities and benchmarks.
 3. **Compiler:** `blood check apps/bdiscord apps/hello` (and `apps/bdiscord-cli`) passes.
 4. **Lint:** `blood lint` reports zero findings.
 5. **Native tests:** `blood test --engine native apps/bdiscord apps/hello` (and CLI package) passes with zero failed/skipped/refused.
@@ -1861,11 +1861,11 @@ Estimates assume one maintainer familiar with the codebase, no live Discord depe
 
 ## 11. Proposed v1.0.0 roadmap
 
-### 11.1 v0.10.0 — Developer Experience & API Expansion (this proposal)
+### 11.1 v0.10.0 â€” Developer Experience & API Expansion (this proposal)
 
 Packaging, DX foundation, context menus, modern modals (no file upload), follow-ups/deferred, modal collectors, webhooks (execute/manage), threads/forums (core), polls, reactions, application command completeness, advanced Components V2, benchmarks. Stretch: selected guild/member/role management and scheduled events.
 
-### 11.2 v0.11.0 — Management, Events & HTTP Interactions
+### 11.2 v0.11.0 â€” Management, Events & HTTP Interactions
 
 - Guild/member management (full selected set: member edit/kick/ban/unban/bans, roles, channels, invites, audit reasons).
 - Role management (CRUD, positions, hierarchy checks).
@@ -1880,7 +1880,7 @@ Packaging, DX foundation, context menus, modern modals (no file upload), follow-
 - Message forwards, stickers, shared client theme, more message flags.
 - Performance follow-up: re-run benchmarks, optimize any hot paths found in 0.10.0.
 
-### 11.3 v0.12.0 — Platform & Scale
+### 11.3 v0.12.0 â€” Platform & Scale
 
 - Sharding supervisor / multi-process coordination (if Blood runtime supports it; otherwise documented process-local limits). **Status:** process-local coordination and documented limits remain; no multi-process supervisor was added.
 - HTTP interactions server mode (stateless deployment) and webhook events. **Status:** deferred; HTTP interaction signature verification remains a separate security-sensitive feasibility milestone.
@@ -1890,7 +1890,7 @@ Packaging, DX foundation, context menus, modern modals (no file upload), follow-
 - Performance hardening: memory/throughput targets, startup optimization, release build tuning (`--lto`, `--opt`, PGO where useful). **Status:** audit parse optimization and lazy Event snapshots completed; benchmarks re-run on Blood 0.0.24; startup measured; no PGO/LTO tuning added.
 - **Delivered in 0.12.0 beyond the original 11.3 list:** Blood 0.0.24 migration, injectable Gateway transport, AutoModeration, advanced guild settings, stage instances/soundboard, application expressions, entitlements/SKUs/subscriptions, File Upload modal components, message forwards/stickers/themes, and remaining message/channel API coverage.
 
-### 11.4 v1.0.0 — Stable SDK
+### 11.4 v1.0.0 â€” Stable SDK
 
 **v1.0.0 criteria:**
 
@@ -1906,7 +1906,7 @@ Packaging, DX foundation, context menus, modern modals (no file upload), follow-
 
 **v1.0.0 non-goals:** full Discord API parity (OAuth2 user flows, monetization, activities, RPC, social SDK, auto-moderation, etc.), standalone Studio, external runtime dependencies.
 
-**Indicative timeline:** 0.10.0 weeks 1–4; 0.11.0 weeks 5–8; 0.12.0 weeks 9–12; v1.0.0 week 13+, subject to approval, live verification and scope changes.
+**Indicative timeline:** 0.10.0 weeks 1â€“4; 0.11.0 weeks 5â€“8; 0.12.0 weeks 9â€“12; v1.0.0 week 13+, subject to approval, live verification and scope changes.
 
 ---
 
@@ -1923,7 +1923,7 @@ Packaging, DX foundation, context menus, modern modals (no file upload), follow-
 
 ---
 
-## Appendix A — Baseline verification record and known limitations
+## Appendix A â€” Baseline verification record and known limitations
 
 **Baseline:** `v0.9.0-preview`, commit `c0ced2836e74793aa77954c91db1d0f523afe70a`, tag `v0.9.0-preview`.
 
@@ -1933,7 +1933,7 @@ Packaging, DX foundation, context menus, modern modals (no file upload), follow-
 | Check | `ok: check` |
 | Lint | `ok: 0 lint findings` |
 | Builds | `bdiscord.exe` 5,052,416 B; `showcase.exe` 4,367,360 B (Windows x86-64) |
-| CLI | `bdiscord --version` → `bdiscord 0.9.0`; eight local slash dry-runs JSON; network-capable names refused; missing credentials exit 2 |
+| CLI | `bdiscord --version` â†’ `bdiscord 0.9.0`; eight local slash dry-runs JSON; network-capable names refused; missing credentials exit 2 |
 | Offline examples | Seven demo/schema outputs parsed as JSON; shard plans `4 2 2`, `4 2 4`, `2 1 1` |
 | Public probe | HTTP 200 on Windows; DNS failure on Linux |
 | Live recovery | Production loop at `a5824e4`: READY, RESUMED, 2 recovery acks, close requested, exit 0; close handshake unverified |
@@ -1945,7 +1945,7 @@ Packaging, DX foundation, context menus, modern modals (no file upload), follow-
 
 ---
 
-## Appendix B — Blood 0.0.22 constraints cheat sheet (for API design)
+## Appendix B â€” Blood 0.0.22 constraints cheat sheet (for API design)
 
 | Topic | Constraint / idiom |
 | --- | --- |
@@ -1964,7 +1964,7 @@ Packaging, DX foundation, context menus, modern modals (no file upload), follow-
 
 ---
 
-## Appendix C — Research sources (accessed 2026-12-27)
+## Appendix C â€” Research sources (accessed 2026-12-27)
 
 **Discord Blood source (published baseline):**
 
@@ -2011,7 +2011,7 @@ Packaging, DX foundation, context menus, modern modals (no file upload), follow-
 
 ---
 
-## Appendix D — Proposed file/module layout for 0.10.0
+## Appendix D â€” Proposed file/module layout for 0.10.0
 
 | File / directory | Change |
 | --- | --- |
@@ -2043,7 +2043,7 @@ Packaging, DX foundation, context menus, modern modals (no file upload), follow-
 
 ---
 
-## Appendix E — Glossary
+## Appendix E â€” Glossary
 
 | Term | Meaning |
 | --- | --- |

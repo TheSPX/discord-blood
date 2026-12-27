@@ -230,6 +230,19 @@ priv fn modal_options_ok(v: std.json.Value, min_opts: u64, max_opts: u64) -> boo
 }
 
 /// A Label wraps one interactive control. Text Display belongs at the top level.
+priv fn modal_file_types_ok(v: std.json.Value) -> bool {
+    let .Some(ft) = json_field(v,"file_types") else { return true }
+    let .List {items} = ft else { return false }
+    if items.len() > 10u64 { return false }
+    for i in 0..items.len() {
+        let item = items.get(i).clone()
+        let .Str { value } = item else { return false }
+        if value == "image" || value == "video" || value == "audio" { continue }
+        if !value.starts_with(".") || value.len() < 2u64 || value.len() > 16u64 { return false }
+    }
+    true
+}
+
 priv fn modal_control_ok(v: std.json.Value) -> bool {
     if !(v is .Object) || !modal_field_ok(v,"custom_id",100) { return false }
     let kind = json_number(v,"type")
@@ -276,6 +289,8 @@ priv fn modal_control_ok(v: std.json.Value) -> bool {
         if json_field(v,"min_values") is .Some(_) && json_field(v,"max_values") is .Some(_) {
             if strict_decimal(json_number(v,"min_values")) > strict_decimal(json_number(v,"max_values")) { return false }
         }
+        if json_bool(v,"required") && json_field(v,"min_values") is .Some(_) && strict_decimal(json_number(v,"min_values")) == 0u64 { return false }
+        if !modal_file_types_ok(v) { return false }
         return true
     }
     if kind == "21" { return modal_options_ok(v,2u64,10u64) && modal_bool_ok(v,"required") }
