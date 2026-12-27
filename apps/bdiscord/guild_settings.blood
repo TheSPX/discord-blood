@@ -1,0 +1,805 @@
+/// Advanced guild settings: welcome screen, widget, vanity URL, templates, onboarding,
+/// integrations and incident actions. Endpoints validate ids, names, limits and audit reasons
+/// before HTTP; permission requirements are documented on each operation.
+namespace bdiscord;
+
+pub const WIDGET_IMAGE_BASE: str = "https://discord.com/api"
+
+@derive(std.Eq, std.Show)
+pub struct WelcomeScreenChannel {
+    pub channel_id: str,
+    pub description: str = "",
+    pub emoji_id: str = "",
+    pub emoji_name: str = "",
+}
+
+pub fn WelcomeScreenChannel.new(channel_id: str, description: str) -> WelcomeScreenChannel {
+    WelcomeScreenChannel { channel_id: channel_id.clone(), description: description.clone() }
+}
+
+pub fn WelcomeScreenChannel.parse(d: std.json.Value) -> Option<WelcomeScreenChannel> {
+    let channel_id = json_str(d, "channel_id")
+    if !valid_id(channel_id) { return .None }
+    .Some(WelcomeScreenChannel {
+        channel_id: channel_id,
+        description: json_str(d, "description"),
+        emoji_id: json_str(d, "emoji_id"),
+        emoji_name: json_str(d, "emoji_name"),
+    })
+}
+
+@derive(std.Eq, std.Show)
+pub struct WelcomeScreen {
+    pub description: str = "",
+    pub welcome_channels: Vec<WelcomeScreenChannel> = [],
+}
+
+pub fn WelcomeScreen.parse(d: std.json.Value) -> WelcomeScreen {
+    let screen = WelcomeScreen { description: json_str(d, "description") }
+    if d.get_view("welcome_channels") is .Some(list) {
+        if list is .List { items } {
+            for i in 0..items.len() {
+                if WelcomeScreenChannel.parse(items.get(i)) is .Some(c) { screen.welcome_channels.push(c) }
+            }
+        }
+    }
+    screen
+}
+
+@derive(std.Eq, std.Show)
+pub struct WelcomeScreenEdit {
+    pub enabled: Option<bool> = .None,
+    pub description: Option<str> = .None,
+    pub clear_description: bool = false,
+    pub welcome_channels: Option<Vec<WelcomeScreenChannel>> = .None,
+    pub reason: str = "",
+}
+
+pub fn WelcomeScreenEdit.new() -> WelcomeScreenEdit { WelcomeScreenEdit {} }
+
+pub fn WelcomeScreenEdit.build(e: WelcomeScreenEdit) -> Result<str, str> {
+    if e.description is .Some(_) && e.clear_description { return .Err("description and clear_description conflict") }
+    if e.welcome_channels is .Some(channels) {
+        if channels.len() > 5u64 { return .Err("too many welcome channels") }
+        for i in 0..channels.len() {
+            if !valid_id(channels[i].channel_id) { return .Err("invalid welcome channel id") }
+            if channels[i].emoji_id.len() > 0u64 && !valid_id(channels[i].emoji_id) { return .Err("invalid welcome channel emoji id") }
+            for j in 0..i { if channels[i].channel_id == channels[j].channel_id { return .Err("duplicate welcome channel") } }
+        }
+    }
+    let out: str = std.text.with_capacity(256u64)
+    out.push("{")
+    let first = true
+    if e.enabled is .Some(v) { out.push("\"enabled\":${if v { "true" } else { "false" }}"); first = false }
+    if e.clear_description { if !first { out.push(",") }; out.push("\"description\":null"); first = false }
+    else if e.description is .Some(v) { if !first { out.push(",") }; out.push("\"description\":${json_string(v)}"); first = false }
+    if e.welcome_channels is .Some(channels) {
+        if !first { out.push(",") }
+        out.push("\"welcome_channels\":[")
+        for i in 0..channels.len() {
+            if i > 0u64 { out.push(",") }
+            let c = channels[i]
+            out.push("{\"channel_id\":${json_string(c.channel_id)},\"description\":${json_string(c.description)}")
+            if c.emoji_id.len() > 0u64 { out.push(",\"emoji_id\":${json_string(c.emoji_id)}") } else { out.push(",\"emoji_id\":null") }
+            if c.emoji_name.len() > 0u64 { out.push(",\"emoji_name\":${json_string(c.emoji_name)}") } else { out.push(",\"emoji_name\":null") }
+            out.push("}")
+        }
+        out.push("]")
+    }
+    out.push("}")
+    .Ok(out)
+}
+
+pub fn Rest.welcome_screen(mut api: Rest, guild: str) -> Result<WelcomeScreen, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) { return .Err(ApiError { kind: "validation" }) }
+    let r = match api.checked("GET", "/guilds/${guild}/welcome-screen", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    .Ok(WelcomeScreen.parse(v))
+}
+
+pub fn Rest.modify_welcome_screen(mut api: Rest, guild: str, spec: WelcomeScreenEdit) -> Result<WelcomeScreen, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) { return .Err(ApiError { kind: "validation" }) }
+    let body = match spec.build() {
+        .Ok(body) => body,
+        .Err(_) => return .Err(ApiError { kind: "validation" }),
+    }
+    let r = match api.checked_reason("PATCH", "/guilds/${guild}/welcome-screen", body, optional_reason(spec.reason)) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    .Ok(WelcomeScreen.parse(v))
+}
+
+@derive(std.Eq, std.Show)
+pub struct WidgetSettings {
+    pub enabled: bool = false,
+    pub channel_id: str = "",
+}
+
+pub fn WidgetSettings.parse(d: std.json.Value) -> WidgetSettings {
+    WidgetSettings { enabled: json_bool(d, "enabled"), channel_id: json_str(d, "channel_id") }
+}
+
+@derive(std.Eq, std.Show)
+pub struct WidgetEdit {
+    pub enabled: Option<bool> = .None,
+    pub channel_id: Option<str> = .None,
+    pub clear_channel: bool = false,
+    pub reason: str = "",
+}
+
+pub fn WidgetEdit.new() -> WidgetEdit { WidgetEdit {} }
+
+pub fn WidgetEdit.build(e: WidgetEdit) -> Result<str, str> {
+    if e.channel_id is .Some(_) && e.clear_channel { return .Err("channel_id and clear_channel conflict") }
+    if e.channel_id is .Some(v) { if v.len() > 0u64 && !valid_id(v) { return .Err("invalid widget channel") } }
+    let out: str = std.text.with_capacity(96u64)
+    out.push("{")
+    let first = true
+    if e.enabled is .Some(v) { out.push("\"enabled\":${if v { "true" } else { "false" }}"); first = false }
+    if e.clear_channel { if !first { out.push(",") }; out.push("\"channel_id\":null"); first = false }
+    else if e.channel_id is .Some(v) {
+        if !first { out.push(",") }
+        if v.len() == 0u64 { out.push("\"channel_id\":null") } else { out.push("\"channel_id\":${json_string(v)}") }
+        first = false
+    }
+    out.push("}")
+    .Ok(out)
+}
+
+pub fn Rest.widget_settings(mut api: Rest, guild: str) -> Result<WidgetSettings, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) { return .Err(ApiError { kind: "validation" }) }
+    let r = match api.checked("GET", "/guilds/${guild}/widget", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    .Ok(WidgetSettings.parse(v))
+}
+
+pub fn Rest.modify_widget(mut api: Rest, guild: str, spec: WidgetEdit) -> Result<WidgetSettings, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) { return .Err(ApiError { kind: "validation" }) }
+    let body = match spec.build() {
+        .Ok(body) => body,
+        .Err(_) => return .Err(ApiError { kind: "validation" }),
+    }
+    let r = match api.checked_reason("PATCH", "/guilds/${guild}/widget", body, optional_reason(spec.reason)) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    .Ok(WidgetSettings.parse(v))
+}
+
+@derive(std.Eq, std.Show)
+pub struct WidgetChannel { pub id: str, pub name: str = "", pub position: u64 = 0u64 }
+
+@derive(std.Eq, std.Show)
+pub struct WidgetMember {
+    pub id: str = "",
+    pub username: str = "",
+    pub discriminator: str = "",
+    pub avatar: str = "",
+    pub status: str = "",
+    pub avatar_url: str = "",
+}
+
+@derive(std.Eq, std.Show)
+pub struct Widget {
+    pub id: str,
+    pub name: str = "",
+    pub instant_invite: str = "",
+    pub channels: Vec<WidgetChannel> = [],
+    pub members: Vec<WidgetMember> = [],
+    pub presence_count: u64 = 0u64,
+}
+
+pub fn Widget.parse(d: std.json.Value) -> Option<Widget> {
+    let id = json_str(d, "id")
+    if !valid_id(id) { return .None }
+    let w = Widget { id: id, name: json_str(d, "name"), instant_invite: json_str(d, "instant_invite"), presence_count: strict_decimal(json_number(d, "presence_count")) }
+    if d.get_view("channels") is .Some(list) {
+        if list is .List { items } {
+            for i in 0..items.len() {
+                let c = items.get(i)
+                let cid = json_str(c, "id")
+                if valid_id(cid) { w.channels.push(WidgetChannel { id: cid, name: json_str(c, "name"), position: strict_decimal(json_number(c, "position")) }) }
+            }
+        }
+    }
+    if d.get_view("members") is .Some(list) {
+        if list is .List { items } {
+            for i in 0..items.len() {
+                let m = items.get(i)
+                w.members.push(WidgetMember {
+                    id: json_str(m, "id"),
+                    username: json_str(m, "username"),
+                    discriminator: json_str(m, "discriminator"),
+                    avatar: json_str(m, "avatar"),
+                    status: json_str(m, "status"),
+                    avatar_url: json_str(m, "avatar_url"),
+                })
+            }
+        }
+    }
+    .Some(w)
+}
+
+pub fn Rest.widget(mut api: Rest, guild: str) -> Result<Widget, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) { return .Err(ApiError { kind: "validation" }) }
+    let r = match api.checked("GET", "/guilds/${guild}/widget.json", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    match Widget.parse(v) {
+        .Some(w) => .Ok(w),
+        .None => .Err(ApiError { kind: "parse" }),
+    }
+}
+
+/// The public PNG widget URL for `guild` and `style` (`shield`, `banner1`..`banner4`).
+pub fn widget_image_url(guild: str, style: str) -> Result<str, str> {
+    if !valid_id(guild) { return .Err("invalid guild id") }
+    if style != "shield" && style != "banner1" && style != "banner2" && style != "banner3" && style != "banner4" { return .Err("invalid widget style") }
+    .Ok("${WIDGET_IMAGE_BASE}/guilds/${guild}/widget.png?style=${style}")
+}
+
+@derive(std.Eq, std.Show)
+pub struct VanityURL {
+    pub code: str = "",
+    pub uses: u64 = 0u64,
+}
+
+pub fn VanityURL.parse(d: std.json.Value) -> VanityURL {
+    VanityURL { code: json_str(d, "code"), uses: strict_decimal(json_number(d, "uses")) }
+}
+
+pub fn Rest.vanity_url(mut api: Rest, guild: str) -> Result<VanityURL, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) { return .Err(ApiError { kind: "validation" }) }
+    let r = match api.checked("GET", "/guilds/${guild}/vanity-url", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    .Ok(VanityURL.parse(v))
+}
+
+@derive(std.Eq, std.Show)
+pub struct GuildTemplate {
+    pub code: str,
+    pub name: str,
+    pub description: str = "",
+    pub usage_count: u64 = 0u64,
+    pub creator_id: str = "",
+    pub creator: str = "",
+    pub created_at: str = "",
+    pub updated_at: str = "",
+    pub source_guild_id: str = "",
+    pub serialized_source_guild: str = "",
+    pub is_dirty: bool = false,
+}
+
+pub fn GuildTemplate.parse(d: std.json.Value) -> Option<GuildTemplate> {
+    let code = json_str(d, "code")
+    let name = json_str(d, "name")
+    if code.len() == 0u64 || name.len() == 0u64 { return .None }
+    let creator = if d.get_view("creator") is .Some(v) { v.encode() } else { "" }
+    let serialized = if d.get_view("serialized_source_guild") is .Some(v) { v.encode() } else { "" }
+    .Some(GuildTemplate {
+        code: code,
+        name: name,
+        description: json_str(d, "description"),
+        usage_count: strict_decimal(json_number(d, "usage_count")),
+        creator_id: json_str(d, "creator_id"),
+        creator: creator,
+        created_at: json_str(d, "created_at"),
+        updated_at: json_str(d, "updated_at"),
+        source_guild_id: json_str(d, "source_guild_id"),
+        serialized_source_guild: serialized,
+        is_dirty: json_bool(d, "is_dirty"),
+    })
+}
+
+@derive(std.Eq, std.Show)
+pub struct GuildTemplateEdit {
+    pub name: Option<str> = .None,
+    pub description: Option<str> = .None,
+    pub clear_description: bool = false,
+}
+
+pub fn GuildTemplateEdit.new() -> GuildTemplateEdit { GuildTemplateEdit {} }
+
+pub fn GuildTemplateEdit.build(e: GuildTemplateEdit) -> Result<str, str> {
+    if e.description is .Some(_) && e.clear_description { return .Err("description and clear_description conflict") }
+    if e.name is .Some(v) { if v.len() == 0u64 || std.text.char_count(v) > 100u64 { return .Err("invalid template name") } }
+    if e.description is .Some(v) { if std.text.char_count(v) > 120u64 { return .Err("invalid template description") } }
+    let out: str = std.text.with_capacity(128u64)
+    out.push("{")
+    let first = true
+    if e.name is .Some(v) { out.push("\"name\":${json_string(v)}"); first = false }
+    if e.clear_description { if !first { out.push(",") }; out.push("\"description\":null"); first = false }
+    else if e.description is .Some(v) { if !first { out.push(",") }; out.push("\"description\":${json_string(v)}"); first = false }
+    out.push("}")
+    .Ok(out)
+}
+
+priv fn valid_template_code(code: str) -> bool {
+    if code.len() == 0u64 || code.len() > 64u64 { return false }
+    for i in 0..code.len() {
+        let c = code.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') { return false }
+    }
+    true
+}
+
+pub fn Rest.guild_templates(mut api: Rest, guild: str) -> Result<Vec<GuildTemplate>, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) { return .Err(ApiError { kind: "validation" }) }
+    let r = match api.checked("GET", "/guilds/${guild}/templates", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    let .List { items } = v else { return .Err(ApiError { kind: "parse" }) }
+    let out: Vec<GuildTemplate> = []
+    for i in 0..items.len() {
+        let .Some(t) = GuildTemplate.parse(items.get(i)) else { return .Err(ApiError { kind: "parse" }) }
+        out.push(t)
+    }
+    .Ok(out)
+}
+
+pub fn Rest.guild_template(mut api: Rest, code: str) -> Result<GuildTemplate, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_template_code(code) { return .Err(ApiError { kind: "validation" }) }
+    let r = match api.checked("GET", "/guilds/templates/${code}", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    match GuildTemplate.parse(v) {
+        .Some(t) => .Ok(t),
+        .None => .Err(ApiError { kind: "parse" }),
+    }
+}
+
+pub fn Rest.create_guild_template(mut api: Rest, guild: str, name: str, description: str) -> Result<GuildTemplate, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) || name.len() == 0u64 || std.text.char_count(name) > 100u64 || std.text.char_count(description) > 120u64 { return .Err(ApiError { kind: "validation" }) }
+    let body = if description.len() > 0u64 {
+        "{\"name\":${json_string(name)},\"description\":${json_string(description)}}"
+    } else {
+        "{\"name\":${json_string(name)}}"
+    }
+    let r = match api.checked("POST", "/guilds/${guild}/templates", body) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    match GuildTemplate.parse(v) {
+        .Some(t) => .Ok(t),
+        .None => .Err(ApiError { kind: "parse" }),
+    }
+}
+
+pub fn Rest.sync_guild_template(mut api: Rest, guild: str, code: str) -> Result<GuildTemplate, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) || !valid_template_code(code) { return .Err(ApiError { kind: "validation" }) }
+    let r = match api.checked("PUT", "/guilds/${guild}/templates/${code}", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    match GuildTemplate.parse(v) {
+        .Some(t) => .Ok(t),
+        .None => .Err(ApiError { kind: "parse" }),
+    }
+}
+
+pub fn Rest.modify_guild_template(mut api: Rest, guild: str, code: str, spec: GuildTemplateEdit) -> Result<GuildTemplate, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) || !valid_template_code(code) { return .Err(ApiError { kind: "validation" }) }
+    let body = match spec.build() {
+        .Ok(body) => body,
+        .Err(_) => return .Err(ApiError { kind: "validation" }),
+    }
+    let r = match api.checked("PATCH", "/guilds/${guild}/templates/${code}", body) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    match GuildTemplate.parse(v) {
+        .Some(t) => .Ok(t),
+        .None => .Err(ApiError { kind: "parse" }),
+    }
+}
+
+pub fn Rest.delete_guild_template(mut api: Rest, guild: str, code: str) -> Result<GuildTemplate, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) || !valid_template_code(code) { return .Err(ApiError { kind: "validation" }) }
+    let r = match api.checked("DELETE", "/guilds/${guild}/templates/${code}", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    match GuildTemplate.parse(v) {
+        .Some(t) => .Ok(t),
+        .None => .Err(ApiError { kind: "parse" }),
+    }
+}
+
+@derive(std.Eq, std.Show)
+pub struct OnboardingPromptOption {
+    pub id: str = "",
+    pub channel_ids: Vec<str> = [],
+    pub role_ids: Vec<str> = [],
+    pub emoji_id: str = "",
+    pub emoji_name: str = "",
+    pub emoji_animated: bool = false,
+    pub title: str = "",
+    pub description: str = "",
+}
+
+pub fn OnboardingPromptOption.parse(d: std.json.Value) -> OnboardingPromptOption {
+    let o = OnboardingPromptOption {
+        id: json_str(d, "id"),
+        channel_ids: gs_str_list(d, "channel_ids"),
+        role_ids: gs_str_list(d, "role_ids"),
+        emoji_id: json_str(d, "emoji_id"),
+        emoji_name: json_str(d, "emoji_name"),
+        emoji_animated: json_bool(d, "emoji_animated"),
+        title: json_str(d, "title"),
+        description: json_str(d, "description"),
+    }
+    if d.get_view("emoji") is .Some(emoji) {
+        let id = json_str(emoji, "id")
+        let name = json_str(emoji, "name")
+        if id.len() > 0u64 { o.emoji_id = id }
+        if name.len() > 0u64 { o.emoji_name = name }
+        o.emoji_animated = json_bool(emoji, "animated")
+    }
+    o
+}
+
+@derive(std.Eq, std.Show)
+pub struct OnboardingPrompt {
+    pub id: str = "",
+    pub kind: u64 = 0u64,
+    pub options: Vec<OnboardingPromptOption> = [],
+    pub title: str = "",
+    pub single_select: bool = false,
+    pub required: bool = false,
+    pub in_onboarding: bool = true,
+}
+
+pub fn OnboardingPrompt.parse(d: std.json.Value) -> OnboardingPrompt {
+    let p = OnboardingPrompt {
+        id: json_str(d, "id"),
+        kind: strict_decimal(json_number(d, "type")),
+        title: json_str(d, "title"),
+        single_select: json_bool(d, "single_select"),
+        required: json_bool(d, "required"),
+        in_onboarding: json_bool(d, "in_onboarding"),
+    }
+    if d.get_view("options") is .Some(list) {
+        if list is .List { items } {
+            for i in 0..items.len() { p.options.push(OnboardingPromptOption.parse(items.get(i))) }
+        }
+    }
+    p
+}
+
+@derive(std.Eq, std.Show)
+pub struct GuildOnboarding {
+    pub guild_id: str,
+    pub prompts: Vec<OnboardingPrompt> = [],
+    pub default_channel_ids: Vec<str> = [],
+    pub enabled: bool = false,
+    pub mode: u64 = 0u64,
+}
+
+pub fn GuildOnboarding.parse(d: std.json.Value) -> Option<GuildOnboarding> {
+    let guild_id = json_str(d, "guild_id")
+    if !valid_id(guild_id) { return .None }
+    let o = GuildOnboarding {
+        guild_id: guild_id,
+        default_channel_ids: gs_str_list(d, "default_channel_ids"),
+        enabled: json_bool(d, "enabled"),
+        mode: strict_decimal(json_number(d, "mode")),
+    }
+    if d.get_view("prompts") is .Some(list) {
+        if list is .List { items } {
+            for i in 0..items.len() { o.prompts.push(OnboardingPrompt.parse(items.get(i))) }
+        }
+    }
+    .Some(o)
+}
+
+@derive(std.Eq, std.Show)
+pub struct OnboardingEdit {
+    pub prompts: Option<Vec<OnboardingPrompt>> = .None,
+    pub default_channel_ids: Option<Vec<str>> = .None,
+    pub enabled: Option<bool> = .None,
+    pub mode: Option<u64> = .None,
+    pub reason: str = "",
+}
+
+pub fn OnboardingEdit.new() -> OnboardingEdit { OnboardingEdit {} }
+
+pub fn OnboardingEdit.build(e: OnboardingEdit) -> Result<str, str> {
+    if e.mode is .Some(v) { if v > 1u64 { return .Err("invalid onboarding mode") } }
+    if e.default_channel_ids is .Some(ids) {
+        if ids.len() > 100u64 || !gs_valid_id_list(ids, 100u64) { return .Err("invalid default channels") }
+        if e.enabled is .Some(true) && ids.len() < 7u64 { return .Err("onboarding needs at least 7 default channels") }
+    }
+    if e.prompts is .Some(prompts) {
+        if prompts.len() > 50u64 { return .Err("too many onboarding prompts") }
+        for i in 0..prompts.len() {
+            let p = prompts[i]
+            if p.kind > 1u64 { return .Err("invalid onboarding prompt type") }
+            if p.title.len() == 0u64 || std.text.char_count(p.title) > 100u64 { return .Err("invalid onboarding prompt title") }
+            if p.options.len() == 0u64 || p.options.len() > 50u64 { return .Err("invalid onboarding prompt options") }
+            for j in 0..p.options.len() {
+                let o = p.options[j]
+                if o.title.len() == 0u64 || std.text.char_count(o.title) > 100u64 { return .Err("invalid onboarding option title") }
+                if std.text.char_count(o.description) > 100u64 { return .Err("invalid onboarding option description") }
+                if !gs_valid_id_list(o.channel_ids, 50u64) || !gs_valid_id_list(o.role_ids, 50u64) { return .Err("invalid onboarding option ids") }
+                if o.emoji_id.len() > 0u64 && !valid_id(o.emoji_id) { return .Err("invalid onboarding option emoji id") }
+            }
+        }
+    }
+    let out: str = std.text.with_capacity(512u64)
+    out.push("{")
+    let first = true
+    if e.prompts is .Some(prompts) {
+        if !first { out.push(",") }
+        out.push("\"prompts\":[")
+        for i in 0..prompts.len() {
+            if i > 0u64 { out.push(",") }
+            let p = prompts[i]
+            out.push("{")
+            let pfirst = true
+            if p.id.len() > 0u64 { out.push("\"id\":${json_string(p.id)}"); pfirst = false }
+            if !pfirst { out.push(",") }
+            out.push("\"type\":${p.kind},\"title\":${json_string(p.title)},\"single_select\":${if p.single_select { "true" } else { "false" }},\"required\":${if p.required { "true" } else { "false" }},\"in_onboarding\":${if p.in_onboarding { "true" } else { "false" }},\"options\":[")
+            for j in 0..p.options.len() {
+                if j > 0u64 { out.push(",") }
+                let o = p.options[j]
+                out.push("{")
+                let ofirst = true
+                if o.id.len() > 0u64 { out.push("\"id\":${json_string(o.id)}"); ofirst = false }
+                if !ofirst { out.push(",") }
+                out.push("\"title\":${json_string(o.title)},\"description\":${json_string(o.description)}")
+                out.push(",\"channel_ids\":[")
+                for k in 0..o.channel_ids.len() { if k > 0u64 { out.push(",") }; out.push(json_string(o.channel_ids[k])) }
+                out.push("],\"role_ids\":[")
+                for k in 0..o.role_ids.len() { if k > 0u64 { out.push(",") }; out.push(json_string(o.role_ids[k])) }
+                out.push("]")
+                if o.emoji_id.len() > 0u64 { out.push(",\"emoji_id\":${json_string(o.emoji_id)}") }
+                if o.emoji_name.len() > 0u64 { out.push(",\"emoji_name\":${json_string(o.emoji_name)}") }
+                out.push(",\"emoji_animated\":${if o.emoji_animated { "true" } else { "false" }}")
+                out.push("}")
+            }
+            out.push("]}")
+        }
+        out.push("]")
+        first = false
+    }
+    if e.default_channel_ids is .Some(ids) {
+        if !first { out.push(",") }
+        out.push("\"default_channel_ids\":[")
+        for i in 0..ids.len() { if i > 0u64 { out.push(",") }; out.push(json_string(ids[i])) }
+        out.push("]")
+        first = false
+    }
+    if e.enabled is .Some(v) { if !first { out.push(",") }; out.push("\"enabled\":${if v { "true" } else { "false" }}"); first = false }
+    if e.mode is .Some(v) { if !first { out.push(",") }; out.push("\"mode\":${v}"); first = false }
+    out.push("}")
+    .Ok(out)
+}
+
+pub fn Rest.onboarding(mut api: Rest, guild: str) -> Result<GuildOnboarding, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) { return .Err(ApiError { kind: "validation" }) }
+    let r = match api.checked("GET", "/guilds/${guild}/onboarding", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    match GuildOnboarding.parse(v) {
+        .Some(o) => .Ok(o),
+        .None => .Err(ApiError { kind: "parse" }),
+    }
+}
+
+pub fn Rest.modify_onboarding(mut api: Rest, guild: str, spec: OnboardingEdit) -> Result<GuildOnboarding, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) { return .Err(ApiError { kind: "validation" }) }
+    let body = match spec.build() {
+        .Ok(body) => body,
+        .Err(_) => return .Err(ApiError { kind: "validation" }),
+    }
+    let r = match api.checked_reason("PUT", "/guilds/${guild}/onboarding", body, optional_reason(spec.reason)) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    match GuildOnboarding.parse(v) {
+        .Some(o) => .Ok(o),
+        .None => .Err(ApiError { kind: "parse" }),
+    }
+}
+
+@derive(std.Eq, std.Show)
+pub struct Integration {
+    pub id: str,
+    pub name: str = "",
+    pub kind: str = "",
+    pub enabled: bool = false,
+    pub syncing: bool = false,
+    pub role_id: str = "",
+    pub enable_emoticons: bool = false,
+    pub expire_behavior: u64 = 0u64,
+    pub expire_grace_period: u64 = 0u64,
+    pub user_id: str = "",
+    pub account_id: str = "",
+    pub account_name: str = "",
+    pub synced_at: str = "",
+    pub subscriber_count: u64 = 0u64,
+    pub revoked: bool = false,
+    pub application_id: str = "",
+    pub scopes: Vec<str> = [],
+}
+
+pub fn Integration.parse(d: std.json.Value) -> Option<Integration> {
+    let id = json_str(d, "id")
+    if !valid_id(id) { return .None }
+    let user_id = if d.get_view("user") is .Some(u) { json_str(u, "id") } else { "" }
+    let account_id = if d.get_view("account") is .Some(a) { json_str(a, "id") } else { "" }
+    let account_name = if d.get_view("account") is .Some(a) { json_str(a, "name") } else { "" }
+    let application_id = if d.get_view("application") is .Some(a) { json_str(a, "id") } else { "" }
+    .Some(Integration {
+        id: id,
+        name: json_str(d, "name"),
+        kind: json_str(d, "type"),
+        enabled: json_bool(d, "enabled"),
+        syncing: json_bool(d, "syncing"),
+        role_id: json_str(d, "role_id"),
+        enable_emoticons: json_bool(d, "enable_emoticons"),
+        expire_behavior: strict_decimal(json_number(d, "expire_behavior")),
+        expire_grace_period: strict_decimal(json_number(d, "expire_grace_period")),
+        user_id: user_id,
+        account_id: account_id,
+        account_name: account_name,
+        synced_at: json_str(d, "synced_at"),
+        subscriber_count: strict_decimal(json_number(d, "subscriber_count")),
+        revoked: json_bool(d, "revoked"),
+        application_id: application_id,
+        scopes: gs_str_list(d, "scopes"),
+    })
+}
+
+pub fn Rest.integrations(mut api: Rest, guild: str) -> Result<Vec<Integration>, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) { return .Err(ApiError { kind: "validation" }) }
+    let r = match api.checked("GET", "/guilds/${guild}/integrations", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    let .List { items } = v else { return .Err(ApiError { kind: "parse" }) }
+    let out: Vec<Integration> = []
+    for i in 0..items.len() {
+        let .Some(integration) = Integration.parse(items.get(i)) else { return .Err(ApiError { kind: "parse" }) }
+        out.push(integration)
+    }
+    .Ok(out)
+}
+
+pub fn Rest.delete_integration(mut api: Rest, guild: str, integration: str, reason: str) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) || !valid_id(integration) { return .Err(ApiError { kind: "validation" }) }
+    api.checked_reason("DELETE", "/guilds/${guild}/integrations/${integration}", "", optional_reason(reason))
+}
+
+@derive(std.Eq, std.Show)
+pub struct IncidentsData {
+    pub invites_disabled_until: str = "",
+    pub dms_disabled_until: str = "",
+    pub dm_spam_detected_at: str = "",
+    pub raid_detected_at: str = "",
+}
+
+pub fn IncidentsData.parse(d: std.json.Value) -> IncidentsData {
+    IncidentsData {
+        invites_disabled_until: json_str(d, "invites_disabled_until"),
+        dms_disabled_until: json_str(d, "dms_disabled_until"),
+        dm_spam_detected_at: json_str(d, "dm_spam_detected_at"),
+        raid_detected_at: json_str(d, "raid_detected_at"),
+    }
+}
+
+@derive(std.Eq, std.Show)
+pub struct IncidentActionsEdit {
+    pub invites_disabled_until: Option<str> = .None,
+    pub clear_invites: bool = false,
+    pub dms_disabled_until: Option<str> = .None,
+    pub clear_dms: bool = false,
+    pub reason: str = "",
+}
+
+pub fn IncidentActionsEdit.new() -> IncidentActionsEdit { IncidentActionsEdit {} }
+
+pub fn IncidentActionsEdit.build(e: IncidentActionsEdit) -> Result<str, str> {
+    if e.invites_disabled_until is .Some(_) && e.clear_invites { return .Err("invites timestamp and clear_invites conflict") }
+    if e.dms_disabled_until is .Some(_) && e.clear_dms { return .Err("dms timestamp and clear_dms conflict") }
+    if e.invites_disabled_until is .Some(v) { if !gs_valid_timestamp(v) { return .Err("invalid invites timestamp") } }
+    if e.dms_disabled_until is .Some(v) { if !gs_valid_timestamp(v) { return .Err("invalid dms timestamp") } }
+    let out: str = std.text.with_capacity(160u64)
+    out.push("{")
+    let first = true
+    if e.clear_invites { out.push("\"invites_disabled_until\":null"); first = false }
+    else if e.invites_disabled_until is .Some(v) { out.push("\"invites_disabled_until\":${json_string(v)}"); first = false }
+    if e.clear_dms { if !first { out.push(",") }; out.push("\"dms_disabled_until\":null"); first = false }
+    else if e.dms_disabled_until is .Some(v) { if !first { out.push(",") }; out.push("\"dms_disabled_until\":${json_string(v)}"); first = false }
+    out.push("}")
+    .Ok(out)
+}
+
+priv fn gs_valid_timestamp(value: str) -> bool {
+    let ok: bool = try {
+        let _ = std.time.parse_rfc3339(value)?
+        true
+    } catch {
+        std.Malformed { .. } => false
+    }
+    ok
+}
+
+priv fn gs_valid_incident_window(value: str, now: std.time.Timestamp) -> bool {
+    let until: std.time.Timestamp = try {
+        std.time.parse_rfc3339(value)?
+    } catch {
+        std.Malformed { .. } => return false
+    }
+    if !(until > now) { return false }
+    let max: std.time.Timestamp = try {
+        std.time.add(now, std.time.seconds(86400i64))?
+    } catch {
+        std.Overflow { .. } => return false
+    }
+    until <= max
+}
+
+pub fn Rest.modify_incident_actions(mut api: Rest, guild: str, spec: IncidentActionsEdit) -> Result<IncidentsData, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) { return .Err(ApiError { kind: "validation" }) }
+    let body = match spec.build() {
+        .Ok(body) => body,
+        .Err(_) => return .Err(ApiError { kind: "validation" }),
+    }
+    let now = std.sys.Clock.wall()
+    if spec.invites_disabled_until is .Some(v) { if !gs_valid_incident_window(v, now) { return .Err(ApiError { kind: "validation" }) } }
+    if spec.dms_disabled_until is .Some(v) { if !gs_valid_incident_window(v, now) { return .Err(ApiError { kind: "validation" }) } }
+    let r = match api.checked_reason("PUT", "/guilds/${guild}/incident-actions", body, optional_reason(spec.reason)) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    .Ok(IncidentsData.parse(v))
+}
+
+priv fn gs_str_list(v: std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if v.get_view(key) is .Some(list) {
+        if list is .List { items } {
+            for i in 0..items.len() {
+                if items.get(i) is .Str { value } { out.push(value.clone()) }
+            }
+        }
+    }
+    out
+}
+
+priv fn gs_valid_id_list(ids: Vec<str>, max: u64) -> bool {
+    if ids.len() > max { return false }
+    for i in 0..ids.len() {
+        if !valid_id(ids[i]) { return false }
+        for j in 0..i { if ids[i] == ids[j] { return false } }
+    }
+    true
+}
