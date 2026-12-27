@@ -11,8 +11,8 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-yellow.svg?style=flat-square" alt="License: MIT"></a>
-  <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.25"><img src="https://img.shields.io/badge/Blood-0.0.25-blue.svg?style=flat-square" alt="Blood 0.0.25"></a>
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-v0.13.2--preview-orange.svg?style=flat-square" alt="Version v0.13.2-preview"></a>
+  <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.25"><img src="docs/assets/badges/blood-0.0.25.svg" alt="Blood 0.0.25"></a>
+  <a href="CHANGELOG.md"><img src="docs/assets/badges/version-v0.13.2-preview.svg" alt="Version v0.13.2-preview"></a>
   <a href="docs/TESTING.md"><img src="https://img.shields.io/badge/native%20tests-507%20passing-brightgreen.svg?style=flat-square" alt="507 native tests passing"></a>
   <a href="docs/TESTING.md"><img src="https://img.shields.io/badge/verified-Windows%20x86--64-lightgrey.svg?style=flat-square" alt="Verified on Windows x86-64"></a>
 </p>
