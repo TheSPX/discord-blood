@@ -1,6 +1,6 @@
 # Discord Blood SDK
 
-**0.13.0 preview candidate** — [Install](INSTALL.md) — [Quickstart](QUICKSTART.md) — [API](API.md) — [Compatibility](COMPATIBILITY.md) — [Roadmap](ROADMAP.md) — [Upgrade](MIGRATION.md) — [Tests](TESTING.md) — [Live verification checklist](LIVE-VERIFICATION.md)
+**0.13.0 preview candidate** — [Install](INSTALL.md) — [Quickstart](QUICKSTART.md) — [API](API.md) — [Compatibility](COMPATIBILITY.md) — [Roadmap](ROADMAP.md) — [Upgrade](MIGRATION.md) — [Tests](TESTING.md) — [Live verification](LIVE-VERIFICATION.md) — [0.13.0 release notes](release-notes-0.13.0-preview.md)
 
 [New in 0.9 Â· Studio and recovery](STUDIO.md)
 

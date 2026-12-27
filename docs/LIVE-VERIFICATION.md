@@ -1,6 +1,19 @@
 # Live verification checklist — 60-minute Gateway soak
 
-**Status: NOT RUN.** This checklist is prepared for a separate, explicitly authorized live verification pass. No authenticated live testing was performed during M7/M8 offline verification. Do not run it against production credentials, production guilds, or real moderation/reward data.
+**Status: COMPLETED for v0.13.0-preview (Windows x86-64, Blood 0.0.24).** The authorized 60-minute soak and separate controlled RESUME diagnostic passed. One performance target was missed: callback request-start latency p95 was **718 ms** versus the original **500 ms** target. See the recorded results below. This checklist remains for future re-verification; do not run it against production credentials, production guilds, or real moderation/reward data.
+
+## Recorded v0.13.0-preview results
+
+- 60-minute soak: `connections=1 ready=1 acks=87 interrupted=false resume_sent=0 resumed=0 close=close_requested completion=stopped`.
+- Delivery: `acknowledgements_succeeded=10 acknowledgements_failed=0 deliveries_succeeded=64 deliveries_failed=0 rate_limited=0 queue_saturated=0 expired_jobs=0 duplicate_interactions=0 unfinished_jobs=0 unfinished_acks=0`.
+- Tasks: `due=60 enqueued=60 skipped=0 saturated=0 cancelled=1 finished=0 timed_out=0`.
+- RSS: 120 samples; first 11.80 MiB, max 12.27 MiB, at 10 min 12.25 MiB, final 11.00 MiB, 10→60 min growth −1.25 MiB.
+- Callback request-start latency: min 666 ms, median 690 ms, **p95 718 ms**, max 718 ms across 10 callbacks. **Missed the 500 ms target by 218 ms.** This is interaction snowflake creation → callback request start (`http.Client.open` start), not Discord-confirmed acknowledgement latency. `http.Client.open` duration was 399–532 ms, a separate post-start phase; total to response headers was approximately 1065–1205 ms. Existing logs do not timestamp interaction receipt, so the pre-open split cannot be isolated without new instrumentation.
+- Controlled RESUME: `connections=2 ready=1 acks=6 interrupted=true resume_sent=1 resumed=1 recovery_acks=4 close=close_requested completion=completed` — PASS.
+- Manual interactions: real slash command, button, select menu, modal open and modal submission; deferred-plan edits/actions and cooldown message observed.
+- Cleanup: temporary channel and `/bloodverify` command deleted; token hits in live logs: 0.
+
+**Not live-verified:** live mid-run per-task cancellation, component `owner_param` binding, structured log sink output, live Linux networking, GitHub Actions, voice/DAVE, OAuth2 command permissions, HTTP interaction signature verification and TLS/crypto audit.
 
 ## 1. Authorization and safety gate
 
@@ -76,5 +89,5 @@ Stop the run and preserve only sanitized counters if any of these occur:
 ## 7. Current status
 
 - Offline verification: complete (see [TESTING.md](TESTING.md)).
-- Live 60-minute soak: **not run**; awaiting separate approval.
+- Live 60-minute soak: **completed** for v0.13.0-preview; p95 request-start latency 718 ms missed the 500 ms target. See recorded results above.
 - Live Linux networking, GitHub Actions, voice/DAVE, OAuth2 command permissions, HTTP interaction signature verification and TLS/crypto audit remain separate/unverified.

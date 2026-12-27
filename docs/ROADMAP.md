@@ -2,7 +2,7 @@
 
 ## v0.13.0 — Developer Experience & Reliability (preview candidate)
 
-**Status:** M0-M6 implemented; M7 documentation and M8 offline reliability verification complete. Live 60-minute soak is **not run** and requires separate authorization. No push, publication, billing change, reference bot, or v0.14.0 work.
+**Status:** M0-M8 complete for v0.13.0-preview. Authorized 60-minute live soak and controlled RESUME passed; p95 callback request-start latency was 718 ms versus the original 500 ms target (documented shortfall). No v0.14.0 work.
 
 - **M0–M2:** compatibility guardrails, configuration/lifecycle, cooperative stop, typed contexts, bounded `StateStore`, structured command errors, REST action plans.
 - **M3–M4:** composable checks/middleware, module lifecycle hooks, cooldown management, parameterized component routes with server-side ownership/authorization, acknowledgement-first `DeferredPlan`.

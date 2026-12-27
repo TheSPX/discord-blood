@@ -1,8 +1,32 @@
 # Testing
 
+## 0.13.0 preview candidate — authorized live verification (Windows x86-64)
+
+Windows x86-64, Blood 0.0.24, `v0.13.0-preview` candidate package code at `9a9fe818ad9bb554a3cb2fa8eef06a8d101d7cc79` (workspace docs HEAD `803fda2`). Authorized 60-minute soak used the previously authorized test category `1585866421605371914`; the rotated token was read from a restricted local file and was not printed.
+
+| Check | Result |
+| --- | --- |
+| 60-minute Gateway soak | `connections=1 ready=1 acks=87 interrupted=false resume_sent=0 resumed=0 close=close_requested completion=stopped` |
+| Unexpected reconnections | 0 |
+| Delivery counters | `acknowledgements_succeeded=10 acknowledgements_failed=0 deliveries_succeeded=64 deliveries_failed=0 rate_limited=0 queue_saturated=0 expired_jobs=0 duplicate_interactions=0` |
+| Unfinished work | `unfinished_jobs=0 unfinished_acks=0` |
+| Task counters | `due=60 enqueued=60 skipped=0 saturated=0 cancelled=1 finished=0 timed_out=0` |
+| RSS (120 samples, 30 s) | first 11.80 MiB; max 12.27 MiB; at 10 min 12.25 MiB; final 11.00 MiB; 10?60 min growth **-1.25 MiB** |
+| Callback request-start latency | min 666 ms; median 690 ms; **p95 718 ms**; max 718 ms across 10 callbacks |
+| Original latency target | **MISSED** — 718 ms p95 vs 500 ms target (218 ms over) |
+| Callback `http.Client.open` duration | 399–532 ms (separate post-start phase) |
+| Controlled RESUME diagnostic | `connections=2 ready=1 acks=6 interrupted=true resume_sent=1 resumed=1 recovery_acks=4 close=close_requested completion=completed` — PASS |
+| Cleanup | temporary channel and `/bloodverify` command deleted; token hits in live logs: 0 |
+
+**Latency measurement distinction:** the 718 ms p95 is **interaction snowflake creation ? callback request start** (`http.Client.open` start), using OS boot time plus the monotonic clock. It is **not** Discord-confirmed acknowledgement latency. The `http.Client.open` duration (399–532 ms) is a separate phase after request start; total to response headers was approximately 1065–1205 ms. Existing logs do not timestamp interaction receipt, so the pre-open split between Discord Gateway delivery, SDK dispatch/handler, acknowledgement queue/worker scheduling and HTTP client setup cannot be isolated without new instrumentation. No rate-limit suppression, queue saturation, expiry or duplicate interactions occurred. No production code change or broad optimization rewrite was made.
+
+**Manual observations:** real `/bloodverify` slash command, button, select menu, modal open and modal submission were performed by the user. Deferred-plan edits/actions were observed (`Verified note=hello mw=1 count=1`, `Deferred action: hello`, `Verified note=cooldown1 mw=2 count=2`, `Deferred action: cooldown1`); a second invocation within 5 seconds showed the private cooldown message. The callback log recorded 10 requests total (8 during the guided interaction window and 2 later); the exact types of the two later callbacks were not independently identified.
+
+**Not live-verified:** live mid-run per-task cancellation (pre-run cancellation and shutdown stop were verified), component `owner_param` binding (live routes used `Check.guild_only()`), structured log sink output, live Linux networking, GitHub Actions, voice/DAVE, OAuth2 command permissions, HTTP interaction signature verification and TLS/crypto audit.
+
 ## 0.13.0 preview candidate — M7/M8 offline verification (Windows x86-64)
 
-Windows x86-64, Blood 0.0.24, branch `develop/0.13.0` at `9a9fe818ad9bb554a3cb2fa8eef06a8d101d7cc79` (candidate tag `v0.13.0-preview` created only in a temporary local clone; not pushed or published). No authenticated live testing was performed.
+Windows x86-64, Blood 0.0.24, branch `develop/0.13.0` at `9a9fe818ad9bb554a3cb2fa8eef06a8d101d7cc79` (candidate tag `v0.13.0-preview` created only in a temporary local clone; not pushed or published). At the time of the M7/M8 offline checkpoint, no authenticated live testing had been performed; the authorized live results are recorded above.
 
 | Check | Result |
 | --- | --- |
@@ -21,7 +45,7 @@ Windows x86-64, Blood 0.0.24, branch `develop/0.13.0` at `9a9fe818ad9bb554a3cb2f
 
 The 485 M5–M6 checkpoint tests remain present (0 missing); 7 new M7/M8 regression tests bring the total to 492. New tests cover the 32-task bound and cancellation recovery, `max_runs`, bounded `catch_up`, saturation recovery on the next interval, caller-provided log messages not being auto-sanitized, diagnostics counts, and task timeout/initial-delay validation.
 
-**Offline vs live:** all checks above are offline. No authenticated live testing, live soak, push, tag publication, release, billing change or v0.14.0 work was performed. Live Linux networking, GitHub Actions, voice/DAVE, OAuth2 command permissions, HTTP interaction signature verification and TLS/crypto audit remain unverified/separate.
+**Offline vs live:** the M7/M8 checks above are offline. At that checkpoint no authenticated live testing, live soak, push, tag publication, release, billing change or v0.14.0 work had been performed; the authorized live soak is recorded above. Live Linux networking, GitHub Actions, voice/DAVE, OAuth2 command permissions, HTTP interaction signature verification and TLS/crypto audit remain unverified/separate.
 
 ## 0.12.1 preview candidate â€” Gateway Reliability Hotfix (Windows x86-64)
 

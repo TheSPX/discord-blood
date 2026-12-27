@@ -26,6 +26,10 @@ Raw results: [`docs/performance-baseline-0.13.0-m6.json`](performance-baseline-0
 
 All existing hot paths remain within the documented 10% wall-clock tolerance; allocation counts are unchanged. Peak RSS for the benchmark process stayed around 4.0–4.2 MiB. The 0.13.0 additions are bounded: `StateStore` is a fixed atomic table, `TaskScheduler` is capped at 32 tasks, and deferred/action plans are capped at 8 REST actions. The 0.12.1 baseline remains in [`docs/performance-baseline.json`](performance-baseline.json).
 
+### Live interaction latency (v0.13.0-preview, Windows x86-64)
+
+The authorized 60-minute soak measured **callback request-start latency** (interaction snowflake creation → `http.Client.open` start) across 10 callbacks: min 666 ms, median 690 ms, **p95 718 ms**, max 718 ms. **This missed the original 500 ms p95 target by 218 ms.** It is not Discord-confirmed acknowledgement latency. The separate `http.Client.open` duration was 399–532 ms (request start to response headers), so total to response headers was approximately 1065–1205 ms. Existing logs do not timestamp interaction receipt, so the pre-open split cannot be isolated without new instrumentation. No rate-limit suppression, queue saturation, expiry or duplicate interactions occurred. No optimization rewrite was attempted for this release; the shortfall is documented in [TESTING.md](TESTING.md) and [release notes](release-notes-0.13.0-preview.md).
+
 ## Environment
 
 | Item | Value |

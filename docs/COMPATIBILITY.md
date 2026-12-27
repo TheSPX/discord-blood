@@ -75,4 +75,4 @@ Blood 0.0.24 function pointers are neither `Shareable` nor `Portable`; they cann
 - `blood lint apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` — 0 findings.
 - `blood bench apps/bdiscord-bench` — 35 benchmarks; see [PERFORMANCE.md](PERFORMANCE.md).
 - Fresh consumer install from the local candidate tag, both builds, package integrity and example checks are recorded in [TESTING.md](TESTING.md).
-- Live 60-minute soak is **not run**; see [LIVE-VERIFICATION.md](LIVE-VERIFICATION.md) and obtain separate approval first.
+- Live 60-minute soak: **completed** for v0.13.0-preview; Gateway/delivery/tasks/RESUME passed, but p95 callback request-start latency was **718 ms** versus the original **500 ms** target. See [LIVE-VERIFICATION.md](LIVE-VERIFICATION.md) and [TESTING.md](TESTING.md).

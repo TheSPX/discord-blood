@@ -2,7 +2,7 @@
 
 This guide installs the `bdiscord` library from the repository tag into a new Blood project. It does not clone the development workspace and does not use workspace or local-path dependencies.
 
-> **Candidate tag:** `v0.13.0-preview` is the v0.13.0 release candidate. It is not published yet. Until it is published, use the local candidate tag or workspace package for verification; after publication, the commands below work unchanged. See [QUICKSTART.md](QUICKSTART.md) for the 0.13.0 feature tour.
+> **Release tag:** `v0.13.0-preview` is the published v0.13.0 pre-release tag. See [QUICKSTART.md](QUICKSTART.md) for the 0.13.0 feature tour and [release notes](release-notes-0.13.0-preview.md) for verification results and known limitations.
 
 ## Requirements
 
