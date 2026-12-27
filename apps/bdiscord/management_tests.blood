@@ -213,7 +213,8 @@ test "guild channel management uses exact routes and bodies" {
 
 test "guild member management uses exact routes and bodies" {
     let cfg = http.ClientStubConfig.empty()
-    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Test } {
+        std.sys.Clock.Test.advance(std.time.seconds(1_767_225_600i64))
         http.ClientStubCtrl.on_get("/api/v10/guilds/1/members/2",200,mg_member_json())
         http.ClientStubCtrl.on(http.Method.Get,http.StubMatch.Target { target:"/api/v10/guilds/1/members?limit=10" },200,"[${mg_member_json()}]")
         http.ClientStubCtrl.on(http.Method.Get,http.StubMatch.Target { target:"/api/v10/guilds/1/members/search?query=alice&limit=5" },200,"[${mg_member_json()}]")
@@ -364,20 +365,24 @@ test "role hierarchy handles equal positions managed roles and owner" {
     let a = Member { id:"2", guild:"1", username:"a", nick:"", roles:["2"] }
     let b = Member { id:"3", guild:"1", username:"b", nick:"", roles:["3"] }
     let owner = Member { id:"9", guild:"1", username:"o", nick:"" }
-    assert !g.outranks(a,b) && !g.outranks(b,a)
+    assert g.outranks(a,b) && !g.outranks(b,a)
     assert g.outranks(owner,a) && !g.outranks(a,owner)
-    assert g.can_manage_member(owner,a) && !g.can_manage_member(a,b)
+    assert g.can_manage_member(owner,a) && g.can_manage_member(a,b)
     let role_a = g.role("2") ?? Role { id:"", name:"", bits:0u64, position:"0" }
     let role_b = g.role("3") ?? Role { id:"", name:"", bits:0u64, position:"0" }
     let managed = g.role("4") ?? Role { id:"", name:"", bits:0u64, position:"0" }
     assert !g.can_manage_role(owner,managed)
     assert g.can_manage_role(owner,role_a)
-    assert !g.can_manage_role(a,role_b)
+    assert g.can_manage_role(a,role_b)
     assert !g.can_manage_role(a,role_a)
     let top = g.highest_role(a)
     assert top is .Some(_)
     let .Some(hr) = top else { assert false; return }
     assert hr.id == "2"
+    let no_roles = Member { id:"5", guild:"1", username:"n", nick:"" }
+    let .Some(everyone) = g.highest_role(no_roles) else { assert false; return }
+    assert everyone.id == "1"
+    assert !g.outranks(no_roles, no_roles) && !g.outranks(no_roles, a)
 }
 
 priv fn mg_parse_time(iso: str) -> Option<std.time.Timestamp> {
@@ -387,4 +392,24 @@ priv fn mg_parse_time(iso: str) -> Option<std.time.Timestamp> {
         std.Malformed { .. } => .None
     }
     t
+}
+
+test "managed roles cannot be reordered" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        let api = Rest.new("stub")
+        let g = Guild { id:"1", name:"Guild", owner:"9", roles:[Role { id:"4", name:"Managed", bits:0u64, position:"1", managed:true, guild:"1" }] }
+        assert g.set_role_positions(mut api, [RolePosition { id:"4", position:2u64 }], "").is_err()
+        assert http.ClientStubCtrl.request_count() == 0u64
+    }
+}
+
+test "checked reason maps rate limit body retry_after" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_patch("/api/v10/guilds/1/members/2",429,r#"{"retry_after":2,"global":false}"#)
+        let api = Rest.new("stub")
+        let .Err(e) = api.checked_reason("PATCH","/guilds/1/members/2","{}",.None) else { assert false; return }
+        assert e.is_rate_limit() && e.status == 429u16 && e.retry_after_ms() == 2000u64
+    }
 }

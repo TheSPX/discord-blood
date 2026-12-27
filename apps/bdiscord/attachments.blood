@@ -114,6 +114,7 @@ pub fn build_multipart(payload: str, files: Vec<FileUpload>) -> Result<Vec<u8>, 
 
 pub fn Rest.send_message(mut api: Rest, channel: str, message: MessageBuilder) -> Result<RestReply, str> needs { http.Client, std.sys.Clock } {
     if !valid_id(channel) { return .Err("invalid channel") }
+    if message.kept_attachments.len() > 0u64 { return .Err("kept attachments require editing an existing message") }
     let payload = match message.build() {
         .Ok(v) => v,
         .Err(e) => return .Err(e),
@@ -126,4 +127,34 @@ pub fn Rest.send_message(mut api: Rest, channel: str, message: MessageBuilder) -
         .Err(e) => return .Err(e),
     }
     api.request_multipart("POST", "/channels/${channel}/messages", "", multipart)
+}
+
+/// An existing attachment to keep when editing a message. Discord removes any
+/// existing attachment that is not listed in the edit's attachments metadata.
+@derive(std.Eq, std.Show)
+pub struct KeptAttachment {
+    pub id: str,
+    pub description: str = "",
+}
+
+pub fn Rest.edit_message(mut api: Rest, channel: str, message_id: str, message: MessageBuilder) -> Result<RestReply, str> needs { http.Client, std.sys.Clock } {
+    if !valid_id(channel) || !valid_id(message_id) { return .Err("invalid message target") }
+    let payload = match message.build() {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    let path = "/channels/${channel}/messages/${message_id}"
+    if message.files.len() == 0u64 {
+        return api.request("PATCH", path, payload)
+    }
+    let multipart = match build_multipart(payload, message.files) {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    api.request_multipart("PATCH", path, "", multipart)
+}
+
+pub fn Message.edit_builder(mut m: Message, mut api: Rest, message: MessageBuilder) -> Result<RestReply, str> needs { http.Client, std.sys.Clock } {
+    if !valid_id(m.channel) || !valid_id(m.id) { return .Err("invalid message target") }
+    api.edit_message(m.channel, m.id, message)
 }

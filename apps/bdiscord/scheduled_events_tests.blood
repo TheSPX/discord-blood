@@ -72,12 +72,23 @@ test "scheduled event endpoints use exact routes and bodies" {
         assert users.len() == 1u64 && users[0].user_id == "4"
         let .Some(member) = users[0].member else { assert false; return }
         assert member.nick == "Ali"
-        let .Ok(started) = created.start(mut api, "Start") else { assert false; return }
+        let ev1 = ScheduledEvent { id:"10", guild:"1", name:"Community night", status:1u64 }
+        let ev2 = ScheduledEvent { id:"10", guild:"1", name:"Community night", status:2u64 }
+        let ev3 = ScheduledEvent { id:"10", guild:"1", name:"Community night", status:1u64 }
+        let .Ok(started) = ev1.start(mut api, "Start") else { assert false; return }
         assert started.id == "10"
-        let .Ok(ended) = created.end(mut api, "End") else { assert false; return }
+        let .Ok(ended) = ev2.end(mut api, "End") else { assert false; return }
         assert ended.id == "10"
-        let .Ok(cancelled) = created.cancel(mut api, "Cancel") else { assert false; return }
+        let .Ok(cancelled) = ev3.cancel(mut api, "Cancel") else { assert false; return }
         assert cancelled.id == "10"
+        assert ev1.end(mut api, "").is_err()
+        assert ev2.start(mut api, "").is_err()
+        assert ev2.cancel(mut api, "").is_err()
+        assert ev3.end(mut api, "").is_err()
+        let completed = ScheduledEvent { id:"10", guild:"1", name:"x", status:3u64 }
+        assert completed.edit(mut api, ScheduledEventEdit { status:.Some(3u64) }).is_err()
+        let canceled = ScheduledEvent { id:"10", guild:"1", name:"x", status:4u64 }
+        assert canceled.edit(mut api, ScheduledEventEdit { status:.Some(2u64) }).is_err()
         let sent = http.ClientStubCtrl.requests()
         assert sent.len() == 9u64
         let .Json { data: create_body } = sent[2].body else { assert false; return }

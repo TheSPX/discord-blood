@@ -8,7 +8,7 @@ Windows x86-64, Blood 0.0.22, branch `develop/0.11.0` from `741e28dbab3924e29b8c
 | --- | --- |
 | `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: check` |
 | `blood lint apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: 0 lint findings` |
-| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=386 executed=386 passed=386 failed=0 skipped=0 refused=0` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=393 executed=393 passed=393 failed=0 skipped=0 refused=0` |
 | `blood bench apps/bdiscord-bench --samples 10 --min-ms 200 --json` | 23 benchmarks, exit 0 |
 | `blood build --dev apps/bdiscord-cli -o bdiscord` | ok |
 | `blood build --dev apps/hello -o showcase` | ok |
@@ -17,7 +17,7 @@ Windows x86-64, Blood 0.0.22, branch `develop/0.11.0` from `741e28dbab3924e29b8c
 | Independent Git-package consumer | local Git repo tagged `v0.11.0-preview`; 5 verified dependencies; check ok; lint exit 0 (28 upstream `http`/`tls` advice lines, 0 `bdiscord` findings); test 4/4; build ok; run without token exits 2 |
 | Management tour | check ok; build ok; offline run exit 0 (8 output lines) |
 
-The 344 v0.10.0 baseline tests remain present (0 missing); 42 new tests bring the total to 386. The 23 benchmarks include 7 new management/collector/attachment benchmarks with `black_box` guards; the recorded baseline is in `docs/performance-baseline.json` and `docs/PERFORMANCE.md`.
+The 344 v0.10.0 baseline tests remain present (0 missing); 49 new tests bring the total to 393. The 23 benchmarks include 7 new management/collector/attachment benchmarks with `black_box` guards; the recorded baseline is in `docs/performance-baseline.json` and `docs/PERFORMANCE.md`.
 
 **Not verified:** Linux x86-64 and GitHub Actions. The GitHub Actions billing restriction is unresolved; CI workflows were preserved but not executed. Live Discord operations were not performed. Do not treat Windows results as cross-platform verification.
 

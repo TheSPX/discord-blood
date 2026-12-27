@@ -14,8 +14,8 @@ All additions are additive; existing 0.10 calls keep working.
 | `permission_name(bit)`, `permission_bit_label(bit)` | Name and human-readable label for a single permission bit; unknown bits return `"unknown"` / `"Unknown Permission"`. |
 | `Channel.effective_permissions(c, g, m, now)` | Applies implicit `VIEW_CHANNEL`, `SEND_MESSAGES`, voice `CONNECT`, timeout and thread rules on top of `Channel.permissions_for`. |
 | `Channel.effective_permissions_in_thread(c, parent, g, m, now)` | Thread-aware effective permissions using the parent channel and `SEND_MESSAGES_IN_THREADS`. |
-| `Member.timed_out(m, now)` | Whether `communication_disabled_until` is still in the future. |
-| `Guild.highest_role(g, m)`, `Guild.can_manage_role(g, actor, role)`, `Guild.can_manage_member(g, actor, target)` | Hierarchy helpers; equal positions do not outrank, managed roles cannot be edited/deleted, and the owner outranks members. |
+| `Member.timed_out(m, now)` | Whether `communication_disabled_until` is still in the future. `Member.timeout`/`Member.edit` validate a future timeout up to 28 days; Discord also rejects timeouts for owners and administrators. |
+| `Guild.highest_role(g, m)`, `Guild.can_manage_role(g, actor, role)`, `Guild.can_manage_member(g, actor, target)` | Hierarchy helpers; equal positions are ordered by snowflake id (lower id higher), managed roles cannot be edited, deleted or reordered, and the owner outranks members. |
 | `Overwrite.role`, `Overwrite.member`, `Overwrite.valid`, `Channel.overwrite_for`, `Channel.set_overwrite`, `Channel.delete_overwrite` | Typed overwrite construction, lookup and channel overwrite endpoints. |
 | `Rest.request_reason`, `Rest.checked_reason` | Optional audit-log reason sent as `X-Audit-Log-Reason` (URL-encoded, ≤512 characters). |
 
@@ -61,7 +61,7 @@ let .Ok(log) = api.audit_log("1", AuditOptions { limit:25u64, action_type:.Some(
 | API | Usage |
 | --- | --- |
 | `ScheduledEvent`, `ScheduledEventBuilder`, `ScheduledEventEdit`, `ScheduledEventUser` | Scheduled event models and builder. |
-| `Guild.scheduled_events`, `Guild.scheduled_event`, `Guild.create_event`, `ScheduledEvent.edit`, `ScheduledEvent.delete`, `ScheduledEvent.users`, `ScheduledEvent.start`, `ScheduledEvent.end`, `ScheduledEvent.cancel` | CRUD, subscribed users and status transitions. |
+| `Guild.scheduled_events`, `Guild.scheduled_event`, `Guild.create_event`, `ScheduledEvent.edit`, `ScheduledEvent.delete`, `ScheduledEvent.users`, `ScheduledEvent.start`, `ScheduledEvent.end`, `ScheduledEvent.cancel` | CRUD, subscribed users and validated status transitions (SCHEDULED → ACTIVE, ACTIVE → COMPLETED, SCHEDULED → CANCELED; completed/canceled are terminal). |
 | `Event.guild_snapshot`, `Event.channel_snapshot`, `Event.ban`, `Event.scheduled_event`, `Event.voice_state`, `Event.presence`, `Event.attachments` | Typed snapshots for expanded Gateway events. |
 | `VoiceState`, `Presence` | Voice-state and presence models. |
 | Expanded `event_from` | Guild, channel, member remove, message delete/bulk, ban, scheduled event, voice state, presence, typing, webhooks and integrations events. |
@@ -92,8 +92,9 @@ client.collect(c)
 | --- | --- |
 | `Attachment`, `Message.attachments`, `Event.attachments` | Parsed attachment metadata on messages and resolved interaction data. |
 | `FileUpload`, `MessageBuilder.attach`, `build_multipart`, `Rest.send_message`, `Rest.request_multipart` | Multi-file multipart uploads with binary preservation, filename/header validation and boundary collision checks. |
+| `MessageBuilder.keep_attachment`, `MessageBuilder.keep_attachment_description`, `Rest.edit_message`, `Message.edit_builder` | Preserve existing attachments when editing a message; Discord removes any existing attachment not listed in the edit metadata. |
 | `Webhook.execute`, `Webhook.edit_message` | Automatically use multipart when the message has files. |
-| Upload limits | `MAX_UPLOAD_FILE_BYTES` = 20 MiB default per file, `MAX_UPLOAD_REQUEST_BYTES` = 25 MiB per request, `MAX_UPLOAD_FILES` = 10. `Rest.upload` remains available. |
+| Upload limits | `MAX_UPLOAD_FILE_BYTES` = 20 MiB default per file (higher limits may apply for Nitro/boosted servers), `MAX_UPLOAD_REQUEST_BYTES` = 25 MiB per request, `MAX_UPLOAD_FILES` = 10. `Rest.upload` remains available. |
 
 ```blood
 let msg = bdiscord.MessageBuilder.new()
@@ -293,7 +294,7 @@ msg.content("Deploy finished")
 let .Ok(reply) = hook.execute(mut api, msg, bdiscord.WebhookOptions { username: "CI", thread_id: thread_id }) else { ... }
 ```
 
-- `Webhook.new`, `Webhook.from_url`, `execute`, `edit_message`, `delete_message`, `get_message`.
+- `Webhook.new`, `Webhook.from_url`, `execute`, `edit_message`, `delete_message`, `get_message`. `Webhook` Show output redacts the token.
 - `WebhookOptions` supports `username`, `avatar_url`, `thread_id`, `thread_name`, `applied_tags`, `wait` and `with_components`.
 - `Rest.create_webhook`, `channel_webhooks`, `guild_webhooks`, `webhook`, `modify_webhook(api, id, WebhookEdit { name, avatar, channel })`, `delete_webhook`.
 - Incoming webhooks execute without a bot token: `Rest.new("")` is accepted for webhook token execution paths (`/webhooks/{id}/{token}...`) and Authorization is omitted. Webhook management endpoints (`GET`/`PATCH`/`DELETE /webhooks/{id}`) still require a bot token and send Authorization. Incoming webhook messages reject `ephemeral` and `reply_to`; webhook names reject `clyde`/`discord` (case-insensitive).

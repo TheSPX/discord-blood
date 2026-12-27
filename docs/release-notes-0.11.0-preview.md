@@ -9,7 +9,7 @@ Discord Blood is a Discord SDK and bot CLI written entirely in Blood. Version 0.
 ### Permissions, hierarchy and overwrites
 - Complete Discord `PERM_*` constant set, `permission_name` and `permission_bit_label`.
 - `Channel.effective_permissions` and `Channel.effective_permissions_in_thread` apply implicit `VIEW_CHANNEL`, `SEND_MESSAGES`, voice `CONNECT`, timeout and thread-specific rules on top of `Channel.permissions_for`.
-- `Member.timed_out`, `Guild.highest_role`, `Guild.can_manage_role` and `Guild.can_manage_member`; equal positions do not outrank and managed roles cannot be edited or deleted.
+- `Member.timed_out`, `Guild.highest_role`, `Guild.can_manage_role` and `Guild.can_manage_member`; equal positions are ordered by snowflake id (lower id higher), and managed roles cannot be edited, deleted or reordered. `Member.timeout`/`Member.edit` validate a future timeout up to 28 days; Discord also rejects timeouts for owners and administrators.
 - Typed `Overwrite.role`/`member`/`valid`, `Channel.overwrite_for`, `Channel.set_overwrite` and `Channel.delete_overwrite`.
 - Unknown permission bits are preserved. Local calculations are helpers, not a replacement for Discord's authorization.
 
@@ -30,7 +30,7 @@ Discord Blood is a Discord SDK and bot CLI written entirely in Blood. Version 0.
 
 ### Scheduled events and expanded event models
 - `ScheduledEvent`, `ScheduledEventBuilder`, `ScheduledEventEdit`, `ScheduledEventUser`.
-- `Guild.scheduled_events`, `Guild.scheduled_event`, `Guild.create_event`, `ScheduledEvent.edit`, `ScheduledEvent.delete`, `ScheduledEvent.users`, `ScheduledEvent.start`, `ScheduledEvent.end`, `ScheduledEvent.cancel`.
+- `Guild.scheduled_events`, `Guild.scheduled_event`, `Guild.create_event`, `ScheduledEvent.edit`, `ScheduledEvent.delete`, `ScheduledEvent.users`, `ScheduledEvent.start`, `ScheduledEvent.end`, `ScheduledEvent.cancel`. Status transitions are validated: SCHEDULED → ACTIVE, ACTIVE → COMPLETED, SCHEDULED → CANCELED; completed/canceled are terminal.
 - `VoiceState`, `Presence`, and `Event` snapshots/accessors for guild, channel, ban, scheduled event, voice state, presence and resolved attachments.
 - Expanded `event_from` coverage for guild, channel, member remove, message delete/bulk, ban, scheduled event, voice state, presence, typing, webhooks and integrations events.
 
@@ -42,8 +42,9 @@ Discord Blood is a Discord SDK and bot CLI written entirely in Blood. Version 0.
 ### Attachments and files
 - `Attachment`, `Message.attachments`, `Event.attachments`.
 - `FileUpload`, `MessageBuilder.attach`, `build_multipart`, `Rest.send_message`, `Rest.request_multipart`.
-- `Webhook.execute` and `Webhook.edit_message` automatically use multipart when files are attached.
-- Upload limits follow current Discord defaults: 20 MiB per file, 25 MiB per request, up to 10 files. `Rest.upload` remains available.
+- `MessageBuilder.keep_attachment`/`keep_attachment_description`, `Rest.edit_message` and `Message.edit_builder` preserve listed existing attachments when editing; unlisted existing attachments are removed by Discord.
+- `Webhook.execute` and `Webhook.edit_message` automatically use multipart when files are attached. `Webhook` Show output redacts the token.
+- Upload limits follow current Discord defaults: 20 MiB default per file (higher limits may apply for Nitro/boosted servers), 25 MiB per request, up to 10 files. `Rest.upload` remains available.
 
 ### Additional Discord API coverage
 - Invites: `Invite`, `InviteFetchOptions`, `InviteOptions`, `Rest.invite`, `Rest.create_invite`, `Rest.delete_invite`, `Rest.guild_invites`, `Rest.channel_invites`.
@@ -65,7 +66,7 @@ Windows x86-64, Blood 0.0.22:
 | --- | --- |
 | `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: check` |
 | `blood lint apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: 0 lint findings` |
-| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=386 executed=386 passed=386 failed=0 skipped=0 refused=0` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=393 executed=393 passed=393 failed=0 skipped=0 refused=0` |
 | `blood bench apps/bdiscord-bench --samples 10 --min-ms 200 --json` | 23 benchmarks, exit 0 |
 | `blood build --dev apps/bdiscord-cli -o bdiscord` | ok |
 | `blood build --dev apps/hello -o showcase` | ok |
@@ -74,7 +75,7 @@ Windows x86-64, Blood 0.0.22:
 | Independent Git-package consumer | check ok, lint exit 0 (upstream advice only), tests 4/4, build ok, run without token exits 2 |
 | Management tour | check/build/offline run ok |
 
-The 344 v0.10.0 baseline tests remain present (0 missing); 42 new tests bring the total to 386.
+The 344 v0.10.0 baseline tests remain present (0 missing); 49 new tests bring the total to 393.
 
 **Not verified:** Linux x86-64 and GitHub Actions. The GitHub Actions billing restriction is unresolved; CI workflows were preserved but not executed. Live Discord operations were not performed. Do not treat Windows results as cross-platform verification.
 
@@ -103,7 +104,7 @@ DISCORD_BOT_TOKEN=... ./mybot
 - `Rest.request_reason`/`checked_reason` take `Option<str>` for the audit reason.
 - `MessageBuilder` gained `files`/`attach`; `Rest.upload` remains available.
 - `ThreadEdit` gained optional `rate_limit_per_user` and `applied_tags`.
-- Upload limits are 20 MiB per file, 25 MiB per request and 10 files per message.
+- Upload limits are 20 MiB default per file (higher limits may apply for Nitro/boosted servers), 25 MiB per request and 10 files per message.
 
 ## Known limitations and deferred work
 

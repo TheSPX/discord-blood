@@ -215,6 +215,21 @@ priv fn valid_optional_timeout(value: Option<str>) -> bool {
     }
 }
 
+priv fn valid_timeout_window(iso: str, now: std.time.Timestamp) -> bool {
+    let until: std.time.Timestamp = try {
+        std.time.parse_rfc3339(iso)?
+    } catch {
+        std.Malformed { .. } => return false
+    }
+    if !(until > now) { return false }
+    let max: std.time.Timestamp = try {
+        std.time.add(now, std.time.seconds(28i64 * 86400i64))?
+    } catch {
+        std.Overflow { .. } => return false
+    }
+    until <= max
+}
+
 priv fn valid_channel_kind(kind: u64) -> bool {
     kind == 0u64 || kind == 2u64 || kind == 4u64 || kind == 5u64 || kind == 13u64 || kind == 15u64 || kind == 16u64
 }
@@ -510,6 +525,9 @@ pub fn Guild.search_members(mut g: Guild, mut api: Rest, query: str, limit: u64)
 
 pub fn Member.edit(mut m: Member, mut api: Rest, spec: MemberEdit) -> Result<Member, ApiError> needs { http.Client, std.sys.Clock } {
     if !valid_id(m.guild) || !valid_id(m.id) || !valid_member_edit(spec) { return .Err(ApiError { kind:"validation" }) }
+    if spec.communication_disabled_until is .Some(v) {
+        if v.len() > 0u64 && !valid_timeout_window(v, std.sys.Clock.wall()) { return .Err(ApiError { kind:"validation" }) }
+    }
     let b = JsonBuf {}
     b.opt_str("nick", spec.nick)
     if spec.roles is .Some(roles) { b.str_array("roles", roles) }
@@ -583,6 +601,11 @@ pub fn Role.delete(mut r: Role, mut api: Rest, reason: str) -> Result<RestReply,
 
 pub fn Guild.set_role_positions(mut g: Guild, mut api: Rest, positions: Vec<RolePosition>, reason: str) -> Result<Vec<Role>, ApiError> needs { http.Client, std.sys.Clock } {
     if !valid_id(g.id) || !valid_role_positions(positions) { return .Err(ApiError { kind:"validation" }) }
+    for i in 0..positions.len() {
+        if g.role(positions[i].id) is .Some(role) {
+            if role.managed { return .Err(ApiError { kind:"validation" }) }
+        }
+    }
     let out = std.text.with_capacity(positions.len() * 48u64 + 2u64)
     out.push("[")
     for i in 0..positions.len() {
@@ -693,19 +716,24 @@ pub fn Channel.effective_permissions_in_thread(c: Channel, parent: Channel, g: G
     apply_implicit(base, c, g, m, now)
 }
 
+/// Whether role `a` outranks role `b`: higher position wins; equal positions are
+/// ordered by snowflake id, with the lower id higher (matching Discord's role order).
+pub fn Guild.role_outranks(g: Guild, a: Role, b: Role) -> bool {
+    let ap = strict_decimal(a.position)
+    let bp = strict_decimal(b.position)
+    if ap != bp { return ap > bp }
+    strict_decimal(a.id) < strict_decimal(b.id)
+}
+
 pub fn Guild.highest_role(g: Guild, m: Member) -> Option<Role> {
     if !valid_id(g.id) || m.guild != g.id || !valid_id(m.id) { return .None }
-    let best: Option<Role> = .None
+    let best: Option<Role> = g.role(g.id)
     for key in m.roles.view_of() {
         if g.role(key) is .Some(role) {
             if best is .None {
                 best = .Some(role.clone())
             } else if best is .Some(b) {
-                let pos = strict_decimal(role.position)
-                let bpos = strict_decimal(b.position)
-                if pos > bpos || (pos == bpos && strict_decimal(role.id) < strict_decimal(b.id)) {
-                    best = .Some(role.clone())
-                }
+                if g.role_outranks(role, b) { best = .Some(role.clone()) }
             }
         }
     }
@@ -716,7 +744,8 @@ pub fn Guild.can_manage_role(g: Guild, actor: Member, role: Role) -> bool {
     if role.managed { return false }
     if !valid_id(g.id) || actor.guild != g.id || !valid_id(actor.id) { return false }
     if actor.id == g.owner { return true }
-    strict_decimal(role.position) < g.highest_position(actor)
+    let .Some(top) = g.highest_role(actor) else { return false }
+    g.role_outranks(top, role)
 }
 
 pub fn Guild.can_manage_member(g: Guild, actor: Member, target: Member) -> bool {

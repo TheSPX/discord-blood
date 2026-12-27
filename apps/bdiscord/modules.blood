@@ -430,15 +430,16 @@ pub fn Client.dispatch_at(bot: Client,mut state: DispatchState,e: Event,now_ms: 
             }
             if free >= state.capacity { return rejected_with(bot,r.failure_handler,e,"capacity","",0) }
         }
-        let observed = bot.notify(e)
+        let has_observers = bot.observers.len() > 0u64
         let result = if r.checked is .Some(handler) {
-            match handler(observed) {
+            let answer = if has_observers { handler(bot.notify(e)) } else { handler(e) }
+            match answer {
                 .Ok(answer) => answer.clone(),
                 .Err(reason) => return rejected_with(bot,r.failure_handler,e,"handler",reason,0),
             }
         } else {
             let run = r.handle
-            run(observed).clone()
+            if has_observers { run(bot.notify(e)).clone() } else { run(e).clone() }
         }
         // Validate the reply before committing a cooldown slot: an unusable interaction reply
         // gets one safe ephemeral fallback and must not consume the cooldown. Autocomplete
@@ -453,7 +454,7 @@ pub fn Client.dispatch_at(bot: Client,mut state: DispatchState,e: Event,now_ms: 
         }
         return .Some(result)
     }
-    let _ = bot.notify(e)
+    if bot.observers.len() > 0u64 { let _ = bot.notify(e) }
     if e.kind == "autocomplete" { return .Some(suggestions([])) }
     .None
 }

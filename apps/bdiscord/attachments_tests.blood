@@ -103,3 +103,47 @@ test "upload limits follow current Discord defaults" {
         assert api.upload("2", "../bad", b"x").is_err()
     }
 }
+
+test "editing a message preserves kept attachments and appends new files" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_patch("/api/v10/channels/2/messages/9",200,"{}")
+        let api = Rest.new("stub")
+        let m = MessageBuilder.new()
+        m.content("Updated")
+        m.keep_attachment("40")
+        m.keep_attachment_description("41", "new alt text")
+        m.attach(FileUpload.new("new.txt", b"new"))
+        let .Ok(r) = api.edit_message("2", "9", m) else { assert false; return }
+        assert r.status == 200u16
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 1u64
+        let .Bytes { data } = sent[0].body else { assert false; return }
+        let text = std.text.from_utf8_lossy(data.view_of())
+        assert text.contains("\"attachments\":[{\"id\":\"40\"},{\"id\":\"41\",\"description\":\"new alt text\"},{\"id\":0,\"filename\":\"new.txt\"}]")
+        assert text.contains("name=\"files[0]\"; filename=\"new.txt\"")
+        let msg = Message { id:"9", channel:"2", author:"3", content:"hi", timestamp:"" }
+        let m2 = MessageBuilder.new()
+        m2.content("Text only")
+        m2.keep_attachment("40")
+        assert msg.edit_builder(mut api, m2).is_ok()
+        let sent2 = http.ClientStubCtrl.requests()
+        assert sent2.len() == 2u64
+        let .Json { data: json } = sent2[1].body else { assert false; return }
+        assert json.contains("\"attachments\":[{\"id\":\"40\"}]")
+        let bad = MessageBuilder.new()
+        bad.keep_attachment("bad")
+        assert bad.build().is_err()
+        let dup = MessageBuilder.new()
+        dup.keep_attachment("40")
+        dup.keep_attachment("40")
+        assert dup.build().is_err()
+        let long = MessageBuilder.new()
+        long.keep_attachment_description("40", std.text.repeat("x", 1025u64))
+        assert long.build().is_err()
+        let send = MessageBuilder.new()
+        send.content("x")
+        send.keep_attachment("40")
+        assert api.send_message("2", send).is_err()
+    }
+}

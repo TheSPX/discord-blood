@@ -75,3 +75,20 @@ test "new mutating events invalidate the rest cache" {
     let _ = state.ingest("GUILD_BAN_ADD", d, "!", 1)
     assert state.rest_epoch == 1u64
 }
+
+test "partial gateway payloads decode without inventing snapshots" {
+    let .Ok(bd) = decode_json(r#"{"guild_id":"1"}"#) else { assert false; return }
+    let .Some(be) = event_from("GUILD_BAN_ADD", bd, "!") else { assert false; return }
+    assert be.guild == "1" && be.ban() is .None
+    let .Ok(vd) = decode_json(r#"{"guild_id":"1","channel_id":"2"}"#) else { assert false; return }
+    let .Some(ve) = event_from("VOICE_STATE_UPDATE", vd, "!") else { assert false; return }
+    assert ve.guild == "1" && ve.channel == "2" && ve.voice_state() is .None
+    let .Ok(pd) = decode_json(r#"{"guild_id":"1","user":{"id":"4"}}"#) else { assert false; return }
+    let .Some(pe) = event_from("PRESENCE_UPDATE", pd, "!") else { assert false; return }
+    assert pe.guild == "1" && pe.user_id == "4" && pe.presence() is .Some(_)
+    let .Some(ps) = pe.presence() else { assert false; return }
+    assert ps.status == "" && ps.activities == "[]" && ps.client_status == "{}"
+    let .Ok(md) = decode_json(r#"{"channel_id":"2","guild_id":"1"}"#) else { assert false; return }
+    let .Some(me) = event_from("MESSAGE_DELETE_BULK", md, "!") else { assert false; return }
+    assert me.channel == "2" && me.guild == "1" && me.values.len() == 0u64
+}

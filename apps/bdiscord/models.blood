@@ -22,7 +22,8 @@ pub fn Rest.checked(mut api: Rest, method: str, path: str, body: str) -> Result<
     }
     if r.status >= 200 && r.status < 300 { return .Ok(r) }
     let code = if decode_json(r.body) is .Ok(d) { strict_decimal(json_number(d,"code")) } else { 0u64 }
-    .Err(ApiError {kind:if r.status == 429 { "rate_limit" } else { "http" },status:r.status,code:code,retry_ms:r.retry_after_ms})
+    let retry_ms = if r.status == 429u16 { rate_limit_wait_ms(r) } else { r.retry_after_ms }
+    .Err(ApiError {kind:if r.status == 429 { "rate_limit" } else { "http" },status:r.status,code:code,retry_ms:retry_ms})
 }
 
 /// Like [[Rest.checked]], with an optional audit-log reason sent as X-Audit-Log-Reason.
@@ -33,7 +34,8 @@ pub fn Rest.checked_reason(mut api: Rest, method: str, path: str, body: str, rea
     }
     if r.status >= 200 && r.status < 300 { return .Ok(r) }
     let code = if decode_json(r.body) is .Ok(d) { strict_decimal(json_number(d,"code")) } else { 0u64 }
-    .Err(ApiError {kind:if r.status == 429 { "rate_limit" } else { "http" },status:r.status,code:code,retry_ms:r.retry_after_ms})
+    let retry_ms = if r.status == 429u16 { rate_limit_wait_ms(r) } else { r.retry_after_ms }
+    .Err(ApiError {kind:if r.status == 429 { "rate_limit" } else { "http" },status:r.status,code:code,retry_ms:retry_ms})
 }
 
 pub struct Guild {
@@ -326,7 +328,9 @@ pub fn Guild.outranks(g: Guild, actor: Member, target: Member) -> bool {
     if !valid_id(actor.id) || !valid_id(target.id) || actor.id == target.id { return false }
     if target.id == g.owner { return false }
     if actor.id == g.owner { return true }
-    g.highest_position(actor) > g.highest_position(target)
+    let .Some(actor_role) = g.highest_role(actor) else { return false }
+    let .Some(target_role) = g.highest_role(target) else { return false }
+    g.role_outranks(actor_role, target_role)
 }
 
 /// Effective permissions of a member in a channel: the guild union, then the @everyone

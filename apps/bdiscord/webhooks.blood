@@ -2,10 +2,18 @@
 /// `Rest.new("")` is accepted for `/webhooks/` paths and the transport omits Authorization.
 namespace bdiscord;
 
-@derive(std.Eq, std.Show)
+@derive(std.Eq)
 pub struct Webhook {
     pub id: str,
     pub token: str,
+}
+
+impl std.Show for Webhook {
+    fn show(x: Webhook, mut s: str) {
+        s.push("Webhook { id: ")
+        s.push(x.id)
+        s.push(", token: <redacted> }")
+    }
 }
 
 @derive(std.Eq, std.Show)

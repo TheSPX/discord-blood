@@ -1150,6 +1150,7 @@ pub struct MessageBuilder {
     pub allowed_mentions: AllowedMentions = AllowedMentions {},
     pub reply_to: str = "",
     pub files: Vec<FileUpload> = [],
+    pub kept_attachments: Vec<KeptAttachment> = [],
     pub embed_chars: u64 = 0u64,
     pub invalid: bool = false,
     pub reason: str = "",
@@ -1292,14 +1293,57 @@ pub fn MessageBuilder.attach(mut m: MessageBuilder, f: FileUpload) {
     m.files.push(f.clone())
 }
 
-priv fn attachments_metadata(files: Vec<FileUpload>) -> str {
-    let out = std.text.with_capacity(files.len() * 64u64 + 2u64)
+pub fn MessageBuilder.keep_attachment(mut m: MessageBuilder, id: str) {
+    if m.invalid { return }
+    if !valid_id(id) {
+        m.invalid = true
+        m.reason = "invalid attachment id"
+        return
+    }
+    for a in m.kept_attachments.view_of() {
+        if a.id == id {
+            m.invalid = true
+            m.reason = "duplicate attachment id"
+            return
+        }
+    }
+    m.kept_attachments.push(KeptAttachment { id:id.clone() })
+}
+
+pub fn MessageBuilder.keep_attachment_description(mut m: MessageBuilder, id: str, description: str) {
+    if m.invalid { return }
+    if !valid_id(id) || std.text.char_count(description) > 1024u64 {
+        m.invalid = true
+        m.reason = "invalid kept attachment"
+        return
+    }
+    for a in m.kept_attachments.view_of() {
+        if a.id == id {
+            m.invalid = true
+            m.reason = "duplicate attachment id"
+            return
+        }
+    }
+    m.kept_attachments.push(KeptAttachment { id:id.clone(), description:description.clone() })
+}
+
+priv fn attachments_metadata(kept: Vec<KeptAttachment>, files: Vec<FileUpload>) -> str {
+    let out = std.text.with_capacity((kept.len() + files.len()) * 64u64 + 2u64)
     out.push("[")
+    let first = true
+    for i in 0..kept.len() {
+        if !first { out.push(",") }
+        out.push("{\"id\":${json_string(kept[i].id)}")
+        if kept[i].description.len() > 0u64 { out.push(",\"description\":${json_string(kept[i].description)}") }
+        out.push("}")
+        first = false
+    }
     for i in 0..files.len() {
-        if i > 0u64 { out.push(",") }
+        if !first { out.push(",") }
         out.push("{\"id\":${i},\"filename\":${json_string(files[i].name)}")
         if files[i].description.len() > 0u64 { out.push(",\"description\":${json_string(files[i].description)}") }
         out.push("}")
+        first = false
     }
     out.push("]")
     out
@@ -1317,11 +1361,11 @@ pub fn MessageBuilder.build(m: MessageBuilder) -> Result<str, str> {
         if m.suppress_notifications { flags = flags | 4096u64 }
         let out: str = std.text.with_capacity(m.panel.len() + mentions.len() + 96u64)
         out.push("{\"flags\":${flags},\"allowed_mentions\":${mentions},\"components\":${m.panel}")
-        if m.files.len() > 0u64 { out.push(",\"attachments\":${attachments_metadata(m.files)}") }
+        if m.files.len() > 0u64 || m.kept_attachments.len() > 0u64 { out.push(",\"attachments\":${attachments_metadata(m.kept_attachments, m.files)}") }
         out.push("}")
         return .Ok(out)
     }
-    if m.content.len() == 0u64 && m.embeds.len() == 0u64 && m.rows.len() == 0u64 && m.poll.len() == 0u64 && m.files.len() == 0u64 {
+    if m.content.len() == 0u64 && m.embeds.len() == 0u64 && m.rows.len() == 0u64 && m.poll.len() == 0u64 && m.files.len() == 0u64 && m.kept_attachments.len() == 0u64 {
         return .Err("empty message")
     }
     let flags: u64 = 0u64
@@ -1349,7 +1393,7 @@ pub fn MessageBuilder.build(m: MessageBuilder) -> Result<str, str> {
     }
     if m.poll.len() > 0u64 { out.push(",\"poll\":${m.poll}") }
     if m.reply_to.len() > 0u64 { out.push(",\"message_reference\":{\"message_id\":${json_string(m.reply_to)}}") }
-    if m.files.len() > 0u64 { out.push(",\"attachments\":${attachments_metadata(m.files)}") }
+    if m.files.len() > 0u64 || m.kept_attachments.len() > 0u64 { out.push(",\"attachments\":${attachments_metadata(m.kept_attachments, m.files)}") }
     out.push("}")
     .Ok(out)
 }

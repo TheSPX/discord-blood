@@ -117,6 +117,15 @@ priv fn se_valid_entity_type(kind: u64) -> bool { kind >= 1u64 && kind <= 3u64 }
 
 priv fn se_valid_status(status: u64) -> bool { status >= 1u64 && status <= 4u64 }
 
+priv fn se_valid_transition(current: u64, next: u64) -> bool {
+    if current == 3u64 || current == 4u64 { return false }
+    if current == next { return true }
+    if current == 1u64 && next == 2u64 { return true }
+    if current == 2u64 && next == 3u64 { return true }
+    if current == 1u64 && next == 4u64 { return true }
+    false
+}
+
 @derive(std.Eq, std.Show)
 pub struct ScheduledEventBuilder {
     pub name: str,
@@ -211,9 +220,9 @@ pub fn ScheduledEventBuilder.privacy(mut b: ScheduledEventBuilder, level: u64) {
 
 pub fn ScheduledEventBuilder.status(mut b: ScheduledEventBuilder, status: u64) {
     if b.invalid { return }
-    if !se_valid_status(status) {
+    if status != 1u64 && status != 2u64 {
         b.invalid = true
-        b.error = "invalid event status"
+        b.error = "create status must be scheduled or active"
         return
     }
     b.status = status
@@ -241,7 +250,7 @@ pub fn ScheduledEventBuilder.build(b: ScheduledEventBuilder) -> Result<str, str>
         if b.location.len() > 0u64 { return .Err("stage and voice events cannot have a location") }
     }
     if b.privacy_level != 2u64 { return .Err("scheduled events currently support GUILD_ONLY privacy") }
-    if b.status != 0u64 && !se_valid_status(b.status) { return .Err("invalid event status") }
+    if b.status != 0u64 && b.status != 1u64 && b.status != 2u64 { return .Err("create status must be scheduled or active") }
     let out = SeBuf {}
     out.str("name", b.name)
     if b.description.len() > 0u64 { out.str("description", b.description) }
@@ -364,6 +373,7 @@ pub fn Guild.create_event(mut g: Guild, mut api: Rest, spec: ScheduledEventBuild
 
 pub fn ScheduledEvent.edit(mut e: ScheduledEvent, mut api: Rest, spec: ScheduledEventEdit) -> Result<ScheduledEvent, ApiError> needs { http.Client, std.sys.Clock } {
     if !valid_id(e.guild) || !valid_id(e.id) || !se_valid_edit(spec) { return .Err(ApiError { kind:"validation" }) }
+    if spec.status is .Some(next) { if !se_valid_transition(e.status, next) { return .Err(ApiError { kind:"validation" }) } }
     let b = se_edit_body(spec)
     if b.first { return .Err(ApiError { kind:"validation" }) }
     let r = match api.checked_reason("PATCH", "/guilds/${e.guild}/scheduled-events/${e.id}", b.finish(), optional_reason(spec.reason)) {
@@ -401,13 +411,16 @@ pub fn ScheduledEvent.users(mut e: ScheduledEvent, mut api: Rest, limit: u64, wi
 }
 
 pub fn ScheduledEvent.start(mut e: ScheduledEvent, mut api: Rest, reason: str) -> Result<ScheduledEvent, ApiError> needs { http.Client, std.sys.Clock } {
+    if e.status != 1u64 { return .Err(ApiError { kind:"validation" }) }
     e.edit(mut api, ScheduledEventEdit { status:.Some(2u64), reason:reason.clone() })
 }
 
 pub fn ScheduledEvent.end(mut e: ScheduledEvent, mut api: Rest, reason: str) -> Result<ScheduledEvent, ApiError> needs { http.Client, std.sys.Clock } {
+    if e.status != 2u64 { return .Err(ApiError { kind:"validation" }) }
     e.edit(mut api, ScheduledEventEdit { status:.Some(3u64), reason:reason.clone() })
 }
 
 pub fn ScheduledEvent.cancel(mut e: ScheduledEvent, mut api: Rest, reason: str) -> Result<ScheduledEvent, ApiError> needs { http.Client, std.sys.Clock } {
+    if e.status != 1u64 { return .Err(ApiError { kind:"validation" }) }
     e.edit(mut api, ScheduledEventEdit { status:.Some(4u64), reason:reason.clone() })
 }

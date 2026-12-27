@@ -77,12 +77,14 @@ pub fn Collector.accept(mut c: Collector,e: Event,now: u64) -> bool {
         if e.channel != c.channel || e.user_id != c.author || e.id != c.message_id || e.text != c.emoji { return false }
         let base = "${e.id}:${e.user_id}:${e.text}"
         let key = "${base}:${e.kind}"
-        let last = ""
-        for k in c.keys.view_of() {
-            if k.starts_with("${base}:") { last = k.clone() }
-        }
-        if last == key { return false }
-        c.keys.push(key)
+        let found = for i in 0..c.keys.len() {
+            if c.keys[i].starts_with("${base}:") {
+                if c.keys[i] == key { return false }
+                c.keys[i] = key.clone()
+                break true
+            }
+        } else { false }
+        if !found { c.keys.push(key.clone()) }
         if e.kind == "MESSAGE_REACTION_REMOVE" && !c.include_remove { return false }
         c.ids.push(e.id.clone())
         c.texts.push(truncate_chars(e.text, 2000))
