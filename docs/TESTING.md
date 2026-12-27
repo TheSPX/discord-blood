@@ -2,7 +2,7 @@
 
 ## 0.13.1 preview candidate — security and repository quality hotfix (Windows x86-64)
 
-Windows x86-64, Blood 0.0.24, branch `hotfix/0.13.1-preview` from the published `v0.13.0-preview` commit (`994db5047b5d31a2521bdf562dfb47188ba02a83`). This hotfix is offline-verified only; no new live Discord verification, packaging, tag or publication was performed.
+Windows x86-64, Blood 0.0.24, branch `hotfix/0.13.1-preview` from the published `v0.13.0-preview` commit (`994db5047b5d31a2521bdf562dfb47188ba02a83`). This hotfix is offline-verified only; no new live Discord verification, pushed tag, release or publication was performed. Local candidate archives and a temporary local clone tag were prepared for verification.
 
 | Check | Result |
 | --- | --- |
@@ -12,8 +12,12 @@ Windows x86-64, Blood 0.0.24, branch `hotfix/0.13.1-preview` from the published 
 | `blood build --dev apps/bdiscord-cli -o bdiscord` | `ok`; `bdiscord --version` → `bdiscord 0.13.1` |
 | `blood build --dev apps/hello -o showcase` | `ok`; `showcase --demo` exit 0; `showcase --plan 4 2 4` printed four shard rows |
 | Baseline preservation | All 492 v0.13.0-preview tests remain present; 15 new Blood-native security regression tests added |
+| Fresh consumer from local candidate tag | 6 verified dependencies; check ok; lint 0 findings; tests 5/5; build ok; run without token exits 2 |
+| Fresh consumer lock | `bdiscord 0.13.1`, tag `v0.13.1-preview`, content hash `blake3:215f1e5b5bf9e35fff29dd07d1aed0d9a59ce8b82f275353a8a57fada47bd7c4` |
+| Source and Windows archives | fresh extraction verified; SHA-256 checksums verified |
 | CI configuration | Workflow updated to Blood 0.0.24 and pinned action commits; GitHub Actions remains blocked by the billing restriction and was not run |
 | README presentation | GitHub GFM render reviewed in a browser at 1280×900; relative links, logo path and external badge URLs checked |
+| Live verification | Not run; focused 0.13.1 checklist prepared in [LIVE-VERIFICATION.md](LIVE-VERIFICATION.md); requires separate authorization |
 
 The 15 security regression tests cover: module guards on component routes; module middleware and failure handlers on component routes (including preservation of route-level guards and middleware); autocomplete parent checks; autocomplete parent middleware; sticker multipart CR/LF and boundary injection rejection; sticker audit reason header; structured log redaction for key/session/bearer/auth/webhook fields; `RestReply` Show body redaction and bucket sanitization; terminal sanitizer C1/bidi/zero-width/format handling; compacted live transport slot lookup; REST path traversal/control validation (including C1 controls); webhook token character validation; `Rest.get_cached` token-path bypass; bounded collector registration; and observation of every REST rate-limit attempt.
 
