@@ -31,7 +31,7 @@ Discord Blood is a Discord SDK and bot CLI written entirely in Blood. Version 0.
 - All 492 v0.13.0-preview tests remain present; 15 new Blood-native security regression tests bring the suite to **507/507** passing.
 - Public API changes are additive; Blood 0.0.24 remains required; no dependency changes.
 - Windows x86-64, Blood 0.0.24: `blood check` ok; `blood lint` 0 findings; `blood test --engine native` 507/507; CLI build ok (`bdiscord 0.13.1`); showcase build ok (`showcase --demo` exit 0; `showcase --plan 4 2 4` printed four shard rows).
-- Fresh consumer from the local candidate tag: 6 verified dependencies; check ok; lint 0 findings; tests 5/5; build ok; run without token exits 2; lock pins `bdiscord 0.13.1`, tag `v0.13.1-preview`, content hash `blake3:215f1e5b5bf9e35fff29dd07d1aed0d9a59ce8b82f275353a8a57fada47bd7c4`.
+- Fresh consumer from the local candidate tag: 6 verified dependencies; check ok; lint 0 findings; tests 5/5; build ok; run without token exits 2; lock pins `bdiscord 0.13.1`, tag `v0.13.1-preview`, content hash `blake3:52527d13d19392e09c5b8b50b57bc2a66d6074920dfbd4710e666ee8cf948389`.
 - Local source and Windows archives: fresh extraction verified; SHA-256 checksums verified.
 - README rendered through the GitHub Markdown API and reviewed in a browser; relative links, logo path and external badge URLs checked.
 - No new live Discord verification, pushed tag, release or publication was performed for this hotfix. The 0.13.0-preview live verification record remains historical; the focused 0.13.1 live verification checklist is prepared in [LIVE-VERIFICATION.md](LIVE-VERIFICATION.md) and requires separate authorization.

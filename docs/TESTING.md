@@ -13,7 +13,7 @@ Windows x86-64, Blood 0.0.24, branch `hotfix/0.13.1-preview` from the published 
 | `blood build --dev apps/hello -o showcase` | `ok`; `showcase --demo` exit 0; `showcase --plan 4 2 4` printed four shard rows |
 | Baseline preservation | All 492 v0.13.0-preview tests remain present; 15 new Blood-native security regression tests added |
 | Fresh consumer from local candidate tag | 6 verified dependencies; check ok; lint 0 findings; tests 5/5; build ok; run without token exits 2 |
-| Fresh consumer lock | `bdiscord 0.13.1`, tag `v0.13.1-preview`, content hash `blake3:215f1e5b5bf9e35fff29dd07d1aed0d9a59ce8b82f275353a8a57fada47bd7c4` |
+| Fresh consumer lock | `bdiscord 0.13.1`, tag `v0.13.1-preview`, content hash `blake3:52527d13d19392e09c5b8b50b57bc2a66d6074920dfbd4710e666ee8cf948389` |
 | Source and Windows archives | fresh extraction verified; SHA-256 checksums verified |
 | CI configuration | Workflow updated to Blood 0.0.24 and pinned action commits; GitHub Actions is not currently running for this repository and was not run |
 | README presentation | GitHub GFM render reviewed in a browser at 1280×900; relative links, logo path and external badge URLs checked |
