@@ -1,6 +1,6 @@
-# Quickstart (0.13.0 preview candidate)
+# Quickstart (0.13.1 preview candidate)
 
-This guide shows the smallest useful Discord Blood bot and the main 0.13.0 developer-experience features. Install the package first with [INSTALL.md](INSTALL.md). Blood 0.0.24 is required.
+This guide shows the smallest useful Discord Blood bot and the main 0.13 developer-experience features. Install the package first with [INSTALL.md](INSTALL.md). Blood 0.0.24 is required.
 
 ## 1. Minimal bot
 
@@ -83,7 +83,7 @@ let policy = bdiscord.CommandPolicy {
 let _ = module.policy("echo", policy)
 ```
 
-Order is permission → policy checks → module guards → module middleware → route middleware → cooldown → handler. Rejected checks/middleware do not consume a cooldown. Cooldowns can be inspected with `DispatchState.cooldown_remaining`, `reset_cooldown` and `clear_cooldowns` using a `CooldownKey`.
+Order is permission → policy checks → module guards → module middleware → route middleware → cooldown → handler. Parameterized component routes also run module guards and middleware before their handler. Rejected checks/middleware do not consume a cooldown. Cooldowns can be inspected with `DispatchState.cooldown_remaining`, `reset_cooldown` and `clear_cooldowns` using a `CooldownKey`.
 
 ## 4. Parameterized component routes
 
@@ -140,7 +140,7 @@ let record = bdiscord.LogRecord {
 std.sys.Stdio.eprintln(record.redacted().json())
 ```
 
-`LogRecord.redacted()` replaces values for credential-like field keys (`token`, `secret`, `authorization`, `password`, `cookie`, `url`, `credential`). **Caller-provided message text is not automatically sanitized**; keep secrets out of `message`. `Client.log` uses the configured `log_level` and sink; default is `Off`. `Client.describe()` and `Client.diagnostics()` are identifier-free static summaries; live run counters are in `RunReport.diagnostics_json`.
+`LogRecord.redacted()` replaces values for credential-like field keys (`token`, `secret`, `authorization`, `password`, `passwd`, `pwd`, `cookie`, `url`, `credential`, `key`, `session`, `bearer`, `signature`, `webhook`, `oauth`, `auth` exact/underscore forms, `authentication`). **Caller-provided message text is not automatically sanitized**; keep secrets out of `message`. `Client.log` uses the configured `log_level` and sink; default is `Off`. `Client.describe()` and `Client.diagnostics()` are identifier-free static summaries; live run counters are in `RunReport.diagnostics_json`.
 
 ## 8. Graceful stop
 
@@ -153,7 +153,11 @@ let report = bot.run_controlled(token, 86_400u64, control)
 
 ## Limits to know
 
-- `StateStore`: 32 entries, 32-byte keys, 128-byte values; in-memory only; durable persistence is application-owned.
+- `StateStore`: 32 entries, 32-byte keys, 128-byte values; in-memory only; durable persistence is application-owned; cleared rows are zeroed.
+- `Client.collect`: at most `MAX_COLLECTORS` (256) collectors per client.
+- `RestReply` Show redacts `body`; read `reply.body` explicitly when needed.
+- Parameterized component routes run module guards and middleware; autocomplete evaluates parent checks and middleware.
+- `sanitize_terminal` strips C0/C1, bidi, zero-width and line/paragraph separator controls while preserving printable Unicode.
 - `DispatchState` uses a bounded try-lock; contended dispatch returns `Busy. Try again shortly.` instead of deadlocking. Slow handlers should use `Reply.defer_plan`.
 - No arbitrary background callbacks or forced task termination.
 - No voice/DAVE, OAuth2 command permissions, HTTP interaction signature verification, or TLS/crypto audit.

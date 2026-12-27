@@ -1,5 +1,11 @@
 # Discord Blood Roadmap
 
+> **Historical document:** This file preserves milestone progress records and the v0.10 proposal. Current release status and verification results are in [CHANGELOG.md](../CHANGELOG.md), [TESTING.md](TESTING.md) and [release notes](release-notes-0.13.0-preview.md).
+
+## v0.13.1 hotfix candidate
+
+Security and repository quality hotfix on top of v0.13.0-preview. Fixes S-1 through S-10, preserves all 492 baseline tests and adds 14 security regression tests (506 total). No v0.14.0 work.
+
 ## v0.13.0 — Developer Experience & Reliability (preview candidate)
 
 **Status:** M0-M8 complete for v0.13.0-preview. Authorized 60-minute live soak and controlled RESUME passed; p95 callback request-start latency was 718 ms versus the original 500 ms target (documented shortfall). No v0.14.0 work.
@@ -12,7 +18,7 @@
 - **Known limits:** no arbitrary background callbacks or forced termination; `StateStore` is fixed-size in-memory; caller-provided log messages are not auto-sanitized; worker delivery logs remain stderr/counters; live soak pending.
 
 ---
-# Discord Blood Roadmap — v0.12.1 Gateway Reliability Hotfix
+## Discord Blood Roadmap — v0.12.1 Gateway Reliability Hotfix
 
 **Status:** `v0.12.0-preview` published at `b41192a395d3c021d53d526b97250522f778d5b1` (435 passing native tests); `v0.12.1-preview` hotfix published as a GitHub pre-release from branch `hotfix/0.12.1`.
 **Published baseline:** `v0.12.0-preview` at `b41192a395d3c021d53d526b97250522f778d5b1` (435 passing native tests, Blood 0.0.24).

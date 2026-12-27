@@ -2,7 +2,7 @@
 
 This guide installs the `bdiscord` library from the repository tag into a new Blood project. It does not clone the development workspace and does not use workspace or local-path dependencies.
 
-> **Release tag:** `v0.13.0-preview` is the published v0.13.0 pre-release tag. See [QUICKSTART.md](QUICKSTART.md) for the 0.13.0 feature tour and [release notes](release-notes-0.13.0-preview.md) for verification results and known limitations.
+> **Release tag:** `v0.13.1-preview` is the prepared 0.13.1 hotfix candidate tag (publication pending review). The published `v0.13.0-preview` pre-release remains available. See [QUICKSTART.md](QUICKSTART.md) for the feature tour, [CHANGELOG.md](../CHANGELOG.md) for the 0.13.1 security and repository quality changes, and [release notes](release-notes-0.13.1-preview.md) for verification results and known limitations.
 
 ## Requirements
 
@@ -22,13 +22,13 @@ cd mybot
 First ask Blood what the dependency needs. This prints the exact `Grant` lines and does not modify files:
 
 ```sh
-blood pkg add github:ayoubboto/discord-blood@v0.13.0-preview --path apps/bdiscord --dry-run
+blood pkg add github:ayoubboto/discord-blood@v0.13.1-preview --path apps/bdiscord --dry-run
 ```
 
 Paste the printed `Grant` lines into `package.blood` (or `workspace.blood` if the project has a workspace). Then install for real:
 
 ```sh
-blood pkg add github:ayoubboto/discord-blood@v0.13.0-preview --path apps/bdiscord
+blood pkg add github:ayoubboto/discord-blood@v0.13.1-preview --path apps/bdiscord
 ```
 
 `blood pkg add` writes the `Dep` line. Add the `caps` list to that dependency so the library's functions are allowed to use the services they declare. The final `package.blood` should look like this:
@@ -41,7 +41,7 @@ Package {
     deps: [
         Dep {
             name: "bdiscord"
-            source: .Git { url: "https://github.com/ayoubboto/discord-blood.git", tag: "v0.13.0-preview", path: "apps/bdiscord" }
+            source: .Git { url: "https://github.com/ayoubboto/discord-blood.git", tag: "v0.13.1-preview", path: "apps/bdiscord" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
     ]

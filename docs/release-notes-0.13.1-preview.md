@@ -1,0 +1,38 @@
+# Discord Blood v0.13.1-preview — Security and Repository Quality Hotfix
+
+> **Status:** prepared hotfix candidate on top of the published `v0.13.0-preview` pre-release. Not yet tagged, packaged or published. Publication requires separate review and approval.
+
+Discord Blood is a Discord SDK and bot CLI written entirely in Blood. Version 0.13.1-preview is a focused security and repository quality hotfix on top of `v0.13.0-preview`.
+
+## Security fixes
+
+- **Component authorization:** module guards, module middleware and module failure handlers now apply to parameterized `ComponentRoute` handlers. `ComponentRoute` gained additive `guards`, `middleware` and `failure_handler` fields with defaults.
+- **Autocomplete authorization:** autocomplete evaluates the parent slash command's `Check`s and middleware in addition to permission and guards.
+- **Multipart and audit reasons:** `Rest.create_sticker` rejects CR/LF and multipart-boundary injection in sticker name, description and tags, and sends `StickerCreate.reason` through the new additive `Rest.request_multipart_reason`.
+- **Log redaction:** `LogRecord.redacted()` redacts additional credential-like keys (`key`, `session`, `bearer`, `signature`, `webhook`, `oauth`, `passwd`, `pwd`, `auth` exact/underscore forms, `authentication`). Caller-provided `message` text remains unsanitized by design.
+- **Response safety:** `RestReply` keeps `std.Show` but redacts its response body (`body: <redacted>`).
+- **Terminal safety:** `sanitize_terminal` strips C0/C1 controls, DEL, bidi controls, zero-width controls and line/paragraph separators while preserving printable Unicode; CLI output sanitizes API-derived text and successful response bodies.
+- **Transport and rate limits:** `GatewayTransport.Live` removes closed connection slots and rejects non-Discord or non-`wss://` gateway URLs; `Rest.perform` observes every rate-limit attempt.
+- **Input and memory boundaries:** REST path validation rejects traversal, control characters and backslashes; webhook tokens reject path/query characters; `Rest.get_cached` does not cache `/webhooks/` or `/interactions/` paths; cleared `StateStore` rows are zeroed; `Client.collect` is capped at `MAX_COLLECTORS` (256).
+
+## Repository quality
+
+- Repaired mixed UTF-8/CP1252 encoding in six documentation files without changing valid Unicode.
+- Redacted a private test category identifier from current documentation.
+- Updated current version references, installation commands, architecture, performance, compatibility, migration, security and contributing documentation.
+- Added issue/PR templates, community files, `.gitignore` coverage and Dependabot configuration for GitHub Actions.
+- Updated the CI workflow to Blood 0.0.24 with pinned action commits; billing settings were not changed and GitHub Actions remains blocked by the billing restriction.
+
+## Compatibility and verification
+
+- All 492 v0.13.0-preview tests remain present; 14 new Blood-native security regression tests bring the suite to **506/506** passing.
+- Public API changes are additive; Blood 0.0.24 remains required; no dependency changes.
+- Windows x86-64, Blood 0.0.24: `blood check` ok; `blood lint` 0 findings; `blood test --engine native` 506/506; CLI build ok (`bdiscord 0.13.1`); showcase build ok (`showcase --demo` exit 0; `showcase --plan 4 2 4` printed four shard rows).
+- No new live Discord verification, packaging, tag or publication was performed for this hotfix. The 0.13.0-preview live verification record remains historical.
+
+## Known limitations
+
+- TLS/crypto remain unaudited; no HTTP interaction signature verification, OAuth2 command permissions or voice/DAVE support.
+- Live Linux networking and GitHub Actions execution remain unverified.
+- Caller-provided log messages and raw payloads are not automatically sanitized or mention-limited.
+- No history rewrite, branch/release deletion, billing change, standalone bot change or v0.14.0 work.

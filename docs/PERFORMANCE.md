@@ -1,8 +1,8 @@
-# Performance baseline (0.13.0 preview candidate)
+# Performance baseline (v0.13.0-preview)
 
-This document records reproducible native Blood measurements for the SDK hot paths. It is a baseline, not a cross-machine comparison. Re-run on the same machine and compiler before comparing changes.
+This document records reproducible native Blood measurements for the SDK hot paths. It is a baseline, not a cross-machine comparison. Re-run on the same machine and compiler before comparing changes. The 0.13.1 security hotfix does not change the benchmarked hot paths; the recorded baseline remains the v0.13.0-preview measurement.
 
-## 0.13.0 preview candidate (M0–M6, 35 benchmarks)
+## 0.13.0-preview baseline (M0–M6, 35 benchmarks)
 
 Raw results: [`docs/performance-baseline-0.13.0-m6.json`](performance-baseline-0.13.0-m6.json). Environment: Windows x86-64, AMD Ryzen 7 7800X3D, Blood 0.0.24, `blood bench --samples 10 --min-ms 200 --json`.
 
@@ -39,7 +39,7 @@ The authorized 60-minute soak measured **callback request-start latency** (inter
 | CPU | AMD Ryzen 7 7800X3D 8-Core Processor |
 | Compiler | Blood 0.0.24 (`#2f887fb2`, store vintage `#e480e909`) |
 | Build | `blood bench` default release (`-O3`) |
-| Raw results | [`docs/performance-baseline.json`](performance-baseline.json) |
+| Raw results | [`docs/performance-baseline-0.13.0-m6.json`](performance-baseline-0.13.0-m6.json) |
 | Previous published baseline | [`docs/performance-baseline-0.11.0.json`](performance-baseline-0.11.0.json) (Blood 0.0.22) |
 
 ## Reproduce

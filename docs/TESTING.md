@@ -1,5 +1,23 @@
 # Testing
 
+## 0.13.1 preview candidate — security and repository quality hotfix (Windows x86-64)
+
+Windows x86-64, Blood 0.0.24, branch `hotfix/0.13.1-preview` from the published `v0.13.0-preview` commit (`994db5047b5d31a2521bdf562dfb47188ba02a83`). This hotfix is offline-verified only; no new live Discord verification, packaging, tag or publication was performed.
+
+| Check | Result |
+| --- | --- |
+| `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: check` |
+| `blood lint apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: 0 lint findings` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=506 executed=506 passed=506 failed=0 skipped=0 refused=0` |
+| `blood build --dev apps/bdiscord-cli -o bdiscord` | `ok`; `bdiscord --version` → `bdiscord 0.13.1` |
+| `blood build --dev apps/hello -o showcase` | `ok`; `showcase --demo` exit 0; `showcase --plan 4 2 4` printed four shard rows |
+| Baseline preservation | All 492 v0.13.0-preview tests remain present; 14 new Blood-native security regression tests added |
+| CI configuration | Workflow updated to Blood 0.0.24 and pinned action commits; GitHub Actions remains blocked by the billing restriction and was not run |
+
+The 14 security regression tests cover: module guards on component routes; module middleware and failure handlers on component routes; autocomplete parent checks; autocomplete parent middleware; sticker multipart CR/LF and boundary injection rejection; sticker audit reason header; structured log redaction for key/session/bearer/auth/webhook fields; `RestReply` Show body redaction; terminal sanitizer C1/bidi/zero-width handling; compacted live transport slot lookup; REST path traversal/control validation; webhook token character validation; `Rest.get_cached` token-path bypass; and bounded collector registration.
+
+**Not verified for 0.13.1:** live Discord Gateway/REST/interaction behavior, live Linux networking, GitHub Actions execution, voice/DAVE, OAuth2 command permissions, HTTP interaction signature verification and TLS/crypto audit. The 0.13.0-preview live verification record below remains historical.
+
 ## 0.13.0 preview candidate — authorized live verification (Windows x86-64)
 
 Windows x86-64, Blood 0.0.24, `v0.13.0-preview` candidate package code at `9a9fe818ad9bb554a3cb2fa8eef06a8d101d7cc79` (workspace docs HEAD `803fda2`). Authorized 60-minute soak used a previously authorized private test category (identifier redacted); the rotated token was read from a restricted local file and was not printed.

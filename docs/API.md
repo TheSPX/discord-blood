@@ -1,6 +1,17 @@
-# API reference (0.13.0 preview candidate)
+# API reference (0.13.1 preview candidate)
 
-> **Packaging note:** the SDK is the `bdiscord` library package in `apps/bdiscord`; the `bdiscord` executable is built from the separate `apps/bdiscord-cli` package. Independent projects install the library with `blood pkg add github:ayoubboto/discord-blood@v0.13.0-preview --path apps/bdiscord`; see [Installation](INSTALL.md). The public `bdiscord` namespace and API are additive from 0.12.1. Blood 0.0.24 is required. See [QUICKSTART.md](QUICKSTART.md) for runnable examples.
+> **Packaging note:** the SDK is the `bdiscord` library package in `apps/bdiscord`; the `bdiscord` executable is built from the separate `apps/bdiscord-cli` package. Independent projects install the library with `blood pkg add github:ayoubboto/discord-blood@v0.13.1-preview --path apps/bdiscord`; see [Installation](INSTALL.md). The public `bdiscord` namespace and API are additive from 0.12.1. Blood 0.0.24 is required. See [QUICKSTART.md](QUICKSTART.md) for runnable examples.
+
+## Security hardening in 0.13.1
+
+- Module guards, module middleware and module failure handlers apply to parameterized `ComponentRoute` handlers. `ComponentRoute` gained additive `guards`, `middleware` and `failure_handler` fields with defaults.
+- Autocomplete evaluates the parent slash command's `Check`s and middleware before the autocomplete route.
+- `Rest.create_sticker` rejects CR/LF and multipart-boundary injection in name, description and tags; `StickerCreate.reason` is sent through `Rest.request_multipart_reason`.
+- `LogRecord.redacted()` redacts additional credential-like keys (`key`, `session`, `bearer`, `signature`, `webhook`, `oauth`, `passwd`, `pwd`, `auth` exact/underscore forms, `authentication`); caller-provided `message` text remains unsanitized.
+- `RestReply` Show redacts `body`; read `reply.body` explicitly when needed.
+- `sanitize_terminal` strips C1, bidi, zero-width and line/paragraph separator controls while preserving printable Unicode; CLI output sanitizes API-derived text and successful response bodies.
+- `GatewayTransport.Live` removes closed connection slots and rejects non-Discord or non-`wss://` gateway URLs.
+- `Rest.perform` observes every rate-limit attempt; REST path validation rejects traversal, control characters and backslashes; webhook tokens reject path/query characters; `Rest.get_cached` does not cache `/webhooks/` or `/interactions/` paths; cleared `StateStore` rows are zeroed; `Client.collect` is capped at `MAX_COLLECTORS` (256).
 
 ## Framework additions in 0.13
 
@@ -248,7 +259,7 @@ client.collect(c)
 | API | Usage |
 | --- | --- |
 | `Attachment`, `Message.attachments`, `Event.attachments` | Parsed attachment metadata on messages and resolved interaction data. |
-| `FileUpload`, `MessageBuilder.attach`, `build_multipart`, `Rest.send_message`, `Rest.request_multipart` | Multi-file multipart uploads with binary preservation, filename/header validation and boundary collision checks. |
+| `FileUpload`, `MessageBuilder.attach`, `build_multipart`, `Rest.send_message`, `Rest.request_multipart`, `Rest.request_multipart_reason` | Multi-file multipart uploads with binary preservation, filename/header validation and boundary collision checks. |
 | `MessageBuilder.keep_attachment`, `MessageBuilder.keep_attachment_description`, `Rest.edit_message`, `Message.edit_builder` | Preserve existing attachments when editing a message; Discord removes any existing attachment not listed in the edit metadata. |
 | `Webhook.execute`, `Webhook.edit_message` | Automatically use multipart when the message has files. |
 | Upload limits | `MAX_UPLOAD_FILE_BYTES` = 20 MiB default per file (higher limits may apply for Nitro/boosted servers), `MAX_UPLOAD_REQUEST_BYTES` = 25 MiB per request, `MAX_UPLOAD_FILES` = 10. `Rest.upload` remains available. |
@@ -578,10 +589,10 @@ A callback and its later edit have separate outcomes. If the work queue fills af
 
 - `SlashBuilder.group(child)` takes a builder containing direct subcommands. Match the space-separated path in Event.subcommand. A group cannot contain another group.
 - `Collector` accepts kind "button" or "select" with exact custom_id, source_message, channel and author. Set an absolute monotonic until_ms and limit 1–100. Event.collected contains button IDs or the first value per menu submission. Event.collection_complete marks the final matching event. Overlapping matches expose the last matching collector snapshot. Normal handlers remain responsible for responding.
-- `Rest.upload(channel,name,data)` posts a single binary slice in files[0]. Use a nonempty ASCII basename of up to 128 bytes with letters, digits, dot, dash or underscore. The client caps files at 10 MiB and rejects boundary collisions. Check the HTTP status before assuming delivery.
+- `Rest.upload(channel,name,data)` posts a single binary slice in files[0]. Use a nonempty ASCII basename of up to 128 bytes with letters, digits, dot, dash or underscore. The client caps files at 20 MiB and rejects boundary collisions. Check the HTTP status before assuming delivery.
 - `Rest.audit(guild,limit,before)` returns an uncached raw REST reply. Pass 1–100 and an empty string for the first page or an entry ID for the next.
 - `Rest.apply_event(t,d)` accepts individual Gateway event names and data. Message changes invalidate channel-specific keys and aggregate searches. Other recognized mutations flush the cache. If you only have an epoch, use sync_epoch. Avoid doing both for each event.
-- A retained Rest observes final responses and stores up to 256 route mappings and 256 cooldowns. Shared bucket hashes are scoped by channel or guild. A known wait above 30 seconds returns a local 429 with retry_after_ms. Each client has independent state. Low-level calls and Gateway workers do not share this book.
+- A retained Rest observes every attempt (including a 429 that is later retried) and stores up to 256 route mappings and 256 cooldowns. Shared bucket hashes are scoped by channel or guild. A known wait above 30 seconds returns a local 429 with retry_after_ms. Each client has independent state. Low-level calls and Gateway workers do not share this book.
 - `Discovery.parse`, `StartGate` and `Client.run_managed` support the example launcher. It checks available worker slots and an initial budget for all shards, with a local cap of 64 shards and 64 buckets; `max_concurrency` 0 is treated as one bucket, as in `session_start_plan`. Each IDENTIFY consumes a permit, with 5100 ms reserved per bucket. RESUME uses none. Exhaustion stops the affected shard. Refresh discovery before a new launch. No automatic budget renewal, cross-process coordination, or restart of failed tasks is provided.
 
 
@@ -632,7 +643,7 @@ The public API is the set of Blood functions and types another app imports from 
 
 ## First run
 
-Open the directory containing workspace.blood. Install Blood 0.0.22 and a compatible native linker. Start with apps/hello/package.blood for the dependency declaration and apps/hello/main.blood for the providers required by Client.start. Build the example using the README commands. Run the offline demo before using credentials.
+Open the directory containing workspace.blood. Install Blood 0.0.24 and a compatible native linker. Start with apps/hello/package.blood for the dependency declaration and apps/hello/main.blood for the providers required by Client.start. Build the example using the README commands. Run the offline demo before using credentials.
 
 ## Add a typed command
 
@@ -670,7 +681,7 @@ This preview has no hosted API, full object model, or guarantee of feature parit
 
 ## Preview features and live modes
 
-Built from 202dc5396e2102dc7af6a4c6991dad407a051c7f. All SDK, application and test sources are Blood. Run from the workspace root with Blood 0.0.22 and a native linker. No external service is required for offline checks. See TESTING.md.
+All SDK, application and test sources are Blood. Run from the workspace root with Blood 0.0.24 and a native linker. No external service is required for offline checks. See TESTING.md.
 
 ## Run the example
 
@@ -723,15 +734,13 @@ Known limitations:
 
 - No live Discord credentials are used in the test suite: Gateway sessions, command registration
   and moderation actions are covered by offline fixtures and HTTP stubs only.
-- `pkg/http` has no WebSocket test double; the Gateway loop is exercised through its worker
-  functions (`enqueue`, `respond`, `work`, `callbacks`, `rest_call_nowait`) rather than a fake socket.
+- The Gateway loop is exercised through the injectable `GatewayTransport` service and deterministic scripted transports; worker functions are also covered by offline tests.
 - The automatic launcher coordinates one process. It reports aggregate success after all workers finish. Live multi-shard operation remains unverified.
 - `Rest.sync_epoch` requires the caller to pass the stream epoch; collectors release their retained
   data on `StreamState.sweep` but keep their entry.
 - `pkg/tls` is unaudited.
 - The WebSocket close handshake is unverified: `http.WsConn.close` returns no status, so a graceful run records only that a 1000 close frame was requested.
-- Studio live testing (`--studio`, `--studio-plan`) is pending; only the offline Studio modes are verified.
-- The [reviewed source](TESTING.md) passed 250 native tests on Linux and Windows x86-64. Live production recovery passed at `a5824e4` and remains pending on `3d391c6`. The F-001 modal-validation and F-002 Unicode-limit fixes add 27 tests: 277 native tests pass on Windows x86-64. Discord text limits count Unicode characters; explicit byte budgets (`TextForm`/`Event.required_text` input, upload filenames, URLs and truncation) remain bytes.
+- The current suite passes **506/506** native tests on Windows x86-64 (492 v0.13.0-preview baseline tests preserved + 14 security regression tests). Discord text limits count Unicode characters; explicit byte budgets (`TextForm`/`Event.required_text` input, upload filenames, URLs and truncation) remain bytes.
 
 ## 0.7.0 reliability details
 

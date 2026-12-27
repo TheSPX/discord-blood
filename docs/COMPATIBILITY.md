@@ -2,6 +2,8 @@
 
 **Baseline:** `v0.12.1-preview`, merge commit `3120dd984c00daf79d1c43cba7bb9de3a5a5a9ce`, 441 native tests.
 
+**0.13.1 hotfix baseline:** `v0.13.0-preview`, commit `994db5047b5d31a2521bdf562dfb47188ba02a83`, 492 native tests. The 0.13.1 hotfix keeps all 492 tests and adds 14 Blood-native security regression tests (506 total). Public API changes are additive: `ComponentRoute` gains defaulted `guards`, `middleware` and `failure_handler` fields; `Rest.request_multipart_reason` and `MAX_COLLECTORS` are new; `RestReply` keeps `std.Show` but redacts its body.
+
 ## Rules for v0.13.0
 
 1. **Additive public API only.** Do not remove or rename existing public functions, structs, fields, constants or enum variants.
@@ -46,7 +48,7 @@ Blood 0.0.24 function pointers are not `Portable` and cannot cross the bounded w
 
 ## Component authorization
 
-`ComponentRoute` parameters are routing data only. Ownership (`owner_param`), permission masks (`require_permission`) and `Check`s are evaluated server-side before the handler runs. Handlers must still verify resource ownership and authorization through their own server-side lookups; custom-id parameters never replace those checks.
+`ComponentRoute` parameters are routing data only. Ownership (`owner_param`), permission masks (`require_permission`) and `Check`s are evaluated server-side before the handler runs. Module guards, module middleware and module failure handlers are copied onto component routes by `Client.mount` and run before the handler. Autocomplete evaluates the parent slash command's `Check`s and middleware. Handlers must still verify resource ownership and authorization through their own server-side lookups; custom-id parameters never replace those checks.
 
 ## Scheduled tasks (M5)
 
@@ -64,13 +66,13 @@ Blood 0.0.24 function pointers are neither `Shareable` nor `Portable`; they cann
 
 - `LogLevel` (`Off`, `Error`, `Warn`, `Info`, `Debug`, `Trace`), `LogRecord`, `Logger`, `Client.on_log`, `Client.log`.
 - Default `ClientConfig.log_level` is `Off`; disabled logging is a fast path.
-- `LogRecord.redacted()` replaces values for credential-like field keys (`token`, `secret`, `authorization`, `password`, `cookie`, `url`, `credential`) before a sink sees them. **Caller-provided `message` text is not automatically sanitized**; keep secrets out of `message`. SDK-emitted messages never include tokens.
+- `LogRecord.redacted()` replaces values for credential-like field keys (`token`, `secret`, `authorization`, `password`, `passwd`, `pwd`, `cookie`, `url`, `credential`, `key`, `session`, `bearer`, `signature`, `webhook`, `oauth`, `auth` exact/underscore forms, `authentication`) before a sink sees them. **Caller-provided `message` text is not automatically sanitized**; keep secrets out of `message`. SDK-emitted messages never include tokens.
 - `Client.describe()` and `Client.diagnostics()` expose identifier-free static configuration/counts; live run counters remain in `RunReport.diagnostics_json`.
 - Structured logs are emitted for Gateway lifecycle and command rejections. Worker delivery diagnostics remain the existing bounded counters and stderr messages because function-pointer sinks cannot cross the worker queues.
 
 ## Verification
 
-- `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` — 492/492 passing at the M7/M8 offline checkpoint (485 checkpoint tests preserved + 7 new).
+- `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` — **506/506** passing for the 0.13.1 hotfix candidate (492 v0.13.0-preview baseline tests preserved + 14 security regression tests).
 - `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` — ok.
 - `blood lint apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` — 0 findings.
 - `blood bench apps/bdiscord-bench` — 35 benchmarks; see [PERFORMANCE.md](PERFORMANCE.md).
