@@ -2,6 +2,14 @@
 
 > **Packaging note:** the SDK is the `bdiscord` library package in `apps/bdiscord`; the `bdiscord` executable is built from the separate `apps/bdiscord-cli` package. Independent projects install the library with `blood pkg add github:ayoubboto/discord-blood@v0.13.2-preview --path apps/bdiscord`; see [Installation](INSTALL.md). The public `bdiscord` namespace and API are additive from 0.12.1. Blood 0.0.25 is required. See [QUICKSTART.md](QUICKSTART.md) for runnable examples.
 
+## Unreleased 0.14.0 M1 additions (development branch)
+
+All additions are additive; existing public APIs and the 507 v0.13.2 baseline tests are preserved.
+
+- **Safe command synchronization:** `SyncMode` (`Replace`, `CreateOnly`, `PlanOnly`), `CommandCollision`, `SyncReport`, `Client.sync_guild_mode`, `Client.sync_global_mode`, `Client.plan_guild`, `Client.plan_global`. `Replace` preserves existing sync behaviour. `CreateOnly` POSTs only commands absent from the remote snapshot, reports `schema_diff` and `type_mismatch` collisions without writing them, distinguishes HTTP 201 (`created`) from HTTP 200 (`upserted`), and stops further writes after a `concurrent_upsert` collision. `PlanOnly` performs one GET and never writes. Discord command POST is an upsert; concurrent registrars are not prevented, so run one registrar per application/guild or coordinate externally.
+- **Interaction-scope diagnostics:** `RunReport.scope_filtered`, `DispatchState.scope_filtered`, and `DeliveryCount` scope counters; included in `RunReport.diagnostics_json()` and preserved by `merge_worker_failure`.
+- **Typed context menus:** `ContextMenuContext` (`target_user`, `target_message`, `options`), `Client.context_menu_typed`, `CommandModule.context_menu_typed`, `CommandModule.context_menu_policy`. Route-level checks, middleware and cooldowns run before typed context-menu handlers exactly like typed slash commands.
+
 ## Toolchain compatibility in 0.13.2
 
 - The workspace dependency lock is updated to Blood 0.0.25 (`package.lock` commit/ref pins only; official package content hashes are unchanged).

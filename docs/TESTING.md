@@ -1,5 +1,27 @@
 # Testing
 
+## Unreleased 0.14.0 M1 checkpoint (Windows x86-64, Blood 0.0.25)
+
+Branch `develop/0.14.0` from published `origin/main` `5042f3ab89472f602a59afd3ee17e411ca043aed` (`v0.13.2-preview`). No publication, no authenticated Discord operations and no upstream compiler changes.
+
+| Check | Result |
+| --- | --- |
+| Effectful-router integration spike (isolated workspace `router-spike`, packages `core`/`runtime`/`app`) | `blood check` ok; `blood test --engine native` 7/7 passed, stable across 3 runs |
+| `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: check` |
+| `blood lint apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: 0 lint findings` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=520 executed=520 passed=520 failed=0 skipped=0 refused=0` (507 baseline preserved + 13 new M1 tests) |
+| `blood build --dev apps/bdiscord-cli -o bdiscord` | ok; `bdiscord --version` -> `bdiscord 0.13.2` |
+| `blood build --dev apps/hello -o showcase` | ok; `showcase --demo` exit 0 |
+| Benchmarks | 35 benchmarks, exit 0; median of 3 full-suite runs vs 0.13.2 baseline: median delta -2.425% (32 faster, 3 slower), allocations unchanged; raw run in `docs/performance-baseline-0.14.0-m1.json` |
+| Public API | Additive only: sync modes/report/collisions, `RunReport.scope_filtered`, typed context-menu contexts/policy APIs |
+| Credential hygiene | New code logs no tokens, interaction tokens or payloads; diagnostics add only counters |
+
+**M1 scope delivered:** safe command synchronization (`SyncMode.Replace`, `CreateOnly`, `PlanOnly`, `SyncReport`, `CommandCollision`, `sync_guild_mode`, `sync_global_mode`, `plan_guild`, `plan_global`); interaction-scope diagnostics (`RunReport.scope_filtered`, `DispatchState.scope_filtered`, `DeliveryCount` scope counters); typed context-menu policies/cooldowns (`ContextMenuContext`, `Client.context_menu_typed`, `CommandModule.context_menu_typed`, `CommandModule.context_menu_policy`).
+
+**Spike evidence:** single `AppHandlers` service router across independent packages; bounded dispatch workers with separate ack and heartbeat workers; slow 40 ms effectful operations did not block heartbeats or acknowledgements; permission/check/middleware/ownership/cooldown ran before effectful calls; storage failed closed on corruption, enforced bounds without truncation, used `std.sys.Fs.write_atomic`, recovered across restarts and survived concurrent writers; JSON Lines log redaction; bounded job concurrency, cooperative cancellation and no retry after destructive `RetryAfter`.
+
+**Not verified for M1:** live Discord operations, publication, fresh consumer from a tag, Linux networking, GitHub Actions, and M2+ effectful handler/storage/logging/scheduler SDK implementation. `bench_middleware_dispatch` measured ~64% faster than the 0.13.2 baseline; this is recorded as an observed layout/compiler or baseline effect, not claimed as an optimization.
+
 ## v0.13.2-preview — Blood 0.0.25 toolchain compatibility (Windows x86-64)
 
 Windows x86-64, Blood 0.0.25 (`#02fef4fd`, store vintage `#e480e909`), branch `release/0.13.2-preview` from the published `v0.13.1-preview` merge commit (`f9fdedc874a6b03fd1635327798a683070e01133`). This release is offline-verified and focused live-verified, and is published as the `v0.13.2-preview` pre-release; source and Windows archives and SHA-256 checksums are published with the release. Blood 0.0.24 remains available for comparison.

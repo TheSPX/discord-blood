@@ -279,6 +279,7 @@ pub struct Route {
     pub checked: Option<fn(Event) -> Result<Reply,str>> = .None,
     pub typed: Option<fn(CommandContext, StateStore) -> Result<Reply, CommandError>> = .None,
     pub typed_event: Option<fn(EventContext, StateStore) -> Result<Reply, CommandError>> = .None,
+    pub typed_menu: Option<fn(ContextMenuContext, StateStore) -> Result<Reply, CommandError>> = .None,
     pub failure_handler: Option<fn(CommandFailure) -> str> = .None,
     pub kind: str,
     pub key: str,

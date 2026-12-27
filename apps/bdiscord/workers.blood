@@ -311,6 +311,7 @@ pub fn Client.run_report_controlled(bot: Client, token: str, seconds: u64, gate:
         merged.delivery = delivery
         merged.unfinished_jobs = unfinished.jobs
         merged.unfinished_acks = unfinished.acks
+        merged.scope_filtered = DeliveryCount.scope_filtered_snapshot()
         merged
     }
     let _ = std.sync.Channel.into_vec(move urgent)
@@ -341,7 +342,10 @@ pub fn gateway_run(token: str, seconds: u64) -> Result<str, str> needs {
 priv fn enqueue(bot: Client, token: str, t: str, d: std.json.Value, app: str, urgent: std.sync.Channel<Delivery>, jobs: std.sync.Channel<Delivery>, mut seen: InteractionSeen, mut stream: StreamState) needs { std.sys.Clock, std.sys.Env, WorkerLimits, DeliveryCount, http.Client, std.sys.Stdio } {
     let now = std.sys.Clock.now()
     let interaction = t == "INTERACTION_CREATE"
-    if interaction && !bot.accepts_interaction(json_str(d,"guild_id"),json_str(d,"channel_id")) {return}
+    if interaction && !bot.accepts_interaction(json_str(d,"guild_id"),json_str(d,"channel_id")) {
+        DeliveryCount.scope_filtered()
+        return
+    }
     if interaction {
         let id = json_str(d,"id")
         if !valid_id(id) || json_str(d,"token").len() == 0 { return }
@@ -352,7 +356,10 @@ priv fn enqueue(bot: Client, token: str, t: str, d: std.json.Value, app: str, ur
     }
     let .Some(e) = stream.ingest(t,d,bot.prefix,now / 1_000_000) else { return }
     if interaction { seen.add(e.id,now / 1_000_000) }
+    let scope_before = stream.dispatch_state.scope_filtered
     let custom = bot.dispatch_at(mut stream.dispatch_state,e,now / 1_000_000)
+    let scope_delta = stream.dispatch_state.scope_filtered - scope_before
+    if scope_delta > 0u64 { DeliveryCount.scope_filtered_by(scope_delta) }
     if !interaction {
         let msg = match custom {
             .Some(r) => r,

@@ -1,0 +1,276 @@
+namespace bdiscord;
+
+priv fn m1_sync_reply(e: Event) -> Reply { reply("ok") }
+
+priv fn m1_cm_user_typed(ctx: ContextMenuContext, state: StateStore) -> Result<Reply, CommandError> {
+    let _ = state.increment("runs", ctx.now_ms, 1u64, 0u64)
+    let .Some(target) = ctx.target_user() else { return .Err(CommandError.user("Missing target.")) }
+    if target.id == "fail" {
+        let err = CommandError.internal()
+        return .Err(err.with_detail("private diagnostics"))
+    }
+    .Ok(ephemeral("User ${target.id}"))
+}
+
+priv fn m1_cm_message_typed(ctx: ContextMenuContext, state: StateStore) -> Result<Reply, CommandError> {
+    let _ = state.increment("runs", ctx.now_ms, 1u64, 0u64)
+    let .Some(msg) = ctx.target_message() else { return .Err(CommandError.user("Missing message.")) }
+    .Ok(ephemeral("Message ${msg.id}: ${msg.content}"))
+}
+
+priv fn m1_cm_mw(ctx: CommandContext, state: StateStore) -> Result<(), CommandError> {
+    let _ = state.increment("mw", ctx.now_ms, 1u64, 0u64)
+    if ctx.event.target_id == "blocked" { return .Err(CommandError.guard("blocked")) }
+    .Ok(())
+}
+
+priv fn m1_cm_legacy(e: Event) -> Reply { ephemeral("legacy") }
+
+test "sync PlanOnly is read-only and reports the Replace plan" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        let api = Rest.new("fixture")
+        let bot = Client {}
+        bot.command("keep", "Keep", m1_sync_reply)
+        bot.command("change", "Changed", m1_sync_reply)
+        bot.command("new", "New", m1_sync_reply)
+        http.ClientStubCtrl.on_get("/api/v10/applications/1/guilds/2/commands", 200, r#"[{"name":"keep","description":"Keep","type":1},{"name":"change","description":"Old","type":1}]"#)
+        let .Ok(plan) = bot.plan_guild(mut api, "1", "2") else { assert false; return }
+        assert plan.unchanged == 1u64 && plan.create.len() == 1u64 && plan.create[0] == "new"
+        assert plan.update.len() == 1u64 && plan.update[0] == "change"
+        assert plan.written == 0u64 && plan.created == 0u64 && plan.upserted == 0u64
+        assert plan.skipped == 0u64 && plan.collisions.len() == 0u64
+        assert http.ClientStubCtrl.request_count() == 1u64
+        let .Ok(again) = bot.sync_guild_mode(mut api, "1", "2", SyncMode.PlanOnly) else { assert false; return }
+        assert again.written == 0u64 && again.create.len() == 1u64 && http.ClientStubCtrl.request_count() == 2u64
+    }
+}
+
+test "sync CreateOnly creates missing commands and reports schema and type collisions" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        let api = Rest.new("fixture")
+        let bot = Client {}
+        bot.command("keep", "Keep", m1_sync_reply)
+        bot.command("change", "Changed", m1_sync_reply)
+        bot.command("new", "New", m1_sync_reply)
+        bot.command("typed", "Typed", m1_sync_reply)
+        http.ClientStubCtrl.on_get("/api/v10/applications/1/guilds/2/commands", 200, r#"[{"name":"keep","description":"Keep","type":1,"id":"10"},{"name":"change","description":"Old","type":1,"id":"11"},{"name":"typed","type":2,"id":"12"}]"#)
+        http.ClientStubCtrl.on_post("/api/v10/applications/1/guilds/2/commands", 201, "{}")
+        let .Ok(report) = bot.sync_guild_mode(mut api, "1", "2", SyncMode.CreateOnly) else { assert false; return }
+        assert report.unchanged == 1u64 && report.create.len() == 1u64 && report.create[0] == "new"
+        assert report.update.len() == 0u64 && report.skipped == 2u64
+        assert report.written == 1u64 && report.created == 1u64 && report.upserted == 0u64
+        assert report.collisions.len() == 2u64
+        assert report.collisions[0].reason == "schema_diff" && report.collisions[0].name == "change" && report.collisions[0].remote_id == "11"
+        assert report.collisions[1].reason == "type_mismatch" && report.collisions[1].name == "typed" && report.collisions[1].remote_id == "12"
+        assert http.ClientStubCtrl.request_count() == 2u64
+        let sent = http.ClientStubCtrl.requests()
+        let .Json { data } = sent[1].body else { assert false; return }
+        assert data.contains("new") && !data.contains("change") && !data.contains("typed")
+    }
+}
+
+test "sync CreateOnly distinguishes HTTP 201 from 200 and stops after a concurrent upsert" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed, SeqHttpCtlMem, SeqHttpClient } {
+        let api = Rest.new("fixture")
+        let bot = Client {}
+        bot.command("one", "One", m1_sync_reply)
+        bot.command("two", "Two", m1_sync_reply)
+        bot.command("three", "Three", m1_sync_reply)
+        SeqHttpCtrl.push(seq_reply(200, "[]"))
+        SeqHttpCtrl.push(seq_reply(201, "{}"))
+        SeqHttpCtrl.push(seq_reply(200, "{}"))
+        let .Ok(report) = bot.sync_guild_mode(mut api, "1", "2", SyncMode.CreateOnly) else { assert false; return }
+        assert report.create.len() == 3u64
+        assert report.created == 1u64 && report.upserted == 1u64 && report.written == 2u64
+        assert report.collisions.len() == 1u64 && report.collisions[0].reason == "concurrent_upsert" && report.collisions[0].name == "two"
+        assert http.ClientStubCtrl.request_count() == 3u64 && SeqHttpCtrl.remaining() == 0u64
+    }
+}
+
+test "sync Replace distinguishes HTTP 201 from 200 without collision reporting" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed, SeqHttpCtlMem, SeqHttpClient } {
+        let api = Rest.new("fixture")
+        let bot = Client {}
+        bot.command("one", "One", m1_sync_reply)
+        bot.command("two", "Two", m1_sync_reply)
+        SeqHttpCtrl.push(seq_reply(200, "[]"))
+        SeqHttpCtrl.push(seq_reply(201, "{}"))
+        SeqHttpCtrl.push(seq_reply(200, "{}"))
+        let .Ok(report) = bot.sync_guild_mode(mut api, "1", "2", SyncMode.Replace) else { assert false; return }
+        assert report.created == 1u64 && report.upserted == 1u64 && report.written == 2u64
+        assert report.collisions.len() == 0u64 && http.ClientStubCtrl.request_count() == 3u64
+    }
+}
+
+test "sync global mode uses the global endpoint and validates ids" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        let api = Rest.new("fixture")
+        let bot = Client {}
+        bot.command("ping", "Ping", m1_sync_reply)
+        http.ClientStubCtrl.on_get("/api/v10/applications/1/commands", 200, "[]")
+        http.ClientStubCtrl.on_post("/api/v10/applications/1/commands", 201, "{}")
+        let .Ok(report) = bot.sync_global_mode(mut api, "1", SyncMode.CreateOnly) else { assert false; return }
+        assert report.created == 1u64 && report.written == 1u64 && http.ClientStubCtrl.request_count() == 2u64
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.clear_requests()
+        http.ClientStubCtrl.on_get("/api/v10/applications/1/commands", 200, "[]")
+        let .Ok(plan) = bot.plan_global(mut api, "1") else { assert false; return }
+        assert plan.written == 0u64 && plan.create.len() == 1u64 && http.ClientStubCtrl.request_count() == 1u64
+        assert bot.sync_global_mode(mut api, "bad", SyncMode.PlanOnly).is_err()
+        assert bot.sync_guild_mode(mut api, "1", "bad", SyncMode.PlanOnly).is_err()
+        assert http.ClientStubCtrl.request_count() == 1u64
+    }
+}
+
+test "scope_filtered is reported in diagnostics and preserved on worker failure" {
+    let report = RunReport {
+        ok: true,
+        established: true,
+        completion: RUN_COMPLETED,
+        scope_filtered: 3u64,
+    }
+    let .Ok(v) = decode_json(report.diagnostics_json()) else { assert false; return }
+    assert json_number(v, "scope_filtered") == "3"
+    let failed = merge_worker_failure(report, WorkerStatus { sends_failed: true })
+    assert failed.scope_filtered == 3u64 && failed.completion == RUN_WORKER_FAILED
+    let .Ok(v2) = decode_json(failed.diagnostics_json()) else { assert false; return }
+    assert json_number(v2, "scope_filtered") == "3"
+}
+
+test "dispatch scope rejection increments the counter without stateful side effects" {
+    let bot = Client {}
+    bot.command("ping", "Ping", m1_sync_reply)
+    bot.interaction_scope = .Some(InteractionScope { guild: "5", channel: "4" })
+    let s = DispatchState.new()
+    let e = Event { kind: "slash", name: "ping", guild: "6", channel: "4", user_id: "1" }
+    assert bot.dispatch_at(mut s, e, 0) is .None
+    assert s.scope_filtered == 1u64 && s.views.len() == 0
+    e.guild = "5"
+    assert bot.dispatch_at(mut s, e, 1) is .Some
+    assert s.scope_filtered == 1u64
+}
+
+test "gateway enqueue scope rejection increments the run counter and queues nothing" {
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [("BDISCORD_CATEGORY_ID", "")])?
+    provide { RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.Env.Fixed(move env), std.sys.SystemStdio } {
+        let bot = Client {}
+        bot.interaction_scope = .Some(InteractionScope { guild: "5", channel: "4" })
+        let urgent = std.sync.Channel.new<Delivery>(4)
+        let jobs = std.sync.Channel.new<Delivery>(4)
+        let seen = InteractionSeen {}
+        let stream = StreamState {}
+        let .Ok(d) = decode_json(r#"{"id":"1","type":2,"data":{"name":"ping"},"token":"t","guild_id":"6","channel_id":"4","member":{"user":{"id":"5"}}}"#) else { assert false; return }
+        enqueue(bot, "fixture", "INTERACTION_CREATE", d, "9", urgent, jobs, mut seen, mut stream)
+        assert DeliveryCount.scope_filtered_snapshot() == 1u64
+        assert std.sync.Channel.len(urgent) == 0u64 && std.sync.Channel.len(jobs) == 0u64
+        assert http.ClientStubCtrl.request_count() == 0u64
+        let _ = std.sync.Channel.into_vec(move urgent)
+        let _ = std.sync.Channel.into_vec(move jobs)
+    }
+}
+
+test "typed context menu dispatches targets and applies checks middleware and cooldown" {
+    let bot = Client {}
+    let m = CommandModule.new("tools")
+    let policy = CommandPolicy {
+        cooldown: Cooldown { ms: 500u64, scope: "user" },
+        checks: [Check.guild_only()],
+        middleware: [Middleware { name: "mw", run: m1_cm_mw }],
+    }
+    assert m.context_menu_typed(ContextMenuBuilder.new("Inspect user", "user"), policy, m1_cm_user_typed).is_ok()
+    assert bot.mount(m).is_ok()
+    let s = DispatchState.new()
+    let e = Event { kind: "user_command", name: "Inspect user", guild: "7", user_id: "6", target_id: "42", target_user_data: .Some(UserRef { id: "42" }) }
+    let .Some(first) = bot.dispatch_at(mut s, e, 0) else { assert false; return }
+    assert first.data.contains("User 42") && s.state.get("runs", 0) == .Some("1") && s.state.get("mw", 0) == .Some("1")
+    let .Some(second) = bot.dispatch_at(mut s, e, 1) else { assert false; return }
+    assert second.data.contains("Try again") && s.state.get("runs", 0) == .Some("1") && s.state.get("mw", 0) == .Some("2")
+    e.user_id = "7"
+    let .Some(other) = bot.dispatch_at(mut s, e, 2) else { assert false; return }
+    assert other.data.contains("User 42") && s.state.get("runs", 0) == .Some("2")
+    e.user_id = "6"
+    let .Some(expired) = bot.dispatch_at(mut s, e, 501) else { assert false; return }
+    assert expired.data.contains("User 42") && s.state.get("runs", 0) == .Some("3")
+    let guard = Event { kind: "user_command", name: "Inspect user", guild: "", user_id: "8", target_id: "42", target_user_data: .Some(UserRef { id: "42" }) }
+    let .Some(denied) = bot.dispatch_at(mut s, guard, 3) else { assert false; return }
+    assert denied.data.contains("unavailable") && s.state.get("runs", 0) == .Some("3")
+    let blocked = Event { kind: "user_command", name: "Inspect user", guild: "7", user_id: "9", target_id: "blocked", target_user_data: .Some(UserRef { id: "42" }) }
+    let .Some(mw_denied) = bot.dispatch_at(mut s, blocked, 4) else { assert false; return }
+    assert mw_denied.data.contains("blocked") && s.state.get("runs", 0) == .Some("3")
+}
+
+test "typed context menu permission check runs before the handler" {
+    let bot = Client {}
+    let m = CommandModule.new("admin")
+    let spec = ContextMenuBuilder.new("Admin user", "user")
+    spec.permission(8192u64)
+    assert m.context_menu_typed(spec, CommandPolicy {}, m1_cm_user_typed).is_ok()
+    assert bot.mount(m).is_ok()
+    let s = DispatchState.new()
+    let e = Event { kind: "user_command", name: "Admin user", guild: "7", user_id: "6", permissions: 0u64, target_user_data: .Some(UserRef { id: "42" }) }
+    let .Some(denied) = bot.dispatch_at(mut s, e, 0) else { assert false; return }
+    assert denied.data.contains("Missing permission") && s.state.get("runs", 0) == .None
+    e.permissions = 8192u64
+    let .Some(allowed) = bot.dispatch_at(mut s, e, 1) else { assert false; return }
+    assert allowed.data.contains("User 42") && s.state.get("runs", 0) == .Some("1")
+}
+
+test "typed context menu failed handler leaves cooldown free and hides detail" {
+    let bot = Client {}
+    let m = CommandModule.new("tools")
+    let policy = CommandPolicy { cooldown: Cooldown { ms: 500u64, scope: "user" } }
+    assert m.context_menu_typed(ContextMenuBuilder.new("Inspect user", "user"), policy, m1_cm_user_typed).is_ok()
+    assert bot.mount(m).is_ok()
+    let s = DispatchState.new()
+    let e = Event { kind: "user_command", name: "Inspect user", guild: "7", user_id: "6", target_user_data: .Some(UserRef { id: "fail" }) }
+    let .Some(failed) = bot.dispatch_at(mut s, e, 0) else { assert false; return }
+    assert failed.data.contains("unavailable") && !failed.data.contains("private diagnostics")
+    e.target_user_data = .Some(UserRef { id: "42" })
+    let .Some(next) = bot.dispatch_at(mut s, e, 1) else { assert false; return }
+    assert next.data.contains("User 42") && s.state.get("runs", 0) == .Some("2")
+}
+
+test "context menu policy applies to legacy routes and validates unknown or invalid policies" {
+    let bot = Client {}
+    let m = CommandModule.new("legacy")
+    assert m.context_menu(ContextMenuBuilder.new("Legacy user", "user"), m1_cm_legacy).is_ok()
+    assert m.context_menu_policy("Legacy user", "user", CommandPolicy { cooldown: Cooldown { ms: 100u64, scope: "user" }, checks: [Check.guild_only()] }).is_ok()
+    assert m.context_menu_policy("missing", "user", CommandPolicy {}).is_err()
+    assert bot.mount(m).is_ok()
+    let s = DispatchState.new()
+    let e = Event { kind: "user_command", name: "Legacy user", guild: "", user_id: "6" }
+    let .Some(denied) = bot.dispatch_at(mut s, e, 0) else { assert false; return }
+    assert denied.data.contains("unavailable")
+    e.guild = "7"
+    let .Some(first) = bot.dispatch_at(mut s, e, 1) else { assert false; return }
+    assert first.data.contains("legacy")
+    let .Some(second) = bot.dispatch_at(mut s, e, 2) else { assert false; return }
+    assert second.data.contains("Try again")
+    e.user_id = "7"
+    let .Some(other) = bot.dispatch_at(mut s, e, 3) else { assert false; return }
+    assert other.data.contains("legacy")
+
+    let bad = CommandModule.new("bad")
+    assert bad.context_menu_typed(ContextMenuBuilder.new("Bad user", "user"), CommandPolicy { cooldown: Cooldown { scope: "oops" } }, m1_cm_user_typed).is_err()
+    let badbot = Client {}
+    assert badbot.mount(bad).is_err()
+    let bad2 = CommandModule.new("bad2")
+    assert bad2.context_menu(ContextMenuBuilder.new("Bad user", "user"), m1_cm_legacy).is_ok()
+    assert bad2.context_menu_policy("Bad user", "user", CommandPolicy { cooldown: Cooldown { scope: "oops" } }).is_err()
+    let badbot2 = Client {}
+    assert badbot2.mount(bad2).is_err()
+}
+
+test "typed context menu direct client registration handles message targets" {
+    let bot = Client {}
+    assert bot.context_menu_typed(ContextMenuBuilder.new("Quote message", "message"), m1_cm_message_typed).is_ok()
+    assert bot.context_menu_typed(ContextMenuBuilder.new("Quote message", "message"), m1_cm_message_typed).is_err()
+    let .Some(r) = bot.dispatch(Event { kind: "message_command", name: "Quote message", guild: "7", user_id: "6", target_message_data: .Some(Message { id: "77", channel: "20", author: "30", content: "hello", timestamp: "2026" }) }) else { assert false; return }
+    assert r.data.contains("Message 77: hello")
+}

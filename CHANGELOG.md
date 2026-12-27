@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased — v0.14.0 M1 checkpoint
+
+- **Safe command synchronization:** added `SyncMode` (`Replace`, `CreateOnly`, `PlanOnly`), `CommandCollision`, `SyncReport`, `Client.sync_guild_mode`, `Client.sync_global_mode`, `Client.plan_guild` and `Client.plan_global`. `Replace` preserves existing sync behaviour; `CreateOnly` creates only missing commands, reports `schema_diff`/`type_mismatch` collisions, distinguishes HTTP 201 (`created`) from HTTP 200 (`upserted`) and stops after a `concurrent_upsert` collision; `PlanOnly` is read-only. Existing `sync_guild`/`sync_global` and `CommandChanges` are unchanged.
+- **Interaction-scope diagnostics:** added `RunReport.scope_filtered`, `DispatchState.scope_filtered` and `DeliveryCount` scope counters; included in `RunReport.diagnostics_json()` and preserved by `merge_worker_failure`.
+- **Typed context menus:** added `ContextMenuContext`, `Client.context_menu_typed`, `CommandModule.context_menu_typed` and `CommandModule.context_menu_policy`. Checks, middleware and cooldowns run before typed context-menu handlers; legacy `context_menu` remains policy-free.
+- **Effectful-router spike:** isolated Blood 0.0.25 workspace proved a single `AppHandlers` service router across independent packages, bounded workers with independent heartbeat/ack workers, policy-before-effect ordering, fail-closed atomic storage, redacted JSON Lines logging, and bounded job concurrency/cancellation/safe retry.
+- **Verification:** `blood check` ok; `blood lint` 0 findings; **520/520** native tests (507 baseline preserved + 13 new); 35 benchmarks with median delta -2.425% vs 0.13.2 baseline and unchanged allocations; CLI/showcase builds ok. No publication, no authenticated Discord operations, no upstream compiler changes.
+
 ## v0.13.2-preview — Blood 0.0.25 toolchain compatibility
 
 - **Toolchain:** upgraded the workspace dependency lock to Blood 0.0.25 (`#02fef4fd`, store vintage `#e480e909`). `blood pkg update` updated six commits and two refs to the v0.0.25 release commit `427981f4d5a53da52eaa1f70b75170bd23c2de46`; all official package content hashes are unchanged. Blood 0.0.24 remains available for comparison.

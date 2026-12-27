@@ -2,6 +2,15 @@
 
 This document records reproducible native Blood measurements for the SDK hot paths. It is a baseline, not a cross-machine comparison. Re-run on the same machine and compiler before comparing changes.
 
+## Unreleased 0.14.0 M1 checkpoint (35 benchmarks)
+
+Raw results: [`docs/performance-baseline-0.14.0-m1.json`](performance-baseline-0.14.0-m1.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench apps/bdiscord-bench --samples 10 --min-ms 200 --json`, three full-suite runs; values below are per-benchmark medians compared with the 0.13.2-preview baseline.
+
+- 35 benchmarks, exit 0; median delta **-2.425%** (32 faster, 3 slower); allocations unchanged for all 35.
+- Largest slower deltas: `bench_task_tick` +3.08%, `bench_dispatch_slash_100` +1.48%, `bench_reply_action` +1.01%.
+- `bench_middleware_dispatch` measured 1123.29 ns vs 3142.65 ns (-64.26%) consistently across runs. This is recorded as an observed layout/compiler or baseline effect, not claimed as an optimization.
+- No benchmarked hot path changed its allocation count; the M1 changes are additive sync planning, scope counters and typed context-menu dispatch.
+
 ## 0.13.2-preview Blood 0.0.25 baseline (35 benchmarks)
 
 Raw results: [`docs/performance-baseline-0.13.2-0.0.25.json`](performance-baseline-0.13.2-0.0.25.json). Environment: Windows x86-64, AMD Ryzen 7 7800X3D, Blood 0.0.25 (`#02fef4fd`, store vintage `#e480e909`), `blood bench --samples 10 --min-ms 200 --json`.

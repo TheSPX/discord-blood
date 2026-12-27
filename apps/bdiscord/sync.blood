@@ -36,6 +36,58 @@ pub struct CommandChanges {
     pub written: u64 = 0,
 }
 
+/// How [[Client.sync_guild_mode]] / [[Client.sync_global_mode]] treat existing remote commands.
+/// Discord's command POST is an upsert by name+type: it returns 201 when it creates and 200 when
+/// it updates an existing command. These modes make the intent explicit.
+/// - `Replace`: current sync behaviour. POSTs missing and changed commands; never deletes.
+/// - `CreateOnly`: create-missing. POSTs only commands absent from the remote snapshot. Existing
+///   commands with a different schema or type are reported as collisions and are never written.
+///   A POST that returns 200 is a concurrent upsert (another registrar created it between GET
+///   and POST); it is reported as a `concurrent_upsert` collision and further writes stop.
+/// - `PlanOnly`: read-only planning. Performs one GET and never writes; reports the planned
+///   creates/updates exactly as `Replace` would plan them. Use [[Client.plan_guild]] /
+///   [[Client.plan_global]].
+@derive(Copy)
+pub enum SyncMode { Replace, CreateOnly, PlanOnly }
+
+/// One command that could not be created or updated safely.
+/// `reason` is `schema_diff` (same name+type, different schema), `type_mismatch` (same name,
+/// different command type) or `concurrent_upsert` (a create POST returned HTTP 200).
+pub struct CommandCollision {
+    pub name: str = "",
+    pub kind: str = "",
+    pub reason: str = "",
+    pub remote_id: str = "",
+}
+
+/// Result of a mode-aware command sync. `created` counts confirmed HTTP 201 responses and
+/// `upserted` counts confirmed HTTP 200 responses. `written` is their sum. `skipped` counts
+/// commands not written because of a planning collision (`schema_diff` or `type_mismatch`).
+/// Concurrent registration is not prevented: Discord performs the upsert before the SDK sees
+/// the 200 response. Run one registrar per application/guild or coordinate externally.
+pub struct SyncReport {
+    pub create: Vec<str> = [],
+    pub update: Vec<str> = [],
+    pub unchanged: u64 = 0,
+    pub skipped: u64 = 0,
+    pub written: u64 = 0,
+    pub created: u64 = 0,
+    pub upserted: u64 = 0,
+    pub collisions: Vec<CommandCollision> = [],
+}
+
+priv struct PendingWrite {
+    pub name: str = "",
+    pub kind: str = "",
+    pub payload: str = "",
+}
+
+priv fn command_kind(spec_type: str) -> str {
+    if spec_type == "1" { return "slash" }
+    if spec_type == "2" { return "user_command" }
+    "message_command"
+}
+
 /// A malformed remote option tree is not a schema change. Validate before planning any POST.
 priv fn valid_remote_options(node: std.json.Value,depth: u64) -> bool {
     let .Some(options) = json_field(node,"options") else {return true}
@@ -56,7 +108,7 @@ priv fn valid_remote_options(node: std.json.Value,depth: u64) -> bool {
     true
 }
 
-priv fn sync_at(bot: Client,mut api: Rest,path: str,apply: bool) -> Result<CommandChanges,str> needs {http.Client,std.sys.Clock} {
+priv fn sync_at_mode(bot: Client,mut api: Rest,path: str,mode: SyncMode,apply: bool) -> Result<SyncReport,str> needs {http.Client,std.sys.Clock} {
     let .Ok(body) = bot.commands() else {return .Err("invalid local commands")}
     let .Ok(v) = decode_json(body) else {return .Err("invalid local schema")}
     let .List {items: specs} = v else {return .Err("invalid local list")}
@@ -64,8 +116,8 @@ priv fn sync_at(bot: Client,mut api: Rest,path: str,apply: bool) -> Result<Comma
     if response.status != 200 {return .Err("guild command list HTTP ${response.status}")}
     let .Ok(remote) = decode_json(response.body) else {return .Err("invalid guild command response")}
     let .List {items: current} = remote else {return .Err("expected a command list")}
-    let plan = CommandChanges {}
-    let pending: Vec<str> = []
+    let report = SyncReport {}
+    let pending: Vec<PendingWrite> = []
     for j in 0..current.len() {
         let item = current.get(j).clone()
         if json_str(item,"name").len() == 0 || strict_decimal(json_number(item,"type")) == 0 || !valid_remote_options(item,0) {return .Err("malformed remote command")}
@@ -74,27 +126,81 @@ priv fn sync_at(bot: Client,mut api: Rest,path: str,apply: bool) -> Result<Comma
         let spec = specs.get(i).clone()
         let key = json_str(spec,"name")
         let spec_type = json_number(spec,"type")
+        let kind = command_kind(spec_type)
         let found = false
         let same = false
+        let remote_id = ""
         for j in 0..current.len() {
             let entry = current.get(j).clone()
             if json_number(entry,"type") != spec_type || json_str(entry,"name") != key {continue}
             if found {return .Err("ambiguous remote command")}
             found = true
             same = same_schema(spec,entry,0)
+            remote_id = json_str(entry,"id")
         }
-        if same {plan.unchanged += 1;continue}
-        if found {plan.update.push(key.clone())} else {plan.create.push(key.clone())}
-        pending.push(spec.encode())
-    }
-    if apply {
-        for payload in pending.view_of() {
-            let .Ok(r) = api.request("POST",path,payload) else {return .Err("sync interrupted after ${plan.written} confirmed writes")}
-            if r.status != 200 && r.status != 201 {return .Err("sync HTTP ${r.status} after ${plan.written} confirmed writes")}
-            plan.written += 1
+        if same {report.unchanged += 1;continue}
+        if found {
+            if mode is .CreateOnly {
+                report.skipped += 1
+                report.collisions.push(CommandCollision { name:key.clone(), kind:kind.clone(), reason:"schema_diff", remote_id:remote_id.clone() })
+                continue
+            }
+            report.update.push(key.clone())
+            if apply && !(mode is .PlanOnly) {
+                pending.push(PendingWrite { name:key.clone(), kind:kind.clone(), payload:spec.encode() })
+            }
+            continue
+        }
+        if mode is .CreateOnly {
+            let other_type = false
+            let other_id = ""
+            for j in 0..current.len() {
+                let entry = current.get(j).clone()
+                if json_str(entry,"name") == key && json_number(entry,"type") != spec_type {
+                    other_type = true
+                    other_id = json_str(entry,"id")
+                    break
+                }
+            }
+            if other_type {
+                report.skipped += 1
+                report.collisions.push(CommandCollision { name:key.clone(), kind:kind.clone(), reason:"type_mismatch", remote_id:other_id.clone() })
+                continue
+            }
+        }
+        report.create.push(key.clone())
+        if apply && !(mode is .PlanOnly) {
+            pending.push(PendingWrite { name:key.clone(), kind:kind.clone(), payload:spec.encode() })
         }
     }
-    .Ok(plan)
+    if apply && !(mode is .PlanOnly) {
+        for item in pending.view_of() {
+            let .Ok(r) = api.request("POST",path,item.payload) else {return .Err("sync interrupted after ${report.written} confirmed writes")}
+            if r.status == 201u16 {
+                report.created += 1
+                report.written += 1
+                continue
+            }
+            if r.status == 200u16 {
+                report.upserted += 1
+                report.written += 1
+                if mode is .CreateOnly {
+                    report.collisions.push(CommandCollision { name:item.name.clone(), kind:item.kind.clone(), reason:"concurrent_upsert", remote_id:"" })
+                    break
+                }
+                continue
+            }
+            return .Err("sync HTTP ${r.status} after ${report.written} confirmed writes")
+        }
+    }
+    .Ok(report)
+}
+
+priv fn sync_at(bot: Client,mut api: Rest,path: str,apply: bool) -> Result<CommandChanges,str> needs {http.Client,std.sys.Clock} {
+    match sync_at_mode(bot, mut api, path, SyncMode.Replace, apply) {
+        .Ok(report) => .Ok(CommandChanges { create: report.create, update: report.update, unchanged: report.unchanged, written: report.written }),
+        .Err(reason) => .Err(reason),
+    }
 }
 
 /// Read before writing. Dry runs issue exactly one GET. Never delete unrelated guild commands.
@@ -107,4 +213,28 @@ pub fn Client.sync_guild(bot: Client,mut api: Rest,app: str,guild: str,apply: bo
 pub fn Client.sync_global(bot: Client,mut api: Rest,app: str,apply: bool) -> Result<CommandChanges,str> needs {http.Client,std.sys.Clock} {
     if !valid_id(app) { return .Err("invalid application id") }
     sync_at(bot, mut api, "/applications/${app}/commands", apply)
+}
+
+/// Mode-aware guild command synchronization. See [[SyncMode]] and [[SyncReport]].
+pub fn Client.sync_guild_mode(bot: Client,mut api: Rest,app: str,guild: str,mode: SyncMode) -> Result<SyncReport,str> needs {http.Client,std.sys.Clock} {
+    if !valid_id(app) || !valid_id(guild) { return .Err("invalid application or guild id") }
+    let apply = !(mode is .PlanOnly)
+    sync_at_mode(bot, mut api, "/applications/${app}/guilds/${guild}/commands", mode, apply)
+}
+
+/// Mode-aware global command synchronization. See [[SyncMode]] and [[SyncReport]].
+pub fn Client.sync_global_mode(bot: Client,mut api: Rest,app: str,mode: SyncMode) -> Result<SyncReport,str> needs {http.Client,std.sys.Clock} {
+    if !valid_id(app) { return .Err("invalid application id") }
+    let apply = !(mode is .PlanOnly)
+    sync_at_mode(bot, mut api, "/applications/${app}/commands", mode, apply)
+}
+
+/// Read-only guild command plan. Performs one GET and never writes.
+pub fn Client.plan_guild(bot: Client,mut api: Rest,app: str,guild: str) -> Result<SyncReport,str> needs {http.Client,std.sys.Clock} {
+    bot.sync_guild_mode(mut api, app, guild, SyncMode.PlanOnly)
+}
+
+/// Read-only global command plan. Performs one GET and never writes.
+pub fn Client.plan_global(bot: Client,mut api: Rest,app: str) -> Result<SyncReport,str> needs {http.Client,std.sys.Clock} {
+    bot.sync_global_mode(mut api, app, SyncMode.PlanOnly)
 }

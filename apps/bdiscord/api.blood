@@ -106,13 +106,17 @@ priv fn register_commands(bot: Client, mut api: Rest, path: str) -> Result<u64,s
     .Ok(items.len())
 }
 
-/// Explicit, non-pruning guild registration. Upsert only managed commands.
+/// Explicit, non-pruning guild registration. Upsert only managed commands. Discord POST is an
+/// upsert; use [[Client.sync_guild_mode]] with `CreateOnly` or `PlanOnly` when existing commands
+/// must not be overwritten.
 pub fn Client.register(bot: Client, mut api: Rest, app: str, guild: str) -> Result<u64,str> needs { http.Client,std.sys.Clock } {
     if !valid_id(app) || !valid_id(guild) { return .Err("invalid application or guild id") }
     register_commands(bot, mut api, "/applications/${app}/guilds/${guild}/commands")
 }
 
-/// Explicit, non-pruning global registration. Upsert only managed commands.
+/// Explicit, non-pruning global registration. Upsert only managed commands. Discord POST is an
+/// upsert; use [[Client.sync_global_mode]] with `CreateOnly` or `PlanOnly` when existing commands
+/// must not be overwritten.
 pub fn Client.register_global(bot: Client, mut api: Rest, app: str) -> Result<u64,str> needs { http.Client,std.sys.Clock } {
     if !valid_id(app) { return .Err("invalid application id") }
     register_commands(bot, mut api, "/applications/${app}/commands")

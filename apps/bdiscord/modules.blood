@@ -202,6 +202,51 @@ pub fn CommandModule.context_menu(mut m: CommandModule, spec: ContextMenuBuilder
     .Ok(())
 }
 
+/// Register a typed USER or MESSAGE context menu command with route-level checks, middleware
+/// and cooldown. Policy runs before the handler exactly like a typed slash command.
+pub fn CommandModule.context_menu_typed(mut m: CommandModule, spec: ContextMenuBuilder, policy: CommandPolicy, handler: fn(ContextMenuContext, StateStore) -> Result<Reply, CommandError>) -> Result<(), str> {
+    if policy.cooldown.ms > 86_400_000u64 || (policy.cooldown.scope != "user" && policy.cooldown.scope != "channel" && policy.cooldown.scope != "guild") {
+        m.invalid = true
+        return .Err("invalid cooldown")
+    }
+    let schema = match spec.build() {
+        .Ok(data) => data,
+        .Err(reason) => { m.invalid = true; return .Err(reason) },
+    }
+    let kind = if spec.kind == "user" { "user_command" } else { "message_command" }
+    m.routes.push(Route {
+        kind: kind,
+        key: spec.name.clone(),
+        permission: spec.permission,
+        schema: schema,
+        handle: unavailable_event,
+        typed_menu: .Some(handler),
+        checks: policy.checks.clone(),
+        middleware: policy.middleware.clone(),
+        cooldown: policy.cooldown.clone(),
+    })
+    .Ok(())
+}
+
+/// Apply route-level checks, middleware and cooldown to an existing context menu route.
+/// `kind` accepts `user`/`user_command` or `message`/`message_command`.
+pub fn CommandModule.context_menu_policy(mut m: CommandModule, name: str, kind: str, policy: CommandPolicy) -> Result<(), str> {
+    if policy.cooldown.ms > 86_400_000u64 || (policy.cooldown.scope != "user" && policy.cooldown.scope != "channel" && policy.cooldown.scope != "guild") {
+        m.invalid = true
+        return .Err("invalid cooldown")
+    }
+    let route_kind = if kind == "user" || kind == "user_command" { "user_command" } else if kind == "message" || kind == "message_command" { "message_command" } else { return .Err("unknown context menu command") }
+    for i in 0..m.routes.len() {
+        if m.routes[i].kind == route_kind && m.routes[i].key == name {
+            m.routes[i].checks = policy.checks.clone()
+            m.routes[i].middleware = policy.middleware.clone()
+            m.routes[i].cooldown = policy.cooldown.clone()
+            return .Ok(())
+        }
+    }
+    .Err("unknown context menu command")
+}
+
 /// Register a persistent custom-id route. Reinstall the module at each startup.
 pub fn CommandModule.component(mut m: CommandModule,kind: str,key: str,handler: fn(Event) -> Reply) {
     if (kind != "button" && kind != "select" && kind != "modal" && kind != "autocomplete") || std.text.char_count(key) == 0 || std.text.char_count(key) > 100 {
@@ -312,6 +357,8 @@ pub struct DispatchState {
     pub capacity: u64 = 4096,
     priv entries: Vec<CacheEntry> = [],
     pub state: StateStore = StateStore.new(64u64, 0u64),
+    /// Interactions rejected by the configured interaction scope before any stateful dispatch.
+    pub scope_filtered: u64 = 0u64,
 }
 
 /// Bounded try-lock: contended dispatch returns a safe busy reply instead of spinning forever
@@ -810,7 +857,10 @@ pub fn Client.dispatch_at(bot: Client,mut state: DispatchState,e: Event,now_ms: 
 }
 
 priv fn Client.dispatch_inner(bot: Client,mut state: DispatchState,e: Event,now_ms: u64) -> Option<Reply> {
-    if interaction_event(e.kind) && !bot.accepts_interaction(e.guild,e.channel) {return .None}
+    if interaction_event(e.kind) && !bot.accepts_interaction(e.guild,e.channel) {
+        state.scope_filtered += 1u64
+        return .None
+    }
     if e.kind == "button" && e.name.starts_with("db:p:") {
         if page_click(mut state,e,now_ms) is .Some(page) {return .Some(page.clone())}
         if valid_id(e.origin_id) && e.name.starts_with("db:p:${e.origin_id}:") {return .Some(ephemeral("Panel expired. Run the command again."))}
@@ -894,6 +944,20 @@ priv fn Client.dispatch_inner(bot: Client,mut state: DispatchState,e: Event,now_
         } else if r.typed_event is .Some(handler) {
             let input = if has_observers { bot.notify(e) } else { e.clone() }
             let ctx = EventContext { event: input.clone(), now_ms: now_ms }
+            match handler(ctx, state.state) {
+                .Ok(answer) => answer.clone(),
+                .Err(err) => return rejected_error(bot,r.failure_handler,e,err),
+            }
+        } else if r.typed_menu is .Some(handler) {
+            let input = if has_observers { bot.notify(e) } else { e.clone() }
+            let ctx = ContextMenuContext {
+                event: input.clone(),
+                command: r.key.clone(),
+                options: CommandOptions { event: input.clone() },
+                target_user: input.target_user(),
+                target_message: input.target_message(),
+                now_ms: now_ms,
+            }
             match handler(ctx, state.state) {
                 .Ok(answer) => answer.clone(),
                 .Err(err) => return rejected_error(bot,r.failure_handler,e,err),

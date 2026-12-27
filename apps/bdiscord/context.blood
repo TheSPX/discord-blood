@@ -215,6 +215,25 @@ pub struct EventContext {
     pub now_ms: u64 = 0u64,
 }
 
+/// Typed USER/MESSAGE context-menu context. The target is decoded from the interaction's
+/// resolved data; handlers must still verify authorization and ownership server-side.
+pub struct ContextMenuContext {
+    pub event: Event = Event {},
+    pub command: str = "",
+    pub options: CommandOptions = CommandOptions { event: Event {} },
+    pub target_user: Option<UserRef> = .None,
+    pub target_message: Option<Message> = .None,
+    pub now_ms: u64 = 0u64,
+}
+
+pub fn ContextMenuContext.target_user(c: ContextMenuContext) -> Option<UserRef> {
+    c.target_user.clone()
+}
+
+pub fn ContextMenuContext.target_message(c: ContextMenuContext) -> Option<Message> {
+    c.target_message.clone()
+}
+
 pub fn Event.context(e: Event) -> CommandContext {
     CommandContext {
         event: e.clone(),
@@ -295,6 +314,33 @@ pub fn Client.command_typed(mut bot: Client, name: str, description: str, handle
         handle: unavailable_event,
         typed: .Some(handler),
     })
+}
+
+/// Register a typed USER or MESSAGE context menu command directly on a client. Route-level
+/// policy and cooldowns are available through [[CommandModule.context_menu_typed]].
+pub fn Client.context_menu_typed(mut bot: Client, spec: ContextMenuBuilder, handler: fn(ContextMenuContext, StateStore) -> Result<Reply, CommandError>) -> Result<(), str> {
+    let schema = match spec.build() {
+        .Ok(data) => data,
+        .Err(reason) => return .Err(reason),
+    }
+    let kind = if spec.kind == "user" { "user_command" } else { "message_command" }
+    let count: u64 = 0u64
+    for route in bot.routes.view_of() {
+        if route.kind == kind {
+            if route.key == spec.name { return .Err("duplicate context menu command") }
+            count += 1u64
+        }
+    }
+    if count >= 15u64 { return .Err(if kind == "user_command" { "too many user commands" } else { "too many message commands" }) }
+    bot.routes.push(Route {
+        kind: kind,
+        key: spec.name.clone(),
+        permission: spec.permission,
+        schema: schema,
+        handle: unavailable_event,
+        typed_menu: .Some(handler),
+    })
+    .Ok(())
 }
 
 /// Composable permission/context check. Checks are evaluated before module guards and
