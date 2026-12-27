@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/ayoubboto/discord-blood/security/advisories/new
+    about: Use private vulnerability reporting. Do not post exploit details, tokens or private IDs publicly.
+  - name: Read the security policy
+    url: https://github.com/ayoubboto/discord-blood/blob/main/SECURITY.md
+    about: Supported versions, credential handling and responsible reporting.

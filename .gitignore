@@ -1,14 +1,69 @@
+# Blood build/cache output
 .blood/
+
+# Environment and local configuration
 .env
 .env.*
+!.env.example
+
+# Compiled binaries and build artifacts
 *.exe
+*.dll
+*.lib
+*.o
+*.obj
+*.out
+*.pdb
+*.dSYM/
+*.class
+*.pyc
+__pycache__/
+node_modules/
 /bdiscord
 /showcase
-*.log
-*.pdb
+dist/
+build/
+target/
 *.zip
+*.tar.gz
+*.tgz
+*.7z
 *.sha256
-.DS_Store
-Thumbs.db
+*.nupkg
+
+# Logs, databases and local state
+*.log
+*.sqlite
+*.db
+*.jsonl
+*.pid
+*.tmp
+*.bak
+*.orig
+*.rej
+*.swp
+*.swo
+*.user
+*.suo
+*.iml
+*.tsbuildinfo
+coverage/
+.cache/
+
+# Secrets and private keys
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Local notes and reports
 /reports/
 /notes/
+
+# Editor and OS files
+.vscode/
+.idea/
+.claude/
+.opencode/
+.DS_Store
+Thumbs.db
