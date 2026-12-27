@@ -66,7 +66,12 @@ pub struct Guild {
 }
 /// One channel permission overwrite: `kind` is "0" for a role, "1" for a member.
 pub struct Overwrite { pub target: str, pub kind: str, pub allow: u64, pub deny: u64 }
+@derive(std.Eq, std.Show)
 pub struct ForumTag { pub id: str, pub name: str, pub moderated: bool = false, pub emoji: str = "" }
+
+pub fn ForumTag.new(name: str, emoji: str) -> ForumTag {
+    ForumTag { id: "", name: name.clone(), emoji: emoji.clone() }
+}
 pub struct Channel {
     pub id: str,
     pub guild: str,

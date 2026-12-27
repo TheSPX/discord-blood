@@ -1,0 +1,238 @@
+namespace bdiscord;
+
+priv fn ss_stage_json() -> str {
+    r#"{"id":"10","guild_id":"2","channel_id":"3","topic":"Live","privacy_level":2,"discoverable_disabled":false,"guild_scheduled_event_id":"4"}"#
+}
+
+priv fn ss_sound_json() -> str {
+    r#"{"name":"Yay","sound_id":"10","volume":0.5,"emoji_id":"11","emoji_name":null,"guild_id":"2","available":true,"user":{"id":"12","username":"u"}}"#
+}
+
+priv fn ss_default_sound_json() -> str {
+    r#"{"name":"quack","sound_id":"1","volume":1.0,"emoji_id":null,"emoji_name":"🦆","available":true}"#
+}
+
+priv fn ss_app_emoji_json() -> str {
+    r#"{"id":"20","name":"LUL","roles":[],"user":{"id":"21","username":"u"},"require_colons":true,"managed":false,"animated":false}"#
+}
+
+priv fn ss_pack_json() -> str {
+    r#"{"id":"30","stickers":[{"id":"31","name":"Wave","tags":"wave","type":1,"format_type":3,"description":"Waves","pack_id":"30","sort_value":12}],"name":"Wumpus Beyond","sku_id":"32","cover_sticker_id":"31","description":"Say hello","banner_asset_id":"33"}"#
+}
+
+test "stage instance parses builds and validates" {
+    let .Ok(d) = decode_json(ss_stage_json()) else { assert false; return }
+    let .Some(s) = StageInstance.parse(d) else { assert false; return }
+    assert s.id == "10" && s.guild == "2" && s.channel == "3" && s.topic == "Live"
+    assert s.privacy_level == 2u64 && !s.discoverable_disabled && s.guild_scheduled_event_id == "4"
+    let c = StageInstanceCreate.new("3", "Live")
+    c.privacy_level = .Some(2u64)
+    c.send_start_notification = .Some(true)
+    c.guild_scheduled_event_id = .Some("4")
+    let .Ok(body) = c.build() else { assert false; return }
+    assert body.contains("\"channel_id\":\"3\"") && body.contains("\"topic\":\"Live\"")
+    assert body.contains("\"privacy_level\":2") && body.contains("\"send_start_notification\":true")
+    assert body.contains("\"guild_scheduled_event_id\":\"4\"")
+    assert StageInstanceCreate.new("bad", "Live").build().is_err()
+    assert StageInstanceCreate.new("3", "").build().is_err()
+    let bad = StageInstanceCreate.new("3", "Live")
+    bad.privacy_level = .Some(3u64)
+    assert bad.build().is_err()
+    let e = StageInstanceEdit.new()
+    e.topic = .Some("Updated")
+    e.privacy_level = .Some(1u64)
+    let .Ok(edit_body) = e.build() else { assert false; return }
+    assert edit_body.contains("\"topic\":\"Updated\"") && edit_body.contains("\"privacy_level\":1")
+    let bad_edit = StageInstanceEdit.new()
+    bad_edit.topic = .Some("")
+    assert bad_edit.build().is_err()
+}
+
+test "soundboard sound parses builds and validates" {
+    let .Ok(d) = decode_json(ss_sound_json()) else { assert false; return }
+    let .Some(s) = SoundboardSound.parse(d) else { assert false; return }
+    assert s.name == "Yay" && s.sound_id == "10" && s.volume == 0.5
+    assert s.emoji_id == "11" && s.emoji_name == "" && s.guild_id == "2" && s.available && s.user_id == "12"
+    let .Ok(dd) = decode_json(ss_default_sound_json()) else { assert false; return }
+    let .Some(ds) = SoundboardSound.parse(dd) else { assert false; return }
+    assert ds.name == "quack" && ds.sound_id == "1" && ds.volume == 1.0 && ds.emoji_name == "🦆"
+    let c = SoundboardSoundCreate.new("Yay", "data:audio/mpeg;base64,AAAA")
+    c.volume = .Some(0.25)
+    c.emoji_id = .Some("11")
+    let .Ok(body) = c.build() else { assert false; return }
+    assert body.contains("\"name\":\"Yay\"") && body.contains("\"sound\":\"data:audio/mpeg;base64,AAAA\"")
+    assert body.contains("\"volume\":0.25") && body.contains("\"emoji_id\":\"11\"")
+    assert SoundboardSoundCreate.new("Y", "data:audio/mpeg;base64,AAAA").build().is_err()
+    assert SoundboardSoundCreate.new("Yay", "not-a-data-uri").build().is_err()
+    let bad_volume = SoundboardSoundCreate.new("Yay", "data:audio/mpeg;base64,AAAA")
+    bad_volume.volume = .Some(1.5)
+    assert bad_volume.build().is_err()
+    let conflict = SoundboardSoundCreate.new("Yay", "data:audio/mpeg;base64,AAAA")
+    conflict.emoji_id = .Some("11")
+    conflict.emoji_name = .Some("🦆")
+    assert conflict.build().is_err()
+    let e = SoundboardSoundEdit.new()
+    e.name = .Some("New")
+    e.volume = .Some(0.75)
+    e.clear_emoji = true
+    let .Ok(edit_body) = e.build() else { assert false; return }
+    assert edit_body.contains("\"name\":\"New\"") && edit_body.contains("\"volume\":0.75")
+    assert edit_body.contains("\"emoji_id\":null,\"emoji_name\":null")
+    let bad_edit = SoundboardSoundEdit.new()
+    bad_edit.volume = .Some(-0.1)
+    assert bad_edit.build().is_err()
+    let conflict_edit = SoundboardSoundEdit.new()
+    conflict_edit.clear_emoji = true
+    conflict_edit.emoji_name = .Some("🦆")
+    assert conflict_edit.build().is_err()
+}
+
+test "application emojis and sticker packs parse and validate" {
+    let .Ok(d) = decode_json(ss_app_emoji_json()) else { assert false; return }
+    let .Some(e) = Emoji.parse(d) else { assert false; return }
+    assert e.id == "20" && e.name == "LUL" && e.user_id == "21" && e.require_colons && !e.animated
+    let .Ok(pd) = decode_json(ss_pack_json()) else { assert false; return }
+    let .Some(p) = StickerPack.parse(pd) else { assert false; return }
+    assert p.id == "30" && p.name == "Wumpus Beyond" && p.sku_id == "32"
+    assert p.cover_sticker_id == "31" && p.banner_asset_id == "33" && p.stickers.len() == 1u64
+    assert p.stickers[0].id == "31" && p.stickers[0].name == "Wave" && p.stickers[0].format_type == 3u64
+}
+
+test "stage soundboard emoji and sticker endpoints use documented routes" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_post("/api/v10/stage-instances", 200, ss_stage_json())
+        http.ClientStubCtrl.on_get("/api/v10/stage-instances/3", 200, ss_stage_json())
+        http.ClientStubCtrl.on_patch("/api/v10/stage-instances/3", 200, ss_stage_json())
+        http.ClientStubCtrl.on_delete("/api/v10/stage-instances/3", 204, "")
+        http.ClientStubCtrl.on_post("/api/v10/channels/3/send-soundboard-sound", 204, "")
+        http.ClientStubCtrl.on_get("/api/v10/soundboard-default-sounds", 200, "[${ss_default_sound_json()}]")
+        http.ClientStubCtrl.on_get("/api/v10/guilds/2/soundboard-sounds", 200, "{\"items\":[${ss_sound_json()}]}")
+        http.ClientStubCtrl.on_get("/api/v10/guilds/2/soundboard-sounds/10", 200, ss_sound_json())
+        http.ClientStubCtrl.on_post("/api/v10/guilds/2/soundboard-sounds", 200, ss_sound_json())
+        http.ClientStubCtrl.on_patch("/api/v10/guilds/2/soundboard-sounds/10", 200, ss_sound_json())
+        http.ClientStubCtrl.on_delete("/api/v10/guilds/2/soundboard-sounds/10", 204, "")
+        http.ClientStubCtrl.on_get("/api/v10/applications/9/emojis", 200, "{\"items\":[${ss_app_emoji_json()}]}")
+        http.ClientStubCtrl.on_get("/api/v10/applications/9/emojis/20", 200, ss_app_emoji_json())
+        http.ClientStubCtrl.on_post("/api/v10/applications/9/emojis", 200, ss_app_emoji_json())
+        http.ClientStubCtrl.on_patch("/api/v10/applications/9/emojis/20", 200, ss_app_emoji_json())
+        http.ClientStubCtrl.on_delete("/api/v10/applications/9/emojis/20", 204, "")
+        http.ClientStubCtrl.on_get("/api/v10/sticker-packs", 200, "{\"sticker_packs\":[${ss_pack_json()}]}")
+        http.ClientStubCtrl.on_get("/api/v10/sticker-packs/30", 200, ss_pack_json())
+        let api = Rest.new("stub")
+        let c = StageInstanceCreate.new("3", "Live")
+        c.reason = "start"
+        let .Ok(stage) = api.create_stage_instance(c) else { assert false; return }
+        assert stage.id == "10"
+        let .Ok(stage2) = api.stage_instance("3") else { assert false; return }
+        assert stage2.topic == "Live"
+        let se = StageInstanceEdit.new()
+        se.topic = .Some("Updated")
+        se.reason = "edit"
+        let .Ok(stage3) = api.modify_stage_instance("3", se) else { assert false; return }
+        assert stage3.channel == "3"
+        let .Ok(deleted) = api.delete_stage_instance("3", "end") else { assert false; return }
+        assert deleted.status == 204u16
+        let .Ok(sent) = api.send_soundboard_sound("3", "10", "2") else { assert false; return }
+        assert sent.status == 204u16
+        let .Ok(defaults) = api.default_soundboard_sounds() else { assert false; return }
+        assert defaults.len() == 1u64 && defaults[0].name == "quack"
+        let .Ok(sounds) = api.guild_soundboard_sounds("2") else { assert false; return }
+        assert sounds.len() == 1u64 && sounds[0].name == "Yay"
+        let .Ok(sound) = api.guild_soundboard_sound("2", "10") else { assert false; return }
+        assert sound.sound_id == "10"
+        let sc = SoundboardSoundCreate.new("Yay", "data:audio/mpeg;base64,AAAA")
+        sc.reason = "create"
+        let .Ok(created) = api.create_soundboard_sound("2", sc) else { assert false; return }
+        assert created.name == "Yay"
+        let sm = SoundboardSoundEdit.new()
+        sm.name = .Some("New")
+        sm.reason = "modify"
+        let .Ok(modified) = api.modify_soundboard_sound("2", "10", sm) else { assert false; return }
+        assert modified.sound_id == "10"
+        let .Ok(removed) = api.delete_soundboard_sound("2", "10", "remove") else { assert false; return }
+        assert removed.status == 204u16
+        let .Ok(app_emojis) = api.application_emojis("9") else { assert false; return }
+        assert app_emojis.len() == 1u64 && app_emojis[0].name == "LUL"
+        let .Ok(app_emoji) = api.application_emoji("9", "20") else { assert false; return }
+        assert app_emoji.id == "20"
+        let .Ok(app_created) = api.create_application_emoji("9", "LUL", "data:image/png;base64,AAAA") else { assert false; return }
+        assert app_created.name == "LUL"
+        let .Ok(app_modified) = api.modify_application_emoji("9", "20", "LUL2") else { assert false; return }
+        assert app_modified.id == "20"
+        let .Ok(app_deleted) = api.delete_application_emoji("9", "20") else { assert false; return }
+        assert app_deleted.status == 204u16
+        let .Ok(packs) = api.sticker_packs() else { assert false; return }
+        assert packs.len() == 1u64 && packs[0].name == "Wumpus Beyond"
+        let .Ok(pack) = api.sticker_pack("30") else { assert false; return }
+        assert pack.id == "30"
+        let sent_reqs = http.ClientStubCtrl.requests()
+        assert sent_reqs.len() == 18u64
+        assert sent_reqs[0].headers.get("x-audit-log-reason") == .Some("start")
+        assert sent_reqs[2].headers.get("x-audit-log-reason") == .Some("edit")
+        assert sent_reqs[3].headers.get("x-audit-log-reason") == .Some("end")
+        assert sent_reqs[8].headers.get("x-audit-log-reason") == .Some("create")
+        assert sent_reqs[9].headers.get("x-audit-log-reason") == .Some("modify")
+        assert sent_reqs[10].headers.get("x-audit-log-reason") == .Some("remove")
+        assert api.stage_instance("bad").is_err()
+        assert api.create_application_emoji("9", "x", "data:image/png;base64,AAAA").is_err()
+        assert api.sticker_pack("bad").is_err()
+        assert http.ClientStubCtrl.request_count() == 18u64
+    }
+}
+
+test "forum tags build through ChannelEdit and validate" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_patch("/api/v10/channels/3", 200, r#"{"id":"3","guild_id":"2","name":"forum","type":15}"#)
+        let api = Rest.new("stub")
+        let c = Channel { id: "3", guild: "2", name: "forum", kind: "15", parent: "" }
+        let e = ChannelEdit.new()
+        e.available_tags = .Some([ForumTag.new("bug", "🐛"), ForumTag { id: "5", name: "custom", moderated: true, emoji: "name:6" }])
+        let .Ok(updated) = c.edit(mut api, e) else { assert false; return }
+        assert updated.id == "3"
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 1u64
+        let .Json { data } = sent[0].body else { assert false; return }
+        assert data.contains("\"available_tags\":[{\"name\":\"bug\",\"moderated\":false,\"emoji_name\":\"🐛\"}")
+        assert data.contains("{\"id\":\"5\",\"name\":\"custom\",\"moderated\":true,\"emoji_id\":\"6\"}")
+        let too_many = ChannelEdit.new()
+        let tags: Vec<ForumTag> = []
+        for i in 0..21u64 { tags.push(ForumTag.new("t${i}", "")) }
+        too_many.available_tags = .Some(tags)
+        assert c.edit(mut api, too_many).is_err()
+        let long_name = ChannelEdit.new()
+        long_name.available_tags = .Some([ForumTag.new("012345678901234567890", "")])
+        assert c.edit(mut api, long_name).is_err()
+        let bad_emoji = ChannelEdit.new()
+        bad_emoji.available_tags = .Some([ForumTag { id: "", name: "x", emoji: "name:bad" }])
+        assert c.edit(mut api, bad_emoji).is_err()
+        assert http.ClientStubCtrl.request_count() == 1u64
+    }
+}
+
+test "stage soundboard emoji and sticker gateway events populate typed data" {
+    let .Ok(sd) = decode_json(ss_stage_json()) else { assert false; return }
+    let .Some(se) = event_from("STAGE_INSTANCE_CREATE", sd, "!") else { assert false; return }
+    assert se.guild == "2" && se.channel == "3" && se.id == "10"
+    let .Some(stage) = se.stage_instance() else { assert false; return }
+    assert stage.topic == "Live" && stage.privacy_level == 2u64
+    let .Ok(snd) = decode_json(ss_sound_json()) else { assert false; return }
+    let .Some(sbe) = event_from("GUILD_SOUNDBOARD_SOUND_CREATE", snd, "!") else { assert false; return }
+    assert sbe.guild == "2" && sbe.id == "10"
+    let .Some(sound) = sbe.soundboard_sound() else { assert false; return }
+    assert sound.name == "Yay" && sound.volume == 0.5
+    let .Ok(sounds) = decode_json("{\"guild_id\":\"2\",\"soundboard_sounds\":[${ss_sound_json()}]}") else { assert false; return }
+    let .Some(sbe2) = event_from("GUILD_SOUNDBOARD_SOUNDS_UPDATE", sounds, "!") else { assert false; return }
+    assert sbe2.soundboard_sounds().len() == 1u64 && sbe2.soundboard_sounds()[0].sound_id == "10"
+    let .Ok(emojis) = decode_json("{\"guild_id\":\"2\",\"emojis\":[${ss_app_emoji_json()}]}") else { assert false; return }
+    let .Some(ee) = event_from("GUILD_EMOJIS_UPDATE", emojis, "!") else { assert false; return }
+    assert ee.emojis().len() == 1u64 && ee.emojis()[0].name == "LUL"
+    let .Ok(stickers) = decode_json("{\"guild_id\":\"2\",\"stickers\":[{\"id\":\"31\",\"name\":\"Wave\",\"tags\":\"wave\",\"type\":1,\"format_type\":3}]}") else { assert false; return }
+    let .Some(ste) = event_from("GUILD_STICKERS_UPDATE", stickers, "!") else { assert false; return }
+    assert ste.stickers().len() == 1u64 && ste.stickers()[0].name == "Wave"
+    assert invalidates_rest_cache("STAGE_INSTANCE_CREATE")
+    assert invalidates_rest_cache("GUILD_SOUNDBOARD_SOUND_CREATE")
+    assert invalidates_rest_cache("GUILD_EMOJIS_UPDATE")
+    assert invalidates_rest_cache("GUILD_STICKERS_UPDATE")
+}

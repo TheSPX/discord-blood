@@ -92,6 +92,11 @@ pub struct Event {
     pub presence_data: Option<Presence> = .None,
     pub automod_rule_data: Option<AutoModerationRule> = .None,
     pub automod_execution_data: Option<AutoModerationActionExecution> = .None,
+    pub stage_instance_data: Option<StageInstance> = .None,
+    pub soundboard_sound_data: Option<SoundboardSound> = .None,
+    pub soundboard_sounds_data: Vec<SoundboardSound> = [],
+    pub emojis_data: Vec<Emoji> = [],
+    pub stickers_data: Vec<Sticker> = [],
     pub attachments_data: Vec<Attachment> = [],
 }
 
@@ -128,6 +133,11 @@ pub fn Event.voice_state(e: Event) -> Option<VoiceState> { e.voice_state_data.cl
 pub fn Event.presence(e: Event) -> Option<Presence> { e.presence_data.clone() }
 pub fn Event.automod_rule(e: Event) -> Option<AutoModerationRule> { e.automod_rule_data.clone() }
 pub fn Event.automod_execution(e: Event) -> Option<AutoModerationActionExecution> { e.automod_execution_data.clone() }
+pub fn Event.stage_instance(e: Event) -> Option<StageInstance> { e.stage_instance_data.clone() }
+pub fn Event.soundboard_sound(e: Event) -> Option<SoundboardSound> { e.soundboard_sound_data.clone() }
+pub fn Event.soundboard_sounds(e: Event) -> Vec<SoundboardSound> { e.soundboard_sounds_data.clone() }
+pub fn Event.emojis(e: Event) -> Vec<Emoji> { e.emojis_data.clone() }
+pub fn Event.stickers(e: Event) -> Vec<Sticker> { e.stickers_data.clone() }
 pub fn Event.attachments(e: Event) -> Vec<Attachment> { e.attachments_data.clone() }
 
 /// One follow-up message sent after an interaction response. `data` is complete
@@ -580,6 +590,45 @@ pub fn event_from(t: str, d: std.json.Value, prefix: str) -> Option<Event> {
         e.user_id = json_str(d,"user_id")
         e.channel = json_str(d,"channel_id")
         e.automod_execution_data = AutoModerationActionExecution.parse(d)
+    } else if t == "STAGE_INSTANCE_CREATE" || t == "STAGE_INSTANCE_UPDATE" || t == "STAGE_INSTANCE_DELETE" {
+        e.guild = json_str(d,"guild_id")
+        e.channel = json_str(d,"channel_id")
+        e.id = json_str(d,"id")
+        e.stage_instance_data = StageInstance.parse(d)
+    } else if t == "GUILD_SOUNDBOARD_SOUND_CREATE" || t == "GUILD_SOUNDBOARD_SOUND_UPDATE" {
+        e.guild = json_str(d,"guild_id")
+        e.id = json_str(d,"sound_id")
+        e.soundboard_sound_data = SoundboardSound.parse(d)
+    } else if t == "GUILD_SOUNDBOARD_SOUND_DELETE" {
+        e.guild = json_str(d,"guild_id")
+        e.id = json_str(d,"sound_id")
+    } else if t == "GUILD_SOUNDBOARD_SOUNDS_UPDATE" || t == "SOUNDBOARD_SOUNDS" {
+        e.guild = json_str(d,"guild_id")
+        if d.get_view("soundboard_sounds") is .Some(list) {
+            if list is .List { items } {
+                for i in 0..items.len() {
+                    if SoundboardSound.parse(items.get(i)) is .Some(s) { e.soundboard_sounds_data.push(s) }
+                }
+            }
+        }
+    } else if t == "GUILD_EMOJIS_UPDATE" {
+        e.guild = json_str(d,"guild_id")
+        if d.get_view("emojis") is .Some(list) {
+            if list is .List { items } {
+                for i in 0..items.len() {
+                    if Emoji.parse(items.get(i)) is .Some(em) { e.emojis_data.push(em) }
+                }
+            }
+        }
+    } else if t == "GUILD_STICKERS_UPDATE" {
+        e.guild = json_str(d,"guild_id")
+        if d.get_view("stickers") is .Some(list) {
+            if list is .List { items } {
+                for i in 0..items.len() {
+                    if Sticker.parse(items.get(i)) is .Some(s) { e.stickers_data.push(s) }
+                }
+            }
+        }
     } else if json_field(d,"user") is .Some(u) {
         e.user_id = json_str(u,"id")
         e.user = json_str(u,"username")
