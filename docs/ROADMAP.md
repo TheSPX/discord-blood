@@ -1,6 +1,6 @@
 # Discord Blood Roadmap — v0.12.1 Gateway Reliability Hotfix
 
-**Status:** `v0.12.0-preview` published at `b41192a395d3c021d53d526b97250522f778d5b1` (435 passing native tests); `v0.12.1-preview` hotfix release candidate prepared on branch `hotfix/0.12.1`. No push, merge, tag or publication has been made for v0.12.1.
+**Status:** `v0.12.0-preview` published at `b41192a395d3c021d53d526b97250522f778d5b1` (435 passing native tests); `v0.12.1-preview` hotfix published as a GitHub pre-release from branch `hotfix/0.12.1`.
 **Published baseline:** `v0.12.0-preview` at `b41192a395d3c021d53d526b97250522f778d5b1` (435 passing native tests, Blood 0.0.24).
 **Target:** `v0.12.1-preview` (Blood 0.0.24).
 **Prepared:** 2026-12-27.

@@ -2,7 +2,7 @@
 
 Discord Blood is a Discord SDK and bot CLI written entirely in Blood. Version 0.12.1-preview is a focused hotfix for the published `v0.12.0-preview` Gateway transport regression.
 
-> **Status:** release candidate prepared for approval. No push, merge, tag or publication has been made for v0.12.1. Windows x86-64 offline and live verification passed; live Linux networking remains unverified (independent review DNS failure); GitHub Actions remains blocked by the billing restriction. Live voice/DAVE remains unsupported/unverified. TLS/crypto remain unaudited.
+> **Status:** published as a GitHub pre-release (`v0.12.1-preview`). Windows x86-64 offline and live verification passed; live Linux networking remains unverified (independent review DNS failure); GitHub Actions remains blocked by the billing restriction. Live voice/DAVE remains unsupported/unverified. TLS/crypto remain unaudited.
 
 ## Confirmed v0.12.0 defect
 
