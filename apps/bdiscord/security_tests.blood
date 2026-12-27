@@ -5,6 +5,7 @@ priv fn sec_slash(e: Event) -> Result<Reply,str> { .Ok(ephemeral("slash ran")) }
 priv fn sec_component(ctx: ComponentContext, state: StateStore) -> Result<Reply, CommandError> { .Ok(ephemeral("component ran")) }
 priv fn sec_mw_block(ctx: CommandContext, state: StateStore) -> Result<(), CommandError> { .Err(CommandError.guard("blocked by module middleware")) }
 priv fn sec_failure(f: CommandFailure) -> str { "module-failure:${f.kind}" }
+priv fn sec_auto(e: Event) -> Reply { suggestions(["secret"]) }
 
 test "security: module guards apply to parameterized component routes" {
     let m = CommandModule.new("secguard")
@@ -32,4 +33,28 @@ test "security: module middleware and failure handler apply to component routes"
     assert bot.mount(m).is_ok()
     let .Some(c) = bot.dispatch(Event {kind:"button", name:"secmw:123", user_id:"1", guild:"2", channel:"3"}) else { assert false; return }
     assert c.data.contains("module-failure:guard") && !c.data.contains("component ran")
+}
+
+test "security: autocomplete evaluates parent checks" {
+    let m = CommandModule.new("secauto")
+    let _ = m.command(SlashBuilder.new("secauto","Security autocomplete"), Cooldown {}, sec_slash)
+    let _ = m.policy("secauto", CommandPolicy { checks: [Check.guild_only()] })
+    let bot = Client {}
+    assert bot.mount(m).is_ok()
+    bot.on("autocomplete","secauto",sec_auto)
+    let .Some(r) = bot.dispatch(Event {kind:"autocomplete", name:"secauto", user_id:"1", channel:"3"}) else { assert false; return }
+    assert r.kind == 8 && !r.data.contains("secret")
+    let .Some(ok) = bot.dispatch(Event {kind:"autocomplete", name:"secauto", user_id:"1", guild:"2", channel:"3"}) else { assert false; return }
+    assert ok.kind == 8 && ok.data.contains("secret")
+}
+
+test "security: autocomplete evaluates parent middleware" {
+    let m = CommandModule.new("secautomw")
+    let _ = m.command(SlashBuilder.new("secautomw","Security autocomplete middleware"), Cooldown {}, sec_slash)
+    let _ = m.middleware(Middleware { name: "block", run: sec_mw_block })
+    let bot = Client {}
+    assert bot.mount(m).is_ok()
+    bot.on("autocomplete","secautomw",sec_auto)
+    let .Some(r) = bot.dispatch(Event {kind:"autocomplete", name:"secautomw", user_id:"1", guild:"2", channel:"3"}) else { assert false; return }
+    assert r.kind == 8 && !r.data.contains("secret")
 }

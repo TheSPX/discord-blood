@@ -813,6 +813,23 @@ priv fn Client.dispatch_inner(bot: Client,mut state: DispatchState,e: Event,now_
         for parent in bot.routes.view_of() {
             if parent.kind == "slash" && parent.key == e.name {
                 if !has_permission(e.permissions,parent.permission) || !permitted(parent,e) { return .Some(suggestions([])) }
+                for c in parent.checks.view_of() {
+                    if !c.evaluate(e) { return .Some(suggestions([])) }
+                }
+                for mw in parent.middleware.view_of() {
+                    let ctx = CommandContext {
+                        event: e.clone(),
+                        command: parent.key.clone(),
+                        subcommand: e.subcommand.clone(),
+                        options: CommandOptions { event: e.clone() },
+                        now_ms: now_ms,
+                    }
+                    let run = mw.run
+                    match run(ctx, state.state) {
+                        .Ok(_) => (),
+                        .Err(_) => return .Some(suggestions([])),
+                    }
+                }
             }
         }
     }
