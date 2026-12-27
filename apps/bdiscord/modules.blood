@@ -244,6 +244,9 @@ pub fn Client.mount(mut bot: Client,m: CommandModule) -> Result<(),str> {
             if prev.kind == route.kind && prev.pattern == route.pattern { return .Err("duplicate component route") }
         }
         route.owner = m.name.clone()
+        route.guards = m.guards.clone()
+        route.middleware = m.middleware.clone()
+        route.failure_handler = m.failure_handler
         staged.component_routes.push(route)
     }
     if staged.commands() is .Err(reason) { return .Err(reason) }
@@ -899,17 +902,37 @@ priv fn Client.dispatch_inner(bot: Client,mut state: DispatchState,e: Event,now_
         if component_best_match(bot, e) is .Some(matched) {
             let route = bot.component_routes[matched.index].clone()
             if !has_permission(e.permissions, route.require_permission) {
-                return rejected_error(bot,.None,e,CommandError.permission("Missing permission."))
+                return rejected_error(bot,route.failure_handler,e,CommandError.permission("Missing permission."))
             }
             for c in route.checks.view_of() {
                 if !c.evaluate(e) {
-                    return rejected_error(bot,.None,e,CommandError.guard("This component is unavailable here."))
+                    return rejected_error(bot,route.failure_handler,e,CommandError.guard("This component is unavailable here."))
+                }
+            }
+            for g in route.guards.view_of() {
+                let check = g.check
+                if !check(e) {
+                    return rejected_error(bot,route.failure_handler,e,CommandError.guard("This component is unavailable here."))
+                }
+            }
+            for mw in route.middleware.view_of() {
+                let ctx = CommandContext {
+                    event: e.clone(),
+                    command: route.pattern.clone(),
+                    subcommand: e.subcommand.clone(),
+                    options: CommandOptions { event: e.clone() },
+                    now_ms: now_ms,
+                }
+                let run = mw.run
+                match run(ctx, state.state) {
+                    .Ok(_) => (),
+                    .Err(err) => return rejected_error(bot,route.failure_handler,e,err),
                 }
             }
             if route.owner_param.len() > 0u64 {
                 let owner = component_param(matched.params, route.owner_param)
                 if owner.len() == 0u64 || owner != e.user_id {
-                    return rejected_error(bot,.None,e,CommandError.permission("This component belongs to someone else."))
+                    return rejected_error(bot,route.failure_handler,e,CommandError.permission("This component belongs to someone else."))
                 }
             }
             let ctx = ComponentContext {
@@ -924,10 +947,10 @@ priv fn Client.dispatch_inner(bot: Client,mut state: DispatchState,e: Event,now_
             match run(ctx, state.state) {
                 .Ok(answer) => {
                     let owned = answer.clone()
-                    if !reply_valid_for(e, owned) { return rejected_with(bot,.None,e,"handler","empty_reply",0) }
+                    if !reply_valid_for(e, owned) { return rejected_with(bot,route.failure_handler,e,"handler","empty_reply",0) }
                     return .Some(owned)
                 },
-                .Err(err) => return rejected_error(bot,.None,e,err),
+                .Err(err) => return rejected_error(bot,route.failure_handler,e,err),
             }
         }
     }

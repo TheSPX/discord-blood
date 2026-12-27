@@ -361,6 +361,12 @@ pub struct ComponentRoute {
     pub owner_param: str = "",
     pub require_permission: u64 = 0u64,
     pub checks: Vec<Check> = [],
+    /// Module guards copied by `Client.mount`; direct routes may set them explicitly.
+    pub guards: Vec<Guard> = [],
+    /// Module middleware copied by `Client.mount`; direct routes may set it explicitly.
+    pub middleware: Vec<Middleware> = [],
+    /// Module failure renderer copied by `Client.mount`; `.None` falls back to the client handler.
+    pub failure_handler: Option<fn(CommandFailure) -> str> = .None,
 }
 
 pub fn ComponentRoute.new(kind: str, pattern: str, handler: fn(ComponentContext, StateStore) -> Result<Reply, CommandError>) -> ComponentRoute {

@@ -1,0 +1,35 @@
+namespace bdiscord;
+
+priv fn sec_deny(e: Event) -> bool { false }
+priv fn sec_slash(e: Event) -> Result<Reply,str> { .Ok(ephemeral("slash ran")) }
+priv fn sec_component(ctx: ComponentContext, state: StateStore) -> Result<Reply, CommandError> { .Ok(ephemeral("component ran")) }
+priv fn sec_mw_block(ctx: CommandContext, state: StateStore) -> Result<(), CommandError> { .Err(CommandError.guard("blocked by module middleware")) }
+priv fn sec_failure(f: CommandFailure) -> str { "module-failure:${f.kind}" }
+
+test "security: module guards apply to parameterized component routes" {
+    let m = CommandModule.new("secguard")
+    m.guard(sec_deny)
+    let _ = m.command(SlashBuilder.new("sec","Security probe"), Cooldown {}, sec_slash)
+    let route = ComponentRoute.new("button","sec:{id}", sec_component)
+    let _ = m.component_route(route)
+    let bot = Client {}
+    assert bot.mount(m).is_ok()
+    let .Some(s) = bot.dispatch(Event {kind:"slash", name:"sec", user_id:"1", guild:"2", channel:"3"}) else { assert false; return }
+    assert s.data.contains("unavailable") || s.data.contains("Command unavailable")
+    let .Some(c) = bot.dispatch(Event {kind:"button", name:"sec:123", user_id:"1", guild:"2", channel:"3"}) else { assert false; return }
+    assert !c.data.contains("component ran")
+    assert c.data.contains("unavailable") || c.data.contains("Command unavailable")
+}
+
+test "security: module middleware and failure handler apply to component routes" {
+    let m = CommandModule.new("secmw")
+    let _ = m.middleware(Middleware { name: "block", run: sec_mw_block })
+    m.on_failure(sec_failure)
+    let _ = m.command(SlashBuilder.new("secmw","Security middleware probe"), Cooldown {}, sec_slash)
+    let route = ComponentRoute.new("button","secmw:{id}", sec_component)
+    let _ = m.component_route(route)
+    let bot = Client {}
+    assert bot.mount(m).is_ok()
+    let .Some(c) = bot.dispatch(Event {kind:"button", name:"secmw:123", user_id:"1", guild:"2", channel:"3"}) else { assert false; return }
+    assert c.data.contains("module-failure:guard") && !c.data.contains("component ran")
+}
