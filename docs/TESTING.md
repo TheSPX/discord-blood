@@ -1,5 +1,27 @@
 # Testing
 
+## v0.13.2-preview — Blood 0.0.25 toolchain compatibility (Windows x86-64)
+
+Windows x86-64, Blood 0.0.25 (`#02fef4fd`, store vintage `#e480e909`), branch `release/0.13.2-preview` from the published `v0.13.1-preview` merge commit (`f9fdedc874a6b03fd1635327798a683070e01133`). This candidate is offline-verified only; no new live Discord verification, tag, release or publication was performed. Blood 0.0.24 remains available for comparison.
+
+| Check | Result |
+| --- | --- |
+| `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: check` |
+| `blood lint apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: 0 lint findings` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=507 executed=507 passed=507 failed=0 skipped=0 refused=0` |
+| `blood build --dev apps/bdiscord-cli -o bdiscord` | `ok`; `bdiscord --version` → `bdiscord 0.13.2` |
+| `blood build --dev apps/hello -o showcase` | `ok`; `showcase --demo` exit 0; `showcase --plan 4 2 4` printed four shard rows |
+| CLI demonstrations | 12 offline commands produced identical output to Blood 0.0.24 |
+| Benchmarks | 35 benchmarks; median delta +0.02% vs Blood 0.0.24 (17 faster, 18 slower); allocations unchanged; see [PERFORMANCE.md](PERFORMANCE.md) |
+| Fresh consumer from local candidate tag | 6 verified dependencies; check ok; lint 0 findings; tests 5/5; build ok; run without token exits 2 |
+| Fresh consumer lock | `bdiscord 0.13.2`, tag `v0.13.2-preview`, content hash `blake3:5d815b24d358803e90f142668fcb170641cae3b69ad8f5161d2b7e1f3b177f50` |
+| Toolchain | Blood 0.0.25 Windows x86-64 archive SHA-256 `5a1b0c39c73243f5371d05e60f9f9880255f1d8e3b5069a86c4c77f4bf81b914` verified; Blood 0.0.24 retained |
+| Dependency lock | `blood pkg update` updated 6 commits and 2 refs to v0.0.25 commit `427981f4d5a53da52eaa1f70b75170bd23c2de46`; all package content hashes unchanged |
+| Public API | No changes; 507 existing tests preserved |
+| Live verification | Not run for 0.13.2-preview; the 0.13.1-preview live verification record remains historical |
+
+**Not verified for 0.13.2:** live Discord Gateway/REST/interaction behavior, live Linux networking, GitHub Actions execution, voice/DAVE, OAuth2 command permissions, HTTP interaction signature verification and TLS/crypto audit. The 0.13.1-preview live verification record below remains historical.
+
 ## v0.13.1-preview — security and repository quality hotfix (Windows x86-64)
 
 Windows x86-64, Blood 0.0.24, branch `hotfix/0.13.1-preview` from the published `v0.13.0-preview` commit (`994db5047b5d31a2521bdf562dfb47188ba02a83`). This hotfix is offline-verified and focused live-verified. It is published as the `v0.13.1-preview` pre-release; source and Windows archives and SHA-256 checksums are published with the release.

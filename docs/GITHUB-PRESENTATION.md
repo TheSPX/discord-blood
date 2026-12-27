@@ -1,6 +1,6 @@
 # GitHub repository presentation
 
-This document records the GitHub-facing presentation prepared for the `v0.13.1-preview` hotfix. The README redesign, documentation organization and community templates are part of the hotfix; the repository description and topics were applied in GitHub repository settings during publication.
+This document records the GitHub-facing presentation prepared for the `v0.13.1-preview` hotfix. The README redesign, documentation organization and community templates are part of the hotfix; the repository description and topics were applied in GitHub repository settings during publication. The `v0.13.2-preview` toolchain compatibility release reuses the same presentation with updated version and toolchain references.
 
 ## Repository description
 

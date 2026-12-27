@@ -25,7 +25,7 @@ Thanks for helping improve Discord Blood. The SDK, examples and tests are Blood-
 
 Requirements:
 
-- [Blood 0.0.24](https://github.com/anomalyco/blood/releases/tag/v0.0.24)
+- [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25)
 - A native linker toolchain (Clang/lld on Linux, MSVC on Windows)
 - Git
 

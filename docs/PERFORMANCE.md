@@ -1,8 +1,68 @@
-# Performance baseline (v0.13.0-preview)
+# Performance baselines
 
-This document records reproducible native Blood measurements for the SDK hot paths. It is a baseline, not a cross-machine comparison. Re-run on the same machine and compiler before comparing changes. The 0.13.1 security hotfix does not change the benchmarked hot paths; the recorded baseline remains the v0.13.0-preview measurement.
+This document records reproducible native Blood measurements for the SDK hot paths. It is a baseline, not a cross-machine comparison. Re-run on the same machine and compiler before comparing changes.
+
+## 0.13.2-preview Blood 0.0.25 baseline (35 benchmarks)
+
+Raw results: [`docs/performance-baseline-0.13.2-0.0.25.json`](performance-baseline-0.13.2-0.0.25.json). Environment: Windows x86-64, AMD Ryzen 7 7800X3D, Blood 0.0.25 (`#02fef4fd`, store vintage `#e480e909`), `blood bench --samples 10 --min-ms 200 --json`.
+
+The 0.13.2-preview release is a toolchain compatibility migration; the benchmarked SDK code is unchanged from v0.13.1-preview. Values below are medians of three full-suite runs for each toolchain on the same host and source tree. Deltas compare Blood 0.0.25 against Blood 0.0.24. Run-to-run variance is visible; the median delta is +0.02% (17 benchmarks faster, 18 slower), so this migration is treated as performance-neutral rather than an improvement.
+
+| Benchmark | 0.0.24 median ns/iter | 0.0.25 median ns/iter | Delta | Allocs/iter |
+| --- | ---: | ---: | ---: | ---: |
+| `bench_attachment_parse` | 103.27 | 103.67 | +0.39% | 0 -> 0 |
+| `bench_audit_parse` | 268.09 | 273.80 | +2.13% | 7 -> 7 |
+| `bench_cache_get_hit` | 125.59 | 127.95 | +1.87% | 0 -> 0 |
+| `bench_cache_get_miss` | 59.68 | 59.19 | -0.81% | 0 -> 0 |
+| `bench_cache_put` | 2391.15 | 2299.80 | -3.82% | 2 -> 2 |
+| `bench_client_describe` | 152.62 | 153.54 | +0.61% | 3 -> 3 |
+| `bench_collector_accept` | 62.44 | 61.73 | -1.13% | 2 -> 2 |
+| `bench_component_match` | 663.76 | 654.59 | -1.38% | 11 -> 11 |
+| `bench_config_check` | 6.23 | 6.25 | +0.27% | 0 -> 0 |
+| `bench_deferred_plan` | 87.65 | 87.10 | -0.62% | 5 -> 5 |
+| `bench_dispatch_button` | 338.22 | 337.26 | -0.28% | 6 -> 6 |
+| `bench_dispatch_empty_handler` | 188.81 | 187.07 | -0.92% | 0 -> 0 |
+| `bench_dispatch_modal` | 334.30 | 336.84 | +0.76% | 6 -> 6 |
+| `bench_dispatch_slash_1` | 329.98 | 331.90 | +0.58% | 6 -> 6 |
+| `bench_dispatch_slash_10` | 387.77 | 382.17 | -1.44% | 6 -> 6 |
+| `bench_dispatch_slash_100` | 836.72 | 815.15 | -2.58% | 6 -> 6 |
+| `bench_effective_permissions` | 41.88 | 42.39 | +1.21% | 0 -> 0 |
+| `bench_gateway_backoff` | 0.44 | 0.45 | +2.53% | 0 -> 0 |
+| `bench_gateway_due` | 0.42 | 0.44 | +3.99% | 0 -> 0 |
+| `bench_json_decode` | 146.02 | 143.65 | -1.62% | 3 -> 3 |
+| `bench_json_string` | 10.83 | 10.55 | -2.60% | 0 -> 0 |
+| `bench_log_off` | 5.37 | 5.47 | +1.80% | 0 -> 0 |
+| `bench_log_redacted_json` | 255.09 | 254.82 | -0.10% | 2 -> 2 |
+| `bench_middleware_dispatch` | 3141.91 | 3142.65 | +0.02% | 6 -> 6 |
+| `bench_multipart_build` | 309.27 | 312.56 | +1.06% | 14 -> 14 |
+| `bench_percent_encode` | 50.05 | 50.04 | -0.03% | 2 -> 2 |
+| `bench_permission_calc` | 61.08 | 62.31 | +2.00% | 0 -> 0 |
+| `bench_rate_observe` | 97.36 | 97.74 | +0.39% | 2 -> 2 |
+| `bench_rate_wait` | 113.47 | 111.05 | -2.14% | 2 -> 2 |
+| `bench_reply_action` | 38.46 | 38.41 | -0.13% | 2 -> 2 |
+| `bench_scheduled_event_parse` | 185.76 | 185.63 | -0.07% | 0 -> 0 |
+| `bench_state_get` | 40.95 | 41.80 | +2.07% | 2 -> 2 |
+| `bench_state_increment` | 70.75 | 70.36 | -0.55% | 2 -> 2 |
+| `bench_task_tick` | 101.00 | 103.62 | +2.59% | 3 -> 3 |
+| `bench_typed_dispatch` | 1059.67 | 1069.03 | +0.88% | 14 -> 14 |
+
+Allocations are unchanged for all 35 benchmarks. Benchmark process memory: median RSS 4.15 MiB both; max RSS 4.71 MiB both; max peak RSS 6.54 -> 6.55 MiB. Benchmark command wall time median 24.404 s -> 24.377 s (-0.11%).
+
+Compilation and artifact comparison (same source tree, 3 runs, `.blood` removed before each run):
+
+| Operation | 0.0.24 | 0.0.25 | Delta |
+| --- | ---: | ---: | ---: |
+| `blood check` | 352 ms / 38.0 MiB peak | 359 ms / 38.6 MiB peak | +1.99% / +1.49% |
+| `blood lint` | 2612 ms / 695.1 MiB peak | 2430 ms / 684.8 MiB peak | -6.97% / -1.49% |
+| `blood test --engine native` | 3867 ms / 481.8 MiB peak | 3824 ms / 480.9 MiB peak | -1.11% / -0.18% |
+| `blood build --dev apps/bdiscord-cli` | 624 ms / 134.2 MiB peak | 636 ms / 134.9 MiB peak | +1.92% / +0.53% |
+| `blood build --dev apps/hello` | 606 ms / 139.0 MiB peak | 607 ms / 139.0 MiB peak | +0.17% / -0.02% |
+
+Executable sizes are identical: `bdiscord.exe` 5,295,616 bytes; `showcase.exe` 4,608,512 bytes; `bdiscord.pdb` 2,850,816 bytes; `showcase.pdb` 2,691,072 bytes. `bdiscord --version` and `showcase --demo` both measured 30 ms / 2.6 MiB peak under both toolchains.
 
 ## 0.13.0-preview baseline (M0–M6, 35 benchmarks)
+
+The 0.13.1 security hotfix did not change the benchmarked hot paths; the 0.13.0-preview measurement remains preserved below.
 
 Raw results: [`docs/performance-baseline-0.13.0-m6.json`](performance-baseline-0.13.0-m6.json). Environment: Windows x86-64, AMD Ryzen 7 7800X3D, Blood 0.0.24, `blood bench --samples 10 --min-ms 200 --json`.
 

@@ -1,6 +1,12 @@
-# API reference (v0.13.1-preview)
+# API reference (v0.13.2-preview)
 
-> **Packaging note:** the SDK is the `bdiscord` library package in `apps/bdiscord`; the `bdiscord` executable is built from the separate `apps/bdiscord-cli` package. Independent projects install the library with `blood pkg add github:ayoubboto/discord-blood@v0.13.1-preview --path apps/bdiscord`; see [Installation](INSTALL.md). The public `bdiscord` namespace and API are additive from 0.12.1. Blood 0.0.24 is required. See [QUICKSTART.md](QUICKSTART.md) for runnable examples.
+> **Packaging note:** the SDK is the `bdiscord` library package in `apps/bdiscord`; the `bdiscord` executable is built from the separate `apps/bdiscord-cli` package. Independent projects install the library with `blood pkg add github:ayoubboto/discord-blood@v0.13.2-preview --path apps/bdiscord`; see [Installation](INSTALL.md). The public `bdiscord` namespace and API are additive from 0.12.1. Blood 0.0.25 is required. See [QUICKSTART.md](QUICKSTART.md) for runnable examples.
+
+## Toolchain compatibility in 0.13.2
+
+- The workspace dependency lock is updated to Blood 0.0.25 (`package.lock` commit/ref pins only; official package content hashes are unchanged).
+- No public API changes; all 507 native tests pass under Blood 0.0.25.
+- Known function-pointer limitations remain: stored handlers cannot carry `needs`/`fails`, and function pointers are not `Portable`/`Shareable`.
 
 ## Security hardening in 0.13.1
 
@@ -84,7 +90,7 @@ All additions are additive; existing 0.12.1 calls keep working. New public struc
 
 ### Known 0.13 limitations
 
-- Function pointers are not `Shareable`/`Portable` in Blood 0.0.24: no arbitrary background callbacks and no function-pointer deferred callbacks. Use `TaskSpec` and `DeferredPlan`.
+- Function pointers are not `Shareable`/`Portable` in Blood 0.0.25: no arbitrary background callbacks and no function-pointer deferred callbacks. Use `TaskSpec` and `DeferredPlan`.
 - Cancellation is cooperative; forced termination is not supported.
 - `StateStore` is fixed-size and in-memory; durable persistence is application-owned.
 - `DispatchState` uses a bounded try-lock; contended dispatch returns a busy reply. Slow handlers should use `Reply.defer_plan`.
@@ -643,7 +649,7 @@ The public API is the set of Blood functions and types another app imports from 
 
 ## First run
 
-Open the directory containing workspace.blood. Install Blood 0.0.24 and a compatible native linker. Start with apps/hello/package.blood for the dependency declaration and apps/hello/main.blood for the providers required by Client.start. Build the example using the README commands. Run the offline demo before using credentials.
+Open the directory containing workspace.blood. Install Blood 0.0.25 and a compatible native linker. Start with apps/hello/package.blood for the dependency declaration and apps/hello/main.blood for the providers required by Client.start. Build the example using the README commands. Run the offline demo before using credentials.
 
 ## Add a typed command
 
@@ -681,7 +687,7 @@ This preview has no hosted API, full object model, or guarantee of feature parit
 
 ## Preview features and live modes
 
-All SDK, application and test sources are Blood. Run from the workspace root with Blood 0.0.24 and a native linker. No external service is required for offline checks. See TESTING.md.
+All SDK, application and test sources are Blood. Run from the workspace root with Blood 0.0.25 and a native linker. No external service is required for offline checks. See TESTING.md.
 
 ## Run the example
 

@@ -6,7 +6,7 @@ A moderator runs `/notice message:Community night starts at 20:00 UTC`. The bot 
 
 ## Try it offline
 
-Use Blood 0.0.24 from the workspace root.
+Use Blood 0.0.25 from the workspace root.
 
 ```
 blood build --dev apps/hello -o showcase

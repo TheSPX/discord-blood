@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.13.2-preview — Blood 0.0.25 toolchain compatibility
+
+- **Toolchain:** upgraded the workspace dependency lock to Blood 0.0.25 (`#02fef4fd`, store vintage `#e480e909`). `blood pkg update` updated six commits and two refs to the v0.0.25 release commit `427981f4d5a53da52eaa1f70b75170bd23c2de46`; all official package content hashes are unchanged. Blood 0.0.24 remains available for comparison.
+- **Compatibility:** Blood 0.0.25 rejects the old v0.0.24 workspace lock before compilation; the lock update is required. The unchanged SDK source passes all 507 tests under Blood 0.0.25. No public API changes.
+- **Unchanged limitations:** stored handlers still cannot carry `needs`/`fails`, function pointers remain non-`Portable`/non-`Shareable`, `StateStore` remains in-memory and no new concurrency primitives were added.
+- **Verification:** `blood check` ok; `blood lint` 0 findings; **507/507** native tests passed; CLI and showcase builds ok (`bdiscord 0.13.2`); 12 offline CLI demonstrations matched Blood 0.0.24; fresh consumer from the local candidate tag passed with 6 verified dependencies, 5/5 tests, build ok and run without token exiting 2.
+- **Performance:** 35 benchmarks recorded in `docs/PERFORMANCE.md` with raw results in `docs/performance-baseline-0.13.2-0.0.25.json`. Median delta vs Blood 0.0.24 was +0.02% (17 faster, 18 slower); allocations were unchanged and executable sizes were identical. The migration is treated as performance-neutral; no improvement is claimed.
+- **Live verification:** not run for 0.13.2-preview; the 0.13.1-preview live verification record remains historical.
+- **Not included:** no history rewrite, branch/release deletion, billing change, standalone bot change or v0.14.0 work.
+
 ## v0.13.1-preview — Security and repository quality hotfix
 
 - **Component authorization:** module guards, module middleware and module failure handlers now apply to parameterized `ComponentRoute` handlers. `ComponentRoute` gained additive `guards`, `middleware` and `failure_handler` fields with defaults; direct routes keep their existing behavior.

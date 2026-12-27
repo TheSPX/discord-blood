@@ -2,6 +2,8 @@
 
 **Status: COMPLETED for v0.13.1-preview (Windows x86-64, Blood 0.0.24).** The authorized 15-minute Gateway stability session, separate controlled RESUME diagnostic and focused component authorization checks passed. See the recorded results below. The historical v0.13.0-preview 60-minute soak record remains in [docs/history/live-verification-0.13.0.md](history/live-verification-0.13.0.md). Do not run these checks against production credentials, production guilds or real moderation/reward data.
 
+**v0.13.2-preview toolchain compatibility: OFFLINE-ONLY, NOT LIVE-TESTED.** This release migrates to Blood 0.0.25 and preserves the 0.13.1-preview live verification record below; no new authenticated live testing was performed.
+
 ## v0.13.1-preview focused live verification checklist (recorded results below)
 
 Scope: focused verification of the 0.13.1 security hotfix on an isolated test application and private test guild. Cover Gateway stability, controlled RESUME, authorized versus unauthorized component interactions, cleanup and evidence capture. Do not use production credentials, production guilds or real moderation/reward data.
