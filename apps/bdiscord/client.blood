@@ -97,6 +97,8 @@ pub struct Event {
     pub soundboard_sounds_data: Vec<SoundboardSound> = [],
     pub emojis_data: Vec<Emoji> = [],
     pub stickers_data: Vec<Sticker> = [],
+    pub entitlement_data: Option<Entitlement> = .None,
+    pub subscription_data: Option<Subscription> = .None,
     pub attachments_data: Vec<Attachment> = [],
 }
 
@@ -138,6 +140,8 @@ pub fn Event.soundboard_sound(e: Event) -> Option<SoundboardSound> { e.soundboar
 pub fn Event.soundboard_sounds(e: Event) -> Vec<SoundboardSound> { e.soundboard_sounds_data.clone() }
 pub fn Event.emojis(e: Event) -> Vec<Emoji> { e.emojis_data.clone() }
 pub fn Event.stickers(e: Event) -> Vec<Sticker> { e.stickers_data.clone() }
+pub fn Event.entitlement(e: Event) -> Option<Entitlement> { e.entitlement_data.clone() }
+pub fn Event.subscription(e: Event) -> Option<Subscription> { e.subscription_data.clone() }
 pub fn Event.attachments(e: Event) -> Vec<Attachment> { e.attachments_data.clone() }
 
 /// One follow-up message sent after an interaction response. `data` is complete
@@ -629,6 +633,15 @@ pub fn event_from(t: str, d: std.json.Value, prefix: str) -> Option<Event> {
                 }
             }
         }
+    } else if t == "ENTITLEMENT_CREATE" || t == "ENTITLEMENT_UPDATE" || t == "ENTITLEMENT_DELETE" {
+        e.id = json_str(d,"id")
+        e.user_id = json_str(d,"user_id")
+        e.guild = json_str(d,"guild_id")
+        e.entitlement_data = Entitlement.parse(d)
+    } else if t == "SUBSCRIPTION_CREATE" || t == "SUBSCRIPTION_UPDATE" || t == "SUBSCRIPTION_DELETE" {
+        e.id = json_str(d,"id")
+        e.user_id = json_str(d,"user_id")
+        e.subscription_data = Subscription.parse(d)
     } else if json_field(d,"user") is .Some(u) {
         e.user_id = json_str(u,"id")
         e.user = json_str(u,"username")

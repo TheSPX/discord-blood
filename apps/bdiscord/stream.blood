@@ -173,6 +173,8 @@ pub fn invalidates_rest_cache(t: str) -> bool {
         || t == "GUILD_SOUNDBOARD_SOUND_CREATE" || t == "GUILD_SOUNDBOARD_SOUND_UPDATE" || t == "GUILD_SOUNDBOARD_SOUND_DELETE"
         || t == "GUILD_SOUNDBOARD_SOUNDS_UPDATE" || t == "SOUNDBOARD_SOUNDS"
         || t == "GUILD_EMOJIS_UPDATE" || t == "GUILD_STICKERS_UPDATE"
+        || t == "ENTITLEMENT_CREATE" || t == "ENTITLEMENT_UPDATE" || t == "ENTITLEMENT_DELETE"
+        || t == "SUBSCRIPTION_CREATE" || t == "SUBSCRIPTION_UPDATE" || t == "SUBSCRIPTION_DELETE"
 }
 
 /// Per connection. Cache only display names and never message bodies or credentials.
