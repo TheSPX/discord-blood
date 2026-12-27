@@ -17,9 +17,16 @@ pub struct CommandFailure {
     pub command: str,
     pub detail: str = "",
     pub retry_ms: u64 = 0,
+    /// Structured error for typed handlers; `.None` for legacy string handlers.
+    pub error: Option<CommandError> = .None,
 }
 
 priv fn default_failure(f: CommandFailure) -> str {
+    if f.error is .Some(err) {
+        if err.kind is .User || err.kind is .Validation || err.kind is .Permission || err.kind is .Guard || err.kind is .Cooldown || err.kind is .Capacity || err.kind is .Cancelled {
+            if err.message.len() > 0u64 { return err.message.clone() }
+        }
+    }
     if f.kind == "permission" { return "Missing permission." }
     if f.kind == "guard" { return "This command is unavailable here." }
     if f.kind == "cooldown" { return "Try again in ${f.retry_ms} ms." }
@@ -48,6 +55,21 @@ priv fn rejected_with(bot: Client,handler: Option<fn(CommandFailure) -> str>,e: 
 
 priv fn rejected(bot: Client,e: Event,kind: str,detail: str,wait: u64) -> Option<Reply> {
     rejected_with(bot,.None,e,kind,detail,wait)
+}
+
+priv fn rejected_error(bot: Client,handler: Option<fn(CommandFailure) -> str>,e: Event,err: CommandError) -> Option<Reply> {
+    if e.kind == "autocomplete" { return .Some(suggestions([])) }
+    let failure = err.to_failure(e.name)
+    let message = if handler is .Some(render) {
+        render(failure).clone()
+    } else if bot.failure_handler is .Some(render) {
+        render(failure).clone()
+    } else {
+        default_failure(failure)
+    }
+    let safe = if message.len() == 0 { "Command unavailable." } else { message }
+    if interaction_event(e.kind) { return .Some(ephemeral(safe)) }
+    .Some(Reply {})
 }
 
 /// A named, statically linked extension. Only mount after configuration.
@@ -144,10 +166,25 @@ pub fn Client.unmount(mut bot: Client,name: str) -> bool {
 }
 
 /// Explicit state per Gateway loop. Retain one instance for repeated offline dispatches.
+/// The lock serializes dispatch and cooldown check/consume across concurrent callers; the
+/// bounded `state` store has its own short lock and is passed to typed handlers by borrow.
 pub struct DispatchState {
+    priv lock: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0u64),
     priv views: Vec<ActivePage> = [],
     pub capacity: u64 = 4096,
     priv entries: Vec<CacheEntry> = [],
+    pub state: StateStore = StateStore.new(64u64, 0u64),
+}
+
+priv fn dispatch_lock(state: DispatchState) {
+    while true {
+        let (_, ok) = state.lock.compare_exchange(0u64, 1u64, std.sync.Ordering.AcqRel, std.sync.Ordering.Acquire)
+        if ok { break }
+    }
+}
+
+priv fn dispatch_unlock(state: DispatchState) {
+    state.lock.store(0u64, std.sync.Ordering.Release)
 }
 
 priv fn cooldown_key(e: Event,scope: str) -> str {
@@ -392,6 +429,8 @@ priv fn message_data_valid(data: str) -> bool {
 /// Follow-ups, edit-original and delete-original are allowed only for callback kinds 4/5/6/7;
 /// edit and delete cannot be combined, and follow-ups are bounded by MAX_FOLLOWUPS.
 priv fn reply_valid_for(e: Event,r: Reply) -> bool {
+    if r.actions.len() > MAX_REST_ACTIONS { return false }
+    for a in r.actions.view_of() { if !rest_action_valid(a) { return false } }
     if !interaction_event(e.kind) { return true }
     if !callback_kind_valid(e,r.kind) { return false }
     if r.data.len() == 0 {
@@ -411,7 +450,16 @@ priv fn reply_valid_for(e: Event,r: Reply) -> bool {
 }
 
 /// Order is permission, guards, cooldown, observers, responder. Only success consumes a slot.
+/// Concurrent callers sharing one `DispatchState` are serialized so cooldown checks and
+/// consumption cannot race.
 pub fn Client.dispatch_at(bot: Client,mut state: DispatchState,e: Event,now_ms: u64) -> Option<Reply> {
+    dispatch_lock(state)
+    let result = bot.dispatch_inner(mut state,e,now_ms)
+    dispatch_unlock(state)
+    result
+}
+
+priv fn Client.dispatch_inner(bot: Client,mut state: DispatchState,e: Event,now_ms: u64) -> Option<Reply> {
     if interaction_event(e.kind) && !bot.accepts_interaction(e.guild,e.channel) {return .None}
     if e.kind == "button" && e.name.starts_with("db:p:") {
         if page_click(mut state,e,now_ms) is .Some(page) {return .Some(page.clone())}
@@ -446,7 +494,27 @@ pub fn Client.dispatch_at(bot: Client,mut state: DispatchState,e: Event,now_ms: 
             if free >= state.capacity { return rejected_with(bot,r.failure_handler,e,"capacity","",0) }
         }
         let has_observers = bot.observers.len() > 0u64
-        let result = if r.checked is .Some(handler) {
+        let result = if r.typed is .Some(handler) {
+            let input = if has_observers { bot.notify(e) } else { e.clone() }
+            let ctx = CommandContext {
+                event: input.clone(),
+                command: r.key.clone(),
+                subcommand: input.subcommand.clone(),
+                options: CommandOptions { event: input.clone() },
+                now_ms: now_ms,
+            }
+            match handler(ctx, state.state) {
+                .Ok(answer) => answer.clone(),
+                .Err(err) => return rejected_error(bot,r.failure_handler,e,err),
+            }
+        } else if r.typed_event is .Some(handler) {
+            let input = if has_observers { bot.notify(e) } else { e.clone() }
+            let ctx = EventContext { event: input.clone(), now_ms: now_ms }
+            match handler(ctx, state.state) {
+                .Ok(answer) => answer.clone(),
+                .Err(err) => return rejected_error(bot,r.failure_handler,e,err),
+            }
+        } else if r.checked is .Some(handler) {
             let answer = if has_observers { handler(bot.notify(e)) } else { handler(e) }
             match answer {
                 .Ok(answer) => answer.clone(),

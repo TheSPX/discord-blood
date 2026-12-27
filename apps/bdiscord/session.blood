@@ -44,6 +44,8 @@ pub const RUN_STARTUP_FAILED: str = "startup_failed"
 pub const RUN_TRANSPORT_EXHAUSTED: str = "transport_exhausted"
 /// The launch was cancelled before it ran; never retried.
 pub const RUN_CANCELLED: str = "cancelled"
+/// A cooperative stop request ended the run. Not retryable.
+pub const RUN_STOPPED: str = "stopped"
 /// A fatal Gateway close (4004, 4010-4014: bad token, intents or shard) stopped the run.
 pub const RUN_FATAL: str = "fatal"
 /// The Gateway run completed, but a delivery worker (callbacks or message sending) failed.
@@ -74,6 +76,10 @@ pub struct RunReport {
     pub completion: str = "",
     /// How the last socket was released ([[CLOSE_NONE]], [[CLOSE_ABORTED]], [[CLOSE_REQUESTED]]).
     pub close: str = "none",
+    /// Delivery jobs still queued when a cooperative stop ended the run.
+    pub unfinished_jobs: u64 = 0,
+    /// Acknowledgements still queued when a cooperative stop ended the run.
+    pub unfinished_acks: u64 = 0,
     pub transcript: str = "",
 }
 
@@ -81,7 +87,7 @@ pub struct RunReport {
 /// Whether a run result is worth retrying: a successful run, a fatal Gateway close, invalid
 /// configuration and a cancelled launch are not.
 pub fn RunReport.retryable(r: RunReport) -> bool {
-    !r.ok && !r.fatal && !r.invalid && r.completion != RUN_CANCELLED
+    !r.ok && !r.fatal && !r.invalid && r.completion != RUN_CANCELLED && r.completion != RUN_STOPPED
 }
 
 /// Structured, identifier-free diagnostics for logs and metrics pipelines. Counters and
@@ -96,13 +102,19 @@ pub fn RunReport.diagnostics_json(r: RunReport) -> str {
     out.push(",\"completion\":${json_string(r.completion)}")
     out.push(",\"close\":${json_string(r.close)}")
     out.push(",\"gateway\":{\"connections\":${r.metrics.connections},\"ready\":${r.metrics.ready},\"acks\":${r.metrics.acks},\"resume_sent\":${r.metrics.resume_sent},\"resumed\":${r.metrics.resumed},\"interrupted\":${if r.metrics.interrupted { "true" } else { "false" }},\"recovered\":${if r.metrics.recovered { "true" } else { "false" }},\"recovery_acks\":${r.metrics.recovery_acks}}")
-    out.push(",\"delivery\":{\"acknowledgements_succeeded\":${r.delivery.acknowledgements_succeeded},\"acknowledgements_failed\":${r.delivery.acknowledgements_failed},\"deliveries_succeeded\":${r.delivery.deliveries_succeeded},\"deliveries_failed\":${r.delivery.deliveries_failed},\"rate_limited\":${r.delivery.rate_limited},\"queue_saturated\":${r.delivery.queue_saturated},\"expired_jobs\":${r.delivery.expired_jobs},\"duplicate_interactions\":${r.delivery.duplicate_interactions}}}")
+    out.push(",\"delivery\":{\"acknowledgements_succeeded\":${r.delivery.acknowledgements_succeeded},\"acknowledgements_failed\":${r.delivery.acknowledgements_failed},\"deliveries_succeeded\":${r.delivery.deliveries_succeeded},\"deliveries_failed\":${r.delivery.deliveries_failed},\"rate_limited\":${r.delivery.rate_limited},\"queue_saturated\":${r.delivery.queue_saturated},\"expired_jobs\":${r.delivery.expired_jobs},\"duplicate_interactions\":${r.delivery.duplicate_interactions}}")
+    out.push(",\"unfinished_jobs\":${r.unfinished_jobs},\"unfinished_acks\":${r.unfinished_acks}}")
     out
 }
 
 /// A launch that was cancelled before it ran (for example a cancelled shard start delay).
 pub fn RunReport.cancelled() -> RunReport {
     RunReport { completion: RUN_CANCELLED, transcript: "cancelled before launch\n" }
+}
+
+/// A run ended by a cooperative stop request.
+pub fn RunReport.stopped() -> RunReport {
+    RunReport { completion: RUN_STOPPED, close: CLOSE_REQUESTED, transcript: "stop requested\n" }
 }
 
 /// Raw terminal facts of one gateway run, classified by [[run_completion]].
@@ -112,6 +124,7 @@ pub struct RunSignals {
     pub established: bool = false,
     pub stopping: bool = false,
     pub transport_exhausted: bool = false,
+    pub stopped: bool = false,
 }
 
 /// Builds a run report whose `ok` is derived from its completion outcome.
@@ -126,6 +139,7 @@ pub fn outcome_report(sig: RunSignals, completion: str, fatal_code: u16, transcr
 /// exhaustion; otherwise the time budget elapsed with a usable session and the run completed.
 pub fn run_completion(sig: RunSignals) -> str {
     if sig.fatal { return RUN_FATAL }
+    if sig.stopped { return RUN_STOPPED }
     if !sig.established { return RUN_STARTUP_FAILED }
     if sig.transport_exhausted || sig.stopping { return RUN_TRANSPORT_EXHAUSTED }
     RUN_COMPLETED
@@ -157,6 +171,8 @@ pub fn merge_worker_failure(move outcome: RunReport, workers: WorkerStatus) -> R
         fatal_code: outcome.fatal_code,
         completion: completion,
         close: outcome.close.clone(),
+        unfinished_jobs: outcome.unfinished_jobs,
+        unfinished_acks: outcome.unfinished_acks,
         metrics: outcome.metrics,
         delivery: outcome.delivery,
         transcript: transcript,

@@ -33,6 +33,10 @@ pub struct ClientConfig {
     pub shard_count: u64 = 1u64,
     pub probe_resume: bool = false,
     pub builtins: bool = false,
+    pub token_env: str = "DISCORD_BOT_TOKEN",
+    pub application_id_env: str = "DISCORD_APPLICATION_ID",
+    pub guild_id_env: str = "DISCORD_GUILD_ID",
+    pub shutdown_grace_ms: u64 = 5_000u64,
 }
 
 pub fn ClientConfig.default() -> ClientConfig { ClientConfig {} }
@@ -42,13 +46,9 @@ pub fn ClientConfig.guild_bot() -> ClientConfig {
 }
 
 pub fn ClientConfig.validate(c: ClientConfig) -> Result<(), str> {
-    if c.intents == 0u64 { return .Err("intents must not be zero") }
-    if c.shard_count == 0u64 || c.shard_id >= c.shard_count { return .Err("invalid shard configuration") }
-    if c.interaction_scope is .Some(s) {
-        if !valid_id(s.guild) || !valid_id(s.channel) { return .Err("invalid interaction scope") }
-    }
-    if std.text.char_count(c.prefix) > 32u64 { return .Err("prefix must be at most 32 characters") }
-    .Ok(())
+    let report = ClientConfig.check(c)
+    if report.ok() { return .Ok(()) }
+    .Err(report.first())
 }
 
 pub struct Event {
@@ -194,6 +194,8 @@ pub struct Reply {
     pub followups: Vec<Followup> = [],
     pub edit_original: Option<str> = .None,
     pub delete_original: bool = false,
+    /// Bounded REST actions executed by the delivery worker after the reply/ack.
+    pub actions: Vec<RestAction> = [],
 }
 
 pub fn reply(text: str) -> Reply {
@@ -237,6 +239,12 @@ pub fn Reply.delete_original(mut r: Reply) {
     r.delete_original = true
 }
 
+/// Queues one REST action for the delivery worker. The worker executes it with the run's
+/// shared rate book after a successful acknowledgement (or after a non-interaction send).
+pub fn Reply.action(mut r: Reply, method: str, path: str, body: str) {
+    r.actions.push(RestAction { method: method.clone(), path: path.clone(), body: body.clone() })
+}
+
 pub fn ephemeral(text: str) -> Reply {
     let content = json_string(truncate_chars(text, MAX_MESSAGE_CHARS))
     Reply { data: "{\"content\":$content,\"flags\":64,\"allowed_mentions\":{\"parse\":[]}}" }
@@ -252,6 +260,8 @@ pub struct Route {
     pub cooldown: Cooldown = Cooldown {},
     pub guards: Vec<Guard> = [],
     pub checked: Option<fn(Event) -> Result<Reply,str>> = .None,
+    pub typed: Option<fn(CommandContext, StateStore) -> Result<Reply, CommandError>> = .None,
+    pub typed_event: Option<fn(EventContext, StateStore) -> Result<Reply, CommandError>> = .None,
     pub failure_handler: Option<fn(CommandFailure) -> str> = .None,
     pub kind: str,
     pub key: str,
@@ -269,6 +279,7 @@ pub struct Client {
     pub probe_resume: bool = false,
     pub schedule: Schedule = Schedule {},
     pub failure_handler: Option<fn(CommandFailure) -> str> = .None,
+    pub lifecycle_handler: Option<fn(LifecycleEvent) -> Result<(), str>> = .None,
     pub next_subscription: u64 = 1,
     pub observers: Vec<Observer> = [],
     pub collectors: Vec<Collector> = [],
@@ -278,6 +289,10 @@ pub struct Client {
     pub prefix: str = "!",
     pub routes: Vec<Route> = [],
     pub builtins: bool = false,
+    pub token_env: str = "DISCORD_BOT_TOKEN",
+    pub application_id_env: str = "DISCORD_APPLICATION_ID",
+    pub guild_id_env: str = "DISCORD_GUILD_ID",
+    pub shutdown_grace_ms: u64 = 5_000u64,
 }
 
 pub fn Client.new(config: ClientConfig) -> Client {
@@ -289,6 +304,10 @@ pub fn Client.new(config: ClientConfig) -> Client {
         shard_count: config.shard_count,
         probe_resume: config.probe_resume,
         builtins: config.builtins,
+        token_env: config.token_env.clone(),
+        application_id_env: config.application_id_env.clone(),
+        guild_id_env: config.guild_id_env.clone(),
+        shutdown_grace_ms: config.shutdown_grace_ms,
     }
 }
 

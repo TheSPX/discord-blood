@@ -254,3 +254,60 @@ pub fn bench_attachment_parse(mut b: std.perf.Bencher) -> u64 {
     }
     acc
 }
+
+priv fn bench_typed_handler(ctx: bdiscord.CommandContext, state: bdiscord.StateStore) -> Result<bdiscord.Reply, bdiscord.CommandError> {
+    let name = ctx.options.text("name")?
+    let count = state.increment("bench:${name}", ctx.now_ms, 1u64, 0u64) ?? 0u64
+    .Ok(bdiscord.reply("${name}:${count}"))
+}
+
+pub fn bench_state_get(mut b: std.perf.Bencher) -> u64 {
+    let s = bdiscord.StateStore.new(32u64, 0u64)
+    let _ = s.put("key", "value", 0u64, 0u64)
+    let acc: u64 = 0u64
+    while b.step() {
+        if s.get("key", 0u64) is .Some(v) { acc = acc.wrapping_add(v.len()) }
+    }
+    acc
+}
+
+pub fn bench_state_increment(mut b: std.perf.Bencher) -> u64 {
+    let s = bdiscord.StateStore.new(32u64, 0u64)
+    let acc: u64 = 0u64
+    while b.step() {
+        acc = acc.wrapping_add(s.increment("counter", 0u64, 1u64, 0u64) ?? 0u64)
+    }
+    acc
+}
+
+pub fn bench_typed_dispatch(mut b: std.perf.Bencher) -> u64 {
+    let bot = bdiscord.Client {}
+    bot.command_typed("echo", "Echo", bench_typed_handler)
+    let e = bdiscord.Event { kind:"slash", name:"echo", user_id:"2", guild:"7", keys:["name"], values:["alice"] }
+    let state = bdiscord.DispatchState.new()
+    let acc: u64 = 0u64
+    while b.step() {
+        if bot.dispatch_at(mut state, e, 0u64) is .Some(r) { acc = acc.wrapping_add(r.data.len()) }
+    }
+    acc
+}
+
+pub fn bench_config_check(mut b: std.perf.Bencher) -> u64 {
+    let config = bdiscord.ClientConfig.default()
+    let acc: u64 = 0u64
+    while b.step() {
+        let report = bdiscord.ClientConfig.check(config)
+        acc = acc.wrapping_add(report.issues.len())
+    }
+    acc
+}
+
+pub fn bench_reply_action(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0u64
+    while b.step() {
+        let r = bdiscord.reply("planned")
+        r.action("POST", "/channels/2/messages", "{}")
+        acc = acc.wrapping_add(r.actions.len())
+    }
+    acc
+}

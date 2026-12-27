@@ -1,0 +1,298 @@
+/// Typed command/event contexts, structured command errors and a bounded, lock-protected
+/// in-memory state store. Durable persistence remains application-owned.
+namespace bdiscord;
+
+
+/// One REST action planned by a pure handler. The delivery worker executes it with the run's
+/// shared rate book after a successful acknowledgement (or after a non-interaction send).
+@derive(std.Eq, std.Show)
+pub struct RestAction {
+    pub method: str = "",
+    pub path: str = "",
+    pub body: str = "",
+    pub reason: str = "",
+}
+
+pub const MAX_REST_ACTIONS: u64 = 8u64;
+
+pub fn rest_action_valid(a: RestAction) -> bool {
+    if a.method != "GET" && a.method != "POST" && a.method != "PATCH" && a.method != "PUT" && a.method != "DELETE" { return false }
+    if !a.path.starts_with("/") || a.path.len() > 512u64 { return false }
+    if a.body.len() > 16_384u64 || a.reason.len() > 512u64 { return false }
+    true
+}
+
+/// Structured command error. `message` is safe to show; `detail` is for logs only and is never
+/// copied into a reply.
+@derive(Copy, std.Eq, std.Show)
+pub enum CommandErrorKind { User, Validation, Permission, Guard, Cooldown, Capacity, Internal, Cancelled }
+
+@derive(std.Eq, std.Show)
+pub struct CommandError {
+    pub kind: CommandErrorKind = CommandErrorKind.Internal,
+    pub message: str = "Command unavailable.",
+    pub field: str = "",
+    pub retry_ms: u64 = 0u64,
+    pub detail: str = "",
+}
+
+pub fn CommandError.user(message: str) -> CommandError {
+    CommandError { kind: CommandErrorKind.User, message: message.clone() }
+}
+
+pub fn CommandError.validation(field: str, message: str) -> CommandError {
+    CommandError { kind: CommandErrorKind.Validation, field: field.clone(), message: message.clone() }
+}
+
+pub fn CommandError.permission(message: str) -> CommandError {
+    CommandError { kind: CommandErrorKind.Permission, message: message.clone() }
+}
+
+pub fn CommandError.guard(message: str) -> CommandError {
+    CommandError { kind: CommandErrorKind.Guard, message: message.clone() }
+}
+
+pub fn CommandError.cooldown(retry_ms: u64) -> CommandError {
+    CommandError { kind: CommandErrorKind.Cooldown, message: "Try again in ${retry_ms} ms.", retry_ms: retry_ms }
+}
+
+pub fn CommandError.capacity() -> CommandError {
+    CommandError { kind: CommandErrorKind.Capacity, message: "Busy. Try again shortly." }
+}
+
+pub fn CommandError.internal() -> CommandError {
+    CommandError { kind: CommandErrorKind.Internal, message: "Command unavailable." }
+}
+
+pub fn CommandError.cancelled() -> CommandError {
+    CommandError { kind: CommandErrorKind.Cancelled, message: "Command cancelled." }
+}
+
+pub fn CommandError.with_detail(mut e: CommandError, detail: str) -> CommandError {
+    e.detail = detail.clone()
+    e.clone()
+}
+
+pub fn CommandError.kind_name(e: CommandError) -> str {
+    match e.kind {
+        CommandErrorKind.User => "user",
+        CommandErrorKind.Validation => "validation",
+        CommandErrorKind.Permission => "permission",
+        CommandErrorKind.Guard => "guard",
+        CommandErrorKind.Cooldown => "cooldown",
+        CommandErrorKind.Capacity => "capacity",
+        CommandErrorKind.Internal => "handler",
+        CommandErrorKind.Cancelled => "cancelled",
+    }
+}
+
+pub fn CommandError.to_failure(e: CommandError, command: str) -> CommandFailure {
+    CommandFailure {
+        kind: e.kind_name(),
+        command: command.clone(),
+        detail: e.detail.clone(),
+        retry_ms: e.retry_ms,
+        error: .Some(e.clone()),
+    }
+}
+
+/// Typed accessors over the option values decoded into an `Event`.
+pub struct CommandOptions {
+    pub event: Event,
+}
+
+priv fn option_present(e: Event, key: str) -> bool {
+    if key.len() == 0u64 { return false }
+    for k in e.keys.view_of() { if k == key { return true } }
+    false
+}
+
+pub fn CommandOptions.has(o: CommandOptions, key: str) -> bool { option_present(o.event, key) }
+
+pub fn CommandOptions.raw(o: CommandOptions, key: str) -> Option<str> {
+    if !option_present(o.event, key) { return .None }
+    .Some(o.event.option(key))
+}
+
+pub fn CommandOptions.text(o: CommandOptions, key: str) -> Result<str, CommandError> {
+    if !option_present(o.event, key) { return .Err(CommandError.validation(key, "Missing option: ${key}")) }
+    let value = o.event.option(key)
+    if value.len() == 0u64 { return .Err(CommandError.validation(key, "Option must not be empty: ${key}")) }
+    .Ok(value)
+}
+
+pub fn CommandOptions.optional_text(o: CommandOptions, key: str) -> Option<str> {
+    if !option_present(o.event, key) { return .None }
+    .Some(o.event.option(key))
+}
+
+pub fn CommandOptions.integer(o: CommandOptions, key: str) -> Result<i64, CommandError> {
+    if !option_present(o.event, key) { return .Err(CommandError.validation(key, "Missing option: ${key}")) }
+    let raw = o.event.option(key)
+    let parsed: Result<i64, str> = try {
+        .Ok(std.num.parse_i64(raw)?)
+    } catch {
+        std.Malformed { .. } => .Err("bad"),
+        std.Overflow { .. } => .Err("bad"),
+    }
+    match parsed {
+        .Ok(v) => .Ok(v),
+        .Err(_) => .Err(CommandError.validation(key, "Option must be an integer: ${key}")),
+    }
+}
+
+pub fn CommandOptions.number(o: CommandOptions, key: str) -> Result<f64, CommandError> {
+    if !option_present(o.event, key) { return .Err(CommandError.validation(key, "Missing option: ${key}")) }
+    let raw = o.event.option(key)
+    let parsed: Result<f64, str> = try {
+        .Ok(std.num.parse_f64(raw)?)
+    } catch {
+        std.Malformed { .. } => .Err("bad"),
+    }
+    match parsed {
+        .Ok(v) => .Ok(v),
+        .Err(_) => .Err(CommandError.validation(key, "Option must be a number: ${key}")),
+    }
+}
+
+pub fn CommandOptions.boolean(o: CommandOptions, key: str) -> Result<bool, CommandError> {
+    if !option_present(o.event, key) { return .Err(CommandError.validation(key, "Missing option: ${key}")) }
+    let raw = o.event.option(key)
+    if raw == "true" { return .Ok(true) }
+    if raw == "false" { return .Ok(false) }
+    .Err(CommandError.validation(key, "Option must be a boolean: ${key}"))
+}
+
+pub fn CommandOptions.user(o: CommandOptions, key: str) -> Result<UserRef, CommandError> {
+    if !option_present(o.event, key) { return .Err(CommandError.validation(key, "Missing option: ${key}")) }
+    let raw = o.event.option(key)
+    if !valid_id(raw) { return .Err(CommandError.validation(key, "Option must be a user id: ${key}")) }
+    .Ok(UserRef { id: raw })
+}
+
+pub fn CommandOptions.channel(o: CommandOptions, key: str) -> Result<ChannelRef, CommandError> {
+    if !option_present(o.event, key) { return .Err(CommandError.validation(key, "Missing option: ${key}")) }
+    let raw = o.event.option(key)
+    if !valid_id(raw) { return .Err(CommandError.validation(key, "Option must be a channel id: ${key}")) }
+    .Ok(ChannelRef { id: raw })
+}
+
+pub fn CommandOptions.role(o: CommandOptions, key: str) -> Result<Role, CommandError> {
+    if !option_present(o.event, key) { return .Err(CommandError.validation(key, "Missing option: ${key}")) }
+    let raw = o.event.option(key)
+    if !valid_id(raw) { return .Err(CommandError.validation(key, "Option must be a role id: ${key}")) }
+    .Ok(Role { id: raw, name: "", bits: 0u64, position: "0" })
+}
+
+pub fn CommandOptions.attachment(o: CommandOptions, key: str) -> Result<Attachment, CommandError> {
+    if !option_present(o.event, key) { return .Err(CommandError.validation(key, "Missing option: ${key}")) }
+    let raw = o.event.option(key)
+    if !valid_id(raw) { return .Err(CommandError.validation(key, "Option must be an attachment id: ${key}")) }
+    for a in o.event.attachments_data.view_of() {
+        if a.id == raw { return .Ok(a.clone()) }
+    }
+    .Err(CommandError.validation(key, "Attachment is not resolved: ${key}"))
+}
+
+pub fn CommandOptions.focused(o: CommandOptions) -> Option<str> {
+    if o.event.focused.len() == 0u64 { return .None }
+    .Some(o.event.focused.clone())
+}
+
+/// Typed command context. State is passed separately as `StateStore` because Blood stored
+/// handlers cannot capture services or own a linear handle.
+pub struct CommandContext {
+    pub event: Event,
+    pub command: str = "",
+    pub subcommand: str = "",
+    pub options: CommandOptions,
+    pub now_ms: u64 = 0u64,
+}
+
+/// Typed raw-event context.
+pub struct EventContext {
+    pub event: Event,
+    pub now_ms: u64 = 0u64,
+}
+
+pub fn Event.context(e: Event) -> CommandContext {
+    CommandContext {
+        event: e.clone(),
+        command: e.name.clone(),
+        subcommand: e.subcommand.clone(),
+        options: CommandOptions { event: e.clone() },
+        now_ms: 0u64,
+    }
+}
+
+pub fn Event.event_context(e: Event) -> EventContext {
+    EventContext { event: e.clone(), now_ms: 0u64 }
+}
+
+/// Register a typed raw-event handler. The handler receives the shared `StateStore` by mutable
+/// borrow; it cannot call REST directly, so it returns `Reply.action(...)` plans for the worker.
+pub fn Client.on_event(mut bot: Client, kind: str, key: str, handler: fn(EventContext, StateStore) -> Result<Reply, CommandError>) {
+    bot.routes.push(Route {
+        kind: kind.clone(),
+        key: key.clone(),
+        handle: unavailable_event,
+        typed_event: .Some(handler),
+    })
+}
+
+priv fn unavailable_event(e: Event) -> Reply { Reply {} }
+
+/// Register a typed slash command on a module.
+pub fn CommandModule.command_typed(mut m: CommandModule, spec: SlashBuilder, limit: Cooldown, handler: fn(CommandContext, StateStore) -> Result<Reply, CommandError>) -> Result<(), str> {
+    if limit.ms > 86_400_000u64 || (limit.scope != "user" && limit.scope != "channel" && limit.scope != "guild") {
+        m.invalid = true
+        return .Err("invalid cooldown")
+    }
+    let schema = match spec.build() {
+        .Ok(data) => data,
+        .Err(reason) => { m.invalid = true; return .Err(reason) },
+    }
+    m.routes.push(Route {
+        kind: "slash",
+        key: spec.name.clone(),
+        description: spec.description.clone(),
+        permission: spec.permission,
+        schema: schema,
+        handle: unavailable_event,
+        typed: .Some(handler),
+        cooldown: limit.clone(),
+    })
+    .Ok(())
+}
+
+/// Register a typed slash command directly on a client.
+pub fn Client.slash_typed(mut bot: Client, spec: SlashBuilder, handler: fn(CommandContext, StateStore) -> Result<Reply, CommandError>) -> Result<(), str> {
+    let schema = match spec.build() {
+        .Ok(data) => data,
+        .Err(reason) => return .Err(reason),
+    }
+    for route in bot.routes.view_of() {
+        if route.kind == "slash" && route.key == spec.name { return .Err("duplicate slash command") }
+    }
+    bot.routes.push(Route {
+        kind: "slash",
+        key: spec.name.clone(),
+        description: spec.description.clone(),
+        permission: spec.permission,
+        schema: schema,
+        handle: unavailable_event,
+        typed: .Some(handler),
+    })
+    .Ok(())
+}
+
+/// Register a simple typed slash command with no options.
+pub fn Client.command_typed(mut bot: Client, name: str, description: str, handler: fn(CommandContext, StateStore) -> Result<Reply, CommandError>) {
+    bot.routes.push(Route {
+        kind: "slash",
+        key: name.clone(),
+        description: description.clone(),
+        handle: unavailable_event,
+        typed: .Some(handler),
+    })
+}

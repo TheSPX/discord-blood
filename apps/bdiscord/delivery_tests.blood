@@ -214,6 +214,63 @@ test "deferred expiry near the clock ceiling cannot wrap" {
     assert late_deferral(11+LATE_DEFERRAL_NS,10)
 }
 
+test "planned actions run after acknowledgement through the worker rate book" {
+    let cfg = http.ClientStubConfig.empty()
+    provide {RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.SystemStdio} {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/1/test/callback",204,"")
+        http.ClientStubCtrl.on_post("/api/v10/channels/2/messages",200,"{}")
+        let jobs = std.sync.Channel.new<Delivery>(2)
+        let job = Delivery {
+            path:"/interactions/1/test/callback",
+            body:callback_deferred(),
+            expires:std.sys.Clock.now()+2_800_000_000u64,
+            actions:[RestAction { method:"POST", path:"/channels/2/messages", body:"{\"content\":\"side effect\"}" }],
+        }
+        respond("stub",job,jobs)
+        let pending = std.sync.Channel.into_vec(move jobs)
+        assert pending.len() == 1u64 && http.ClientStubCtrl.request_count() == 1
+        work("stub", pending[0].clone())
+        let m = DeliveryCount.snapshot()
+        assert http.ClientStubCtrl.request_count() == 2
+        assert m.acknowledgements_succeeded == 1u64 && m.deliveries_succeeded == 1u64 && m.deliveries_failed == 0u64
+    }
+}
+
+test "planned actions respect the shared worker rate book" {
+    let cfg = http.ClientStubConfig.empty()
+    provide {RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.SystemStdio} {
+        let now = std.sys.Clock.now()
+        WorkerLimits.record("POST","/channels/2/messages",RestReply {status:429,retry_after_ms:5000},now/1_000_000)
+        let job = Delivery {
+            expires:now+2_800_000_000u64,
+            actions:[RestAction { method:"POST", path:"/channels/2/messages", body:"{}" }],
+        }
+        work("stub", job)
+        let m = DeliveryCount.snapshot()
+        assert http.ClientStubCtrl.request_count() == 0
+        assert m.rate_limited == 1u64 && m.deliveries_failed == 1u64 && m.deliveries_succeeded == 0u64
+    }
+}
+
+test "planned actions never run when acknowledgement fails" {
+    let cfg = http.ClientStubConfig.empty()
+    provide {RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.SystemStdio} {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/1/test/callback",400,"{}")
+        let jobs = std.sync.Channel.new<Delivery>(2)
+        let job = Delivery {
+            path:"/interactions/1/test/callback",
+            body:callback_deferred(),
+            expires:std.sys.Clock.now()+2_800_000_000u64,
+            actions:[RestAction { method:"POST", path:"/channels/2/messages", body:"{}" }],
+        }
+        respond("stub",job,jobs)
+        let pending = std.sync.Channel.into_vec(move jobs)
+        let m = DeliveryCount.snapshot()
+        assert pending.len() == 0u64 && http.ClientStubCtrl.request_count() == 1
+        assert m.acknowledgements_failed == 1u64 && m.deliveries_succeeded == 0u64
+    }
+}
+
 test "busy edit distinguishes a remote 429 from local suppression" {
     let cfg = http.ClientStubConfig.empty()
     provide {RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.SystemStdio} {
@@ -229,5 +286,20 @@ test "busy edit distinguishes a remote 429 from local suppression" {
         assert m.queue_saturated == 1 && m.acknowledgements_succeeded == 1
         assert m.rate_limited == 0 && m.deliveries_failed == 1 && m.deliveries_succeeded == 0
         assert WorkerLimits.wait_ms("PATCH",job.edit,std.sys.Clock.now()/1_000_000) > 0
+    }
+}
+
+test "cooperative stop reports unfinished queued jobs" {
+    let cfg = http.ClientStubConfig.empty()
+    provide {RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.SystemStdio} {
+        let jobs = std.sync.Channel.new<Delivery>(4)
+        assert jobs.try_send(Delivery { path:"/channels/2/messages", body:"{}" }).is_ok()
+        let control = RunControl.new()
+        assert control.stop()
+        deliveries_controlled("stub", jobs, control)
+        let pending = std.sync.Channel.into_vec(move jobs)
+        let unfinished = DeliveryCount.unfinished_snapshot()
+        assert pending.len() == 1u64 && unfinished.jobs == 1u64
+        assert http.ClientStubCtrl.request_count() == 0
     }
 }

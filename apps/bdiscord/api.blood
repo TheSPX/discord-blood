@@ -105,17 +105,32 @@ pub fn Client.start(bot: Client, seconds: u64, register: bool) -> u8 needs {
     std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env,
     std.sys.Stdio, http.HostLookup, http.Client, std.tasks.Tasks
 } {
-    let .Some(token) = bot_token() else {
-        std.sys.Stdio.eprintln("Set DISCORD_BOT_TOKEN")
+    let control = RunControl.new()
+    bot.start_controlled(seconds,register,control)
+}
+
+/// Like [[Client.start]], with a cooperative stop handle. Registration mode does not run the
+/// Gateway and therefore does not consume the stop handle.
+pub fn Client.start_controlled(bot: Client, seconds: u64, register: bool, control: RunControl) -> u8 needs {
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env,
+    std.sys.Stdio, http.HostLookup, http.Client, std.tasks.Tasks
+} {
+    let .Some(token) = std.sys.Env.var_non_empty(bot.token_env) else {
+        std.sys.Stdio.eprintln("Set ${bot.token_env}")
+        return 2
+    }
+    let report = bot.check()
+    if !report.ok() {
+        std.sys.Stdio.eprintln(report.first())
         return 2
     }
     if register {
-        let .Some(app) = std.sys.Env.var_non_empty("DISCORD_APPLICATION_ID") else {
-            std.sys.Stdio.eprintln("Set DISCORD_APPLICATION_ID")
+        let .Some(app) = std.sys.Env.var_non_empty(bot.application_id_env) else {
+            std.sys.Stdio.eprintln("Set ${bot.application_id_env}")
             return 2
         }
-        let .Some(guild) = std.sys.Env.var_non_empty("DISCORD_GUILD_ID") else {
-            std.sys.Stdio.eprintln("Set DISCORD_GUILD_ID")
+        let .Some(guild) = std.sys.Env.var_non_empty(bot.guild_id_env) else {
+            std.sys.Stdio.eprintln("Set ${bot.guild_id_env}")
             return 2
         }
         let api = Rest.new(token)
@@ -124,10 +139,8 @@ pub fn Client.start(bot: Client, seconds: u64, register: bool) -> u8 needs {
             .Err(m) => { std.sys.Stdio.eprintln(m); 1u8 },
         }
     } else {
-        match bot.run(token,seconds) {
-            .Ok(log) => { print_out(log); 0u8 },
-            .Err(m) => { std.sys.Stdio.eprintln(m); 1u8 },
-        }
+        let report = bot.run_controlled(token,seconds,control)
+        if report.ok { print_out(report.transcript); 0u8 } else { std.sys.Stdio.eprintln(report.transcript); 1u8 }
     }
 }
 

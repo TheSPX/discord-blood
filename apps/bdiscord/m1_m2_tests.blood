@@ -1,0 +1,250 @@
+namespace bdiscord;
+
+priv fn typed_echo(ctx: CommandContext, state: StateStore) -> Result<Reply, CommandError> {
+    let name = ctx.options.text("name")?
+    let count = state.increment("echo:${name}", ctx.now_ms, 1u64, 0u64) ?? 0u64
+    .Ok(reply("hello ${name} ${count}"))
+}
+
+priv fn typed_fail(ctx: CommandContext, state: StateStore) -> Result<Reply, CommandError> {
+    let err = CommandError.validation("name", "Name is required.")
+    err.with_detail("private detail")
+    .Err(err)
+}
+
+priv fn typed_event(ctx: EventContext, state: StateStore) -> Result<Reply, CommandError> {
+    let _ = state.increment("events", ctx.now_ms, 1u64, 0u64)
+    .Ok(Reply {})
+}
+
+priv fn typed_action(ctx: CommandContext, state: StateStore) -> Result<Reply, CommandError> {
+    let r = reply("planned")
+    r.action("POST", "/channels/2/messages", "{\"content\":\"side effect\"}")
+    .Ok(r)
+}
+
+priv fn typed_bad_action(ctx: CommandContext, state: StateStore) -> Result<Reply, CommandError> {
+    let r = reply("bad")
+    r.action("TRACE", "not-a-path", "")
+    .Ok(r)
+}
+
+priv fn typed_many(ctx: CommandContext, state: StateStore) -> Result<Reply, CommandError> {
+    let r = reply("many")
+    for i in 0..9u64 { r.action("GET", "/channels/2", "") }
+    .Ok(r)
+}
+
+priv fn plain_ping(e: Event) -> Reply {
+    let _ = e
+    reply("pong")
+}
+
+priv fn capture_failure(f: CommandFailure) -> str {
+    if f.error is .Some(err) {
+        if err.kind is .Validation && err.field == "name" {
+            return "structured:${err.message}"
+        }
+    }
+    "legacy:${f.kind}"
+}
+
+priv fn lifecycle_fail(e: LifecycleEvent) -> Result<(), str> {
+    if e.phase is .Starting { return .Err("startup refused") }
+    .Ok(())
+}
+
+priv fn lifecycle_ok(e: LifecycleEvent) -> Result<(), str> {
+    let _ = e
+    .Ok(())
+}
+
+test "config check reports all issues and preserves validate messages" {
+    let bad = ClientConfig {
+        intents: 0u64,
+        prefix: "123456789012345678901234567890123",
+        shard_id: 2u64,
+        shard_count: 2u64,
+        token_env: "",
+        shutdown_grace_ms: 60_001u64,
+    }
+    let report = ClientConfig.check(bad)
+    assert !report.ok() && report.issues.len() >= 5u64
+    assert report.first() == "intents must not be zero"
+    assert ClientConfig.validate(bad) == .Err("intents must not be zero")
+    assert report.json().contains("intents_zero") && !report.json().contains("DISCORD_BOT_TOKEN")
+    let .Err(try_report) = Client.try_new(bad) else { assert false; return }
+    assert try_report.issues.len() == report.issues.len()
+    let good = ClientConfig { token_env: "MY_TOKEN", application_id_env: "MY_APP", guild_id_env: "MY_GUILD", shutdown_grace_ms: 250u64 }
+    let .Ok(bot) = Client.try_new(good) else { assert false; return }
+    assert bot.token_env == "MY_TOKEN" && bot.application_id_env == "MY_APP" && bot.guild_id_env == "MY_GUILD"
+    assert bot.shutdown_grace_ms == 250u64
+}
+
+test "client check includes command metadata and try_new stays additive" {
+    let bot = Client {}
+    bot.command("ping", "Ping", plain_ping)
+    assert bot.check().ok()
+    let broken = Client {}
+    broken.command("BAD", "Ping", plain_ping)
+    let report = broken.check()
+    assert !report.ok() && report.first() == "invalid command metadata"
+}
+
+test "run control stops once and stopped reports are not retryable" {
+    let control = RunControl.new()
+    assert !control.is_stopping()
+    assert control.stop() && control.is_stopping()
+    assert !control.stop()
+    let report = RunReport.stopped()
+    assert report.completion == RUN_STOPPED && report.close == CLOSE_REQUESTED
+    assert !report.ok && !report.retryable()
+    let sig = RunSignals { established: true, stopped: true }
+    assert run_completion(sig) == RUN_STOPPED
+    let sig2 = RunSignals { fatal: true, stopped: true }
+    assert run_completion(sig2) == RUN_FATAL
+}
+
+test "lifecycle hooks are installed and errors propagate" {
+    let bot = Client {}
+    bot.on_lifecycle(lifecycle_fail)
+    let ev = LifecycleEvent { phase: LifecyclePhase.Starting }
+    assert emit_lifecycle(bot, ev) == .Err("startup refused")
+    let ok = Client {}
+    ok.on_lifecycle(lifecycle_ok)
+    assert emit_lifecycle(ok, LifecycleEvent { phase: LifecyclePhase.Stopped }).is_ok()
+}
+
+test "state store is bounded, expiring and atomic" {
+    let s = StateStore.new(2u64, 100u64)
+    assert s.put("a", "1", 0u64, 0u64)
+    assert s.put("b", "2", 0u64, 0u64)
+    assert !s.put("c", "3", 0u64, 0u64)
+    assert s.get("a", 50u64) == .Some("1")
+    assert s.get("a", 100u64) == .None
+    assert s.prune(100u64) == 2u64
+    assert s.put("c", "3", 100u64, 0u64)
+    assert s.len() == 1u64
+    assert s.put_if_absent("c", "other", 100u64, 0u64) == false
+    assert s.put_if_absent("d", "4", 100u64, 0u64)
+    assert s.take("d", 100u64) == .Some("4")
+    assert s.take("d", 100u64) == .None
+    assert s.increment("xp", 100u64, 5u64, 0u64) == .Some(5u64)
+    assert s.increment("xp", 100u64, 7u64, 0u64) == .Some(12u64)
+    assert s.get("xp", 100u64) == .Some("12")
+    assert s.remove("xp")
+    assert s.get("xp", 100u64) == .None
+    s.clear()
+    assert s.len() == 0u64
+}
+
+test "state store increments are atomic across tasks" {
+    provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+        let s = StateStore.new(8u64, 0u64)
+        let done = scope {
+            let a = fork { for i in 0..100u64 { let _ = s.increment("counter", 0u64, 1u64, 0u64) } }
+            let b = fork { for i in 0..100u64 { let _ = s.increment("counter", 0u64, 1u64, 0u64) } }
+            let c = fork { for i in 0..100u64 { let _ = s.increment("counter", 0u64, 1u64, 0u64) } }
+            let d = fork { for i in 0..100u64 { let _ = s.increment("counter", 0u64, 1u64, 0u64) } }
+            let _ = std.tasks.Task.join(move a)
+            let _ = std.tasks.Task.join(move b)
+            let _ = std.tasks.Task.join(move c)
+            let _ = std.tasks.Task.join(move d)
+            s.get("counter", 0u64) == .Some("400")
+        }
+        assert done
+    }
+}
+
+test "state store claims are atomic across tasks" {
+    provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+        let s = StateStore.new(8u64, 0u64)
+        let wins = StateStore.new(8u64, 0u64)
+        let done = scope {
+            let a = fork { if s.put_if_absent("reward", "claimed", 0u64, 0u64) { let _ = wins.increment("wins", 0u64, 1u64, 0u64) } }
+            let b = fork { if s.put_if_absent("reward", "claimed", 0u64, 0u64) { let _ = wins.increment("wins", 0u64, 1u64, 0u64) } }
+            let c = fork { if s.put_if_absent("reward", "claimed", 0u64, 0u64) { let _ = wins.increment("wins", 0u64, 1u64, 0u64) } }
+            let d = fork { if s.put_if_absent("reward", "claimed", 0u64, 0u64) { let _ = wins.increment("wins", 0u64, 1u64, 0u64) } }
+            let _ = std.tasks.Task.join(move a)
+            let _ = std.tasks.Task.join(move b)
+            let _ = std.tasks.Task.join(move c)
+            let _ = std.tasks.Task.join(move d)
+            wins.get("wins", 0u64) == .Some("1")
+        }
+        assert done
+    }
+}
+
+test "typed option accessors validate missing and wrong values" {
+    let e = Event {
+        keys: ["name", "count", "ratio", "flag", "user", "channel", "role", "file", "focus"],
+        values: ["alice", "42", "1.5", "true", "10", "20", "30", "40", "f"],
+        focused: "focus",
+        attachments_data: [Attachment { id: "40", filename: "a.txt" }],
+    }
+    let o = CommandOptions { event: e }
+    assert o.has("name") && o.raw("name") == .Some("alice")
+    assert o.text("name") == .Ok("alice")
+    assert o.optional_text("missing") == .None
+    assert o.integer("count") == .Ok(42i64)
+    let ratio = o.number("ratio")
+    assert ratio.is_ok()
+    if ratio is .Ok(v) { assert v > 1.4 && v < 1.6 }
+    assert o.boolean("flag") == .Ok(true)
+    assert o.user("user") == .Ok(UserRef { id: "10" })
+    assert o.channel("channel") == .Ok(ChannelRef { id: "20" })
+    let role = o.role("role")
+    assert role.is_ok()
+    if role is .Ok(r) { assert r.id == "30" }
+    assert o.attachment("file") == .Ok(Attachment { id: "40", filename: "a.txt" })
+    assert o.focused() == .Some("focus")
+    let missing = o.text("missing")
+    assert missing.is_err()
+    if missing is .Err(err) {
+        assert err.kind is .Validation && err.field == "missing" && err.message.contains("Missing option")
+    }
+    let bad = CommandOptions { event: Event { keys: ["n"], values: ["nope"] } }
+    let wrong = bad.integer("n")
+    assert wrong.is_err()
+    if wrong is .Err(err) { assert err.field == "n" && err.message.contains("integer") }
+}
+
+test "typed command dispatch shares state and structured errors" {
+    let bot = Client {}
+    bot.on_failure(capture_failure)
+    bot.command_typed("echo", "Echo", typed_echo)
+    bot.command_typed("fail", "Fail", typed_fail)
+    let state = DispatchState.new()
+    let e = Event { kind: "slash", name: "echo", user_id: "2", guild: "7", keys: ["name"], values: ["alice"] }
+    let .Some(first) = bot.dispatch_at(mut state, e, 10u64) else { assert false; return }
+    assert first.data.contains("hello alice 1")
+    let .Some(second) = bot.dispatch_at(mut state, e, 20u64) else { assert false; return }
+    assert second.data.contains("hello alice 2")
+    let .Some(failed) = bot.dispatch_at(mut state, Event { kind: "slash", name: "fail", user_id: "2", guild: "7" }, 30u64) else { assert false; return }
+    assert failed.data.contains("structured:Name is required.")
+    assert !failed.data.contains("private detail")
+}
+
+test "typed event handlers receive shared state" {
+    let bot = Client {}
+    bot.on_event("MESSAGE_CREATE", "", typed_event)
+    let state = DispatchState.new()
+    let e = Event { kind: "MESSAGE_CREATE", name: "", channel: "3", user_id: "4" }
+    let _ = bot.dispatch_at(mut state, e, 1u64)
+    let _ = bot.dispatch_at(mut state, e, 2u64)
+    assert state.state.get("events", 2u64) == .Some("2")
+}
+
+test "reply actions are bounded and validated" {
+    let bot = Client {}
+    bot.command_typed("action", "Action", typed_action)
+    bot.command_typed("bad", "Bad", typed_bad_action)
+    bot.command_typed("many", "Many", typed_many)
+    let state = DispatchState.new()
+    let .Some(ok) = bot.dispatch_at(mut state, Event { kind: "slash", name: "action", user_id: "2", guild: "7" }, 1u64) else { assert false; return }
+    assert ok.actions.len() == 1u64 && ok.actions[0].method == "POST"
+    let .Some(bad) = bot.dispatch_at(mut state, Event { kind: "slash", name: "bad", user_id: "2", guild: "7" }, 2u64) else { assert false; return }
+    assert bad.actions.len() == 0u64 && bad.data.contains("unavailable")
+    let .Some(rejected) = bot.dispatch_at(mut state, Event { kind: "slash", name: "many", user_id: "2", guild: "7" }, 3u64) else { assert false; return }
+    assert rejected.actions.len() == 0u64 && rejected.data.contains("unavailable")
+}
