@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/dblood.png" width="160" alt="Discord Blood"></p>
 
-# Discord Blood · 0.13.1 preview candidate
+# Discord Blood · v0.13.1-preview
 
 [Install in an independent project](../../docs/INSTALL.md) · [Build a command module](../../docs/WORKSHOP.md) · [Example source](../hello/workshop.blood)
 

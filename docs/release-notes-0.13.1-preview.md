@@ -20,10 +20,11 @@ Discord Blood is a Discord SDK and bot CLI written entirely in Blood. Version 0.
 - Repaired mixed UTF-8/CP1252 encoding in six documentation files without changing valid Unicode.
 - Redacted a private test category identifier from current documentation.
 - Updated current version references, installation commands, architecture, performance, compatibility, migration, security and contributing documentation.
-- Redesigned the README for a clean GitHub presentation: centered logo, accurate badges, feature overview, installation, practical Blood example, examples, CLI, documentation navigation, repository layout and concise security limitations. Detailed development reports and historical verification logs remain in the changelog, testing record and release notes.
+- Redesigned the README for a clean GitHub presentation after reviewing the organization of mature SDK repositories: centered logo, accurate badges, concise introduction, feature overview, installation, practical Blood example, examples, CLI, documentation navigation, repository layout and concise security limitations. Detailed development reports and historical verification logs remain in the changelog, testing record and release notes.
+- Organized lengthy historical reports under [docs/history/](history/README.md): the v0.10 roadmap proposal, testing records 0.4–0.12, API verification records 0.7–0.9 and the v0.13.0 live verification record.
+- Improved [SECURITY.md](../SECURITY.md), [CONTRIBUTING.md](../CONTRIBUTING.md), [SUPPORT.md](../SUPPORT.md), issue/PR templates, the documentation issue template and Dependabot configuration.
 - Prepared an improved GitHub repository description and topics in [GITHUB-PRESENTATION.md](GITHUB-PRESENTATION.md); the rendered README was verified through the GitHub Markdown API and reviewed in a browser.
-- Added issue/PR templates, community files, `.gitignore` coverage and Dependabot configuration for GitHub Actions.
-- Updated the CI workflow to Blood 0.0.24 with pinned action commits; billing settings were not changed and GitHub Actions remains blocked by the billing restriction.
+- Updated the CI workflow to Blood 0.0.24 with pinned action commits; no billing settings were changed and GitHub Actions is not currently running for this repository.
 
 ## Compatibility and verification
 
@@ -38,6 +39,6 @@ Discord Blood is a Discord SDK and bot CLI written entirely in Blood. Version 0.
 ## Known limitations
 
 - TLS/crypto remain unaudited; no HTTP interaction signature verification, OAuth2 command permissions or voice/DAVE support.
-- Live Linux networking and GitHub Actions execution remain unverified.
+- Live Linux networking remains unverified; GitHub Actions is not currently running for this repository.
 - Caller-provided log messages and raw payloads are not automatically sanitized or mention-limited.
 - No history rewrite, branch/release deletion, billing change, standalone bot change or v0.14.0 work.

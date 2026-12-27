@@ -8,9 +8,9 @@
 - Autocomplete now evaluates the parent slash command's `Check`s and middleware.
 - `Rest.request_multipart_reason` is new; `Rest.create_sticker` uses it to send `StickerCreate.reason` and rejects CR/LF/boundary injection in sticker multipart fields.
 - `LogRecord.redacted()` redacts additional credential-like keys (`key`, `session`, `bearer`, `signature`, `webhook`, `oauth`, `passwd`, `pwd`, `auth` exact/underscore forms, `authentication`). Caller-provided `message` text remains unsanitized.
-- `RestReply` keeps `std.Show` but redacts `body`; read `reply.body` explicitly when needed.
-- `sanitize_terminal` strips C1/bidi/zero-width/line-separator controls while preserving printable Unicode; CLI output sanitizes API-derived text.
-- `GatewayTransport.Live` removes closed connection slots and rejects untrusted gateway URLs; `Rest.perform` observes every rate-limit attempt; REST path/webhook-token validation is stricter; `Rest.get_cached` skips `/webhooks/` and `/interactions/`; cleared `StateStore` rows are zeroed; `Client.collect` is capped at `MAX_COLLECTORS` (256).
+- `RestReply` keeps `std.Show` but redacts `body` and sanitizes the bucket; read `reply.body` explicitly when needed.
+- `sanitize_terminal` strips C0/C1, bidi, zero-width/format and line-separator controls, and normalizes invalid UTF-8 while preserving printable Unicode; CLI output sanitizes API-derived text.
+- `GatewayTransport.Live` removes closed connection slots and rejects untrusted gateway URLs; `Rest.perform` observes every rate-limit attempt; REST path validation rejects C0/C1 controls and webhook-token validation is stricter; `Rest.get_cached` skips `/webhooks/` and `/interactions/`; cleared `StateStore` rows are zeroed; `Client.collect` is capped at `MAX_COLLECTORS` (256).
 - All 492 v0.13.0-preview tests remain present; 15 new security regression tests bring the suite to 507. No dependency changes.
 
 ## Migrating to 0.13.0 (preview candidate)

@@ -1,4 +1,4 @@
-# Quickstart (0.13.1 preview candidate)
+# Quickstart (v0.13.1-preview)
 
 This guide shows the smallest useful Discord Blood bot and the main 0.13 developer-experience features. Install the package first with [INSTALL.md](INSTALL.md). Blood 0.0.24 is required.
 
@@ -155,9 +155,9 @@ let report = bot.run_controlled(token, 86_400u64, control)
 
 - `StateStore`: 32 entries, 32-byte keys, 128-byte values; in-memory only; durable persistence is application-owned; cleared rows are zeroed.
 - `Client.collect`: at most `MAX_COLLECTORS` (256) collectors per client.
-- `RestReply` Show redacts `body`; read `reply.body` explicitly when needed.
-- Parameterized component routes run module guards and middleware; autocomplete evaluates parent checks and middleware.
-- `sanitize_terminal` strips C0/C1, bidi, zero-width and line/paragraph separator controls while preserving printable Unicode.
+- `RestReply` Show redacts `body` and sanitizes the bucket; read `reply.body` explicitly when needed.
+- Parameterized component routes run module and route guards/middleware and module failure handlers; autocomplete evaluates parent checks and middleware.
+- `sanitize_terminal` strips C0/C1, bidi, zero-width/format and line/paragraph separator controls, and normalizes invalid UTF-8 while preserving printable Unicode.
 - `DispatchState` uses a bounded try-lock; contended dispatch returns `Busy. Try again shortly.` instead of deadlocking. Slow handlers should use `Reply.defer_plan`.
 - No arbitrary background callbacks or forced task termination.
 - No voice/DAVE, OAuth2 command permissions, HTTP interaction signature verification, or TLS/crypto audit.

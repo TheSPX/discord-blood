@@ -2,7 +2,7 @@
 
 Discord Blood is a Blood-native Discord SDK and bot CLI. The 0.13.1 hotfix keeps the 0.13.0 architecture and hardens authorization, input validation, logging and transport boundaries.
 
-Gateway deliveries are routed through `Client.dispatch_at` with a `DispatchState` owned by `StreamState`. Interaction deduplication precedes dispatch. Slash/context routes evaluate permission, route checks, guards, middleware, cooldown and then the handler. Parameterized `ComponentRoute` handlers evaluate permission, route checks, module guards, module middleware, ownership and then the handler. Autocomplete evaluates the parent slash command's permission, guards, checks and middleware before the autocomplete route. The callback and delivery workers remain separate bounded queues. The reminder and task schedulers run after heartbeat processing on an established connection and only attempt non-blocking admission to the message queue. Command list comparison and REST writes run outside the Gateway loop.
+Gateway deliveries are routed through `Client.dispatch_at` with a `DispatchState` owned by `StreamState`. Interaction deduplication precedes dispatch. Slash/context routes evaluate permission, route checks, guards, middleware, cooldown and then the handler. Parameterized `ComponentRoute` handlers evaluate permission, route checks, module guards, module middleware, route guards, route middleware, ownership and then the handler. Autocomplete evaluates the parent slash command's permission, guards, checks and middleware before the autocomplete route. The callback and delivery workers remain separate bounded queues. The reminder and task schedulers run after heartbeat processing on an established connection and only attempt non-blocking admission to the message queue. Command list comparison and REST writes run outside the Gateway loop.
 
 | Module | Responsibility |
 |---|---|
@@ -10,7 +10,7 @@ Gateway deliveries are routed through `Client.dispatch_at` with a `DispatchState
 | `events.blood` | Voice-state and presence event models |
 | `context.blood` | Typed `CommandContext`/`EventContext`, `CommandOptions`, `CommandError`, `Check`, `Middleware`, `ComponentRoute`, `DeferredPlan`, `RestAction` validation |
 | `state.blood` | Fixed-size lock-protected `StateStore` (32 entries, 32-byte keys, 128-byte values); cleared rows are zeroed |
-| `modules.blood` | `CommandModule`, module guards/middleware/failure handlers, cooldowns, dispatch locking, component route matching |
+| `modules.blood` | `CommandModule`, module guards/middleware/failure handlers, route policy preservation, cooldowns, dispatch locking, component route matching |
 | `views.blood` | Owner-bound in-memory pagers held by `DispatchState` |
 | `forms.blood` | Modal schema and submission validation |
 | `listeners.blood` | Observers, typed event references and subscriptions |
@@ -61,7 +61,7 @@ Gateway deliveries are routed through `Client.dispatch_at` with a `DispatchState
 ## Dispatch and authorization
 
 - **Slash/context routes:** permission bitfield, route `Check`s, guards, middleware, cooldown, handler, reply validation. A denied route returns a private error before observers run.
-- **Parameterized component routes:** permission mask, route `Check`s, module guards, module middleware, `owner_param`, handler, reply validation. `Client.mount` copies module guards, middleware and failure handler onto each component route. Custom-id parameters are routing data only; handlers must still verify resource ownership and authorization through server-side lookups.
+- **Parameterized component routes:** permission mask, route `Check`s, module guards, module middleware, route guards, route middleware, `owner_param`, handler, reply validation. `Client.mount` copies module guards, middleware and failure handler onto each component route while preserving route-level guards and middleware after module-level ones. Custom-id parameters are routing data only; handlers must still verify resource ownership and authorization through server-side lookups.
 - **Exact component routes:** `Client.on` / `CommandModule.component` routes use the normal route path; module guards and middleware apply when mounted through a module.
 - **Autocomplete:** parent slash permission, guards, `Check`s and middleware are evaluated before the autocomplete route; cooldown is not consumed by autocomplete.
 - **Pagers:** `db:p:` button clicks are owner/guild/channel/origin/message-bound and handled before module routes, permission checks, cooldowns and observers.
@@ -75,9 +75,9 @@ The rate book uses the latest applicable deadline across the direct route, mappe
 ## Security boundaries
 
 - The bot token is read from the configured environment variable and is sent only in the `Authorization` header and Gateway IDENTIFY/RESUME frames over TLS. It is not written to files or logs by the SDK.
-- Interaction tokens stay in worker job paths in memory; `Delivery` is not printable and `RunReport` diagnostics contain counters only. `RestReply` Show redacts the response body.
+- Interaction tokens stay in worker job paths in memory; `Delivery` is not printable and `RunReport` diagnostics contain counters only. `RestReply` Show redacts the response body and sanitizes the bucket.
 - `LogRecord.redacted()` redacts credential-like field keys; caller-provided `message` text is not automatically sanitized. Raw payload helpers (`Reply.followup_data`, `edit_original_data`, `DeferredPlan.edit_data`, `Rest.request`, etc.) are the caller's responsibility.
-- `sanitize_terminal` strips C0/C1 controls, DEL, bidi controls, zero-width controls and line/paragraph separators while preserving printable Unicode; CLI output sanitizes API-derived text and successful response bodies.
-- REST paths reject traversal, control characters and backslashes; webhook tokens reject path/query characters; `Rest.get_cached` does not cache `/webhooks/` or `/interactions/` paths; `GatewayTransport.Live` rejects non-Discord or non-`wss://` gateway URLs.
+- `sanitize_terminal` strips C0/C1 controls, DEL, bidi controls, zero-width/format controls and line/paragraph separators, and normalizes invalid UTF-8 while preserving printable Unicode; CLI output sanitizes API-derived text and successful response bodies.
+- REST paths reject traversal, C0/C1 control characters and backslashes; webhook tokens reject path/query characters; `Rest.get_cached` does not cache `/webhooks/` or `/interactions/` paths; `GatewayTransport.Live` rejects non-Discord or non-`wss://` gateway URLs.
 - `StateStore` is fixed-size in-memory; collectors are capped at `MAX_COLLECTORS` (256); worker queues, caches, rate books, tasks and deferred plans are bounded.
 - `pkg/tls` is unaudited. There is no HTTP interaction signature verification, OAuth2 command permissions or voice/DAVE support.
