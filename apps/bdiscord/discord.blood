@@ -32,7 +32,7 @@ pub fn api_url(path: str) -> str {
 }
 
 /// One REST reply: the HTTP status, the body read as text and the rate-limit facts of the reply.
-@derive(std.Eq, std.Show)
+@derive(std.Eq)
 pub struct RestReply {
     pub status: u16 = 0u16,
     pub body: str = "",
@@ -46,6 +46,16 @@ pub struct RestReply {
     pub retry_after_ms: u64 = 0u64,
     /// `X-RateLimit-Global` (true for a global rate limit).
     pub global: bool = false,
+}
+
+impl std.Show for RestReply {
+    fn show(x: RestReply, mut s: str) {
+        s.push("RestReply { status: ")
+        s.push("${x.status}")
+        s.push(", body: <redacted>, bucket: ")
+        s.push(x.bucket)
+        s.push(", remaining: ${x.remaining}, reset_after_ms: ${x.reset_after_ms}, retry_after_ms: ${x.retry_after_ms}, global: ${if x.global { "true" } else { "false" }} }")
+    }
 }
 
 /// One REST request: the bot token, the HTTP method (GET, POST, PATCH, PUT or DELETE), the API

@@ -96,3 +96,9 @@ test "security: log redaction covers key session bearer auth and webhook fields"
     for i in 0..8u64 { assert safe.fields[i].1 == "[redacted]" }
     assert safe.fields[8].1 == "safe-author" && safe.fields[9].1 == "ok"
 }
+
+test "security: RestReply Show redacts response body" {
+    let r = RestReply { status: 200u16, body: "{\"token\":\"secret-webhook-token\"}" }
+    let shown = "${r}"
+    assert shown.contains("200") && shown.contains("<redacted>") && !shown.contains("secret-webhook-token")
+}
