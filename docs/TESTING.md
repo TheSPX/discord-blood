@@ -8,13 +8,13 @@ Windows x86-64, Blood 0.0.24, branch `develop/0.12.0` from `c62ad6042b7962c41b99
 | --- | --- |
 | `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: check` |
 | `blood lint apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: 0 lint findings` |
-| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=429 executed=427 passed=429 failed=0 skipped=0 refused=0 cached=2` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=429 executed=429 passed=429 failed=0 skipped=0 refused=0` |
 | `blood bench apps/bdiscord-bench --samples 10 --min-ms 200 --json` | 23 benchmarks, exit 0 |
 | `blood build --dev apps/bdiscord-cli -o bdiscord` | ok |
 | `blood build --dev apps/hello -o showcase` | ok |
 | `./bdiscord.exe --version` | `bdiscord 0.12.0` |
 | `./showcase.exe --demo` | Components V2 panel JSON, exit 0 |
-| Independent Git-package consumer | local Git repo tagged `v0.12.0-preview-candidate`; 6 verified dependencies; check ok; lint exit 0 (upstream advice only, 0 `bdiscord` findings); test 4/4; build ok; run without token exits 2 |
+| Independent Git-package consumer | local Git repo tagged `v0.12.0-preview-candidate`; 6 verified dependencies; check ok; lint `ok: 0 lint findings`; test 4/4; build ok; run without token exits 2 |
 | Management tour | check ok; build ok; offline run exit 0 |
 
 The 393 v0.11.0 baseline tests remain present (0 missing); 36 new tests bring the total to 429. The 23 benchmarks were re-run on Blood 0.0.24; the recorded baseline is in `docs/performance-baseline.json` and `docs/PERFORMANCE.md`, with the 0.11.0 raw baseline preserved as `docs/performance-baseline-0.11.0.json`. `bench_audit_parse` improved from ~1.49 µs / 48 allocations to ~0.26 µs / 7 allocations; dispatch allocations are unchanged and wall-clock deltas are within the documented tolerance.

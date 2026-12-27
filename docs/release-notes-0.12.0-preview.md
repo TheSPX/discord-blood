@@ -76,13 +76,13 @@ Windows x86-64, Blood 0.0.24:
 | --- | --- |
 | `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: check` |
 | `blood lint apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: 0 lint findings` |
-| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=429 executed=427 passed=429 failed=0 skipped=0 refused=0 cached=2` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=429 executed=429 passed=429 failed=0 skipped=0 refused=0` |
 | `blood bench apps/bdiscord-bench --samples 10 --min-ms 200 --json` | 23 benchmarks, exit 0 |
 | `blood build --dev apps/bdiscord-cli -o bdiscord` | ok |
 | `blood build --dev apps/hello -o showcase` | ok |
 | `./bdiscord.exe --version` | `bdiscord 0.12.0` |
 | `./showcase.exe --demo` | Components V2 panel JSON, exit 0 |
-| Independent Git-package consumer | check ok, lint exit 0 (upstream advice only), tests 4/4, build ok, run without token exits 2 |
+| Independent Git-package consumer | 6 verified dependencies, check ok, lint `ok: 0 lint findings`, tests 4/4, build ok, run without token exits 2 |
 | Management tour | check/build/offline run ok |
 
 The 393 v0.11.0 baseline tests remain present (0 missing); 36 new tests bring the total to 429.
