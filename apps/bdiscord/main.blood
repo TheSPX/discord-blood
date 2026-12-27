@@ -307,7 +307,7 @@ pub fn exec_words(words: Vec<str>) -> u8 needs {
                     .Ok(v) => {
                         let name: str = json_str(v, "username")
                         let id: str = json_str(v, "id")
-                        print_out("bot ${name} (id ${id})\n")
+                        print_out("bot ${sanitize_terminal(name)} (id ${id})\n")
                         0u8
                     },
                     .Err(m) => {
@@ -332,7 +332,7 @@ pub fn exec_words(words: Vec<str>) -> u8 needs {
                             let out: str = std.text.with_capacity(256u64)
                             for i in 0u64..items.len() {
                                 let g: std.json.Value = items.get(i).clone()
-                                out.push("${json_str(g, "id")}  ${json_str(g, "name")}\n")
+                                out.push("${json_str(g, "id")}  ${sanitize_terminal(json_str(g, "name"))}\n")
                             }
                             print_out(out)
                             0u8
@@ -367,7 +367,7 @@ pub fn exec_words(words: Vec<str>) -> u8 needs {
                                 for i in 0u64..items.len() {
                                     let c: std.json.Value = items.get(i).clone()
                                     let id: str = json_str(c, "id")
-                                    let name: str = json_str(c, "name")
+                                    let name: str = sanitize_terminal(json_str(c, "name"))
                                     let ty: u64 = parse_u64(json_number(c, "type"))
                                     let parent: str = json_str(c, "parent_id")
                                     out.push("${id}  ${channel_type_word(ty)}  ${name}")
@@ -405,7 +405,7 @@ pub fn exec_words(words: Vec<str>) -> u8 needs {
                 } else {
                     match decode_json(reply.body) {
                         .Ok(v) => {
-                            let name: str = json_str(v, "name")
+                            let name: str = sanitize_terminal(json_str(v, "name"))
                             let ty: u64 = parse_u64(json_number(v, "type"))
                             let guild: str = json_str(v, "guild_id")
                             let parent: str = json_str(v, "parent_id")
@@ -446,7 +446,7 @@ pub fn exec_words(words: Vec<str>) -> u8 needs {
                     match decode_json(reply.body) {
                         .Ok(v) => {
                             let id: str = json_str(v, "id")
-                            let got: str = json_str(v, "name")
+                            let got: str = sanitize_terminal(json_str(v, "name"))
                             print_out("created channel ${got} (id ${id})\n")
                             0u8
                         },
@@ -619,10 +619,10 @@ pub fn exec_words(words: Vec<str>) -> u8 needs {
                             let path: str = "/applications/${app_id}/guilds/${guild}/commands"
                             match rest_call(RestRequest { token: token.clone(), method: "PUT", path: path, body: slash_commands_json() }) {
                                 .Ok(r) => if r.status != 200u16 {
-                                    std.sys.Stdio.eprintln("bdiscord: HTTP ${r.status}: ${r.body}")
+                                    std.sys.Stdio.eprintln("bdiscord: HTTP ${r.status}: ${sanitize_terminal(r.body)}")
                                     1u8
                                 } else {
-                                    print_out("registered ${json_array_len(r.body)} slash commands for guild ${guild} (HTTP ${r.status})\n")
+                                    print_out("registered ${json_array_len(r.body)} slash commands for guild ${sanitize_terminal(guild)} (HTTP ${r.status})\n")
                                     0u8
                                 },
                                 .Err(m) => {
@@ -656,7 +656,7 @@ pub fn exec_words(words: Vec<str>) -> u8 needs {
                             let path: str = "/applications/${app_id}/guilds/${guild}/commands"
                             match rest_call(RestRequest { token: token.clone(), method: "GET", path: path, body: "" }) {
                                 .Ok(r) => if r.status != 200u16 {
-                                    std.sys.Stdio.eprintln("bdiscord: HTTP ${r.status}: ${r.body}")
+                                    std.sys.Stdio.eprintln("bdiscord: HTTP ${r.status}: ${sanitize_terminal(r.body)}")
                                     1u8
                                 } else {
                                     match decode_json(r.body) {
@@ -665,7 +665,7 @@ pub fn exec_words(words: Vec<str>) -> u8 needs {
                                                 let out: str = std.text.with_capacity(256u64)
                                                 for i in 0u64..items.len() {
                                                     let c: std.json.Value = items.get(i).clone()
-                                                    out.push("/${json_str(c, "name")}  -  ${json_str(c, "description")}\n")
+                                                    out.push("/${sanitize_terminal(json_str(c, "name"))}  -  ${sanitize_terminal(json_str(c, "description"))}\n")
                                                 }
                                                 print_out(out)
                                                 0u8
@@ -712,7 +712,7 @@ pub fn exec_words(words: Vec<str>) -> u8 needs {
                                 let out: str = std.text.with_capacity(512u64)
                                 for i in 0u64..items.len() {
                                     let r: std.json.Value = items.get(i).clone()
-                                    out.push("${json_str(r, "id")}  ${json_str(r, "name")}  color ${json_number(r, "color")}\n")
+                                    out.push("${json_str(r, "id")}  ${sanitize_terminal(json_str(r, "name"))}  color ${json_number(r, "color")}\n")
                                 }
                                 print_out(out)
                                 0u8
@@ -748,7 +748,7 @@ pub fn exec_words(words: Vec<str>) -> u8 needs {
                 } else {
                     match decode_json(reply.body) {
                         .Ok(v) => {
-                            print_out("created role ${json_str(v, "name")} (id ${json_str(v, "id")})\n")
+                            print_out("created role ${sanitize_terminal(json_str(v, "name"))} (id ${json_str(v, "id")})\n")
                             0u8
                         },
                         .Err(m) => {
@@ -789,7 +789,7 @@ pub fn exec_words(words: Vec<str>) -> u8 needs {
                 } else {
                     match decode_json(reply.body) {
                         .Ok(v) => {
-                            print_out("renamed channel ${json_str(v, "name")} (id ${json_str(v, "id")})\n")
+                            print_out("renamed channel ${sanitize_terminal(json_str(v, "name"))} (id ${json_str(v, "id")})\n")
                             0u8
                         },
                         .Err(m) => {
@@ -868,7 +868,7 @@ pub fn exec_words(words: Vec<str>) -> u8 needs {
             match slash_dry_run(token, call) {
                 .Ok(body) => write_stdout_or_err("${body}\n", 0u8),
                 .Err(m) => {
-                    std.sys.Stdio.eprintln("bdiscord: ${m}")
+                    std.sys.Stdio.eprintln("bdiscord: ${sanitize_terminal(m)}")
                     1u8
                 },
             }
@@ -886,7 +886,7 @@ priv fn rest_print(call: RestRequest) -> u8 needs { std.sys.Stdio, std.sys.Clock
         } else {
             let out: str = std.text.with_capacity(reply.body.len() + 24u64)
             out.push("HTTP ${reply.status}\n")
-            if reply.body.len() > 0u64 { out.push("${reply.body}\n") }
+            if reply.body.len() > 0u64 { out.push("${sanitize_terminal(reply.body)}\n") }
             print_out(out)
             0u8
         },

@@ -102,3 +102,12 @@ test "security: RestReply Show redacts response body" {
     let shown = "${r}"
     assert shown.contains("200") && shown.contains("<redacted>") && !shown.contains("secret-webhook-token")
 }
+
+test "security: terminal sanitizer strips C1 bidi and zero-width controls" {
+    let s = "a\u{009B}31m b\u{202E} c\u{200B} d\u{2028}e"
+    let out = sanitize_terminal(s)
+    assert !out.contains("\u{009B}") && !out.contains("\u{202E}") && !out.contains("\u{200B}") && !out.contains("\u{2028}")
+    assert out.contains("a?31m") && out.contains("b?") && out.contains("c?") && out.contains("d?e")
+    let normal = "café — 日本語 😀"
+    assert sanitize_terminal(normal) == normal
+}
