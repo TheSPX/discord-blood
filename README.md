@@ -13,7 +13,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-yellow.svg?style=flat-square" alt="License: MIT"></a>
   <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.24"><img src="https://img.shields.io/badge/Blood-0.0.24-blue.svg?style=flat-square" alt="Blood 0.0.24"></a>
   <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-v0.13.1--preview-orange.svg?style=flat-square" alt="Version v0.13.1-preview"></a>
-  <a href="docs/TESTING.md"><img src="https://img.shields.io/badge/native%20tests-506%20passing-brightgreen.svg?style=flat-square" alt="506 native tests passing"></a>
+  <a href="docs/TESTING.md"><img src="https://img.shields.io/badge/native%20tests-507%20passing-brightgreen.svg?style=flat-square" alt="507 native tests passing"></a>
   <a href="docs/TESTING.md"><img src="https://img.shields.io/badge/verified-Windows%20x86--64-lightgrey.svg?style=flat-square" alt="Verified on Windows x86-64"></a>
 </p>
 
@@ -44,7 +44,7 @@ Discord Blood is a Blood-native SDK for building Discord bots and tools. It prov
 | **Guild management** | Channels, threads, forums, roles, members, permissions, overwrites, invites, scheduled events, audit logs, AutoModeration, guild settings, entitlements and subscriptions. |
 | **Runtime** | Bounded worker queues, in-memory `StateStore`, declarative scheduled tasks, structured logging with credential-key redaction, diagnostics and cooperative stop. |
 | **Safety & limits** | Redacted `RestReply` Show output, terminal sanitization, REST path and webhook-token validation, bounded caches/collectors and zeroed cleared state rows. |
-| **Tooling** | `bdiscord` CLI, offline showcase demos, native benchmarks and 506 deterministic Blood-native tests. |
+| **Tooling** | `bdiscord` CLI, offline showcase demos, native benchmarks and 507 deterministic Blood-native tests. |
 
 ## Requirements
 

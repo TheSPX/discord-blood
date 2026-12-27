@@ -4,7 +4,7 @@
 
 ## v0.13.1 hotfix candidate
 
-Security and repository quality hotfix on top of v0.13.0-preview. Fixes S-1 through S-10, preserves all 492 baseline tests and adds 14 security regression tests (506 total). No v0.14.0 work.
+Security and repository quality hotfix on top of v0.13.0-preview. Fixes S-1 through S-10, preserves all 492 baseline tests and adds 15 security regression tests (507 total). No v0.14.0 work.
 
 ## v0.13.0 — Developer Experience & Reliability (preview candidate)
 

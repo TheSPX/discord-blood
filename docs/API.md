@@ -4,11 +4,11 @@
 
 ## Security hardening in 0.13.1
 
-- Module guards, module middleware and module failure handlers apply to parameterized `ComponentRoute` handlers. `ComponentRoute` gained additive `guards`, `middleware` and `failure_handler` fields with defaults.
+- Module guards, module middleware and module failure handlers apply to parameterized `ComponentRoute` handlers; route-level guards and middleware are preserved and run after module-level ones. `ComponentRoute` gained additive `guards`, `middleware` and `failure_handler` fields with defaults.
 - Autocomplete evaluates the parent slash command's `Check`s and middleware before the autocomplete route.
 - `Rest.create_sticker` rejects CR/LF and multipart-boundary injection in name, description and tags; `StickerCreate.reason` is sent through `Rest.request_multipart_reason`.
 - `LogRecord.redacted()` redacts additional credential-like keys (`key`, `session`, `bearer`, `signature`, `webhook`, `oauth`, `passwd`, `pwd`, `auth` exact/underscore forms, `authentication`); caller-provided `message` text remains unsanitized.
-- `RestReply` Show redacts `body`; read `reply.body` explicitly when needed.
+- `RestReply` Show redacts `body` and sanitizes `bucket`; read `reply.body` explicitly when needed.
 - `sanitize_terminal` strips C1, bidi, zero-width and line/paragraph separator controls while preserving printable Unicode; CLI output sanitizes API-derived text and successful response bodies.
 - `GatewayTransport.Live` removes closed connection slots and rejects non-Discord or non-`wss://` gateway URLs.
 - `Rest.perform` observes every rate-limit attempt; REST path validation rejects traversal, control characters and backslashes; webhook tokens reject path/query characters; `Rest.get_cached` does not cache `/webhooks/` or `/interactions/` paths; cleared `StateStore` rows are zeroed; `Client.collect` is capped at `MAX_COLLECTORS` (256).
@@ -740,7 +740,7 @@ Known limitations:
   data on `StreamState.sweep` but keep their entry.
 - `pkg/tls` is unaudited.
 - The WebSocket close handshake is unverified: `http.WsConn.close` returns no status, so a graceful run records only that a 1000 close frame was requested.
-- The current suite passes **506/506** native tests on Windows x86-64 (492 v0.13.0-preview baseline tests preserved + 14 security regression tests). Discord text limits count Unicode characters; explicit byte budgets (`TextForm`/`Event.required_text` input, upload filenames, URLs and truncation) remain bytes.
+- The current suite passes **507/507** native tests on Windows x86-64 (492 v0.13.0-preview baseline tests preserved + 15 security regression tests). Discord text limits count Unicode characters; explicit byte budgets (`TextForm`/`Event.required_text` input, upload filenames, URLs and truncation) remain bytes.
 
 ## 0.7.0 reliability details
 

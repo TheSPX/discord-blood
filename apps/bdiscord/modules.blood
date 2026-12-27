@@ -231,8 +231,10 @@ pub fn Client.mount(mut bot: Client,m: CommandModule) -> Result<(),str> {
         }
         let route = next
         route.owner = m.name.clone()
+        let route_guards = route.guards.clone()
         route.guards = m.guards.clone()
-        route.failure_handler = m.failure_handler
+        for g in route_guards.view_of() { route.guards.push(g) }
+        if route.failure_handler is .None { route.failure_handler = m.failure_handler }
         let route_middleware = route.middleware.clone()
         route.middleware = m.middleware.clone()
         for mw in route_middleware.view_of() { route.middleware.push(mw.clone()) }
@@ -244,9 +246,13 @@ pub fn Client.mount(mut bot: Client,m: CommandModule) -> Result<(),str> {
             if prev.kind == route.kind && prev.pattern == route.pattern { return .Err("duplicate component route") }
         }
         route.owner = m.name.clone()
+        let route_guards = route.guards.clone()
         route.guards = m.guards.clone()
+        for g in route_guards.view_of() { route.guards.push(g) }
+        let route_middleware = route.middleware.clone()
         route.middleware = m.middleware.clone()
-        route.failure_handler = m.failure_handler
+        for mw in route_middleware.view_of() { route.middleware.push(mw.clone()) }
+        if route.failure_handler is .None { route.failure_handler = m.failure_handler }
         staged.component_routes.push(route)
     }
     if staged.commands() is .Err(reason) { return .Err(reason) }

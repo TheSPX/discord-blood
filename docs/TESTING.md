@@ -8,16 +8,16 @@ Windows x86-64, Blood 0.0.24, branch `hotfix/0.13.1-preview` from the published 
 | --- | --- |
 | `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: check` |
 | `blood lint apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: 0 lint findings` |
-| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=506 executed=506 passed=506 failed=0 skipped=0 refused=0` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=507 executed=507 passed=507 failed=0 skipped=0 refused=0` |
 | `blood build --dev apps/bdiscord-cli -o bdiscord` | `ok`; `bdiscord --version` → `bdiscord 0.13.1` |
 | `blood build --dev apps/hello -o showcase` | `ok`; `showcase --demo` exit 0; `showcase --plan 4 2 4` printed four shard rows |
-| Baseline preservation | All 492 v0.13.0-preview tests remain present; 14 new Blood-native security regression tests added |
+| Baseline preservation | All 492 v0.13.0-preview tests remain present; 15 new Blood-native security regression tests added |
 | CI configuration | Workflow updated to Blood 0.0.24 and pinned action commits; GitHub Actions remains blocked by the billing restriction and was not run |
 | README presentation | GitHub GFM render reviewed in a browser at 1280×900; relative links, logo path and external badge URLs checked |
 
-The 14 security regression tests cover: module guards on component routes; module middleware and failure handlers on component routes; autocomplete parent checks; autocomplete parent middleware; sticker multipart CR/LF and boundary injection rejection; sticker audit reason header; structured log redaction for key/session/bearer/auth/webhook fields; `RestReply` Show body redaction; terminal sanitizer C1/bidi/zero-width handling; compacted live transport slot lookup; REST path traversal/control validation; webhook token character validation; `Rest.get_cached` token-path bypass; and bounded collector registration.
+The 15 security regression tests cover: module guards on component routes; module middleware and failure handlers on component routes (including preservation of route-level guards and middleware); autocomplete parent checks; autocomplete parent middleware; sticker multipart CR/LF and boundary injection rejection; sticker audit reason header; structured log redaction for key/session/bearer/auth/webhook fields; `RestReply` Show body redaction and bucket sanitization; terminal sanitizer C1/bidi/zero-width/format handling; compacted live transport slot lookup; REST path traversal/control validation (including C1 controls); webhook token character validation; `Rest.get_cached` token-path bypass; bounded collector registration; and observation of every REST rate-limit attempt.
 
-**Not verified for 0.13.1:** live Discord Gateway/REST/interaction behavior, live Linux networking, GitHub Actions execution, voice/DAVE, OAuth2 command permissions, HTTP interaction signature verification and TLS/crypto audit. The 0.13.0-preview live verification record below remains historical.
+**Not verified for 0.13.1:** live Discord Gateway/REST/interaction behavior, live Linux networking, GitHub Actions execution, voice/DAVE, OAuth2 command permissions, HTTP interaction signature verification and TLS/crypto audit. The 0.13.0-preview live verification record below remains historical; the focused 0.13.1 live verification checklist is prepared in [LIVE-VERIFICATION.md](LIVE-VERIFICATION.md) and requires separate authorization.
 
 ## 0.13.0 preview candidate — authorized live verification (Windows x86-64)
 

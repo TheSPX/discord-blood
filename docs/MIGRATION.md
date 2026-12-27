@@ -4,14 +4,14 @@
 
 0.13.1 is a security and repository quality hotfix on top of 0.13.0-preview. Existing calls keep working; public API changes are additive. Blood 0.0.24 is required.
 
-- `ComponentRoute` gained defaulted `guards`, `middleware` and `failure_handler` fields. `Client.mount` copies module guards, middleware and failure handlers onto parameterized component routes; direct routes keep existing behavior.
+- `ComponentRoute` gained defaulted `guards`, `middleware` and `failure_handler` fields. `Client.mount` copies module guards, middleware and failure handlers onto parameterized component routes, preserving route-level guards and middleware after module-level ones; direct routes keep existing behavior.
 - Autocomplete now evaluates the parent slash command's `Check`s and middleware.
 - `Rest.request_multipart_reason` is new; `Rest.create_sticker` uses it to send `StickerCreate.reason` and rejects CR/LF/boundary injection in sticker multipart fields.
 - `LogRecord.redacted()` redacts additional credential-like keys (`key`, `session`, `bearer`, `signature`, `webhook`, `oauth`, `passwd`, `pwd`, `auth` exact/underscore forms, `authentication`). Caller-provided `message` text remains unsanitized.
 - `RestReply` keeps `std.Show` but redacts `body`; read `reply.body` explicitly when needed.
 - `sanitize_terminal` strips C1/bidi/zero-width/line-separator controls while preserving printable Unicode; CLI output sanitizes API-derived text.
 - `GatewayTransport.Live` removes closed connection slots and rejects untrusted gateway URLs; `Rest.perform` observes every rate-limit attempt; REST path/webhook-token validation is stricter; `Rest.get_cached` skips `/webhooks/` and `/interactions/`; cleared `StateStore` rows are zeroed; `Client.collect` is capped at `MAX_COLLECTORS` (256).
-- All 492 v0.13.0-preview tests remain present; 14 new security regression tests bring the suite to 506. No dependency changes.
+- All 492 v0.13.0-preview tests remain present; 15 new security regression tests bring the suite to 507. No dependency changes.
 
 ## Migrating to 0.13.0 (preview candidate)
 

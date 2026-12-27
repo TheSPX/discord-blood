@@ -53,7 +53,7 @@ impl std.Show for RestReply {
         s.push("RestReply { status: ")
         s.push("${x.status}")
         s.push(", body: <redacted>, bucket: ")
-        s.push(x.bucket)
+        s.push(sanitize_terminal(x.bucket))
         s.push(", remaining: ${x.remaining}, reset_after_ms: ${x.reset_after_ms}, retry_after_ms: ${x.retry_after_ms}, global: ${if x.global { "true" } else { "false" }} }")
     }
 }
@@ -121,12 +121,17 @@ priv fn webhook_token_path(path: str) -> bool {
 }
 
 /// Whether `path` is a safe relative Discord REST path: starts with one `/`, has no `//` or
-/// `..` traversal, and contains no control characters or backslashes.
+/// `..` traversal, and contains no control characters (including UTF-8 C1 controls) or
+/// backslashes.
 priv fn valid_rest_path(path: str) -> bool {
     if !path.starts_with("/") || path.starts_with("//") || path.contains("..") { return false }
     for i in 0..path.len() {
         let c = path.byte(i)
         if c < 0x20u8 || c == 0x7Fu8 || c == '\\' { return false }
+        if c == 0xC2u8 && i + 1u64 < path.len() {
+            let next = path.byte(i + 1u64)
+            if next >= 0x80u8 && next <= 0x9Fu8 { return false }
+        }
     }
     true
 }
@@ -505,12 +510,31 @@ pub fn sanitize_terminal(s: str) -> str {
             } else {
                 ((c & 0x07u8).to_u32() << 18u32) | ((s.byte(i + 1u64) & 0x3Fu8).to_u32() << 12u32) | ((s.byte(i + 2u64) & 0x3Fu8).to_u32() << 6u32) | (s.byte(i + 3u64) & 0x3Fu8).to_u32()
             }
+            let cp_valid: bool = if len == 2u64 {
+                cp >= 0x80u32
+            } else if len == 3u64 {
+                cp >= 0x800u32 && !(cp >= 0xD800u32 && cp <= 0xDFFFu32)
+            } else {
+                cp >= 0x10000u32 && cp <= 0x10FFFFu32
+            }
+            if !cp_valid {
+                out.push("?")
+                i = end
+                continue
+            }
             let unsafe_cp: bool = (cp >= 0x80u32 && cp <= 0x9Fu32) ||
                 (cp >= 0x202Au32 && cp <= 0x202Eu32) ||
-                (cp >= 0x2066u32 && cp <= 0x2069u32) ||
+                (cp >= 0x2060u32 && cp <= 0x2064u32) ||
+                (cp >= 0x2066u32 && cp <= 0x206Fu32) ||
                 cp == 0x200Eu32 || cp == 0x200Fu32 || cp == 0x061Cu32 ||
                 (cp >= 0x200Bu32 && cp <= 0x200Du32) || cp == 0xFEFFu32 ||
-                cp == 0x2028u32 || cp == 0x2029u32
+                cp == 0x2028u32 || cp == 0x2029u32 ||
+                cp == 0x00ADu32 || cp == 0x034Fu32 ||
+                (cp >= 0x180Bu32 && cp <= 0x180Fu32) ||
+                cp == 0x115Fu32 || cp == 0x1160u32 || cp == 0x3164u32 || cp == 0xFFA0u32 ||
+                (cp >= 0xFFF9u32 && cp <= 0xFFFBu32) ||
+                (cp >= 0x1D173u32 && cp <= 0x1D17Au32) ||
+                (cp >= 0xE0000u32 && cp <= 0xE007Fu32)
             if unsafe_cp {
                 out.push("?")
             } else {
