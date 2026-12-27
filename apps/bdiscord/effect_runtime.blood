@@ -83,6 +83,12 @@ pub service HandlerRuntime {
     fn log(level: LogLevel, target: str, message: str, fields: Vec<(str, str)>);
     fn is_cancelled(token: Option<std.tasks.CancelToken>) -> bool;
     fn metrics() -> HandlerMetrics;
+    /// Marks the current worker as executing an `AckStrategy.Immediate` handler. The reference
+    /// runtime refuses mutating REST requests until the immediate callback is confirmed, so an
+    /// immediate handler cannot silently perform protected REST mutations before acknowledgement.
+    fn begin_immediate() { }
+    fn end_immediate() { }
+    fn immediate_active() -> bool { false }
 }
 
 /// Reference runtime layer. The token is captured privately and never returned by `config` or
@@ -90,16 +96,27 @@ pub service HandlerRuntime {
 /// `NotSent` and transport failures return `Ambiguous`; no mutation is retried automatically.
 pub layer HandlerRuntime.Live(token: str, config: RuntimeConfig): HandlerRuntime needs { http.Client, std.sys.Clock, RateLimits, std.Log, std.tasks.Tasks } {
     let metrics_state: std.sync.Shared<std.sync.Mutex<HandlerMetrics>> = std.sync.Shared.new_mutex<HandlerMetrics>(HandlerMetrics {})
+    let immediate_state: std.sync.Shared<std.sync.Mutex<bool>> = std.sync.Shared.new_mutex<bool>(false)
 
     fn config() -> RuntimeConfig { config.clone() }
     fn config_valid() -> bool { RuntimeConfig.validate(config).is_ok() }
 
     fn request(method: str, path: str, body: str) -> RestResult {
+        if immediate_flag(immediate_state) && method != "GET" && method != "HEAD" && method != "OPTIONS" {
+            let blocked = RestResult { outcome: RestOutcome.NotSent, status: 0u16, error: "ack_pending" }
+            record_handler_metric(metrics_state, blocked.outcome)
+            return blocked
+        }
         let result = request_once(token, EffectRestCall { method: method.clone(), path: path.clone(), body: body.clone() })
         record_handler_metric(metrics_state, result.outcome)
         result
     }
     fn request_reason(method: str, path: str, body: str, reason: str) -> RestResult {
+        if immediate_flag(immediate_state) && method != "GET" && method != "HEAD" && method != "OPTIONS" {
+            let blocked = RestResult { outcome: RestOutcome.NotSent, status: 0u16, error: "ack_pending" }
+            record_handler_metric(metrics_state, blocked.outcome)
+            return blocked
+        }
         let result = request_once(token, EffectRestCall { method: method.clone(), path: path.clone(), body: body.clone(), reason: reason.clone() })
         record_handler_metric(metrics_state, result.outcome)
         result
@@ -118,6 +135,19 @@ pub layer HandlerRuntime.Live(token: str, config: RuntimeConfig): HandlerRuntime
     fn metrics() -> HandlerMetrics {
         std.sync.Shared.with_mutex<HandlerMetrics, HandlerMetrics>(metrics_state, |mut m: HandlerMetrics| -> HandlerMetrics { m })
     }
+    fn begin_immediate() {
+        std.sync.Shared.with_mutex<bool, ()>(immediate_state, |mut v: bool| { v = true })
+    }
+    fn end_immediate() {
+        std.sync.Shared.with_mutex<bool, ()>(immediate_state, |mut v: bool| { v = false })
+    }
+    fn immediate_active() -> bool {
+        immediate_flag(immediate_state)
+    }
+}
+
+priv fn immediate_flag(state: std.sync.Shared<std.sync.Mutex<bool>>) -> bool {
+    std.sync.Shared.with_mutex<bool, bool>(state, |mut v: bool| -> bool { v })
 }
 
 priv fn record_handler_metric(state: std.sync.Shared<std.sync.Mutex<HandlerMetrics>>, outcome: RestOutcome) {
@@ -437,7 +467,27 @@ priv fn effect_denial_counter(reason: str) needs { EffectCount } {
 
 priv fn enqueue_effectful(bot: Client, token: str, t: str, d: std.json.Value, app: str, urgent: std.sync.Channel<Delivery>, jobs: std.sync.Channel<Delivery>, effect_jobs: std.sync.Channel<EffectJob>, autocomplete_jobs: std.sync.Channel<EffectJob>, effect_state: std.sync.Shared<std.sync.Mutex<DispatchState>>, config: RuntimeConfig, mut seen: InteractionSeen, mut stream: StreamState) needs { std.sys.Clock, std.sys.Env, RateLimits, DeliveryCount, EffectCount, EffectAckGate, http.Client, std.sys.Stdio } {
     if t != "INTERACTION_CREATE" {
-        enqueue(bot, token, t, d, app, urgent, jobs, mut seen, mut stream)
+        if !bot.effectful_events {
+            enqueue(bot, token, t, d, app, urgent, jobs, mut seen, mut stream)
+            return
+        }
+        let now = std.sys.Clock.now()
+        let now_ms = now / 1_000_000u64
+        let .Some(e) = stream.ingest(t, d, bot.prefix, now_ms) else { return }
+        if t == "READY" || t == "RESUMED" { return }
+        let job = EffectJob {
+            event: e.clone(),
+            route_kind: "event",
+            now_ms: now_ms,
+            deadline_ms: now_ms + config.effect_timeout_ms,
+            ack: AckStrategy.Immediate,
+        }
+        if effect_jobs.try_send(job).is_err() {
+            EffectCount.queue_saturated()
+            DeliveryCount.queue_saturated()
+            return
+        }
+        EffectCount.job_enqueued()
         return
     }
     let now = std.sys.Clock.now()
@@ -708,6 +758,26 @@ priv fn effect_send_result(job: EffectJob, result: Result<Reply, CommandError>, 
     }
 }
 
+priv fn effect_send_event_result(job: EffectJob, result: Result<Reply, CommandError>, jobs: std.sync.Channel<Delivery>) needs { EffectCount, DeliveryCount, std.sys.Clock } {
+    match result {
+        .Ok(r) => {
+            let channel = if valid_id(r.channel) { r.channel.clone() } else { job.event.channel.clone() }
+            if valid_id(channel) && r.data.len() > 0u64 {
+                let now = std.sys.Clock.now()
+                let task = Delivery {
+                    path: "/channels/${channel}/messages",
+                    body: r.data.clone(),
+                    expires: now + 15_000_000_000u64,
+                    actions: r.actions.clone(),
+                }
+                if jobs.try_send(task).is_err() { DeliveryCount.queue_saturated() }
+            }
+            EffectCount.job_completed()
+        },
+        .Err(_) => EffectCount.job_failed(),
+    }
+}
+
 priv fn process_effect_job(job: EffectJob, jobs: std.sync.Channel<Delivery>, urgent: std.sync.Channel<Delivery>, effect_state: std.sync.Shared<std.sync.Mutex<DispatchState>>, control: RunControl) needs { AppHandlers, EffectCount, DeliveryCount, EffectAckGate, HandlerRuntime, std.tasks.Tasks, std.sys.Clock } {
     if job.ack is .Defer || job.ack is .DeferUpdate {
         let ack_status = wait_effect_ack(job.event.id, control)
@@ -731,6 +801,8 @@ priv fn process_effect_job(job: EffectJob, jobs: std.sync.Channel<Delivery>, urg
             return
         }
     }
+    let immediate = job.ack is .Immediate && job.route_kind != "event"
+    if immediate { HandlerRuntime.begin_immediate() }
     let before = HandlerRuntime.metrics()
     let source = std.tasks.CancelSource.new()
     let shared = source.share()
@@ -775,11 +847,13 @@ priv fn process_effect_job(job: EffectJob, jobs: std.sync.Channel<Delivery>, urg
     let _ = std.sync.Channel.into_vec(move result_ch)
     shared.close()
     source.close()
+    if immediate { HandlerRuntime.end_immediate() }
     let after = HandlerRuntime.metrics()
     let unsafe = after.rest_attempts > before.rest_attempts
     if job.ack is .Defer || job.ack is .DeferUpdate { EffectAckGate.clear(job.event.id) }
     if timed_out {
         EffectCount.job_timed_out()
+        if job.route_kind == "event" { return }
         if !unsafe { effect_release_cooldown(effect_state, job.cooldown_key) }
         if job.route_kind == "autocomplete" {
             if urgent.try_send(effect_autocomplete_empty_delivery(job)).is_err() { DeliveryCount.queue_saturated() }
@@ -796,6 +870,7 @@ priv fn process_effect_job(job: EffectJob, jobs: std.sync.Channel<Delivery>, urg
     }
     if cancelled {
         EffectCount.job_cancelled()
+        if job.route_kind == "event" { return }
         if !unsafe { effect_release_cooldown(effect_state, job.cooldown_key) }
         if job.route_kind == "autocomplete" {
             if urgent.try_send(effect_autocomplete_empty_delivery(job)).is_err() { DeliveryCount.queue_saturated() }
@@ -805,6 +880,13 @@ priv fn process_effect_job(job: EffectJob, jobs: std.sync.Channel<Delivery>, urg
                 if urgent.try_send(task).is_err() { DeliveryCount.queue_saturated() }
             }
             EffectCount.ack_immediate()
+        }
+        return
+    }
+    if job.route_kind == "event" {
+        match outcome {
+            .Some(result) => effect_send_event_result(job, result, jobs),
+            .None => EffectCount.job_failed(),
         }
         return
     }
