@@ -1,3 +1,17 @@
+# Discord Blood Roadmap
+
+## v0.13.0 — Developer Experience & Reliability (preview candidate)
+
+**Status:** M0–M6 implemented; M7 documentation and M8 offline reliability verification in progress. Live 60-minute soak is **not run** and requires separate authorization. No push, publication, billing change, reference bot, or v0.14.0 work.
+
+- **M0–M2:** compatibility guardrails, configuration/lifecycle, cooperative stop, typed contexts, bounded `StateStore`, structured command errors, REST action plans.
+- **M3–M4:** composable checks/middleware, module lifecycle hooks, cooldown management, parameterized component routes with server-side ownership/authorization, acknowledgement-first `DeferredPlan`.
+- **M5–M6:** bounded declarative `TaskSpec` scheduler, cooperative cancellation, timeout/saturation metrics, structured logging with field redaction, diagnostics.
+- **M7–M8:** installation/quickstart/API/migration docs, small offline SDK example, meaningful regression tests, fresh consumer/build/package/benchmark verification, live soak checklist.
+- **Scope:** universal Discord SDK; no product-specific reference bot. A standalone general-purpose bot demonstration is deferred until separate approval.
+- **Known limits:** no arbitrary background callbacks or forced termination; `StateStore` is fixed-size in-memory; caller-provided log messages are not auto-sanitized; worker delivery logs remain stderr/counters; live soak pending.
+
+---
 # Discord Blood Roadmap â€” v0.12.1 Gateway Reliability Hotfix
 
 **Status:** `v0.12.0-preview` published at `b41192a395d3c021d53d526b97250522f778d5b1` (435 passing native tests); `v0.12.1-preview` hotfix published as a GitHub pre-release from branch `hotfix/0.12.1`.

@@ -64,14 +64,15 @@ Blood 0.0.24 function pointers are neither `Shareable` nor `Portable`; they cann
 
 - `LogLevel` (`Off`, `Error`, `Warn`, `Info`, `Debug`, `Trace`), `LogRecord`, `Logger`, `Client.on_log`, `Client.log`.
 - Default `ClientConfig.log_level` is `Off`; disabled logging is a fast path.
-- `LogRecord.redacted()` replaces values for credential-like field keys (`token`, `secret`, `authorization`, `password`, `cookie`, `url`, `credential`) before a sink sees them. SDK-emitted messages never include tokens.
+- `LogRecord.redacted()` replaces values for credential-like field keys (`token`, `secret`, `authorization`, `password`, `cookie`, `url`, `credential`) before a sink sees them. **Caller-provided `message` text is not automatically sanitized**; keep secrets out of `message`. SDK-emitted messages never include tokens.
 - `Client.describe()` and `Client.diagnostics()` expose identifier-free static configuration/counts; live run counters remain in `RunReport.diagnostics_json`.
 - Structured logs are emitted for Gateway lifecycle and command rejections. Worker delivery diagnostics remain the existing bounded counters and stderr messages because function-pointer sinks cannot cross the worker queues.
 
 ## Verification
 
-- `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello`
-- `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench`
-- `blood lint apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench`
-- `blood bench apps/bdiscord-bench`
-- Fresh consumer install from the candidate tag before release.
+- `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` — 492/492 passing at the M7/M8 offline checkpoint (485 checkpoint tests preserved + 7 new).
+- `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` — ok.
+- `blood lint apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` — 0 findings.
+- `blood bench apps/bdiscord-bench` — 35 benchmarks; see [PERFORMANCE.md](PERFORMANCE.md).
+- Fresh consumer install from the local candidate tag, both builds, package integrity and example checks are recorded in [TESTING.md](TESTING.md).
+- Live 60-minute soak is **not run**; see [LIVE-VERIFICATION.md](LIVE-VERIFICATION.md) and obtain separate approval first.

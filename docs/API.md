@@ -1,6 +1,85 @@
-# API reference (0.12.1 preview candidate)
+# API reference (0.13.0 preview candidate)
 
-> **Packaging note (0.12.0):** the SDK is the `bdiscord` library package in `apps/bdiscord`; the `bdiscord` executable is built from the separate `apps/bdiscord-cli` package. Independent projects install the library with `blood pkg add github:ayoubboto/discord-blood@v0.12.0-preview --path apps/bdiscord`; see [Installation](INSTALL.md). The public `bdiscord` namespace and API are additive from 0.11.0. Blood 0.0.24 is required.
+> **Packaging note:** the SDK is the `bdiscord` library package in `apps/bdiscord`; the `bdiscord` executable is built from the separate `apps/bdiscord-cli` package. Independent projects install the library with `blood pkg add github:ayoubboto/discord-blood@v0.13.0-preview --path apps/bdiscord`; see [Installation](INSTALL.md). The public `bdiscord` namespace and API are additive from 0.12.1. Blood 0.0.24 is required. See [QUICKSTART.md](QUICKSTART.md) for runnable examples.
+
+## Framework additions in 0.13
+
+All additions are additive; existing 0.12.1 calls keep working. New public struct fields have defaults.
+
+### Configuration, lifecycle and graceful stop
+
+| API | Usage |
+| --- | --- |
+| `ConfigIssue`, `ConfigReport` (`ok`, `first`, `json`) | Structured configuration validation; `ClientConfig.check` and `Client.check` report all issues at once. |
+| `ClientConfig.check`, `Client.check`, `Client.try_new` | Validate before connecting; `Client.new` remains infallible. |
+| `ClientConfig.token_env`, `application_id_env`, `guild_id_env`, `shutdown_grace_ms`, `log_level` | Additive configuration fields with defaults. |
+| `RunControl` (`new`, `stop`, `is_stopping`) | Cooperative stop handle; `Client.run_controlled`, `Client.run_report_controlled`, `Client.start_controlled`. |
+| `LifecyclePhase`, `LifecycleEvent`, `Client.on_lifecycle`, `emit_lifecycle` | Synchronous lifecycle notifications (`Starting`, `Ready`, `Resumed`, `Stopping`, `Stopped`, `Failed`). |
+| `RUN_STOPPED`, `RunReport.stopped`, `RunSignals.stopped` | Cooperative stop classification; stopped runs are not retryable. |
+| `RunReport.unfinished_jobs`, `RunReport.unfinished_acks`, `UnfinishedWork` | Remaining queued work after cooperative stop or worker failure; preserved by `merge_worker_failure`. |
+
+### Typed contexts, options, errors and bounded state
+
+| API | Usage |
+| --- | --- |
+| `StateStore` (`new`, `get`, `put`, `put_if_absent`, `take`, `increment`, `remove`, `prune`, `clear`, `len`, `cap`, `ttl_ms`) | Bounded, lock-protected in-memory state: 32 entries, 32-byte keys, 128-byte values. Atomic read-modify-write helpers. Not durable. |
+| `CommandErrorKind`, `CommandError` (`user`, `validation`, `permission`, `guard`, `cooldown`, `capacity`, `internal`, `cancelled`, `with_detail`, `to_failure`) | Structured command errors; `detail` is logs-only and never copied into a reply. |
+| `CommandFailure.error` | Structured error available to failure handlers; `.None` for legacy string handlers. |
+| `CommandOptions` (`text`, `optional_text`, `integer`, `number`, `boolean`, `user`, `channel`, `role`, `attachment`, `focused`, `has`, `raw`) | Typed option accessors with field-specific validation errors. |
+| `CommandContext`, `EventContext`, `Event.context`, `Event.event_context` | Typed handler contexts; state is passed explicitly as `StateStore`. |
+| `Client.on_event`, `Client.command_typed`, `Client.slash_typed`, `CommandModule.command_typed` | Typed raw-event and slash-command registration. |
+| `RestAction`, `MAX_REST_ACTIONS`, `Reply.action`, `Reply.actions` | Bounded REST action plans (max 8) executed by the worker with the shared rate book. |
+
+### Middleware, checks, module lifecycle and cooldowns
+
+| API | Usage |
+| --- | --- |
+| `Check` (`permission_all`, `permission_any`, `guild_only`, `dm_only`, `custom`, `evaluate`) | Composable checks evaluated before guards/middleware/cooldown. |
+| `Middleware` (`name`, `run`) | Pure middleware receiving `CommandContext` and `StateStore`. |
+| `CommandPolicy` (`cooldown`, `checks`, `middleware`) | Route-level policy applied with `CommandModule.policy`. |
+| `CommandModule.middleware`, `CommandModule.policy` | Module-wide middleware and per-command policy. |
+| `ModulePhase`, `ModuleEvent`, `ModuleHooks`, `CommandModule.on_load`, `CommandModule.on_unload` | Synchronous module lifecycle hooks; load failure aborts mount/replace; unload failure keeps the module mounted. |
+| `CooldownKey`, `DispatchState.cooldown_remaining`, `reset_cooldown`, `clear_cooldowns` | Cooldown introspection and reset. |
+
+### Component routing and deferred plans
+
+| API | Usage |
+| --- | --- |
+| `ComponentRoute` (`new`, `owner_param`, `require_permission`, `check`) | Parameterized persistent component route. Patterns use `:` segments, `{name}` captures and a final `*` remainder. |
+| `ComponentContext` (`param`, `required_param`, `owner_matches`) | Typed component context; parameters are routing data only. |
+| `CommandModule.component_route`, `Client.component_route`, `Client.component_routes` | Register parameterized routes; exact routes still use `Client.on`/`CommandModule.component`. |
+| `DeferredPlan` (`new`, `edit`, `edit_data`, `followup`, `followup_ephemeral`, `action`, `delete`) | Bounded acknowledgement-first plan: edit/delete original, follow-ups and REST actions. |
+| `Reply.defer_plan`, `Reply.defer_update_plan` | Acknowledge first; worker applies the plan only after successful acknowledgement. No duplicate acknowledgement. |
+
+### Scheduled tasks
+
+| API | Usage |
+| --- | --- |
+| `TaskSpec` (`new`, `action`, `initial_delay`, `max_runs`, `catch_up`, `timeout`) | Bounded declarative scheduled task: max 32 tasks/client, max 8 REST actions/task. |
+| `TaskScheduler` (`new`, `add`, `cancel`, `infos`, `tick`), `TaskState`, `TaskInfo` | Non-blocking scheduler; `tick` only uses `try_send` into the bounded delivery queue. |
+| `TaskTick`, `TaskMetrics` | Due/enqueued/skipped/saturated/cancelled/finished/timed_out counters. |
+| `Client.task`, `Client.cancel_task`, `Client.tasks` | Register, cancel and inspect tasks. Cancellation is cooperative; `RunControl` stops scheduling at shutdown. |
+| `RunReport.tasks` | Task metrics included in `diagnostics_json`. |
+
+### Structured logging and diagnostics
+
+| API | Usage |
+| --- | --- |
+| `LogLevel` (`Off`, `Error`, `Warn`, `Info`, `Debug`, `Trace`; `rank`, `name`, `allows`) | Level filtering; default client level is `Off`. |
+| `LogRecord` (`redacted`, `json`) | Structured record; `redacted` replaces values for credential-like field keys. Caller-provided `message` text is not automatically sanitized. |
+| `Logger` (`new`, `sink`, `log`) | Filtering logger with optional sink; `log` returns whether the record was emitted. |
+| `Client.on_log`, `Client.log` | Client sink and level-filtered logging. |
+| `Client.describe`, `Diagnostics`, `Diagnostics.json`, `Client.diagnostics` | Identifier-free static summaries; live run counters remain in `RunReport.diagnostics_json`. |
+
+### Known 0.13 limitations
+
+- Function pointers are not `Shareable`/`Portable` in Blood 0.0.24: no arbitrary background callbacks and no function-pointer deferred callbacks. Use `TaskSpec` and `DeferredPlan`.
+- Cancellation is cooperative; forced termination is not supported.
+- `StateStore` is fixed-size and in-memory; durable persistence is application-owned.
+- `DispatchState` uses a bounded try-lock; contended dispatch returns a busy reply. Slow handlers should use `Reply.defer_plan`.
+- Structured logs cover Gateway lifecycle and command rejections; worker delivery diagnostics remain bounded counters/stderr.
+- Caller-provided log messages are not auto-sanitized; keep secrets out of `message`.
+- Live soak verification is separate and requires explicit authorization; see [LIVE-VERIFICATION.md](LIVE-VERIFICATION.md).
 
 ## Framework additions in 0.12
 

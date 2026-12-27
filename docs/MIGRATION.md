@@ -1,3 +1,19 @@
+# Migrating to 0.13.0 (preview candidate)
+
+0.13.0 is additive for 0.12.1 applications. Existing calls keep working; new public struct fields have defaults. Blood 0.0.24 is required.
+
+- **Configuration/lifecycle:** `ClientConfig` gained `token_env`, `application_id_env`, `guild_id_env`, `shutdown_grace_ms` and `log_level` with defaults. `Client` gained matching fields, `lifecycle_handler`, `log_handler`, `component_routes`, `module_hooks` and `task_scheduler` with defaults. `ClientConfig.check`, `Client.check`, `Client.try_new`, `RunControl`, `LifecycleEvent`, `Client.on_lifecycle`, `Client.run_controlled`, `Client.run_report_controlled` and `Client.start_controlled` are new. `Client.new`, `ClientConfig.validate` and `Client.start` remain source-compatible.
+- **Typed contexts:** `CommandContext`, `EventContext`, `CommandOptions`, `CommandError`, `CommandErrorKind`, `StateStore`, `Client.on_event`, `Client.command_typed`, `Client.slash_typed` and `CommandModule.command_typed` are new. `CommandFailure` gained `error` with a default. Typed handlers receive `StateStore` explicitly because Blood 0.0.24 stored handlers cannot capture services.
+- **Bounded state:** `StateStore` is fixed-size in-memory state: 32 entries, 32-byte keys, 128-byte values. It is not durable; keep durable persistence in the application.
+- **Middleware/checks/modules:** `Check`, `Middleware`, `CommandPolicy`, `CommandModule.middleware`, `CommandModule.policy`, `CommandModule.on_load`, `CommandModule.on_unload`, `ModuleEvent`, `ModulePhase`, `ModuleHooks`, `CooldownKey` and `DispatchState.cooldown_remaining`/`reset_cooldown`/`clear_cooldowns` are new. `Route` gained `checks` and `middleware` with defaults.
+- **Components:** `ComponentRoute`, `ComponentContext`, `CommandModule.component_route` and `Client.component_route` are new. Ownership, permission masks and checks are enforced server-side; custom-id parameters are routing data only.
+- **Deferred work:** `DeferredPlan` and `Reply.defer_plan`/`defer_update_plan` are new. Blood 0.0.24 function pointers are not `Portable` across worker queues, so deferred work is a bounded declarative plan, not an arbitrary callback. The worker acknowledges first and applies the plan only after successful acknowledgement.
+- **Scheduled tasks:** `TaskSpec`, `TaskScheduler`, `TaskTick`, `TaskMetrics`, `TaskInfo`, `Client.task`, `Client.cancel_task` and `Client.tasks` are new. Tasks are bounded declarative REST actions (32 tasks/client, 8 actions/task), ticked non-blockingly in the Gateway loop. Cancellation is cooperative; forced termination is not supported.
+- **Logging/diagnostics:** `LogLevel`, `LogRecord`, `Logger`, `Client.on_log`, `Client.log`, `Client.describe`, `Diagnostics` and `Client.diagnostics` are new. `RunReport` gained `tasks`, `unfinished_jobs` and `unfinished_acks` with defaults; `diagnostics_json` adds `tasks` and unfinished counters while preserving existing keys. `LogRecord.redacted` redacts credential-like field keys; caller-provided `message` text is not automatically sanitized.
+- **Dispatch locking:** `DispatchState` uses a bounded try-lock; contended dispatch returns a busy reply instead of deadlocking. Slow handlers should use `Reply.defer_plan`.
+- **Tests/benchmarks:** 485 baseline tests from the M5–M6 checkpoint remain present; M7/M8 adds meaningful regression tests. Benchmarks are recorded in `docs/performance-baseline-0.13.0-m6.json` and `docs/PERFORMANCE.md`.
+- **Not included:** no reference bot, no voice/DAVE, no OAuth2 command permissions, no HTTP interaction signature verification, no TLS/crypto audit, and no live soak verification without separate authorization.
+
 # Migrating to 0.12.1 (preview hotfix)
 
 0.12.1 is a focused Gateway reliability hotfix and is source-compatible with 0.12.0.

@@ -1,6 +1,6 @@
 # Discord Blood SDK
 
-**0.12.1 preview candidate** Â· [Install](INSTALL.md) Â· [Start here](../README.md) Â· [API](API.md) Â· [Roadmap](ROADMAP.md) Â· [Upgrade](MIGRATION.md) Â· [Internals](ARCHITECTURE.md) Â· [Tests](TESTING.md)
+**0.13.0 preview candidate** — [Install](INSTALL.md) — [Quickstart](QUICKSTART.md) — [API](API.md) — [Compatibility](COMPATIBILITY.md) — [Roadmap](ROADMAP.md) — [Upgrade](MIGRATION.md) — [Tests](TESTING.md) — [Live verification checklist](LIVE-VERIFICATION.md)
 
 [New in 0.9 Â· Studio and recovery](STUDIO.md)
 
@@ -9,6 +9,9 @@
 | Goal | Guide |
 | --- | --- |
 | Install the SDK in an independent project | [Installation](INSTALL.md) |
+| Learn the 0.13.0 SDK features | [Quickstart](QUICKSTART.md) |
+| Try the 0.13.0 features offline | [Developer-experience tour](../examples/dx-tour/main.blood) |
+| Review live soak requirements | [Live verification checklist](LIVE-VERIFICATION.md) |
 | Try a complete bot without credentials | [Community notice board](WORKSHOP.md) |
 | Read the implementation | [Workshop source](../apps/hello/workshop.blood) |
 | Add commands and handlers | [Client package](../apps/bdiscord/README.md) |
