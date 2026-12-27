@@ -38,6 +38,64 @@ pub fn Rest.request_multipart_reason(mut api: Rest, method: str, path: str, body
     api.perform(method,path,body,multipart,reason)
 }
 
+/// Like [[Rest.request]], but consults and updates the shared [[RateLimits]] service in addition
+/// to this client's local book. Use [[RateLimits.Shared]] around preflight and runtime calls to
+/// coordinate them without holding a lock across HTTP.
+pub fn Rest.request_shared(mut api: Rest, method: str, path: str, body: str) -> Result<RestReply,str> needs { http.Client, std.sys.Clock, RateLimits } {
+    api.perform_shared(method,path,body,[],.None)
+}
+
+/// Like [[Rest.request_reason]], using the shared [[RateLimits]] service.
+pub fn Rest.request_reason_shared(mut api: Rest, method: str, path: str, body: str, reason: Option<str>) -> Result<RestReply,str> needs { http.Client, std.sys.Clock, RateLimits } {
+    api.perform_shared(method,path,body,[],reason)
+}
+
+/// Like [[Rest.request_multipart]], using the shared [[RateLimits]] service.
+pub fn Rest.request_multipart_shared(mut api: Rest, method: str, path: str, body: str, multipart: Vec<u8>) -> Result<RestReply,str> needs { http.Client, std.sys.Clock, RateLimits } {
+    api.perform_shared(method,path,body,multipart,.None)
+}
+
+/// Like [[Rest.request_multipart_reason]], using the shared [[RateLimits]] service.
+pub fn Rest.request_multipart_reason_shared(mut api: Rest, method: str, path: str, body: str, multipart: Vec<u8>, reason: Option<str>) -> Result<RestReply,str> needs { http.Client, std.sys.Clock, RateLimits } {
+    api.perform_shared(method,path,body,multipart,reason)
+}
+
+priv fn Rest.perform_shared(mut api: Rest,method: str,path: str,body: str,multipart: Vec<u8>,reason: Option<str>) -> Result<RestReply,str> needs { http.Client,std.sys.Clock,RateLimits } {
+    if api.token.len() == 0 && !webhook_token_path(path) { return .Err("missing bot token") }
+    let now = std.sys.Clock.now() / 1_000_000
+    let shared_wait = RateLimits.wait(method,path,now)
+    let local_wait = api.limits.wait_ms(method,path,now)
+    let wait = if shared_wait > local_wait { shared_wait } else { local_wait }
+    if wait > MAX_RATE_WAIT_MS {
+        let global = api.limits.global_waiting(now) || RateLimits.global_waiting(path,now)
+        return .Ok(RestReply {status:429,retry_after_ms:wait,global:global})
+    }
+    if wait > 0 { std.time.sleep(std.time.millis(wait.to_i64())) }
+    if method != "GET" && method != "HEAD" { api.clear_cache() }
+    let reason_text = match reason {
+        .Some(v) => v.clone(),
+        .None => "",
+    }
+    let attempt: u64 = 0u64
+    while attempt <= MAX_RATE_RETRIES {
+        let response = rest_attempt(RestRequest { method: method.clone(), path: path.clone(), token: api.token.clone(), body: body.clone(), multipart: multipart.clone(), reason: reason_text.clone() })
+        match response {
+            .Ok(reply) => {
+                let observed = std.sys.Clock.now() / 1_000_000
+                RateLimits.observe(method,path,reply,observed)
+                api.limits.observe(method,path,reply,observed)
+                if reply.status != 429u16 || attempt >= MAX_RATE_RETRIES { return .Ok(reply) }
+                let wait_ms = rate_limit_wait_ms(reply)
+                if wait_ms > MAX_RATE_WAIT_MS { return .Ok(reply) }
+                if wait_ms > 0u64 { std.time.sleep(std.time.millis(wait_ms.to_i64())) }
+                attempt += 1u64
+            },
+            .Err(m) => return .Err(m),
+        }
+    }
+    .Err("rate limited")
+}
+
 priv fn Rest.perform(mut api: Rest,method: str,path: str,body: str,multipart: Vec<u8>,reason: Option<str>) -> Result<RestReply,str> needs { http.Client,std.sys.Clock } {
     if api.token.len() == 0 && !webhook_token_path(path) { return .Err("missing bot token") }
     let wait = api.limits.wait_ms(method,path,std.sys.Clock.now() / 1_000_000)

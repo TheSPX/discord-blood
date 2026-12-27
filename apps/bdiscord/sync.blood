@@ -108,11 +108,11 @@ priv fn valid_remote_options(node: std.json.Value,depth: u64) -> bool {
     true
 }
 
-priv fn sync_at_mode(bot: Client,mut api: Rest,path: str,mode: SyncMode,apply: bool) -> Result<SyncReport,str> needs {http.Client,std.sys.Clock} {
+priv fn sync_at_mode_impl(bot: Client,mut api: Rest,path: str,mode: SyncMode,apply: bool) -> Result<SyncReport,str> needs {http.Client,std.sys.Clock,RateLimits} {
     let .Ok(body) = bot.commands() else {return .Err("invalid local commands")}
     let .Ok(v) = decode_json(body) else {return .Err("invalid local schema")}
     let .List {items: specs} = v else {return .Err("invalid local list")}
-    let .Ok(response) = api.request("GET",path,"") else {return .Err("failed to read guild commands")}
+    let .Ok(response) = api.request_shared("GET",path,"") else {return .Err("failed to read guild commands")}
     if response.status != 200 {return .Err("guild command list HTTP ${response.status}")}
     let .Ok(remote) = decode_json(response.body) else {return .Err("invalid guild command response")}
     let .List {items: current} = remote else {return .Err("expected a command list")}
@@ -175,7 +175,7 @@ priv fn sync_at_mode(bot: Client,mut api: Rest,path: str,mode: SyncMode,apply: b
     }
     if apply && !(mode is .PlanOnly) {
         for item in pending.view_of() {
-            let .Ok(r) = api.request("POST",path,item.payload) else {return .Err("sync interrupted after ${report.written} confirmed writes")}
+            let .Ok(r) = api.request_shared("POST",path,item.payload) else {return .Err("sync interrupted after ${report.written} confirmed writes")}
             if r.status == 201u16 {
                 report.created += 1
                 report.written += 1
@@ -194,6 +194,12 @@ priv fn sync_at_mode(bot: Client,mut api: Rest,path: str,mode: SyncMode,apply: b
         }
     }
     .Ok(report)
+}
+
+priv fn sync_at_mode(bot: Client,mut api: Rest,path: str,mode: SyncMode,apply: bool) -> Result<SyncReport,str> needs {http.Client,std.sys.Clock} {
+    provide { RateLimits.Local } {
+        sync_at_mode_impl(bot, mut api, path, mode, apply)
+    }
 }
 
 priv fn sync_at(bot: Client,mut api: Rest,path: str,apply: bool) -> Result<CommandChanges,str> needs {http.Client,std.sys.Clock} {
@@ -237,4 +243,28 @@ pub fn Client.plan_guild(bot: Client,mut api: Rest,app: str,guild: str) -> Resul
 /// Read-only global command plan. Performs one GET and never writes.
 pub fn Client.plan_global(bot: Client,mut api: Rest,app: str) -> Result<SyncReport,str> needs {http.Client,std.sys.Clock} {
     bot.sync_global_mode(mut api, app, SyncMode.PlanOnly)
+}
+
+/// Mode-aware guild command synchronization using the shared [[RateLimits]] service.
+pub fn Client.sync_guild_mode_shared(bot: Client,mut api: Rest,app: str,guild: str,mode: SyncMode) -> Result<SyncReport,str> needs {http.Client,std.sys.Clock,RateLimits} {
+    if !valid_id(app) || !valid_id(guild) { return .Err("invalid application or guild id") }
+    let apply = !(mode is .PlanOnly)
+    sync_at_mode_impl(bot, mut api, "/applications/${app}/guilds/${guild}/commands", mode, apply)
+}
+
+/// Mode-aware global command synchronization using the shared [[RateLimits]] service.
+pub fn Client.sync_global_mode_shared(bot: Client,mut api: Rest,app: str,mode: SyncMode) -> Result<SyncReport,str> needs {http.Client,std.sys.Clock,RateLimits} {
+    if !valid_id(app) { return .Err("invalid application id") }
+    let apply = !(mode is .PlanOnly)
+    sync_at_mode_impl(bot, mut api, "/applications/${app}/commands", mode, apply)
+}
+
+/// Read-only guild command plan using the shared [[RateLimits]] service.
+pub fn Client.plan_guild_shared(bot: Client,mut api: Rest,app: str,guild: str) -> Result<SyncReport,str> needs {http.Client,std.sys.Clock,RateLimits} {
+    bot.sync_guild_mode_shared(mut api, app, guild, SyncMode.PlanOnly)
+}
+
+/// Read-only global command plan using the shared [[RateLimits]] service.
+pub fn Client.plan_global_shared(bot: Client,mut api: Rest,app: str) -> Result<SyncReport,str> needs {http.Client,std.sys.Clock,RateLimits} {
+    bot.sync_global_mode_shared(mut api, app, SyncMode.PlanOnly)
 }

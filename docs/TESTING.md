@@ -1,5 +1,24 @@
 # Testing
 
+## Unreleased 0.14.0 M2 checkpoint (Windows x86-64, Blood 0.0.25)
+
+Branch `develop/0.14.0`; M2 commit on top of the M1 checkpoint. No publication, no authenticated Discord operations and no upstream compiler changes.
+
+| Check | Result |
+| --- | --- |
+| `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: check` |
+| `blood lint apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: 0 lint findings` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=528 executed=528 passed=528 failed=0 skipped=0 refused=0` (520 preserved + 8 new M2 tests) |
+| `blood build --dev apps/bdiscord-cli -o bdiscord` | ok |
+| `blood build --dev apps/hello -o showcase` | ok |
+| Benchmarks | 35 benchmarks, exit 0; median of 3 full-suite runs vs 0.13.2 baseline: median delta -0.21% (18 faster, 17 slower), allocations unchanged; raw run in `docs/performance-baseline-0.14.0-m2.json` |
+
+**M2 scope delivered:** public `RateLimits` service and `RateLimitState` with separate bot/interaction/webhook books; `RateLimits.Local` and injectable `RateLimits.Shared`; shared REST/preflight/run entry points; `RateLimitState.diagnostics_json` counts only. Existing `WorkerLimits`/`RunLimits`, `Rest.book`/`Rest.adopt` and all existing REST APIs are preserved.
+
+**M2 tests cover:** three-way book separation; bucket isolation and exact deadline expiry; concurrent observations across 4 tasks; bounded route/deadline caches (<=256 entries); preflight REST ↔ worker HTTP sharing in both directions; shared sync preflight suppression; snapshot/adopt without shortening; injectable state isolation; credential-free keys and diagnostics; shared run entry validation.
+
+**Not verified for M2:** live Discord operations, publication, fresh consumer from a tag, Linux networking, GitHub Actions, and M3+ structured logging layers.
+
 ## Unreleased 0.14.0 M1 checkpoint (Windows x86-64, Blood 0.0.25)
 
 Branch `develop/0.14.0` from published `origin/main` `5042f3ab89472f602a59afd3ee17e411ca043aed` (`v0.13.2-preview`). No publication, no authenticated Discord operations and no upstream compiler changes.

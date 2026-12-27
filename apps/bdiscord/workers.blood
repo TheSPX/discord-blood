@@ -37,7 +37,7 @@ pub const LATE_DEFERRAL_NS: u64 = 10_000_000_000u64
 pub fn late_deferral(now: u64, expires: u64) -> bool { now > expires && now - expires > LATE_DEFERRAL_NS }
 
 /// Both the normal completion and the queue-full fallback edit the original reply.
-priv fn deliver_edit(token: str,path: str,body: str) needs { WorkerLimits, DeliveryCount, http.Client, std.sys.Clock, std.sys.Stdio } {
+priv fn deliver_edit(token: str,path: str,body: str) needs { RateLimits, DeliveryCount, http.Client, std.sys.Clock, std.sys.Stdio } {
     if patch_json(token,path,body) is .Ok(r) {
         if r.status >= 200 && r.status < 300 {
             DeliveryCount.delivery_ok()
@@ -48,7 +48,7 @@ priv fn deliver_edit(token: str,path: str,body: str) needs { WorkerLimits, Deliv
     std.sys.Stdio.eprintln("interaction edit failed")
 }
 
-priv fn respond(token: str, job: Delivery, jobs: std.sync.Channel<Delivery>) needs { WorkerLimits, DeliveryCount, http.Client, std.sys.Clock, std.sys.Stdio } {
+priv fn respond(token: str, job: Delivery, jobs: std.sync.Channel<Delivery>) needs { RateLimits, DeliveryCount, http.Client, std.sys.Clock, std.sys.Stdio } {
     if std.sys.Clock.now() >= job.expires {
         DeliveryCount.expired_job()
         std.sys.Stdio.eprintln("interaction expired in queue")
@@ -80,11 +80,11 @@ priv fn respond(token: str, job: Delivery, jobs: std.sync.Channel<Delivery>) nee
     }
 }
 
-priv fn delete_json(token: str, path: str) -> Result<RestReply, str> needs { WorkerLimits, DeliveryCount, http.Client, std.sys.Clock } {
+priv fn delete_json(token: str, path: str) -> Result<RestReply, str> needs { RateLimits, DeliveryCount, http.Client, std.sys.Clock } {
     worker_http(RestRequest { token: token.clone(), method: "DELETE", path: path.clone() })
 }
 
-priv fn deliver_post(token: str, job: Delivery) needs { WorkerLimits, DeliveryCount, http.Client, std.sys.Clock, std.sys.Stdio } {
+priv fn deliver_post(token: str, job: Delivery) needs { RateLimits, DeliveryCount, http.Client, std.sys.Clock, std.sys.Stdio } {
     if job.edit_original is .Some(data) {
         if patch_json(token, job.edit, data) is .Ok(r) {
             if r.status >= 200 && r.status < 300 { DeliveryCount.delivery_ok() }
@@ -114,7 +114,7 @@ priv fn deliver_post(token: str, job: Delivery) needs { WorkerLimits, DeliveryCo
     }
 }
 
-priv fn deliver_actions(token: str, actions: Vec<RestAction>) needs { WorkerLimits, DeliveryCount, http.Client, std.sys.Clock, std.sys.Stdio } {
+priv fn deliver_actions(token: str, actions: Vec<RestAction>) needs { RateLimits, DeliveryCount, http.Client, std.sys.Clock, std.sys.Stdio } {
     for a in actions.view_of() {
         let call = RestRequest {
             token: token.clone(),
@@ -140,7 +140,7 @@ priv fn deliver_actions(token: str, actions: Vec<RestAction>) needs { WorkerLimi
     }
 }
 
-priv fn deliver_deferred(token: str, job: Delivery) needs { WorkerLimits, DeliveryCount, http.Client, std.sys.Clock, std.sys.Stdio } {
+priv fn deliver_deferred(token: str, job: Delivery) needs { RateLimits, DeliveryCount, http.Client, std.sys.Clock, std.sys.Stdio } {
     let deadline = if job.post_expires != 0u64 { job.post_expires } else { job.expires }
     let now = std.sys.Clock.now()
     if deadline != 0u64 && now >= deadline {
@@ -159,7 +159,7 @@ priv fn deliver_deferred(token: str, job: Delivery) needs { WorkerLimits, Delive
     if result_job.actions.len() > 0u64 { deliver_actions(token, result_job.actions) }
 }
 
-priv fn work(token: str, job: Delivery) needs { WorkerLimits, DeliveryCount, http.Client, std.sys.Clock, std.sys.Stdio } {
+priv fn work(token: str, job: Delivery) needs { RateLimits, DeliveryCount, http.Client, std.sys.Clock, std.sys.Stdio } {
     if job.deferred_plan is .Some(_) {
         deliver_deferred(token, job)
         return
@@ -215,14 +215,14 @@ priv fn work(token: str, job: Delivery) needs { WorkerLimits, DeliveryCount, htt
     }
 }
 
-priv fn callbacks(token: str, urgent: std.sync.Channel<Delivery>, jobs: std.sync.Channel<Delivery>) needs { WorkerLimits, DeliveryCount, http.Client, std.sys.Clock, std.sys.Stdio } {
+priv fn callbacks(token: str, urgent: std.sync.Channel<Delivery>, jobs: std.sync.Channel<Delivery>) needs { RateLimits, DeliveryCount, http.Client, std.sys.Clock, std.sys.Stdio } {
     while true {
         let job = try { urgent.recv()? } catch { std.sync.ChannelClosed {} => break }
         respond(token,job,jobs)
     }
 }
 
-priv fn deliveries_controlled(token: str, jobs: std.sync.Channel<Delivery>, control: RunControl) needs { WorkerLimits, DeliveryCount, http.Client, std.sys.Clock, std.sys.Stdio } {
+priv fn deliveries_controlled(token: str, jobs: std.sync.Channel<Delivery>, control: RunControl) needs { RateLimits, DeliveryCount, http.Client, std.sys.Clock, std.sys.Stdio } {
     while true {
         if control.is_stopping() {
             DeliveryCount.unfinished_jobs(jobs.len())
@@ -244,7 +244,7 @@ priv fn deliveries_controlled(token: str, jobs: std.sync.Channel<Delivery>, cont
     }
 }
 
-priv fn deliveries(token: str, jobs: std.sync.Channel<Delivery>) needs { WorkerLimits, DeliveryCount, http.Client, std.sys.Clock, std.sys.Stdio } {
+priv fn deliveries(token: str, jobs: std.sync.Channel<Delivery>) needs { RateLimits, DeliveryCount, http.Client, std.sys.Clock, std.sys.Stdio } {
     let control = RunControl.new()
     deliveries_controlled(token,jobs,control)
 }
@@ -280,12 +280,9 @@ pub fn Client.run_report(bot: Client, token: str, seconds: u64, gate: std.sync.C
     bot.run_report_controlled(token,seconds,gate,control)
 }
 
-/// Like [[Client.run_report]], with a cooperative stop handle. On stop the Gateway loop exits
-/// promptly, queued acknowledgements drain, and the delivery worker stops after its current
-/// job; remaining jobs are reported in `delivery.unfinished_jobs`.
-pub fn Client.run_report_controlled(bot: Client, token: str, seconds: u64, gate: std.sync.Channel<StartGate>, control: RunControl) -> RunReport needs {
+priv fn run_report_with_limits(bot: Client, token: str, seconds: u64, gate: std.sync.Channel<StartGate>, control: RunControl) -> RunReport needs {
     std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env,
-    std.sys.Stdio, http.HostLookup, http.Client, std.tasks.Tasks
+    std.sys.Stdio, http.HostLookup, http.Client, std.tasks.Tasks, RateLimits
 } {
     if bot.shard_count == 0 || bot.shard_id >= bot.shard_count { return RunReport { invalid: true, transcript: "invalid shard configuration" } }
     if token.len() == 0 || seconds == 0 || seconds > 315_360_000 { return RunReport { invalid: true, transcript: "invalid token or duration" } }
@@ -293,7 +290,7 @@ pub fn Client.run_report_controlled(bot: Client, token: str, seconds: u64, gate:
     if bot.commands() is .Err(reason) { return RunReport { invalid: true, transcript: reason.clone() } }
     let urgent = std.sync.Channel.new<Delivery>(64)
     let jobs = std.sync.Channel.new<Delivery>(64)
-    let report: RunReport = provide { RunLimits, RunDelivery, GatewayTransport.Live } {
+    let report: RunReport = provide { RunDelivery, GatewayTransport.Live } {
         let merged = scope {
             let sender = fork { deliveries_controlled(token,jobs,control) }
             let acker = fork { callbacks(token,urgent,jobs) }
@@ -319,6 +316,28 @@ pub fn Client.run_report_controlled(bot: Client, token: str, seconds: u64, gate:
     report
 }
 
+/// Like [[Client.run_report]], with a cooperative stop handle. On stop the Gateway loop exits
+/// promptly, queued acknowledgements drain, and the delivery worker stops after its current
+/// job; remaining jobs are reported in `delivery.unfinished_jobs`.
+pub fn Client.run_report_controlled(bot: Client, token: str, seconds: u64, gate: std.sync.Channel<StartGate>, control: RunControl) -> RunReport needs {
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env,
+    std.sys.Stdio, http.HostLookup, http.Client, std.tasks.Tasks
+} {
+    provide { RunLimits } {
+        run_report_with_limits(bot, token, seconds, gate, control)
+    }
+}
+
+/// Like [[Client.run_report_controlled]], but uses a caller-provided [[RateLimits]] service so
+/// preflight REST calls and the run's workers share one rate-limit state. Provide
+/// [[RateLimits.Shared]] (or [[RateLimits.Local]]) around the call.
+pub fn Client.run_report_controlled_shared(bot: Client, token: str, seconds: u64, gate: std.sync.Channel<StartGate>, control: RunControl) -> RunReport needs {
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env,
+    std.sys.Stdio, http.HostLookup, http.Client, std.tasks.Tasks, RateLimits
+} {
+    run_report_with_limits(bot, token, seconds, gate, control)
+}
+
 /// Run with a cooperative stop handle and a single-shard start gate.
 pub fn Client.run_controlled(bot: Client, token: str, seconds: u64, control: RunControl) -> RunReport needs {
     std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env,
@@ -331,6 +350,18 @@ pub fn Client.run_controlled(bot: Client, token: str, seconds: u64, control: Run
     report
 }
 
+/// Like [[Client.run_controlled]], using a caller-provided [[RateLimits]] service.
+pub fn Client.run_controlled_shared(bot: Client, token: str, seconds: u64, control: RunControl) -> RunReport needs {
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env,
+    std.sys.Stdio, http.HostLookup, http.Client, std.tasks.Tasks, RateLimits
+} {
+    let gate = std.sync.Channel.new<StartGate>(1)
+    let _ = gate.send(StartGate.new(SessionStartLimit {remaining:std.u64.MAX,max_concurrency:1}))
+    let report = bot.run_report_controlled_shared(token,seconds,gate,control)
+    let _ = std.sync.Channel.into_vec(move gate)
+    report
+}
+
 pub fn gateway_run(token: str, seconds: u64) -> Result<str, str> needs {
     std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env,
     std.sys.Stdio, http.HostLookup, http.Client, std.tasks.Tasks
@@ -339,7 +370,7 @@ pub fn gateway_run(token: str, seconds: u64) -> Result<str, str> needs {
     bot.run(token,seconds)
 }
 
-priv fn enqueue(bot: Client, token: str, t: str, d: std.json.Value, app: str, urgent: std.sync.Channel<Delivery>, jobs: std.sync.Channel<Delivery>, mut seen: InteractionSeen, mut stream: StreamState) needs { std.sys.Clock, std.sys.Env, WorkerLimits, DeliveryCount, http.Client, std.sys.Stdio } {
+priv fn enqueue(bot: Client, token: str, t: str, d: std.json.Value, app: str, urgent: std.sync.Channel<Delivery>, jobs: std.sync.Channel<Delivery>, mut seen: InteractionSeen, mut stream: StreamState) needs { std.sys.Clock, std.sys.Env, RateLimits, DeliveryCount, http.Client, std.sys.Stdio } {
     let now = std.sys.Clock.now()
     let interaction = t == "INTERACTION_CREATE"
     if interaction && !bot.accepts_interaction(json_str(d,"guild_id"),json_str(d,"channel_id")) {
