@@ -1,13 +1,13 @@
 # Discord Blood Roadmap
 
-## v0.13.0 — Developer Experience & Reliability (preview candidate)
+## v0.13.0 â€” Developer Experience & Reliability (preview candidate)
 
 **Status:** M0-M8 complete for v0.13.0-preview. Authorized 60-minute live soak and controlled RESUME passed; p95 callback request-start latency was 718 ms versus the original 500 ms target (documented shortfall). No v0.14.0 work.
 
-- **M0–M2:** compatibility guardrails, configuration/lifecycle, cooperative stop, typed contexts, bounded `StateStore`, structured command errors, REST action plans.
-- **M3–M4:** composable checks/middleware, module lifecycle hooks, cooldown management, parameterized component routes with server-side ownership/authorization, acknowledgement-first `DeferredPlan`.
-- **M5–M6:** bounded declarative `TaskSpec` scheduler, cooperative cancellation, timeout/saturation metrics, structured logging with field redaction, diagnostics.
-- **M7–M8:** installation/quickstart/API/migration docs, small offline SDK example, meaningful regression tests, fresh consumer/build/package/benchmark verification, live soak checklist.
+- **M0â€“M2:** compatibility guardrails, configuration/lifecycle, cooperative stop, typed contexts, bounded `StateStore`, structured command errors, REST action plans.
+- **M3â€“M4:** composable checks/middleware, module lifecycle hooks, cooldown management, parameterized component routes with server-side ownership/authorization, acknowledgement-first `DeferredPlan`.
+- **M5â€“M6:** bounded declarative `TaskSpec` scheduler, cooperative cancellation, timeout/saturation metrics, structured logging with field redaction, diagnostics.
+- **M7â€“M8:** installation/quickstart/API/migration docs, small offline SDK example, meaningful regression tests, fresh consumer/build/package/benchmark verification, live soak checklist.
 - **Scope:** universal Discord SDK; no product-specific reference bot. A standalone general-purpose bot demonstration is deferred until separate approval.
 - **Known limits:** no arbitrary background callbacks or forced termination; `StateStore` is fixed-size in-memory; caller-provided log messages are not auto-sanitized; worker delivery logs remain stderr/counters; live soak pending.
 

@@ -3,7 +3,7 @@
 # Discord Blood
 
 **0.13.0 preview candidate - Made with love by Ayouboto**
-[Install](docs/INSTALL.md) — [Quickstart](docs/QUICKSTART.md) — [API guide](docs/API.md) — [Compatibility](docs/COMPATIBILITY.md) — [Roadmap](docs/ROADMAP.md) — [Migration](docs/MIGRATION.md) — [Test results](docs/TESTING.md) — [Live verification checklist](docs/LIVE-VERIFICATION.md) — [0.13.0 release notes](docs/release-notes-0.13.0-preview.md)
+[Install](docs/INSTALL.md) â€” [Quickstart](docs/QUICKSTART.md) â€” [API guide](docs/API.md) â€” [Compatibility](docs/COMPATIBILITY.md) â€” [Roadmap](docs/ROADMAP.md) â€” [Migration](docs/MIGRATION.md) â€” [Test results](docs/TESTING.md) â€” [Live verification checklist](docs/LIVE-VERIFICATION.md) â€” [0.13.0 release notes](docs/release-notes-0.13.0-preview.md)
 
 
 Build a Discord bot in Blood. Start with the [minimal bot](examples/minimal-bot/main.blood) and the [installation guide](docs/INSTALL.md), or read the [sample bot](apps/hello/main.blood) and the [client and CLI guide](apps/bdiscord/README.md). The [management tour](examples/management-tour/main.blood) demonstrates permissions, management, moderation, audit logs, scheduled events, collectors and attachments offline. The [Architecture](docs/ARCHITECTURE.md) covers what changed and what still needs testing.

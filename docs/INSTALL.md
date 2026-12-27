@@ -139,7 +139,7 @@ blood check
 | --- | --- |
 | `Set DISCORD_BOT_TOKEN` and exit code 2 | Set the token in the process environment. `ClientConfig.token_env` can select another environment variable name. |
 | `Set DISCORD_APPLICATION_ID` / `Set DISCORD_GUILD_ID` | Required only when `start(..., true)` registers guild commands. |
-| `invalid command metadata` | Slash names must be lowercase `a-z`, `0-9`, `-`, `_`; descriptions must be 1–100 characters. |
+| `invalid command metadata` | Slash names must be lowercase `a-z`, `0-9`, `-`, `_`; descriptions must be 1â€“100 characters. |
 | `authority approval required` from `blood pkg add` | Paste the exact `Grant` lines printed by `--dry-run` into `package.blood`, then rerun without `--dry-run`. |
 | `missing provider` or `service_wiring` | Keep the `provide` block from the minimal bot; the SDK needs Clock, Net, Poll, Random, TlsRoots, Env, Stdio, HTTP and Tasks. |
 | `Busy. Try again shortly.` | A concurrent dispatch contended on the same `DispatchState`; slow handlers should use `Reply.defer_plan`. |
