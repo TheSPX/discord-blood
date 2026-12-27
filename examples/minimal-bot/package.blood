@@ -1,11 +1,11 @@
-Package {
+﻿Package {
     name: "mybot"
     version: "0.1.0"
     entry: "mybot.main"
     deps: [
         Dep {
             name: "bdiscord"
-            source: .Git { url: "https://github.com/ayoubboto/discord-blood.git", tag: "v0.11.0-preview", path: "apps/bdiscord" }
+            source: .Git { url: "https://github.com/ayoubboto/discord-blood.git", tag: "v0.12.0-preview", path: "apps/bdiscord" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
     ]
