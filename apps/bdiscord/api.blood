@@ -33,6 +33,11 @@ pub fn Rest.request_multipart(mut api: Rest, method: str, path: str, body: str, 
     api.perform(method,path,body,multipart,.None)
 }
 
+/// Like [[Rest.request_multipart]], with an optional audit-log reason sent as X-Audit-Log-Reason.
+pub fn Rest.request_multipart_reason(mut api: Rest, method: str, path: str, body: str, multipart: Vec<u8>, reason: Option<str>) -> Result<RestReply,str> needs { http.Client, std.sys.Clock } {
+    api.perform(method,path,body,multipart,reason)
+}
+
 priv fn Rest.perform(mut api: Rest,method: str,path: str,body: str,multipart: Vec<u8>,reason: Option<str>) -> Result<RestReply,str> needs { http.Client,std.sys.Clock } {
     if api.token.len() == 0 && !webhook_token_path(path) { return .Err("missing bot token") }
     let wait = api.limits.wait_ms(method,path,std.sys.Clock.now() / 1_000_000)

@@ -7,6 +7,10 @@ priv fn sec_mw_block(ctx: CommandContext, state: StateStore) -> Result<(), Comma
 priv fn sec_failure(f: CommandFailure) -> str { "module-failure:${f.kind}" }
 priv fn sec_auto(e: Event) -> Reply { suggestions(["secret"]) }
 
+priv fn sec_sticker_json() -> str {
+    r#"{"id":"20","pack_id":"30","name":"Wave","description":"A wave","tags":"wave","type":2,"format_type":1,"available":true,"guild_id":"1","user_id":"3","sort_value":4}"#
+}
+
 test "security: module guards apply to parameterized component routes" {
     let m = CommandModule.new("secguard")
     m.guard(sec_deny)
@@ -57,4 +61,31 @@ test "security: autocomplete evaluates parent middleware" {
     bot.on("autocomplete","secautomw",sec_auto)
     let .Some(r) = bot.dispatch(Event {kind:"autocomplete", name:"secautomw", user_id:"1", guild:"2", channel:"3"}) else { assert false; return }
     assert r.kind == 8 && !r.data.contains("secret")
+}
+
+test "security: sticker multipart rejects CRLF and boundary injection" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        let api = Rest.new("stub")
+        let file = FileUpload.new("wave.png", b"\x89PNG\r\n")
+        file.content_type("image/png")
+        let desc = "A\r\n--BloodDiscordFormBoundary070\r\nContent-Disposition: form-data; name=\"injected\"\r\n\r\nx"
+        assert api.create_sticker("1", StickerCreate { name:"Wave", description:desc, tags:"wave", file:file, reason:"Add sticker" }).is_err()
+        assert http.ClientStubCtrl.request_count() == 0u64
+    }
+}
+
+test "security: sticker creation sends the audit reason" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_post("/api/v10/guilds/1/stickers",201,sec_sticker_json())
+        let api = Rest.new("stub")
+        let file = FileUpload.new("wave.png", b"\x89PNG\r\n")
+        file.content_type("image/png")
+        let .Ok(created) = api.create_sticker("1", StickerCreate { name:"Wave", description:"A wave", tags:"wave", file:file, reason:"Add sticker" }) else { assert false; return }
+        assert created.id == "20"
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 1u64
+        assert sent[0].headers.get("x-audit-log-reason") == .Some("Add%20sticker")
+    }
 }
