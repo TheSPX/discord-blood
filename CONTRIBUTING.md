@@ -1,6 +1,14 @@
 # Contributing
 
-Thanks for helping improve Discord Blood. The SDK, examples and tests are Blood-native.
+Thanks for helping improve Discord Blood. The SDK, examples and tests are Blood-native, and contributions of all kinds are welcome: bug reports, documentation fixes, examples, tests and SDK improvements.
+
+## Ways to contribute
+
+- Report reproducible defects with the [bug report template](.github/ISSUE_TEMPLATE/bug_report.md).
+- Suggest SDK, CLI, documentation or tooling improvements with the [feature request template](.github/ISSUE_TEMPLATE/feature_request.md).
+- Report documentation, encoding or presentation issues with the [documentation template](.github/ISSUE_TEMPLATE/documentation.md).
+- Report security issues privately as described in [SECURITY.md](SECURITY.md).
+- Open a focused pull request with tests and documentation updates.
 
 ## Ground rules
 
@@ -11,10 +19,19 @@ Thanks for helping improve Discord Blood. The SDK, examples and tests are Blood-
 - Do not include tokens, private server/channel IDs, personal filesystem paths, logs or `.env` files in commits, issues or pull requests.
 - Use the GitHub noreply address for commit author email when possible.
 - Do not rewrite history, delete published releases or change billing settings as part of a normal contribution.
+- Do not tag, package or publish a release without separate approval.
+
+## Development setup
+
+Requirements:
+
+- [Blood 0.0.24](https://github.com/anomalyco/blood/releases/tag/v0.0.24)
+- A native linker toolchain (Clang/lld on Linux, MSVC on Windows)
+- Git
+
+Run commands from the workspace root (the directory containing `workspace.blood`). The CLI entry point is `apps/bdiscord-cli`; `apps/bdiscord` is the library package. Benchmarks live in `apps/bdiscord-bench` and are run separately.
 
 ## Build and verify
-
-Run these commands from the workspace root (the directory containing `workspace.blood`) with Blood 0.0.24 and a native linker:
 
 ```sh
 blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench
@@ -26,7 +43,11 @@ blood build --dev apps/hello -o showcase
 ./showcase --demo
 ```
 
-On Windows use `.\bdiscord.exe` and `.\showcase.exe`. The CLI entry point is `apps/bdiscord-cli`; `apps/bdiscord` is the library package. Benchmarks live in `apps/bdiscord-bench` and are run separately with `blood bench apps/bdiscord-bench --samples 10 --min-ms 200 --json`.
+On Windows use `.\bdiscord.exe` and `.\showcase.exe`. Benchmarks can be run with:
+
+```sh
+blood bench apps/bdiscord-bench --samples 10 --min-ms 200 --json
+```
 
 ## Tests and security fixes
 
@@ -34,17 +55,38 @@ On Windows use `.\bdiscord.exe` and `.\showcase.exe`. The CLI entry point is `ap
 - Keep public API changes additive and source-compatible. New public struct fields must have defaults.
 - For security issues, follow [SECURITY.md](SECURITY.md) and avoid posting exploit details or secrets publicly.
 - When changing authorization, logging, transport, rate-limit or input-validation behavior, update [SECURITY.md](SECURITY.md), [docs/API.md](docs/API.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [CHANGELOG.md](CHANGELOG.md) as appropriate.
+- Do not claim live verification unless it was actually performed and authorized. Record sanitized results in [docs/TESTING.md](docs/TESTING.md).
 
-## Documentation
+## Documentation and presentation
 
 - Keep Markdown valid UTF-8 and use proper Unicode punctuation.
+- Check relative links, image paths and external badge URLs before submitting documentation changes.
 - Update current-facing version references, installation commands and links when preparing a release.
+- Keep the README concise and scannable; put detailed reports and historical records in `docs/` or `docs/history/`.
 - Historical release notes and migration sections should remain accurate for their version; do not rewrite published history.
+- Render README changes through the GitHub Markdown API or a GitHub-compatible preview before requesting review.
 
-## Pull requests
+## Commit and pull request guidelines
 
 1. Create a focused branch from the current release or hotfix base.
 2. Make small, reviewable commits with clear messages.
 3. Run the verification commands above and report the actual results.
 4. Describe behavior changes, compatibility impact, security implications and any remaining limitations.
-5. Do not tag, package or publish a release without separate approval.
+5. Include screenshots or rendered previews for documentation and presentation changes when useful.
+6. Do not include generated binaries, archives, local stores or credentials in commits.
+
+Use the [pull request template](.github/PULL_REQUEST_TEMPLATE.md) and check that no secrets, private identifiers or personal paths are present.
+
+## Release process
+
+Release preparation is a separate, reviewed step:
+
+1. Update versions, `CHANGELOG.md`, release notes and current-facing documentation.
+2. Run check, lint, the full native test suite, builds and documentation checks.
+3. Prepare source and platform archives, `PACKAGE-README.txt` and `SHA256SUMS`.
+4. Verify fresh extraction, checksums, binaries and credential hygiene.
+5. Obtain approval before tagging, pushing a tag or publishing a release.
+
+## Community standards
+
+Participation is governed by the [Code of Conduct](CODE_OF_CONDUCT.md). For support options, see [SUPPORT.md](SUPPORT.md).

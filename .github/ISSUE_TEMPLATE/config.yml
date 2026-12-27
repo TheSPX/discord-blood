@@ -6,3 +6,9 @@ contact_links:
   - name: Read the security policy
     url: https://github.com/ayoubboto/discord-blood/blob/main/SECURITY.md
     about: Supported versions, credential handling and responsible reporting.
+  - name: Read the documentation
+    url: https://github.com/ayoubboto/discord-blood/blob/main/docs/index.md
+    about: Installation, quickstart, API reference, testing and release records.
+  - name: Support and community
+    url: https://github.com/ayoubboto/discord-blood/blob/main/SUPPORT.md
+    about: Where to ask questions and how to report issues safely.

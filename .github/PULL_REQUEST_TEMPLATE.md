@@ -2,11 +2,13 @@
 
 Describe the change and why it is needed.
 
-## Scope
+## Type of change
 
-- [ ] SDK security or correctness
+- [ ] Security fix
+- [ ] Bug fix
+- [ ] Feature / API addition
+- [ ] Documentation / presentation
 - [ ] Tests
-- [ ] Documentation / repository quality
 - [ ] CI / tooling
 
 ## Compatibility
@@ -33,6 +35,12 @@ blood build --dev apps/hello -o showcase
 - [ ] No tokens, private IDs, personal paths, logs or `.env` files added
 - [ ] Security implications documented in `SECURITY.md` / `docs/API.md` where relevant
 - [ ] No history rewrite, release deletion, billing change or publication in this PR
+
+## Documentation and presentation
+
+- [ ] Current-facing version references, installation commands and links updated
+- [ ] README or documentation rendered/previewed where relevant
+- [ ] Historical records placed in `docs/history/` where appropriate
 
 ## Remaining limitations
 

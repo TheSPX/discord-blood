@@ -4,7 +4,7 @@
 
 | Version | Status |
 | --- | --- |
-| `v0.13.1-preview` | Prepared security and repository quality hotfix candidate (publication pending review) |
+| `v0.13.1-preview` | Prepared local security and repository quality hotfix candidate (publication pending review) |
 | `v0.13.0-preview` | Current published pre-release |
 | Older previews | Unsupported |
 
@@ -14,7 +14,21 @@ The 0.13.1 hotfix is additive on top of `v0.13.0-preview`: all 492 baseline test
 
 Use GitHub's private vulnerability reporting for this repository (Security → Report a vulnerability). If private reporting is unavailable, open a minimal issue asking for a private channel; do not include exploit details, tokens, private server/channel IDs or other sensitive data in a public issue.
 
-Please include the affected version, a minimal reproduction, and the impact. Do not test against production credentials, production guilds or real moderation data.
+Please include:
+
+- the affected version and platform;
+- a minimal reproduction or proof of concept;
+- the impact and any known preconditions;
+- whether the issue affects the SDK, CLI, examples, documentation or release artifacts.
+
+Do not test against production credentials, production guilds or real moderation data. Avoid privacy violations, service disruption and data destruction. Good-faith research that follows this policy and avoids those harms is welcome.
+
+## Security verification
+
+- The 0.13.1 candidate is offline-verified on Windows x86-64 with Blood 0.0.24: `blood check` ok, `blood lint` 0 findings, and **507/507** native tests passing (492 v0.13.0-preview baseline tests preserved + 15 security regression tests).
+- The 15 security regression tests cover component route authorization and route policy preservation, autocomplete parent checks and middleware, sticker multipart injection and audit reasons, structured log redaction, `RestReply` Show redaction and bucket sanitization, terminal sanitization, Gateway transport slot cleanup, REST path and webhook-token validation, cache token-path bypass, bounded collectors and rate-limit attempt observation.
+- Local candidate source and Windows archives and SHA-256 checksums are prepared and verified. No new live Discord verification has been performed for 0.13.1; the focused checklist is in [docs/LIVE-VERIFICATION.md](docs/LIVE-VERIFICATION.md) and requires separate authorization.
+- The 0.13.0-preview live verification record remains historical. See [docs/TESTING.md](docs/TESTING.md) and [docs/history/](docs/history/README.md).
 
 ## Credential handling
 
@@ -24,6 +38,7 @@ Please include the affected version, a minimal reproduction, and the impact. Do 
 - Interaction tokens stay in worker job paths in memory. `Delivery` is not printable, and `RunReport.diagnostics_json` contains counters/classifications only.
 - `LogRecord.redacted()` replaces values for credential-like field keys (`token`, `secret`, `authorization`, `password`, `passwd`, `pwd`, `cookie`, `url`, `credential`, `key`, `session`, `bearer`, `signature`, `webhook`, `oauth`, `auth` exact/underscore forms, `authentication`). **Caller-provided `message` text is not automatically sanitized**; keep secrets out of `message`. SDK-emitted messages never include tokens.
 - Raw payload helpers (`Reply.followup_data`, `Reply.edit_original_data`, `DeferredPlan.edit_data`, `Rest.request`, `Rest.request_multipart`, etc.) are the caller's responsibility. Built-in message builders disable automatic mentions with `allowed_mentions: {"parse": []}`; raw payloads must do the same when needed.
+- Do not commit `.env` files, tokens, private server/channel IDs, personal filesystem paths, unsanitized logs or local stores. Use the GitHub noreply address for commit author email when possible.
 
 ## Authorization and input validation
 
@@ -32,18 +47,28 @@ Please include the affected version, a minimal reproduction, and the impact. Do 
 - Parameterized `ComponentRoute` handlers enforce `require_permission`, route `Check`s, module and route guards, module and route middleware, module failure handlers and `owner_param` before the handler runs. Exact component routes registered with `Client.on` or `CommandModule.component` rely on module guards or handler checks.
 - Autocomplete evaluates the parent slash command's permission, guards, `Check`s and middleware before the autocomplete route.
 - `Client.interaction_scope` can restrict inbound interactions to one guild/channel; invalid scope IDs fail closed.
-- REST paths reject traversal, control characters and backslashes; webhook tokens reject path/query characters; `Rest.get_cached` does not cache `/webhooks/` or `/interactions/` paths; `GatewayTransport.Live` rejects non-Discord or non-`wss://` gateway URLs.
+- REST paths reject traversal, C0/C1 control characters and backslashes; webhook tokens reject path/query characters; `Rest.get_cached` does not cache `/webhooks/` or `/interactions/` paths; `GatewayTransport.Live` rejects non-Discord or non-`wss://` gateway URLs.
 - Duplicate interactions are ignored using a bounded, time-limited record. A deferred command whose acknowledgement is rejected is never executed.
 - Worker queues, caches, rate books, tasks, deferred plans, `StateStore` and collector registration are bounded (`MAX_COLLECTORS` = 256). `StateStore` is in-memory only; cleared rows are zeroed.
-- `sanitize_terminal` strips C0/C1 controls, DEL, bidi controls, zero-width controls and line/paragraph separators while preserving printable Unicode. CLI output sanitizes API-derived text and successful response bodies.
+- `sanitize_terminal` strips C0/C1 controls, DEL, bidi controls, zero-width/format controls and line/paragraph separators, and normalizes invalid UTF-8 while preserving printable Unicode. CLI output sanitizes API-derived text and successful response bodies.
+
+## Dependency and release integrity
+
+- Blood 0.0.24 is required. The workspace uses official `.Blood` packages pinned in `package.lock`; the historical `vendor/blood-6e78ffe/` snapshot is preserved for reference and attribution and is not part of the workspace build.
+- The SDK, examples and tests are Blood-native and require no external language runtime.
+- Source archives exclude binaries, credentials and local stores. Windows packages contain the compiled `bdiscord.exe` and `showcase.exe` binaries, source workspace, documentation, examples and licenses.
+- Release artifacts are published with `SHA256SUMS`. Verify checksums before use:
+  - PowerShell: `Get-FileHash <file> -Algorithm SHA256`
+  - Linux/macOS: `sha256sum -c SHA256SUMS`
 
 ## Known limitations
 
 - **TLS/crypto are unaudited:** Blood's `pkg/tls` is pre-alpha. Use an isolated development application and a private guild; do not use production credentials or administrator grants.
 - No HTTP interaction signature verification, OAuth2 command permissions or voice/DAVE support is claimed.
-- Live verification is Windows x86-64 only; live Linux networking is unverified. GitHub Actions remains blocked by the billing restriction.
+- Live verification is Windows x86-64 only; live Linux networking is unverified. GitHub Actions is not currently running for this repository.
 - Caller-provided log messages and raw payloads are not automatically sanitized or mention-limited.
 - The 0.13.1 hotfix has not been live-verified; it preserves the 0.13.0-preview live verification record and adds offline security regression tests.
+- No arbitrary background callbacks or forced termination are provided; scheduled work is declarative and cancellation is cooperative.
 
 ## Historical privacy note
 
