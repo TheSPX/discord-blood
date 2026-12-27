@@ -207,12 +207,18 @@ pub struct CommandContext {
     pub subcommand: str = "",
     pub options: CommandOptions,
     pub now_ms: u64 = 0u64,
+    /// Cooperative cancellation token supplied by the effectful runtime; `.None` for pure handlers.
+    pub cancel: Option<std.tasks.CancelToken> = .None,
+    /// Absolute deadline in milliseconds for effectful handlers; 0 means no deadline.
+    pub deadline_ms: u64 = 0u64,
 }
 
 /// Typed raw-event context.
 pub struct EventContext {
     pub event: Event,
     pub now_ms: u64 = 0u64,
+    pub cancel: Option<std.tasks.CancelToken> = .None,
+    pub deadline_ms: u64 = 0u64,
 }
 
 /// Typed USER/MESSAGE context-menu context. The target is decoded from the interaction's
@@ -224,6 +230,8 @@ pub struct ContextMenuContext {
     pub target_user: Option<UserRef> = .None,
     pub target_message: Option<Message> = .None,
     pub now_ms: u64 = 0u64,
+    pub cancel: Option<std.tasks.CancelToken> = .None,
+    pub deadline_ms: u64 = 0u64,
 }
 
 pub fn ContextMenuContext.target_user(c: ContextMenuContext) -> Option<UserRef> {
@@ -411,6 +419,8 @@ pub struct ComponentRoute {
     pub guards: Vec<Guard> = [],
     /// Module middleware copied by `Client.mount`; direct routes may set it explicitly.
     pub middleware: Vec<Middleware> = [],
+    /// Optional route cooldown used by the effectful runtime; pure dispatch ignores it.
+    pub cooldown: Cooldown = Cooldown {},
     /// Module failure renderer copied by `Client.mount`; `.None` falls back to the client handler.
     pub failure_handler: Option<fn(CommandFailure) -> str> = .None,
 }
@@ -434,6 +444,11 @@ pub fn ComponentRoute.check(mut r: ComponentRoute, check: Check) -> ComponentRou
     r.clone()
 }
 
+pub fn ComponentRoute.cooldown(mut r: ComponentRoute, limit: Cooldown) -> ComponentRoute {
+    r.cooldown = limit.clone()
+    r.clone()
+}
+
 /// Typed component context. `params` are decoded from the custom id for routing only; handlers
 /// must still verify resource ownership and authorization through `owner_matches`, checks, or
 /// their own server-side lookups.
@@ -444,6 +459,8 @@ pub struct ComponentContext {
     pub params: Vec<(str, str)> = [],
     pub owner_param: str = "",
     pub now_ms: u64 = 0u64,
+    pub cancel: Option<std.tasks.CancelToken> = .None,
+    pub deadline_ms: u64 = 0u64,
 }
 
 pub fn ComponentContext.param(c: ComponentContext, name: str) -> Option<str> {

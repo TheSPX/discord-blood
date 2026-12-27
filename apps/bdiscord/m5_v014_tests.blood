@@ -1,0 +1,580 @@
+namespace bdiscord;
+
+priv fn m5_pure_placeholder(e: Event) -> Reply { let _ = e; reply("pure") }
+priv fn m5_pure_checked(e: Event) -> Result<Reply, str> { let _ = e; .Ok(reply("pure")) }
+priv fn m5_pure_component(ctx: ComponentContext, state: StateStore) -> Result<Reply, CommandError> { let _ = ctx.now_ms; let _ = state.len(); .Ok(reply("pure")) }
+priv fn m5_pure_typed(ctx: CommandContext, state: StateStore) -> Result<Reply, CommandError> { let _ = ctx.now_ms; let _ = state.len(); .Ok(reply("pure")) }
+
+priv fn m5_mw_block(ctx: CommandContext, state: StateStore) -> Result<(), CommandError> {
+    let _ = state.len()
+    if ctx.event.user_id == "6" { return .Err(CommandError.guard("blocked")) }
+    .Ok(())
+}
+
+priv fn m5_outcome_name(o: RestOutcome) -> str {
+    match o {
+        RestOutcome.ConfirmedSuccess => "success",
+        RestOutcome.ConfirmedFailure => "failure",
+        RestOutcome.Ambiguous => "ambiguous",
+        RestOutcome.NotSent => "not_sent",
+    }
+}
+
+priv layer M5App: AppHandlers needs { HandlerRuntime, StateBackend, std.Log, std.tasks.Tasks } {
+    fn slash(ctx: CommandContext) -> Result<Reply, CommandError> {
+        if ctx.command == "ping" {
+            let cfg = HandlerRuntime.config()
+            let stored = StateBackend.put("ping_cmd", ctx.command, ctx.now_ms, 0u64)
+            let .Ok(_) = stored else { return .Err(CommandError.internal()) }
+            let res = HandlerRuntime.request("POST", "/channels/${ctx.event.channel}/messages", "{\"content\":\"hi\"}")
+            if res.outcome is .ConfirmedSuccess {
+                let saved = StateBackend.put("rest_body", res.body, ctx.now_ms, 0u64)
+                let .Ok(_) = saved else { return .Err(CommandError.internal()) }
+                return .Ok(reply("ok:${cfg.application_id}:${res.status}"))
+            }
+            return .Ok(reply("rest:${m5_outcome_name(res.outcome)}"))
+        }
+        if ctx.command == "slow" {
+            let slept = try { std.tasks.sleep(std.time.millis(300))?; true } catch { std.tasks.Cancelled { .. } => false }
+            if !slept || HandlerRuntime.is_cancelled(ctx.cancel) { return .Err(CommandError.cancelled()) }
+            let res = HandlerRuntime.request("POST", "/channels/${ctx.event.channel}/messages", "{\"content\":\"slow\"}")
+            return .Ok(reply("slow:${m5_outcome_name(res.outcome)}"))
+        }
+        if ctx.command == "timeout" {
+            let slept = try { std.tasks.sleep(std.time.millis(500))?; true } catch { std.tasks.Cancelled { .. } => false }
+            if !slept || HandlerRuntime.is_cancelled(ctx.cancel) { return .Err(CommandError.cancelled()) }
+            let res = HandlerRuntime.request("POST", "/channels/${ctx.event.channel}/messages", "{\"content\":\"late\"}")
+            return .Ok(reply("late:${m5_outcome_name(res.outcome)}"))
+        }
+        if ctx.command == "mw" {
+            let _ = StateBackend.increment("mw_runs", ctx.now_ms, 1u64, 0u64)
+            return .Ok(reply("mw"))
+        }
+        if ctx.command == "cool" {
+            let _ = StateBackend.increment("cool_runs", ctx.now_ms, 1u64, 0u64)
+            return .Ok(reply("cool"))
+        }
+        if ctx.command == "failstore" || ctx.command == "failcool" {
+            let stored = StateBackend.put("fail", "x", ctx.now_ms, 0u64)
+            match stored {
+                .Ok(_) => .Ok(reply("stored")),
+                .Err(_) => .Err(CommandError.internal()),
+            }
+        } else if ctx.command == "log" {
+            HandlerRuntime.log(LogLevel.Info, "m5", "hello", [("token", "secret-m5"), ("safe", "ok")])
+            .Ok(reply("logged"))
+        } else if ctx.command == "concurrent" {
+            let inc = StateBackend.increment("count", ctx.now_ms, 1u64, 0u64)
+            match inc {
+                .Ok(v) => .Ok(reply("count:${v}")),
+                .Err(_) => .Err(CommandError.internal()),
+            }
+        } else if ctx.command == "rest" {
+            let a = HandlerRuntime.request("GET", "/channels/1/messages", "")
+            let b = HandlerRuntime.request("GET", "/channels/2/messages", "")
+            let c = HandlerRuntime.request("GET", "/channels/3/messages", "")
+            let d = HandlerRuntime.request("GET", "/channels/4/messages", "")
+            .Ok(reply("${m5_outcome_name(a.outcome)}/${m5_outcome_name(b.outcome)}/${m5_outcome_name(c.outcome)}/${m5_outcome_name(d.outcome)}"))
+        } else {
+            .Ok(reply("unknown"))
+        }
+    }
+    fn component(ctx: ComponentContext) -> Result<Reply, CommandError> {
+        let _ = StateBackend.increment("component_runs", ctx.now_ms, 1u64, 0u64)
+        .Ok(reply("component"))
+    }
+    fn context_menu(ctx: ContextMenuContext) -> Result<Reply, CommandError> {
+        let _ = StateBackend.increment("menu_runs", ctx.now_ms, 1u64, 0u64)
+        .Ok(reply("menu"))
+    }
+    fn modal(ctx: CommandContext) -> Result<Reply, CommandError> {
+        let _ = StateBackend.increment("modal_runs", ctx.now_ms, 1u64, 0u64)
+        .Ok(reply("modal"))
+    }
+    fn autocomplete(ctx: CommandContext) -> Result<Reply, CommandError> {
+        if ctx.command == "auto" { return .Ok(suggestions(["alpha"])) }
+        if ctx.command == "autoslow" {
+            let slept = try { std.tasks.sleep(std.time.millis(500))?; true } catch { std.tasks.Cancelled { .. } => false }
+            if !slept || HandlerRuntime.is_cancelled(ctx.cancel) { return .Ok(suggestions([])) }
+            return .Ok(suggestions(["late"]))
+        }
+        .Ok(suggestions([]))
+    }
+    fn event(ctx: EventContext) -> Result<Reply, CommandError> {
+        let _ = ctx
+        .Ok(reply("event"))
+    }
+}
+
+priv fn m5_config(workers: u64, queue: u64, timeout_ms: u64, auto_ms: u64) -> RuntimeConfig {
+    RuntimeConfig {
+        application_id: "9",
+        guild_id: "7",
+        effect_queue_capacity: queue,
+        effect_workers: workers,
+        effect_timeout_ms: timeout_ms,
+        autocomplete_timeout_ms: auto_ms,
+    }
+}
+
+priv fn m5_bot() -> Client {
+    let bot = Client {}
+    bot.command("ping", "Ping", m5_pure_placeholder)
+    bot.command("slow", "Slow", m5_pure_placeholder)
+    bot.command("timeout", "Timeout", m5_pure_placeholder)
+    bot.command("failstore", "FailStore", m5_pure_placeholder)
+    bot.command("log", "Log", m5_pure_placeholder)
+    bot.command("concurrent", "Concurrent", m5_pure_placeholder)
+    bot.command("rest", "Rest", m5_pure_placeholder)
+    bot.command("auto", "Auto", m5_pure_placeholder)
+    bot.command("autoslow", "AutoSlow", m5_pure_placeholder)
+    bot.on_command("admin", "Admin", "", 8192u64, m5_pure_placeholder)
+    bot.on("modal", "modal:ok", m5_pure_placeholder)
+    bot.on("modal", "modal:src", m5_pure_placeholder)
+    let owner_route = ComponentRoute.new("button", "panel:owner:{owner}", m5_pure_component)
+    let owner_route = owner_route.owner_param("owner")
+    bot.component_route(owner_route)
+    bot.component_route(ComponentRoute.new("button", "panel:ok", m5_pure_component))
+    let m = CommandModule.new("m5mod")
+    let _ = m.middleware(Middleware { name: "block6", run: m5_mw_block })
+    let _ = m.command(SlashBuilder.new("mw", "MW"), Cooldown {}, m5_pure_checked)
+    let _ = m.command(SlashBuilder.new("cool", "Cool"), Cooldown { ms: 500u64, scope: "user" }, m5_pure_checked)
+    let _ = m.command(SlashBuilder.new("failcool", "FailCool"), Cooldown { ms: 500u64, scope: "user" }, m5_pure_checked)
+    let _ = bot.mount(m)
+    bot
+}
+
+priv fn m5_slash_json(id: str, name: str, user: str, permissions: u64) -> str {
+    "{\"id\":\"${id}\",\"type\":2,\"data\":{\"name\":\"${name}\"},\"token\":\"tok\",\"guild_id\":\"7\",\"channel_id\":\"4\",\"member\":{\"user\":{\"id\":\"${user}\"},\"permissions\":\"${permissions}\"}}"
+}
+
+priv fn m5_step_text(text: str) -> ScriptStep { ScriptStep.Text { text: text.clone() } }
+
+priv fn m5_steps(interactions: Vec<str>, tail: u64) -> Vec<ScriptStep> {
+    let steps: Vec<ScriptStep> = [script_hello_interval(2000u64), script_ready()]
+    let seq = 2u64
+    for text in interactions.view_of() {
+        steps.push(ScriptStep.Text { text: "{\"op\":0,\"s\":${seq},\"t\":\"INTERACTION_CREATE\",\"d\":${text}}" })
+        seq += 1u64
+    }
+    for i in 0..tail { steps.push(ScriptStep.Timeout) }
+    steps
+}
+
+test "effectful run reads config persists state executes REST and edits the deferred reply" {
+    let steps = m5_steps([m5_slash_json("1", "ping", "5", 0u64)], 12u64)
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    let state_cfg = StateBackendConfig { max_entries: 32u64, max_key_bytes: 32u64, max_value_bytes: 256u64, max_total_bytes: 4096u64 }
+    provide { std.sim.SimClockStore, std.sim.SimClock, ScriptedGateway(move steps, 100_000_000u64), RateLimits.Local, http.Client.Stub(move cfg), http.LiteralLookup, std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Fixed, std.sys.TlsRoots.Empty, std.tasks.Tasks = std.tasks.PoolTasks, M5App, HandlerRuntime.Live("fixture", m5_config(2u64, 8u64, 60_000u64, 2_500u64)), StateBackend.Memory(state_cfg), std.Log.Null } {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/1/tok/callback", 204, "")
+        http.ClientStubCtrl.on_post("/api/v10/channels/4/messages", 200, "{\"id\":\"1\"}")
+        http.ClientStubCtrl.on_patch("/api/v10/webhooks/9/tok/messages/@original", 200, "{}")
+        let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+        let bot = m5_bot()
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let control = RunControl.new()
+        let report = bot.run_report_controlled_effectful_with_transport("fixture", 1u64, gate, control)
+        assert report.ok && report.effect.jobs_enqueued == 1u64 && report.effect.jobs_completed == 1u64
+        assert report.effect.ack_deferred == 1u64 && report.effect.rest_confirmed_success == 1u64
+        assert report.unfinished_effect_jobs == 0u64
+        assert StateBackend.get("ping_cmd", 0u64) == .Ok(.Some("ping"))
+        assert StateBackend.get("rest_body", 0u64) == .Ok(.Some("{\"id\":\"1\"}"))
+        let requests = http.ClientStubCtrl.requests()
+        assert requests.len() == 3u64
+        assert requests[0].url.contains("/api/v10/interactions/1/tok/callback")
+        assert requests[1].url.contains("/api/v10/channels/4/messages")
+        assert requests[2].url.contains("/api/v10/webhooks/9/tok/messages/@original")
+        let .Json { data: edit } = requests[2].body else { assert false; return }
+        assert edit.contains("ok:9:200")
+        let _ = std.sync.Channel.into_vec(move gate)
+    }
+}
+
+test "effectful authorization checks run before protected operations" {
+    let steps = m5_steps([m5_slash_json("1", "admin", "5", 0u64)], 12u64)
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    let state_cfg = StateBackendConfig { max_entries: 32u64, max_key_bytes: 32u64, max_value_bytes: 256u64, max_total_bytes: 4096u64 }
+    provide { std.sim.SimClockStore, std.sim.SimClock, ScriptedGateway(move steps, 100_000_000u64), RateLimits.Local, http.Client.Stub(move cfg), http.LiteralLookup, std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Fixed, std.sys.TlsRoots.Empty, std.tasks.Tasks = std.tasks.PoolTasks, M5App, HandlerRuntime.Live("fixture", m5_config(2u64, 8u64, 60_000u64, 2_500u64)), StateBackend.Memory(state_cfg), std.Log.Null } {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/1/tok/callback", 204, "")
+        let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+        let bot = m5_bot()
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let control = RunControl.new()
+        let report = bot.run_report_controlled_effectful_with_transport("fixture", 1u64, gate, control)
+        assert report.effect.authorization_denied == 1u64 && report.effect.jobs_enqueued == 0u64
+        assert report.effect.ack_deferred == 0u64
+        let requests = http.ClientStubCtrl.requests()
+        assert requests.len() == 1u64 && requests[0].url.contains("/api/v10/interactions/1/tok/callback")
+        let .Json { data: body } = requests[0].body else { assert false; return }
+        assert body.contains("\"type\":4") && body.contains("\"flags\":64")
+        let _ = std.sync.Channel.into_vec(move gate)
+    }
+}
+
+test "effectful middleware ownership and cooldown deny before handlers" {
+    let steps = m5_steps([
+        m5_slash_json("1", "mw", "6", 0u64),
+        m5_slash_json("2", "cool", "5", 0u64),
+        m5_slash_json("3", "cool", "5", 0u64),
+        "{\"id\":\"4\",\"type\":3,\"data\":{\"custom_id\":\"panel:owner:5\",\"component_type\":2},\"token\":\"tok\",\"guild_id\":\"7\",\"channel_id\":\"4\",\"member\":{\"user\":{\"id\":\"6\"}}}",
+    ], 14u64)
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    let state_cfg = StateBackendConfig { max_entries: 32u64, max_key_bytes: 32u64, max_value_bytes: 256u64, max_total_bytes: 4096u64 }
+    provide { std.sim.SimClockStore, std.sim.SimClock, ScriptedGateway(move steps, 100_000_000u64), RateLimits.Local, http.Client.Stub(move cfg), http.LiteralLookup, std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Fixed, std.sys.TlsRoots.Empty, std.tasks.Tasks = std.tasks.PoolTasks, M5App, HandlerRuntime.Live("fixture", m5_config(2u64, 8u64, 60_000u64, 2_500u64)), StateBackend.Memory(state_cfg), std.Log.Null } {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/1/tok/callback", 204, "")
+        http.ClientStubCtrl.on_post("/api/v10/interactions/2/tok/callback", 204, "")
+        http.ClientStubCtrl.on_post("/api/v10/interactions/3/tok/callback", 204, "")
+        http.ClientStubCtrl.on_post("/api/v10/interactions/4/tok/callback", 204, "")
+        http.ClientStubCtrl.on_post("/api/v10/channels/4/messages", 200, "{\"id\":\"1\"}")
+        http.ClientStubCtrl.on_patch("/api/v10/webhooks/9/tok/messages/@original", 200, "{}")
+        let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+        let bot = m5_bot()
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let control = RunControl.new()
+        let report = bot.run_report_controlled_effectful_with_transport("fixture", 1u64, gate, control)
+        assert report.effect.middleware_denied == 1u64
+        assert report.effect.cooldown_denied == 1u64
+        assert report.effect.ownership_denied == 1u64
+        assert report.effect.jobs_enqueued == 1u64 && report.effect.jobs_completed == 1u64
+        assert StateBackend.get("mw_runs", 0u64) == .Ok(.None)
+        assert StateBackend.get("cool_runs", 0u64) == .Ok(.Some("1"))
+        assert StateBackend.get("component_runs", 0u64) == .Ok(.None)
+        let _ = std.sync.Channel.into_vec(move gate)
+    }
+}
+
+test "effectful slow handler keeps heartbeat and acknowledgement independent" {
+    let steps: Vec<ScriptStep> = [script_hello_interval(100u64), script_ready()]
+    steps.push(ScriptStep.Text { text: "{\"op\":0,\"s\":2,\"t\":\"INTERACTION_CREATE\",\"d\":${m5_slash_json("1", "slow", "5", 0u64)}}" })
+    for i in 0..45u64 { steps.push(script_ack()) }
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    let state_cfg = StateBackendConfig { max_entries: 32u64, max_key_bytes: 32u64, max_value_bytes: 256u64, max_total_bytes: 4096u64 }
+    provide { std.sim.SimClockStore, std.sim.SimClock, ScriptedGateway(move steps, 50_000_000u64), RateLimits.Local, http.Client.Stub(move cfg), http.LiteralLookup, std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Fixed, std.sys.TlsRoots.Empty, std.tasks.Tasks = std.tasks.PoolTasks, M5App, HandlerRuntime.Live("fixture", m5_config(1u64, 8u64, 60_000u64, 2_500u64)), StateBackend.Memory(state_cfg), std.Log.Null } {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/1/tok/callback", 204, "")
+        http.ClientStubCtrl.on_post("/api/v10/channels/4/messages", 200, "{\"id\":\"1\"}")
+        http.ClientStubCtrl.on_patch("/api/v10/webhooks/9/tok/messages/@original", 200, "{}")
+        let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+        let bot = m5_bot()
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let control = RunControl.new()
+        let report = bot.run_report_controlled_effectful_with_transport("fixture", 2u64, gate, control)
+        assert report.effect.jobs_completed == 1u64 && report.effect.ack_deferred == 1u64
+        assert report.metrics.acks >= 1u64
+        let requests = http.ClientStubCtrl.requests()
+        assert requests.len() == 3u64
+        assert requests[0].url.contains("/api/v10/interactions/1/tok/callback")
+        let .Json { data: ack } = requests[0].body else { assert false; return }
+        assert ack.contains("\"type\":5")
+        assert requests[1].url.contains("/api/v10/channels/4/messages")
+        assert requests[2].url.contains("/api/v10/webhooks/9/tok/messages/@original")
+        let _ = std.sync.Channel.into_vec(move gate)
+    }
+}
+
+test "effectful queue saturation drops safely and reports overload" {
+    let steps = m5_steps([
+        m5_slash_json("1", "slow", "5", 0u64),
+        m5_slash_json("2", "slow", "6", 0u64),
+        m5_slash_json("3", "slow", "7", 0u64),
+    ], 14u64)
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    let state_cfg = StateBackendConfig { max_entries: 32u64, max_key_bytes: 32u64, max_value_bytes: 256u64, max_total_bytes: 4096u64 }
+    provide { std.sim.SimClockStore, std.sim.SimClock, ScriptedGateway(move steps, 100_000_000u64), RateLimits.Local, http.Client.Stub(move cfg), http.LiteralLookup, std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Fixed, std.sys.TlsRoots.Empty, std.tasks.Tasks = std.tasks.PoolTasks, M5App, HandlerRuntime.Live("fixture", m5_config(1u64, 1u64, 60_000u64, 2_500u64)), StateBackend.Memory(state_cfg), std.Log.Null } {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/1/tok/callback", 204, "")
+        http.ClientStubCtrl.on_post("/api/v10/interactions/2/tok/callback", 204, "")
+        http.ClientStubCtrl.on_post("/api/v10/interactions/3/tok/callback", 204, "")
+        http.ClientStubCtrl.on_post("/api/v10/channels/4/messages", 200, "{\"id\":\"1\"}")
+        http.ClientStubCtrl.on_patch("/api/v10/webhooks/9/tok/messages/@original", 200, "{}")
+        let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+        let bot = m5_bot()
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let control = RunControl.new()
+        let report = bot.run_report_controlled_effectful_with_transport("fixture", 1u64, gate, control)
+        assert report.effect.queue_saturated >= 1u64
+        assert report.effect.jobs_enqueued + report.effect.queue_saturated == 3u64
+        assert report.effect.jobs_completed == report.effect.jobs_enqueued
+        let _ = std.sync.Channel.into_vec(move gate)
+    }
+}
+
+test "effectful timeout cancels cooperatively and does not retry" {
+    let steps = m5_steps([m5_slash_json("1", "timeout", "5", 0u64)], 12u64)
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    let state_cfg = StateBackendConfig { max_entries: 32u64, max_key_bytes: 32u64, max_value_bytes: 256u64, max_total_bytes: 4096u64 }
+    provide { std.sim.SimClockStore, std.sim.SimClock, ScriptedGateway(move steps, 100_000_000u64), RateLimits.Local, http.Client.Stub(move cfg), http.LiteralLookup, std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Fixed, std.sys.TlsRoots.Empty, std.tasks.Tasks = std.tasks.PoolTasks, M5App, HandlerRuntime.Live("fixture", m5_config(1u64, 8u64, 100u64, 100u64)), StateBackend.Memory(state_cfg), std.Log.Null } {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/1/tok/callback", 204, "")
+        http.ClientStubCtrl.on_patch("/api/v10/webhooks/9/tok/messages/@original", 200, "{}")
+        let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+        let bot = m5_bot()
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let control = RunControl.new()
+        let report = bot.run_report_controlled_effectful_with_transport("fixture", 1u64, gate, control)
+        assert report.effect.jobs_timed_out == 1u64 && report.effect.jobs_completed == 0u64
+        let requests = http.ClientStubCtrl.requests()
+        assert requests.len() == 2u64
+        assert requests[0].url.contains("/api/v10/interactions/1/tok/callback")
+        assert requests[1].url.contains("/api/v10/webhooks/9/tok/messages/@original")
+        let .Json { data: edit } = requests[1].body else { assert false; return }
+        assert edit.contains("timed out")
+        let _ = std.sync.Channel.into_vec(move gate)
+    }
+}
+
+test "effectful autocomplete replies immediately without deferral" {
+    let auto_json = "{\"id\":\"1\",\"type\":4,\"data\":{\"name\":\"auto\",\"options\":[{\"name\":\"q\",\"type\":3,\"value\":\"a\",\"focused\":true}]},\"token\":\"tok\",\"guild_id\":\"7\",\"channel_id\":\"4\",\"member\":{\"user\":{\"id\":\"5\"}}}"
+    let steps = m5_steps([auto_json], 14u64)
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    let state_cfg = StateBackendConfig { max_entries: 32u64, max_key_bytes: 32u64, max_value_bytes: 256u64, max_total_bytes: 4096u64 }
+    provide { std.sim.SimClockStore, std.sim.SimClock, ScriptedGateway(move steps, 100_000_000u64), RateLimits.Local, http.Client.Stub(move cfg), http.LiteralLookup, std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Fixed, std.sys.TlsRoots.Empty, std.tasks.Tasks = std.tasks.PoolTasks, M5App, HandlerRuntime.Live("fixture", m5_config(1u64, 8u64, 60_000u64, 2_500u64)), StateBackend.Memory(state_cfg), std.Log.Null } {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/1/tok/callback", 204, "")
+        let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+        let bot = m5_bot()
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let control = RunControl.new()
+        let report = bot.run_report_controlled_effectful_with_transport("fixture", 1u64, gate, control)
+        assert report.effect.ack_immediate == 1u64 && report.effect.ack_deferred == 0u64
+        assert report.effect.jobs_completed == 1u64 && report.effect.jobs_timed_out == 0u64
+        let requests = http.ClientStubCtrl.requests()
+        assert requests.len() == 1u64
+        let .Json { data: first } = requests[0].body else { assert false; return }
+        assert first.contains("\"type\":8") && first.contains("alpha")
+        assert !first.contains("\"type\":5")
+        let _ = std.sync.Channel.into_vec(move gate)
+    }
+}
+
+test "effectful modal acknowledgement uses defer only without a source message" {
+    let plain = "{\"id\":\"1\",\"type\":5,\"data\":{\"custom_id\":\"modal:ok\",\"components\":[]},\"token\":\"tok\",\"guild_id\":\"7\",\"channel_id\":\"4\",\"member\":{\"user\":{\"id\":\"5\"}}}"
+    let sourced = "{\"id\":\"2\",\"type\":5,\"data\":{\"custom_id\":\"modal:src\",\"components\":[]},\"message\":{\"id\":\"99\"},\"token\":\"tok\",\"guild_id\":\"7\",\"channel_id\":\"4\",\"member\":{\"user\":{\"id\":\"5\"}}}"
+    let steps = m5_steps([plain, sourced], 14u64)
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    let state_cfg = StateBackendConfig { max_entries: 32u64, max_key_bytes: 32u64, max_value_bytes: 256u64, max_total_bytes: 4096u64 }
+    provide { std.sim.SimClockStore, std.sim.SimClock, ScriptedGateway(move steps, 100_000_000u64), RateLimits.Local, http.Client.Stub(move cfg), http.LiteralLookup, std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Fixed, std.sys.TlsRoots.Empty, std.tasks.Tasks = std.tasks.PoolTasks, M5App, HandlerRuntime.Live("fixture", m5_config(2u64, 8u64, 60_000u64, 2_500u64)), StateBackend.Memory(state_cfg), std.Log.Null } {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/1/tok/callback", 204, "")
+        http.ClientStubCtrl.on_post("/api/v10/interactions/2/tok/callback", 204, "")
+        http.ClientStubCtrl.on_patch("/api/v10/webhooks/9/tok/messages/@original", 200, "{}")
+        let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+        let bot = m5_bot()
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let control = RunControl.new()
+        let report = bot.run_report_controlled_effectful_with_transport("fixture", 1u64, gate, control)
+        assert report.effect.ack_deferred == 2u64 && report.effect.jobs_completed == 2u64
+        let requests = http.ClientStubCtrl.requests()
+        let saw5 = false
+        let saw6 = false
+        for req in requests.view_of() {
+            if req.url.contains("/callback") {
+                let .Json { data } = req.body else { continue }
+                if data.contains("\"type\":5") { saw5 = true }
+                if data.contains("\"type\":6") { saw6 = true }
+            }
+        }
+        assert saw5 && saw6
+        let _ = std.sync.Channel.into_vec(move gate)
+    }
+}
+
+test "effectful storage failure reports failure and releases cooldown" {
+    let steps: Vec<ScriptStep> = [script_hello_interval(2000u64), script_ready()]
+    steps.push(ScriptStep.Text { text: "{\"op\":0,\"s\":2,\"t\":\"INTERACTION_CREATE\",\"d\":${m5_slash_json("1", "failcool", "5", 0u64)}}" })
+    steps.push(ScriptStep.Delay { ms: 100u64 })
+    steps.push(ScriptStep.Text { text: "{\"op\":0,\"s\":3,\"t\":\"INTERACTION_CREATE\",\"d\":${m5_slash_json("2", "failcool", "5", 0u64)}}" })
+    for i in 0..10u64 { steps.push(ScriptStep.Delay { ms: 100u64 }) }
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    let state_cfg = StateBackendConfig { path: "C:\\Users\\PC\\AppData\\Local\\Temp\\blood-0.14-experiments\\m5-fail.json", max_entries: 32u64, max_key_bytes: 32u64, max_value_bytes: 256u64, max_total_bytes: 4096u64 }
+    provide { std.sim.SimClockStore, std.sys.Clock.Live, ScriptedGateway(move steps, 0u64), RateLimits.Local, http.Client.Stub(move cfg), http.LiteralLookup, std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Fixed, std.sys.TlsRoots.Empty, std.tasks.Tasks = std.tasks.PoolTasks, M5App, HandlerRuntime.Live("fixture", m5_config(1u64, 8u64, 60_000u64, 2_500u64)), StateBackend.File(state_cfg), std.sys.Fs.Empty, std.Log.Null } {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/1/tok/callback", 204, "")
+        http.ClientStubCtrl.on_post("/api/v10/interactions/2/tok/callback", 204, "")
+        http.ClientStubCtrl.on_patch("/api/v10/webhooks/9/tok/messages/@original", 200, "{}")
+        let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+        let bot = m5_bot()
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let control = RunControl.new()
+        let report = bot.run_report_controlled_effectful_with_transport("fixture", 1u64, gate, control)
+        assert report.effect.jobs_failed == 2u64 && report.effect.jobs_enqueued == 2u64
+        assert report.effect.cooldown_denied == 0u64
+        let _ = std.sync.Channel.into_vec(move gate)
+    }
+}
+
+test "effectful concurrent interactions and duplicate protection" {
+    let steps = m5_steps([
+        m5_slash_json("1", "concurrent", "5", 0u64),
+        m5_slash_json("2", "concurrent", "6", 0u64),
+        m5_slash_json("3", "concurrent", "7", 0u64),
+        m5_slash_json("4", "concurrent", "8", 0u64),
+        m5_slash_json("1", "concurrent", "5", 0u64),
+    ], 14u64)
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    let state_cfg = StateBackendConfig { max_entries: 32u64, max_key_bytes: 32u64, max_value_bytes: 256u64, max_total_bytes: 4096u64 }
+    provide { std.sim.SimClockStore, std.sim.SimClock, ScriptedGateway(move steps, 100_000_000u64), RateLimits.Local, http.Client.Stub(move cfg), http.LiteralLookup, std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Fixed, std.sys.TlsRoots.Empty, std.tasks.Tasks = std.tasks.PoolTasks, M5App, HandlerRuntime.Live("fixture", m5_config(2u64, 8u64, 60_000u64, 2_500u64)), StateBackend.Memory(state_cfg), std.Log.Null } {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/1/tok/callback", 204, "")
+        http.ClientStubCtrl.on_post("/api/v10/interactions/2/tok/callback", 204, "")
+        http.ClientStubCtrl.on_post("/api/v10/interactions/3/tok/callback", 204, "")
+        http.ClientStubCtrl.on_post("/api/v10/interactions/4/tok/callback", 204, "")
+        http.ClientStubCtrl.on_patch("/api/v10/webhooks/9/tok/messages/@original", 200, "{}")
+        let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+        let bot = m5_bot()
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let control = RunControl.new()
+        let report = bot.run_report_controlled_effectful_with_transport("fixture", 1u64, gate, control)
+        assert report.effect.jobs_enqueued == 4u64 && report.effect.jobs_completed == 4u64
+        assert report.delivery.duplicate_interactions == 1u64
+        assert StateBackend.get("count", 0u64) == .Ok(.Some("4"))
+        let _ = std.sync.Channel.into_vec(move gate)
+    }
+}
+
+test "effectful REST outcomes distinguish success failure ambiguity and shared rate limits" {
+    let steps = m5_steps([m5_slash_json("1", "rest", "5", 0u64)], 12u64)
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    let state_cfg = StateBackendConfig { max_entries: 32u64, max_key_bytes: 32u64, max_value_bytes: 256u64, max_total_bytes: 4096u64 }
+    provide { std.sim.SimClockStore, std.sim.SimClock, ScriptedGateway(move steps, 100_000_000u64), RateLimits.Local, http.Client.Stub(move cfg), http.LiteralLookup, std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Fixed, std.sys.TlsRoots.Empty, std.tasks.Tasks = std.tasks.PoolTasks, M5App, HandlerRuntime.Live("fixture", m5_config(1u64, 8u64, 60_000u64, 2_500u64)), StateBackend.Memory(state_cfg), std.Log.Null } {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/1/tok/callback", 204, "")
+        http.ClientStubCtrl.on_get("/api/v10/channels/1/messages", 200, "[]")
+        http.ClientStubCtrl.on_get("/api/v10/channels/2/messages", 404, "{}")
+        http.ClientStubCtrl.set_default_reply(.Some(http.StubReply.Err { kind: http.RequestError.Transport { detail: "reset" } }))
+        http.ClientStubCtrl.on_patch("/api/v10/webhooks/9/tok/messages/@original", 200, "{}")
+        RateLimits.observe("GET", "/channels/4/messages", RestReply { status: 429, retry_after_ms: 65000 }, 0)
+        let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+        let bot = m5_bot()
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let control = RunControl.new()
+        let report = bot.run_report_controlled_effectful_with_transport("fixture", 1u64, gate, control)
+        assert report.effect.rest_confirmed_success == 1u64
+        assert report.effect.rest_confirmed_failure == 1u64
+        assert report.effect.rest_ambiguous == 1u64
+        assert report.effect.rest_not_sent == 1u64
+        let requests = http.ClientStubCtrl.requests()
+        let ambiguous_hits = 0u64
+        let not_sent_hits = 0u64
+        for req in requests.view_of() {
+            if req.url.contains("/channels/3/messages") { ambiguous_hits += 1u64 }
+            if req.url.contains("/channels/4/messages") { not_sent_hits += 1u64 }
+        }
+        assert ambiguous_hits == 1u64 && not_sent_hits == 0u64
+        let _ = std.sync.Channel.into_vec(move gate)
+    }
+}
+
+test "effectful logging redacts credentials and RestResult hides bodies" {
+    let log_path = "C:\\Users\\PC\\AppData\\Local\\Temp\\blood-0.14-experiments\\m5-log.jsonl"
+    provide { std.sys.SystemFs } {
+        let _ = try { std.sys.Fs.remove(log_path)?; true } catch { std.sys.IoError { .. } => false }
+    }
+    let steps = m5_steps([m5_slash_json("1", "log", "5", 0u64)], 12u64)
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    let state_cfg = StateBackendConfig { max_entries: 32u64, max_key_bytes: 32u64, max_value_bytes: 256u64, max_total_bytes: 4096u64 }
+    provide { std.sim.SimClockStore, std.sim.SimClock, ScriptedGateway(move steps, 100_000_000u64), RateLimits.Local, http.Client.Stub(move cfg), http.LiteralLookup, std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Fixed, std.sys.TlsRoots.Empty, std.tasks.Tasks = std.tasks.PoolTasks, M5App, HandlerRuntime.Live("fixture", m5_config(1u64, 8u64, 60_000u64, 2_500u64)), StateBackend.Memory(state_cfg), Log.File(LogFileConfig.new(log_path)), std.sys.SystemFs } {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/1/tok/callback", 204, "")
+        http.ClientStubCtrl.on_patch("/api/v10/webhooks/9/tok/messages/@original", 200, "{}")
+        let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+        let bot = m5_bot()
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let control = RunControl.new()
+        let report = bot.run_report_controlled_effectful_with_transport("fixture", 1u64, gate, control)
+        let _ = std.sync.Channel.into_vec(move gate)
+        assert report.effect.jobs_completed == 1u64
+        let text = std.sys.Fs.read_text(log_path)?
+        assert text.contains("hello") && text.contains("\"safe\"") && text.contains("\"ok\"")
+        assert !text.contains("secret-m5")
+        let result = RestResult { outcome: RestOutcome.ConfirmedSuccess, status: 200u16, body: "secret-body" }
+        let shown: str = ""
+        std.Show.show(result, mut shown)
+        assert shown.contains("200") && !shown.contains("secret-body")
+        let diag = report.diagnostics_json()
+        assert !diag.contains("secret-m5") && !diag.contains("secret-body")
+    }
+}
+
+test "effectful autocomplete timeout returns empty choices without deferral" {
+    let slow_json = "{\"id\":\"2\",\"type\":4,\"data\":{\"name\":\"autoslow\",\"options\":[{\"name\":\"q\",\"type\":3,\"value\":\"a\",\"focused\":true}]},\"token\":\"tok\",\"guild_id\":\"7\",\"channel_id\":\"4\",\"member\":{\"user\":{\"id\":\"5\"}}}"
+    let steps = m5_steps([slow_json], 14u64)
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    let state_cfg = StateBackendConfig { max_entries: 32u64, max_key_bytes: 32u64, max_value_bytes: 256u64, max_total_bytes: 4096u64 }
+    provide { std.sim.SimClockStore, std.sim.SimClock, ScriptedGateway(move steps, 100_000_000u64), RateLimits.Local, http.Client.Stub(move cfg), http.LiteralLookup, std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Fixed, std.sys.TlsRoots.Empty, std.tasks.Tasks = std.tasks.PoolTasks, M5App, HandlerRuntime.Live("fixture", m5_config(1u64, 8u64, 60_000u64, 100u64)), StateBackend.Memory(state_cfg), std.Log.Null } {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/2/tok/callback", 204, "")
+        let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+        let bot = m5_bot()
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let control = RunControl.new()
+        let report = bot.run_report_controlled_effectful_with_transport("fixture", 1u64, gate, control)
+        let _ = std.sync.Channel.into_vec(move gate)
+        assert report.effect.ack_immediate == 1u64 && report.effect.ack_deferred == 0u64
+        assert report.effect.jobs_timed_out == 1u64 && report.effect.jobs_completed == 0u64
+        let requests = http.ClientStubCtrl.requests()
+        assert requests.len() == 1u64
+        let .Json { data: body } = requests[0].body else { assert false; return }
+        assert body.contains("\"type\":8") && body.contains("\"choices\":[]") && !body.contains("\"type\":5")
+    }
+}
+
+test "effectful cooperative stop cancels active work and reports unfinished jobs" {
+    let steps: Vec<ScriptStep> = [script_hello_interval(2000u64), script_ready()]
+    let seq = 2u64
+    for i in 1..6u64 {
+        steps.push(ScriptStep.Text { text: "{\"op\":0,\"s\":${seq},\"t\":\"INTERACTION_CREATE\",\"d\":${m5_slash_json("${i}", "slow", "${i}", 0u64)}}" })
+        seq += 1u64
+    }
+    for i in 0..80u64 { steps.push(ScriptStep.Delay { ms: 50u64 }) }
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    let state_cfg = StateBackendConfig { max_entries: 32u64, max_key_bytes: 32u64, max_value_bytes: 256u64, max_total_bytes: 4096u64 }
+    provide { std.sim.SimClockStore, std.sys.Clock.Live, ScriptedGateway(move steps, 0u64), RateLimits.Local, http.Client.Stub(move cfg), http.LiteralLookup, std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Fixed, std.sys.TlsRoots.Empty, std.tasks.Tasks = std.tasks.PoolTasks, M5App, HandlerRuntime.Live("fixture", m5_config(1u64, 8u64, 60_000u64, 2_500u64)), StateBackend.Memory(state_cfg), std.Log.Null } {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/1/tok/callback", 204, "")
+        http.ClientStubCtrl.on_post("/api/v10/interactions/2/tok/callback", 204, "")
+        http.ClientStubCtrl.on_post("/api/v10/interactions/3/tok/callback", 204, "")
+        http.ClientStubCtrl.on_post("/api/v10/interactions/4/tok/callback", 204, "")
+        http.ClientStubCtrl.on_post("/api/v10/interactions/5/tok/callback", 204, "")
+        http.ClientStubCtrl.on_patch("/api/v10/webhooks/9/tok/messages/@original", 200, "{}")
+        let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+        let bot = m5_bot()
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let control = RunControl.new()
+        let report = scope {
+            let stopper = fork {
+                let wait_ch = std.sync.Channel.new<u64>(1)
+                let _ = wait_ch.recv_timeout(150_000_000u64)
+                wait_ch.close()
+                let _ = std.sync.Channel.into_vec(move wait_ch)
+                control.stop()
+            }
+            let result = bot.run_report_controlled_effectful_with_transport("fixture", 5u64, gate, control)
+            let _ = std.tasks.Task.join(move stopper)
+            result
+        }
+        let _ = std.sync.Channel.into_vec(move gate)
+        assert report.completion == RUN_STOPPED
+        assert report.effect.jobs_enqueued == 5u64
+        assert report.effect.jobs_cancelled >= 1u64
+        assert report.unfinished_effect_jobs >= 1u64
+        assert report.unfinished_effect_jobs + report.effect.jobs_cancelled == 5u64
+    }
+}

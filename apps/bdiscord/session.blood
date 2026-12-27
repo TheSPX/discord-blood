@@ -84,6 +84,10 @@ pub struct RunReport {
     pub unfinished_acks: u64 = 0,
     /// Interactions silently dropped because they were outside the configured interaction scope.
     pub scope_filtered: u64 = 0,
+    /// Effectful router counters for this run (zero for pure runs).
+    pub effect: EffectMetrics = EffectMetrics {},
+    /// Effectful jobs still queued when a cooperative stop ended the run.
+    pub unfinished_effect_jobs: u64 = 0,
     pub transcript: str = "",
 }
 
@@ -108,7 +112,9 @@ pub fn RunReport.diagnostics_json(r: RunReport) -> str {
     out.push(",\"gateway\":{\"connections\":${r.metrics.connections},\"ready\":${r.metrics.ready},\"acks\":${r.metrics.acks},\"resume_sent\":${r.metrics.resume_sent},\"resumed\":${r.metrics.resumed},\"interrupted\":${if r.metrics.interrupted { "true" } else { "false" }},\"recovered\":${if r.metrics.recovered { "true" } else { "false" }},\"recovery_acks\":${r.metrics.recovery_acks}}")
     out.push(",\"delivery\":{\"acknowledgements_succeeded\":${r.delivery.acknowledgements_succeeded},\"acknowledgements_failed\":${r.delivery.acknowledgements_failed},\"deliveries_succeeded\":${r.delivery.deliveries_succeeded},\"deliveries_failed\":${r.delivery.deliveries_failed},\"rate_limited\":${r.delivery.rate_limited},\"queue_saturated\":${r.delivery.queue_saturated},\"expired_jobs\":${r.delivery.expired_jobs},\"duplicate_interactions\":${r.delivery.duplicate_interactions}}")
     out.push(",\"tasks\":{\"due\":${r.tasks.due},\"enqueued\":${r.tasks.enqueued},\"skipped\":${r.tasks.skipped},\"saturated\":${r.tasks.saturated},\"cancelled\":${r.tasks.cancelled},\"finished\":${r.tasks.finished},\"timed_out\":${r.tasks.timed_out}}")
-    out.push(",\"unfinished_jobs\":${r.unfinished_jobs},\"unfinished_acks\":${r.unfinished_acks},\"scope_filtered\":${r.scope_filtered}}")
+    out.push(",\"unfinished_jobs\":${r.unfinished_jobs},\"unfinished_acks\":${r.unfinished_acks},\"scope_filtered\":${r.scope_filtered}")
+    out.push(",\"effect\":{\"jobs_enqueued\":${r.effect.jobs_enqueued},\"jobs_completed\":${r.effect.jobs_completed},\"jobs_failed\":${r.effect.jobs_failed},\"jobs_timed_out\":${r.effect.jobs_timed_out},\"jobs_cancelled\":${r.effect.jobs_cancelled},\"queue_saturated\":${r.effect.queue_saturated},\"ack_deferred\":${r.effect.ack_deferred},\"ack_immediate\":${r.effect.ack_immediate},\"authorization_denied\":${r.effect.authorization_denied},\"cooldown_denied\":${r.effect.cooldown_denied},\"ownership_denied\":${r.effect.ownership_denied},\"middleware_denied\":${r.effect.middleware_denied},\"rest_confirmed_success\":${r.effect.rest_confirmed_success},\"rest_confirmed_failure\":${r.effect.rest_confirmed_failure},\"rest_ambiguous\":${r.effect.rest_ambiguous},\"rest_not_sent\":${r.effect.rest_not_sent}}")
+    out.push(",\"unfinished_effect_jobs\":${r.unfinished_effect_jobs}}")
     out
 }
 
@@ -179,6 +185,8 @@ pub fn merge_worker_failure(move outcome: RunReport, workers: WorkerStatus) -> R
         unfinished_jobs: outcome.unfinished_jobs,
         unfinished_acks: outcome.unfinished_acks,
         scope_filtered: outcome.scope_filtered,
+        effect: outcome.effect.clone(),
+        unfinished_effect_jobs: outcome.unfinished_effect_jobs,
         metrics: outcome.metrics,
         delivery: outcome.delivery,
         tasks: outcome.tasks,

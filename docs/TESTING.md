@@ -1,5 +1,28 @@
 # Testing
 
+## Unreleased 0.14.0 M5 checkpoint (Windows x86-64, Blood 0.0.25)
+
+Branch `develop/0.14.0`; M5 commit on top of the M4 checkpoint. No publication, no authenticated Discord operations and no upstream compiler changes.
+
+| Check | Result |
+| --- | --- |
+| `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: check` |
+| `blood lint apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: 0 lint findings` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=562 executed=562 passed=562 failed=0 skipped=0 refused=0` (548 preserved + 14 new M5 tests; full suite run 3 times) |
+| `blood build --dev apps/bdiscord-cli -o bdiscord` | ok |
+| `blood build --dev apps/hello -o showcase` | ok |
+| Existing 35 benchmarks | exit 0; final 3-run set median +5.3% vs 0.13.2 baseline (6 faster, 28 slower), allocations unchanged; high host-load variance (M4 worktree on same host gave median -6.6% vs M5); no improvement claimed; raw run in `docs/performance-baseline-0.14.0-m5.json` |
+| Separate effectful benchmarks (6) | median of 3 runs: `bench_effect_ack_strategy` 2.72 ns, `bench_effect_prepare_allow` 57.50 ns, `bench_effect_prepare_deny` 156.28 ns, `bench_rest_result_show` 114.89 ns, `bench_state_backend_memory_get` 38.78 ns, `bench_state_backend_memory_put` 339.22 ns; raw run in `docs/performance-baseline-0.14.0-m5-effect.json` |
+| Independent Blood consumer package | `blood check` ok; `blood test --engine native` 1/1 passed; verifies config read, state persistence, deterministic stub REST, actual result inspection and restart recovery |
+
+**M5 scope delivered:** `AppHandlers` service router; `HandlerRuntime`/`HandlerRuntime.Live(token, config)`; validated `RuntimeConfig`; `RestOutcome`/`RestResult` with redacted `Show`; `HandlerMetrics`; `AckStrategy`/`effect_ack_strategy`; `EffectMetrics` on `RunReport.effect` and `RunReport.unfinished_effect_jobs`; effectful run entry points including `run_report_controlled_effectful_with_transport` for injected `RateLimits`/`GatewayTransport`. Policy preparation runs permission, checks, guards, middleware, ownership and cooldown before protected operations; cooldowns are released on failure, timeout, cancellation or saturation. Effectful workers are bounded (queue 1–1024, workers 1–4), duplicate interactions are rejected, autocomplete is never deferred, modal/component updates use type 6 only with a source message, and REST calls are single-attempt with confirmed success/failure/ambiguous/not-sent outcomes and no automatic retry of unsafe mutations. Existing pure handler APIs and all prior public APIs are unchanged.
+
+**M5 tests cover:** end-to-end effectful run with config read, state persistence, confirmed REST result inspection, deferred ack and edit; permission denial before handler; middleware/ownership/cooldown denial before handlers; slow handler with heartbeat acknowledgements and callback-before-REST ordering; queue saturation safe overload; cooperative timeout cancellation without retry; autocomplete immediate reply and timeout empty choices without deferral; modal defer vs deferred-update based on source message; storage failure and cooldown release; concurrent interactions and duplicate protection; REST outcome classification and shared M2 rate-limit suppression; credential-redacted logging and `RestResult` body redaction; cooperative stop cancelling active work and reporting unfinished effect jobs.
+
+**M5 limitations:** handler cancellation is cooperative (handlers must check `HandlerRuntime.is_cancelled(ctx.cancel)` or use cancellation-aware waits; forced termination is not possible); effectful REST calls are single-attempt and never automatically retry unsafe mutations; `Log.File` remains synchronous and must not be called from Gateway heartbeat/acknowledgement paths; effectful workers are capped at 4 and queue at 1024; no SQL backend; no live Discord verification.
+
+**Not verified for M5:** authenticated live Discord operations, publication, fresh consumer from a tag, Linux networking, GitHub Actions, and M6–M7 scheduler/background-job SDK implementation.
+
 ## Unreleased 0.14.0 M4 checkpoint (Windows x86-64, Blood 0.0.25)
 
 Branch `develop/0.14.0`; M4 commit on top of the M3 checkpoint. No publication, no authenticated Discord operations and no upstream compiler changes.

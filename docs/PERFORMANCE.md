@@ -2,6 +2,29 @@
 
 This document records reproducible native Blood measurements for the SDK hot paths. It is a baseline, not a cross-machine comparison. Re-run on the same machine and compiler before comparing changes.
 
+## Unreleased 0.14.0 M5 checkpoint (35 existing benchmarks + 6 effectful benchmarks)
+
+Raw results: [`docs/performance-baseline-0.14.0-m5.json`](performance-baseline-0.14.0-m5.json) and [`docs/performance-baseline-0.14.0-m5-effect.json`](performance-baseline-0.14.0-m5-effect.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench --samples 10 --min-ms 200 --json`.
+
+### Existing 35 benchmarks
+
+- Final 3-run set vs 0.13.2 baseline: median delta **+5.3%** (6 faster, 28 slower); allocations unchanged for all 35.
+- Largest slower deltas: `bench_state_get` +17.43%, `bench_json_string` +15.40%, `bench_attachment_parse` +13.50%, `bench_task_tick` +12.53%, `bench_typed_dispatch` +12.46%.
+- Host load produced high run-to-run variance during this checkpoint: an M4 worktree measured on the same host during the same session gave a median **-6.6%** vs M5 (28 faster, 7 slower), and earlier M5 runs under heavier load were slower still. No improvement is claimed; the existing benchmark suite is preserved and allocations are unchanged.
+
+### New effectful paths (separate package, median of 3 runs)
+
+| Benchmark | Median ns/iter | Allocs/iter |
+| --- | ---: | ---: |
+| `bench_effect_ack_strategy` | 2.72 | 0 |
+| `bench_effect_prepare_allow` | 57.50 | 0 |
+| `bench_effect_prepare_deny` | 156.28 | 3 |
+| `bench_rest_result_show` | 114.89 | 5 |
+| `bench_state_backend_memory_get` | 38.78 | 0 |
+| `bench_state_backend_memory_put` | 339.22 | 10 |
+
+These measure policy preparation, acknowledgement-strategy selection, redacted `RestResult` formatting and the reference memory `StateBackend`; they are not part of the existing 35-benchmark suite.
+
 ## Unreleased 0.14.0 M4 checkpoint (35 benchmarks)
 
 Raw results: [`docs/performance-baseline-0.14.0-m4.json`](performance-baseline-0.14.0-m4.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench apps/bdiscord-bench --samples 10 --min-ms 200 --json`, three full-suite runs; values below are per-benchmark medians compared with the 0.13.2-preview baseline.
