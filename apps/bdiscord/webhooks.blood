@@ -2,10 +2,18 @@
 /// `Rest.new("")` is accepted for `/webhooks/` paths and the transport omits Authorization.
 namespace bdiscord;
 
-@derive(std.Eq, std.Show)
+@derive(std.Eq)
 pub struct Webhook {
     pub id: str,
     pub token: str,
+}
+
+impl std.Show for Webhook {
+    fn show(x: Webhook, mut s: str) {
+        s.push("Webhook { id: ")
+        s.push(x.id)
+        s.push(", token: <redacted> }")
+    }
 }
 
 @derive(std.Eq, std.Show)
@@ -82,6 +90,13 @@ pub fn Webhook.execute(w: Webhook, mut api: Rest, message: MessageBuilder, optio
         query.push("with_components=true")
     }
     let path = if query.len() > 0u64 { "/webhooks/${w.id}/${w.token}?${query}" } else { "/webhooks/${w.id}/${w.token}" }
+    if message.files.len() > 0u64 {
+        let multipart = match build_multipart(final_body, message.files) {
+            .Ok(v) => v,
+            .Err(reason) => return .Err(reason),
+        }
+        return api.request_multipart("POST", path, "", multipart)
+    }
     api.request("POST", path, final_body)
 }
 
@@ -96,6 +111,13 @@ pub fn Webhook.edit_message(w: Webhook, mut api: Rest, message_id: str, message:
         "/webhooks/${w.id}/${w.token}/messages/${message_id}?with_components=true"
     } else {
         "/webhooks/${w.id}/${w.token}/messages/${message_id}"
+    }
+    if message.files.len() > 0u64 {
+        let multipart = match build_multipart(body, message.files) {
+            .Ok(v) => v,
+            .Err(reason) => return .Err(reason),
+        }
+        return api.request_multipart("PATCH", path, "", multipart)
     }
     api.request("PATCH", path, body)
 }

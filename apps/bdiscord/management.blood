@@ -1,0 +1,753 @@
+/// Guild, channel, member and role management. All endpoints validate ids, names,
+/// limits and audit reasons before HTTP. Permission calculations preserve unknown bits.
+namespace bdiscord;
+
+priv struct JsonBuf {
+    out: str = "",
+    first: bool = true,
+}
+
+priv fn JsonBuf.str(mut b: JsonBuf, key: str, value: str) {
+    if !b.first { b.out.push(",") }
+    b.out.push("\"${key}\":${json_string(value)}")
+    b.first = false
+}
+
+priv fn JsonBuf.opt_str(mut b: JsonBuf, key: str, value: Option<str>) {
+    if value is .Some(v) { b.str(key, v) }
+}
+
+priv fn JsonBuf.u64(mut b: JsonBuf, key: str, value: u64) {
+    if !b.first { b.out.push(",") }
+    b.out.push("\"${key}\":${value}")
+    b.first = false
+}
+
+priv fn JsonBuf.opt_u64(mut b: JsonBuf, key: str, value: Option<u64>) {
+    if value is .Some(v) { b.u64(key, v) }
+}
+
+priv fn JsonBuf.bool(mut b: JsonBuf, key: str, value: bool) {
+    if !b.first { b.out.push(",") }
+    b.out.push("\"${key}\":${if value { "true" } else { "false" }}")
+    b.first = false
+}
+
+priv fn JsonBuf.opt_bool(mut b: JsonBuf, key: str, value: Option<bool>) {
+    if value is .Some(v) { b.bool(key, v) }
+}
+
+priv fn JsonBuf.str_array(mut b: JsonBuf, key: str, values: Vec<str>) {
+    if !b.first { b.out.push(",") }
+    b.out.push("\"${key}\":[")
+    for i in 0..values.len() {
+        if i > 0u64 { b.out.push(",") }
+        b.out.push(json_string(values[i]))
+    }
+    b.out.push("]")
+    b.first = false
+}
+
+priv fn JsonBuf.raw(mut b: JsonBuf, key: str, value: str) {
+    if !b.first { b.out.push(",") }
+    b.out.push("\"${key}\":${value}")
+    b.first = false
+}
+
+priv fn JsonBuf.finish(b: JsonBuf) -> str {
+    let out = std.text.with_capacity(b.out.len() + 2u64)
+    out.push("{")
+    out.push(b.out)
+    out.push("}")
+    out
+}
+
+@derive(std.Eq, std.Show)
+pub struct GuildEdit {
+    pub name: Option<str> = .None,
+    pub description: Option<str> = .None,
+    pub icon: Option<str> = .None,
+    pub splash: Option<str> = .None,
+    pub discovery_splash: Option<str> = .None,
+    pub banner: Option<str> = .None,
+    pub owner: Option<str> = .None,
+    pub verification_level: Option<u64> = .None,
+    pub default_message_notifications: Option<u64> = .None,
+    pub explicit_content_filter: Option<u64> = .None,
+    pub preferred_locale: Option<str> = .None,
+    pub system_channel: Option<str> = .None,
+    pub rules_channel: Option<str> = .None,
+    pub public_updates_channel: Option<str> = .None,
+    pub afk_channel: Option<str> = .None,
+    pub afk_timeout: Option<u64> = .None,
+    pub premium_progress_bar_enabled: Option<bool> = .None,
+    pub reason: str = "",
+}
+
+pub fn GuildEdit.new() -> GuildEdit { GuildEdit {} }
+
+@derive(std.Eq, std.Show)
+pub struct ChannelEdit {
+    pub name: Option<str> = .None,
+    pub kind: Option<u64> = .None,
+    pub position: Option<u64> = .None,
+    pub topic: Option<str> = .None,
+    pub nsfw: Option<bool> = .None,
+    pub rate_limit_per_user: Option<u64> = .None,
+    pub bitrate: Option<u64> = .None,
+    pub user_limit: Option<u64> = .None,
+    pub parent: Option<str> = .None,
+    pub default_auto_archive_duration: Option<u64> = .None,
+    pub flags: Option<u64> = .None,
+    pub default_thread_rate_limit_per_user: Option<u64> = .None,
+    pub default_sort_order: Option<u64> = .None,
+    pub default_forum_layout: Option<u64> = .None,
+    pub reason: str = "",
+}
+
+pub fn ChannelEdit.new() -> ChannelEdit { ChannelEdit {} }
+
+@derive(std.Eq, std.Show)
+pub struct MemberEdit {
+    pub nick: Option<str> = .None,
+    pub roles: Option<Vec<str>> = .None,
+    pub mute: Option<bool> = .None,
+    pub deaf: Option<bool> = .None,
+    pub channel: Option<str> = .None,
+    pub communication_disabled_until: Option<str> = .None,
+    pub reason: str = "",
+}
+
+pub fn MemberEdit.new() -> MemberEdit { MemberEdit {} }
+
+@derive(std.Eq, std.Show)
+pub struct RoleEdit {
+    pub name: Option<str> = .None,
+    pub permissions: Option<u64> = .None,
+    pub color: Option<u64> = .None,
+    pub hoist: Option<bool> = .None,
+    pub mentionable: Option<bool> = .None,
+    pub icon: Option<str> = .None,
+    pub unicode_emoji: Option<str> = .None,
+    pub reason: str = "",
+}
+
+pub fn RoleEdit.new() -> RoleEdit { RoleEdit {} }
+
+@derive(std.Eq, std.Show)
+pub struct RolePosition {
+    pub id: str,
+    pub position: u64,
+}
+
+@derive(std.Eq, std.Show)
+pub struct GuildPreview {
+    pub id: str,
+    pub name: str,
+    pub description: str = "",
+    pub icon: str = "",
+    pub splash: str = "",
+    pub discovery_splash: str = "",
+    pub features: Vec<str> = [],
+    pub approximate_member_count: u64 = 0u64,
+    pub approximate_presence_count: u64 = 0u64,
+    pub emojis: str = "",
+}
+
+pub fn GuildPreview.parse(d: std.json.Value) -> Option<GuildPreview> {
+    let id = json_str(d,"id")
+    if !valid_id(id) { return .None }
+    let emojis = if json_field(d,"emojis") is .Some(e) { e.encode() } else { "[]" }
+    .Some(GuildPreview {
+        id:id,
+        name:json_str(d,"name"),
+        description:json_str(d,"description"),
+        icon:json_str(d,"icon"),
+        splash:json_str(d,"splash"),
+        discovery_splash:json_str(d,"discovery_splash"),
+        features:json_str_list(d,"features"),
+        approximate_member_count:strict_decimal(json_number(d,"approximate_member_count")),
+        approximate_presence_count:strict_decimal(json_number(d,"approximate_presence_count")),
+        emojis:emojis,
+    })
+}
+
+priv fn valid_name(value: str, min: u64, max: u64) -> bool {
+    let n = std.text.char_count(value)
+    n >= min && n <= max
+}
+
+priv fn optional_reason(reason: str) -> Option<str> {
+    if reason.len() == 0u64 { .None } else { .Some(reason.clone()) }
+}
+
+priv fn valid_optional_name(value: Option<str>, min: u64, max: u64) -> bool {
+    match value {
+        .Some(v) => valid_name(v,min,max),
+        .None => true,
+    }
+}
+
+priv fn valid_optional_id(value: Option<str>) -> bool {
+    match value {
+        .Some(v) => v.len() == 0u64 || valid_id(v),
+        .None => true,
+    }
+}
+
+priv fn valid_color(value: u64) -> bool { value <= 0xFFFFFFu64 }
+
+priv fn valid_timeout(value: str) -> bool {
+    if value.len() == 0u64 { return true }
+    let ok: bool = try {
+        let _ = std.time.parse_rfc3339(value)?
+        true
+    } catch {
+        std.Malformed { .. } => false
+    }
+    ok
+}
+
+priv fn valid_optional_timeout(value: Option<str>) -> bool {
+    match value {
+        .Some(v) => valid_timeout(v),
+        .None => true,
+    }
+}
+
+priv fn valid_timeout_window(iso: str, now: std.time.Timestamp) -> bool {
+    let until: std.time.Timestamp = try {
+        std.time.parse_rfc3339(iso)?
+    } catch {
+        std.Malformed { .. } => return false
+    }
+    if !(until > now) { return false }
+    let max: std.time.Timestamp = try {
+        std.time.add(now, std.time.seconds(28i64 * 86400i64))?
+    } catch {
+        std.Overflow { .. } => return false
+    }
+    until <= max
+}
+
+priv fn valid_channel_kind(kind: u64) -> bool {
+    kind == 0u64 || kind == 2u64 || kind == 4u64 || kind == 5u64 || kind == 13u64 || kind == 15u64 || kind == 16u64
+}
+
+priv fn valid_overwrite_kind(kind: str) -> bool { kind == "0" || kind == "1" }
+
+priv fn valid_member_roles(roles: Vec<str>) -> bool {
+    if roles.len() > 250u64 { return false }
+    for i in 0..roles.len() {
+        if !valid_id(roles[i]) { return false }
+        for j in 0..i {
+            if roles[i] == roles[j] { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_role_positions(positions: Vec<RolePosition>) -> bool {
+    if positions.len() > 100u64 { return false }
+    for i in 0..positions.len() {
+        if !valid_id(positions[i].id) { return false }
+        for j in 0..i {
+            if positions[i].id == positions[j].id { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_guild_edit(spec: GuildEdit) -> bool {
+    if !valid_optional_name(spec.name, 2u64, 100u64) { return false }
+    if spec.description is .Some(v) { if std.text.char_count(v) > 120u64 { return false } }
+    if !valid_optional_id(spec.owner) || !valid_optional_id(spec.system_channel) || !valid_optional_id(spec.rules_channel) || !valid_optional_id(spec.public_updates_channel) || !valid_optional_id(spec.afk_channel) { return false }
+    if spec.verification_level is .Some(v) { if v > 4u64 { return false } }
+    if spec.default_message_notifications is .Some(v) { if v > 1u64 { return false } }
+    if spec.explicit_content_filter is .Some(v) { if v > 2u64 { return false } }
+    if spec.afk_timeout is .Some(v) { if v != 60u64 && v != 300u64 && v != 900u64 && v != 1800u64 && v != 3600u64 { return false } }
+    true
+}
+
+priv fn valid_channel_edit(spec: ChannelEdit) -> bool {
+    if !valid_optional_name(spec.name, 1u64, 100u64) { return false }
+    if spec.kind is .Some(v) { if !valid_channel_kind(v) { return false } }
+    if spec.topic is .Some(v) { if std.text.char_count(v) > 1024u64 { return false } }
+    if spec.rate_limit_per_user is .Some(v) { if v > 21600u64 { return false } }
+    if spec.bitrate is .Some(v) { if v < 8000u64 || v > 384000u64 { return false } }
+    if spec.user_limit is .Some(v) { if v > 99u64 { return false } }
+    if !valid_optional_id(spec.parent) { return false }
+    if spec.default_auto_archive_duration is .Some(v) { if !valid_auto_archive(v) { return false } }
+    if spec.default_thread_rate_limit_per_user is .Some(v) { if v > 21600u64 { return false } }
+    if spec.default_sort_order is .Some(v) { if v > 1u64 { return false } }
+    if spec.default_forum_layout is .Some(v) { if v > 2u64 { return false } }
+    true
+}
+
+priv fn valid_member_edit(spec: MemberEdit) -> bool {
+    if spec.nick is .Some(v) { if std.text.char_count(v) > 32u64 { return false } }
+    if spec.roles is .Some(v) { if !valid_member_roles(v) { return false } }
+    if !valid_optional_id(spec.channel) { return false }
+    if !valid_optional_timeout(spec.communication_disabled_until) { return false }
+    true
+}
+
+priv fn valid_role_edit(spec: RoleEdit, require_name: bool) -> bool {
+    if require_name {
+        if spec.name is .None { return false }
+    }
+    if !valid_optional_name(spec.name, 1u64, 100u64) { return false }
+    if spec.color is .Some(v) { if !valid_color(v) { return false } }
+    if spec.icon is .Some(v) { if v.len() > 0u64 && spec.unicode_emoji is .Some(e) { if e.len() > 0u64 { return false } } }
+    true
+}
+
+priv fn guild_edit_body(spec: GuildEdit) -> JsonBuf {
+    let b = JsonBuf {}
+    b.opt_str("name", spec.name)
+    b.opt_str("description", spec.description)
+    b.opt_str("icon", spec.icon)
+    b.opt_str("splash", spec.splash)
+    b.opt_str("discovery_splash", spec.discovery_splash)
+    b.opt_str("banner", spec.banner)
+    b.opt_str("owner_id", spec.owner)
+    b.opt_u64("verification_level", spec.verification_level)
+    b.opt_u64("default_message_notifications", spec.default_message_notifications)
+    b.opt_u64("explicit_content_filter", spec.explicit_content_filter)
+    b.opt_str("preferred_locale", spec.preferred_locale)
+    b.opt_str("system_channel_id", spec.system_channel)
+    b.opt_str("rules_channel_id", spec.rules_channel)
+    b.opt_str("public_updates_channel_id", spec.public_updates_channel)
+    b.opt_str("afk_channel_id", spec.afk_channel)
+    b.opt_u64("afk_timeout", spec.afk_timeout)
+    b.opt_bool("premium_progress_bar_enabled", spec.premium_progress_bar_enabled)
+    b
+}
+
+priv fn channel_edit_body(spec: ChannelEdit) -> JsonBuf {
+    let b = JsonBuf {}
+    b.opt_str("name", spec.name)
+    b.opt_u64("type", spec.kind)
+    b.opt_u64("position", spec.position)
+    b.opt_str("topic", spec.topic)
+    b.opt_bool("nsfw", spec.nsfw)
+    b.opt_u64("rate_limit_per_user", spec.rate_limit_per_user)
+    b.opt_u64("bitrate", spec.bitrate)
+    b.opt_u64("user_limit", spec.user_limit)
+    b.opt_str("parent_id", spec.parent)
+    b.opt_u64("default_auto_archive_duration", spec.default_auto_archive_duration)
+    b.opt_u64("flags", spec.flags)
+    b.opt_u64("default_thread_rate_limit_per_user", spec.default_thread_rate_limit_per_user)
+    b.opt_u64("default_sort_order", spec.default_sort_order)
+    b.opt_u64("default_forum_layout", spec.default_forum_layout)
+    b
+}
+
+priv fn role_edit_body(spec: RoleEdit) -> JsonBuf {
+    let b = JsonBuf {}
+    b.opt_str("name", spec.name)
+    if spec.permissions is .Some(v) { b.str("permissions", "${v}") }
+    b.opt_u64("color", spec.color)
+    b.opt_bool("hoist", spec.hoist)
+    b.opt_bool("mentionable", spec.mentionable)
+    b.opt_str("icon", spec.icon)
+    b.opt_str("unicode_emoji", spec.unicode_emoji)
+    b
+}
+
+priv fn parse_guild_reply(r: RestReply) -> Result<Guild, ApiError> {
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind:"parse" }) }
+    match Guild.parse(v) {
+        .Some(g) => .Ok(g),
+        .None => .Err(ApiError { kind:"parse" }),
+    }
+}
+
+priv fn parse_member_reply(guild: str, r: RestReply) -> Result<Member, ApiError> {
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind:"parse" }) }
+    match Member.parse(guild, v) {
+        .Some(m) => .Ok(m),
+        .None => .Err(ApiError { kind:"parse" }),
+    }
+}
+
+priv fn parse_role_reply(r: RestReply) -> Result<Role, ApiError> {
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind:"parse" }) }
+    match Role.parse(v) {
+        .Some(role) => .Ok(role),
+        .None => .Err(ApiError { kind:"parse" }),
+    }
+}
+
+priv fn parse_channel_reply(r: RestReply) -> Result<Channel, ApiError> {
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind:"parse" }) }
+    match Channel.parse(v) {
+        .Some(c) => .Ok(c),
+        .None => .Err(ApiError { kind:"parse" }),
+    }
+}
+
+priv fn parse_channel_list(r: RestReply) -> Result<Vec<Channel>, ApiError> {
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind:"parse" }) }
+    let .List { items } = v else { return .Err(ApiError { kind:"parse" }) }
+    let out: Vec<Channel> = []
+    for i in 0..items.len() {
+        let .Some(c) = Channel.parse(items.get(i).clone()) else { return .Err(ApiError { kind:"parse" }) }
+        out.push(c)
+    }
+    .Ok(out)
+}
+
+priv fn parse_member_list(guild: str, r: RestReply) -> Result<Vec<Member>, ApiError> {
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind:"parse" }) }
+    let .List { items } = v else { return .Err(ApiError { kind:"parse" }) }
+    let out: Vec<Member> = []
+    for i in 0..items.len() {
+        let .Some(m) = Member.parse(guild, items.get(i).clone()) else { return .Err(ApiError { kind:"parse" }) }
+        out.push(m)
+    }
+    .Ok(out)
+}
+
+priv fn parse_role_list(guild: str, r: RestReply) -> Result<Vec<Role>, ApiError> {
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind:"parse" }) }
+    let .List { items } = v else { return .Err(ApiError { kind:"parse" }) }
+    let out: Vec<Role> = []
+    for i in 0..items.len() {
+        let .Some(role) = Role.parse(items.get(i).clone()) else { return .Err(ApiError { kind:"parse" }) }
+        role.guild = guild.clone()
+        out.push(role)
+    }
+    .Ok(out)
+}
+
+pub fn Rest.guild(mut api: Rest, guild: str) -> Result<Guild, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) { return .Err(ApiError { kind:"validation" }) }
+    let r = match api.checked("GET", "/guilds/${guild}", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    parse_guild_reply(r)
+}
+
+pub fn Rest.modify_guild(mut api: Rest, guild: str, spec: GuildEdit) -> Result<Guild, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) || !valid_guild_edit(spec) { return .Err(ApiError { kind:"validation" }) }
+    let b = guild_edit_body(spec)
+    if b.first { return .Err(ApiError { kind:"validation" }) }
+    let r = match api.checked_reason("PATCH", "/guilds/${guild}", b.finish(), optional_reason(spec.reason)) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    parse_guild_reply(r)
+}
+
+pub fn Rest.guild_preview(mut api: Rest, guild: str) -> Result<GuildPreview, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) { return .Err(ApiError { kind:"validation" }) }
+    let r = match api.checked("GET", "/guilds/${guild}/preview", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind:"parse" }) }
+    match GuildPreview.parse(v) {
+        .Some(p) => .Ok(p),
+        .None => .Err(ApiError { kind:"parse" }),
+    }
+}
+
+pub fn Guild.channels(mut g: Guild, mut api: Rest) -> Result<Vec<Channel>, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(g.id) { return .Err(ApiError { kind:"validation" }) }
+    let r = match api.checked("GET", "/guilds/${g.id}/channels", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    parse_channel_list(r)
+}
+
+pub fn Guild.create_channel(mut g: Guild, mut api: Rest, spec: ChannelEdit) -> Result<Channel, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(g.id) || !valid_channel_edit(spec) { return .Err(ApiError { kind:"validation" }) }
+    if spec.name is .None || spec.kind is .None { return .Err(ApiError { kind:"validation" }) }
+    let b = channel_edit_body(spec)
+    let r = match api.checked_reason("POST", "/guilds/${g.id}/channels", b.finish(), optional_reason(spec.reason)) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    parse_channel_reply(r)
+}
+
+pub fn Channel.edit(mut c: Channel, mut api: Rest, spec: ChannelEdit) -> Result<Channel, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(c.id) || !valid_channel_edit(spec) { return .Err(ApiError { kind:"validation" }) }
+    let b = channel_edit_body(spec)
+    if b.first { return .Err(ApiError { kind:"validation" }) }
+    let r = match api.checked_reason("PATCH", "/channels/${c.id}", b.finish(), optional_reason(spec.reason)) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    parse_channel_reply(r)
+}
+
+pub fn Channel.delete(mut c: Channel, mut api: Rest, reason: str) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(c.id) { return .Err(ApiError { kind:"validation" }) }
+    api.checked_reason("DELETE", "/channels/${c.id}", "", optional_reason(reason))
+}
+
+pub fn Guild.member(mut g: Guild, mut api: Rest, user: str) -> Result<Member, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(g.id) || !valid_id(user) { return .Err(ApiError { kind:"validation" }) }
+    let r = match api.checked("GET", "/guilds/${g.id}/members/${user}", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    parse_member_reply(g.id, r)
+}
+
+pub fn Guild.members(mut g: Guild, mut api: Rest, limit: u64, after: str) -> Result<Vec<Member>, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(g.id) || limit == 0u64 || limit > 1000u64 || (after.len() > 0u64 && !valid_id(after)) { return .Err(ApiError { kind:"validation" }) }
+    let path = if after.len() > 0u64 {
+        "/guilds/${g.id}/members?limit=${limit}&after=${after}"
+    } else {
+        "/guilds/${g.id}/members?limit=${limit}"
+    }
+    let r = match api.checked("GET", path, "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    parse_member_list(g.id, r)
+}
+
+pub fn Guild.search_members(mut g: Guild, mut api: Rest, query: str, limit: u64) -> Result<Vec<Member>, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(g.id) || std.text.char_count(query) == 0u64 || std.text.char_count(query) > 100u64 || limit == 0u64 || limit > 1000u64 { return .Err(ApiError { kind:"validation" }) }
+    let path = "/guilds/${g.id}/members/search?query=${percent_encode(query)}&limit=${limit}"
+    let r = match api.checked("GET", path, "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    parse_member_list(g.id, r)
+}
+
+pub fn Member.edit(mut m: Member, mut api: Rest, spec: MemberEdit) -> Result<Member, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(m.guild) || !valid_id(m.id) || !valid_member_edit(spec) { return .Err(ApiError { kind:"validation" }) }
+    if spec.communication_disabled_until is .Some(v) {
+        if v.len() > 0u64 && !valid_timeout_window(v, std.sys.Clock.wall()) { return .Err(ApiError { kind:"validation" }) }
+    }
+    let b = JsonBuf {}
+    b.opt_str("nick", spec.nick)
+    if spec.roles is .Some(roles) { b.str_array("roles", roles) }
+    b.opt_bool("mute", spec.mute)
+    b.opt_bool("deaf", spec.deaf)
+    b.opt_str("channel_id", spec.channel)
+    if spec.communication_disabled_until is .Some(v) {
+        if v.len() == 0u64 { b.raw("communication_disabled_until", "null") } else { b.str("communication_disabled_until", v) }
+    }
+    if b.first { return .Err(ApiError { kind:"validation" }) }
+    let r = match api.checked_reason("PATCH", "/guilds/${m.guild}/members/${m.id}", b.finish(), optional_reason(spec.reason)) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    parse_member_reply(m.guild, r)
+}
+
+pub fn Member.add_role(mut m: Member, mut api: Rest, role: str, reason: str) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(m.guild) || !valid_id(m.id) || !valid_id(role) { return .Err(ApiError { kind:"validation" }) }
+    api.checked_reason("PUT", "/guilds/${m.guild}/members/${m.id}/roles/${role}", "", optional_reason(reason))
+}
+
+pub fn Member.remove_role(mut m: Member, mut api: Rest, role: str, reason: str) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(m.guild) || !valid_id(m.id) || !valid_id(role) { return .Err(ApiError { kind:"validation" }) }
+    api.checked_reason("DELETE", "/guilds/${m.guild}/members/${m.id}/roles/${role}", "", optional_reason(reason))
+}
+
+pub fn Member.kick(mut m: Member, mut api: Rest, reason: str) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(m.guild) || !valid_id(m.id) { return .Err(ApiError { kind:"validation" }) }
+    api.checked_reason("DELETE", "/guilds/${m.guild}/members/${m.id}", "", optional_reason(reason))
+}
+
+pub fn Guild.roles(mut g: Guild, mut api: Rest) -> Result<Vec<Role>, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(g.id) { return .Err(ApiError { kind:"validation" }) }
+    let r = match api.checked("GET", "/guilds/${g.id}/roles", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    parse_role_list(g.id, r)
+}
+
+pub fn Guild.create_role(mut g: Guild, mut api: Rest, spec: RoleEdit) -> Result<Role, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(g.id) || !valid_role_edit(spec, true) { return .Err(ApiError { kind:"validation" }) }
+    let b = role_edit_body(spec)
+    let r = match api.checked_reason("POST", "/guilds/${g.id}/roles", b.finish(), optional_reason(spec.reason)) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(role) = parse_role_reply(r) else { return .Err(ApiError { kind:"parse" }) }
+    role.guild = g.id.clone()
+    .Ok(role)
+}
+
+pub fn Role.edit(mut r: Role, mut api: Rest, spec: RoleEdit) -> Result<Role, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(r.guild) || !valid_id(r.id) || r.managed || !valid_role_edit(spec, false) { return .Err(ApiError { kind:"validation" }) }
+    let b = role_edit_body(spec)
+    if b.first { return .Err(ApiError { kind:"validation" }) }
+    let reply = match api.checked_reason("PATCH", "/guilds/${r.guild}/roles/${r.id}", b.finish(), optional_reason(spec.reason)) {
+        .Ok(reply) => reply,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(role) = parse_role_reply(reply) else { return .Err(ApiError { kind:"parse" }) }
+    role.guild = r.guild.clone()
+    .Ok(role)
+}
+
+pub fn Role.delete(mut r: Role, mut api: Rest, reason: str) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(r.guild) || !valid_id(r.id) || r.managed { return .Err(ApiError { kind:"validation" }) }
+    api.checked_reason("DELETE", "/guilds/${r.guild}/roles/${r.id}", "", optional_reason(reason))
+}
+
+pub fn Guild.set_role_positions(mut g: Guild, mut api: Rest, positions: Vec<RolePosition>, reason: str) -> Result<Vec<Role>, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(g.id) || !valid_role_positions(positions) { return .Err(ApiError { kind:"validation" }) }
+    for i in 0..positions.len() {
+        if g.role(positions[i].id) is .Some(role) {
+            if role.managed { return .Err(ApiError { kind:"validation" }) }
+        }
+    }
+    let out = std.text.with_capacity(positions.len() * 48u64 + 2u64)
+    out.push("[")
+    for i in 0..positions.len() {
+        if i > 0u64 { out.push(",") }
+        out.push("{\"id\":${json_string(positions[i].id)},\"position\":${positions[i].position}}")
+    }
+    out.push("]")
+    let r = match api.checked_reason("PATCH", "/guilds/${g.id}/roles", out, optional_reason(reason)) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    parse_role_list(g.id, r)
+}
+
+pub fn Overwrite.role(target: str, allow: u64, deny: u64) -> Overwrite {
+    Overwrite { target:target.clone(), kind:"0", allow:allow, deny:deny }
+}
+
+pub fn Overwrite.member(target: str, allow: u64, deny: u64) -> Overwrite {
+    Overwrite { target:target.clone(), kind:"1", allow:allow, deny:deny }
+}
+
+pub fn Overwrite.valid(o: Overwrite) -> bool {
+    valid_id(o.target) && valid_overwrite_kind(o.kind)
+}
+
+pub fn Channel.overwrite_for(c: Channel, target: str, kind: str) -> Option<Overwrite> {
+    for ow in c.overwrites.view_of() {
+        if ow.target == target && ow.kind == kind { return .Some(ow.clone()) }
+    }
+    .None
+}
+
+pub fn Channel.set_overwrite(mut c: Channel, mut api: Rest, target: str, kind: str, allow: u64, deny: u64, reason: str) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(c.id) || !valid_id(target) || !valid_overwrite_kind(kind) { return .Err(ApiError { kind:"validation" }) }
+    let body = "{\"type\":${kind},\"allow\":\"${allow}\",\"deny\":\"${deny}\"}"
+    api.checked_reason("PUT", "/channels/${c.id}/permissions/${target}", body, optional_reason(reason))
+}
+
+pub fn Channel.delete_overwrite(mut c: Channel, mut api: Rest, target: str, reason: str) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(c.id) || !valid_id(target) { return .Err(ApiError { kind:"validation" }) }
+    api.checked_reason("DELETE", "/channels/${c.id}/permissions/${target}", "", optional_reason(reason))
+}
+
+pub fn Member.timed_out(m: Member, now: std.time.Timestamp) -> bool {
+    if m.communication_disabled_until.len() == 0u64 { return false }
+    let until: std.time.Timestamp = try {
+        std.time.parse_rfc3339(m.communication_disabled_until)?
+    } catch {
+        std.Malformed { .. } => return false
+    }
+    until > now
+}
+
+priv fn apply_overwrites(bits: u64, c: Channel, g: Guild, m: Member) -> u64 {
+    if (bits & PERM_ADMINISTRATOR) == PERM_ADMINISTRATOR { return bits }
+    let out = bits
+    for ow in c.overwrites.view_of() {
+        if ow.kind == "0" && ow.target == g.id { out = (out & (std.u64.MAX ^ ow.deny)) | ow.allow }
+    }
+    let denies: u64 = 0u64
+    let allows: u64 = 0u64
+    for key in m.roles.view_of() {
+        for ow in c.overwrites.view_of() {
+            if ow.kind == "0" && ow.target == key && key != g.id {
+                denies = denies | ow.deny
+                allows = allows | ow.allow
+            }
+        }
+    }
+    out = (out & (std.u64.MAX ^ denies)) | allows
+    for ow in c.overwrites.view_of() {
+        if ow.kind == "1" && ow.target == m.id { out = (out & (std.u64.MAX ^ ow.deny)) | ow.allow }
+    }
+    out
+}
+
+priv fn apply_implicit(bits: u64, c: Channel, g: Guild, m: Member, now: std.time.Timestamp) -> u64 {
+    if bits == 0u64 { return 0u64 }
+    if m.id == g.owner || has_permission(bits, PERM_ADMINISTRATOR) { return bits }
+    let out = bits
+    if m.timed_out(now) {
+        out = out & (PERM_VIEW_CHANNEL | PERM_READ_MESSAGE_HISTORY)
+    }
+    if !has_permission(out, PERM_VIEW_CHANNEL) { return 0u64 }
+    if c.kind == "2" || c.kind == "13" {
+        if !has_permission(out, PERM_CONNECT) {
+            out = out & (std.u64.MAX ^ (PERM_SPEAK | PERM_MUTE_MEMBERS | PERM_DEAFEN_MEMBERS | PERM_MOVE_MEMBERS | PERM_USE_VAD | PERM_PRIORITY_SPEAKER | PERM_STREAM | PERM_USE_EMBEDDED_ACTIVITIES | PERM_USE_SOUNDBOARD | PERM_USE_EXTERNAL_SOUNDS | PERM_REQUEST_TO_SPEAK | PERM_SET_VOICE_CHANNEL_STATUS))
+        }
+    }
+    if c.kind == "10" || c.kind == "11" || c.kind == "12" {
+        out = out & (std.u64.MAX ^ PERM_SEND_MESSAGES)
+        if !has_permission(out, PERM_SEND_MESSAGES_IN_THREADS) {
+            out = out & (std.u64.MAX ^ (PERM_MENTION_EVERYONE | PERM_SEND_TTS_MESSAGES | PERM_ATTACH_FILES | PERM_EMBED_LINKS))
+        }
+    } else if !has_permission(out, PERM_SEND_MESSAGES) {
+        out = out & (std.u64.MAX ^ (PERM_MENTION_EVERYONE | PERM_SEND_TTS_MESSAGES | PERM_ATTACH_FILES | PERM_EMBED_LINKS))
+    }
+    out
+}
+
+pub fn Channel.effective_permissions(c: Channel, g: Guild, m: Member, now: std.time.Timestamp) -> u64 {
+    apply_implicit(c.permissions_for(g,m), c, g, m, now)
+}
+
+pub fn Channel.effective_permissions_in_thread(c: Channel, parent: Channel, g: Guild, m: Member, now: std.time.Timestamp) -> u64 {
+    let base = apply_overwrites(parent.permissions_for(g,m), c, g, m)
+    apply_implicit(base, c, g, m, now)
+}
+
+/// Whether role `a` outranks role `b`: higher position wins; equal positions are
+/// ordered by snowflake id, with the lower id higher (matching Discord's role order).
+pub fn Guild.role_outranks(g: Guild, a: Role, b: Role) -> bool {
+    let ap = strict_decimal(a.position)
+    let bp = strict_decimal(b.position)
+    if ap != bp { return ap > bp }
+    strict_decimal(a.id) < strict_decimal(b.id)
+}
+
+pub fn Guild.highest_role(g: Guild, m: Member) -> Option<Role> {
+    if !valid_id(g.id) || m.guild != g.id || !valid_id(m.id) { return .None }
+    let best: Option<Role> = g.role(g.id)
+    for key in m.roles.view_of() {
+        if g.role(key) is .Some(role) {
+            if best is .None {
+                best = .Some(role.clone())
+            } else if best is .Some(b) {
+                if g.role_outranks(role, b) { best = .Some(role.clone()) }
+            }
+        }
+    }
+    best
+}
+
+pub fn Guild.can_manage_role(g: Guild, actor: Member, role: Role) -> bool {
+    if role.managed { return false }
+    if !valid_id(g.id) || actor.guild != g.id || !valid_id(actor.id) { return false }
+    if actor.id == g.owner { return true }
+    let .Some(top) = g.highest_role(actor) else { return false }
+    g.role_outranks(top, role)
+}
+
+pub fn Guild.can_manage_member(g: Guild, actor: Member, target: Member) -> bool {
+    g.outranks(actor, target)
+}

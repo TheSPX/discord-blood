@@ -2,11 +2,11 @@
 
 # Discord Blood
 
-**0.10.0 preview candidate · Made with ♥ by Ayouboto**
-[Install](docs/INSTALL.md) · [API guide](docs/API.md) · [Roadmap](docs/ROADMAP.md) · [Migration](docs/MIGRATION.md) · [Test results](docs/TESTING.md) · [Studio](docs/STUDIO.md) · [0.9 preview notes](docs/release-notes-0.9.0-preview.md)
+**0.11.0 preview candidate · Made with ♥ by Ayouboto**
+[Install](docs/INSTALL.md) · [API guide](docs/API.md) · [Roadmap](docs/ROADMAP.md) · [Migration](docs/MIGRATION.md) · [Test results](docs/TESTING.md) · [Studio](docs/STUDIO.md) · [0.11 preview notes](docs/release-notes-0.11.0-preview.md)
 
 
-Build a Discord bot in Blood. Start with the [minimal bot](examples/minimal-bot/main.blood) and the [installation guide](docs/INSTALL.md), or read the [sample bot](apps/hello/main.blood) and the [client and CLI guide](apps/bdiscord/README.md). The [Architecture](docs/ARCHITECTURE.md) covers what changed and what still needs testing.
+Build a Discord bot in Blood. Start with the [minimal bot](examples/minimal-bot/main.blood) and the [installation guide](docs/INSTALL.md), or read the [sample bot](apps/hello/main.blood) and the [client and CLI guide](apps/bdiscord/README.md). The [management tour](examples/management-tour/main.blood) demonstrates permissions, management, moderation, audit logs, scheduled events, collectors and attachments offline. The [Architecture](docs/ARCHITECTURE.md) covers what changed and what still needs testing.
 
 ## Try the new Studio demo
 
@@ -21,13 +21,13 @@ blood build --dev apps/hello -o showcase
 
 All three commands run offline. The first shows what the reader sees, including a private denial for a different user. The second prints the two command definitions. The third shows how replacing a module changes its scheduled reminder.
 
-The reviewed 0.9 source passed **250 native tests on Linux and Windows x86-64**; with the F-001 modal fix and F-002 Unicode limits, **277 native tests pass on Windows x86-64**. The 0.10.0 Milestone 1 packaging pass re-ran the full suite with official `.Blood` packages on Windows x86-64: **277/277 native tests passed**, and an independent Git-package consumer passed check, build and the no-token startup check. Milestone 2 adds 26 developer-experience tests, Milestone 3 adds 37 Discord API tests and Milestone 4 adds 4 `@budget` tests: **344/344 native tests pass on Windows x86-64**. Native benchmarks and the recorded baseline are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md). Linux and GitHub Actions verification for 0.10.0 have not been run yet. The public probe returned HTTP 200 on Windows and stopped at DNS resolution on Linux. The live recovery test used an earlier build (`a5824e4`). See [test results](docs/TESTING.md) for details.
+The reviewed 0.9 source passed **250 native tests on Linux and Windows x86-64**; with the F-001 modal fix and F-002 Unicode limits, **277 native tests pass on Windows x86-64**. The 0.10.0 preview passed **344/344 native tests on Windows x86-64** and was published with independent installation from the public GitHub tag. The 0.11.0 preview adds 49 focused management, moderation, audit, scheduled-event, collector, attachment and API tests: **393/393 native tests pass on Windows x86-64**. Native benchmarks and the recorded baseline are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md). Linux and GitHub Actions verification for 0.11.0 have not been run because the GitHub Actions billing restriction is unresolved. See [test results](docs/TESTING.md) for details.
 
 For a smaller example, try the [community notice board](docs/WORKSHOP.md).
 
 ## Choose a layout
 
-- **Independent project (recommended)** — install the library from the repository tag with `blood pkg add github:ayoubboto/discord-blood@v0.10.0-preview --path apps/bdiscord`. See the [installation guide](docs/INSTALL.md) for the exact manifest, grants and minimal bot.
+- **Independent project (recommended)** — install the library from the repository tag with `blood pkg add github:ayoubboto/discord-blood@v0.11.0-preview --path apps/bdiscord`. See the [installation guide](docs/INSTALL.md) for the exact manifest, grants and minimal bot.
 - **This workspace** — uses official `.Blood` packages pinned by `package.lock`; run the commands below from the directory containing `workspace.blood`. The historical vendored snapshot from [Blood commit 6e78ffe](https://github.com/anomalyco/blood/tree/6e78ffe67d85e5f98313ce158257c69db66a1db1) is preserved under `vendor/blood-6e78ffe/` for reference and is not part of the workspace build.
 - **Apps only** — select the packages under `apps` from the workspace. For an existing Blood checkout, copy the folders under its `apps` directory. Avoid overwriting local changes or keeping two copies of the same namespace. The library package resolves `http` from Blood's official `.Blood` packages, so no vendored `std` or `pkg` checkout is required.
 

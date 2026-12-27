@@ -1,0 +1,150 @@
+/// Invite models and endpoints.
+namespace bdiscord;
+
+@derive(std.Eq, std.Show)
+pub struct Invite {
+    pub code: str,
+    pub guild: str = "",
+    pub channel: str = "",
+    pub inviter_id: str = "",
+    pub uses: u64 = 0u64,
+    pub max_uses: u64 = 0u64,
+    pub max_age: u64 = 0u64,
+    pub temporary: bool = false,
+    pub created_at: str = "",
+    pub expires_at: str = "",
+    pub approximate_member_count: u64 = 0u64,
+    pub approximate_presence_count: u64 = 0u64,
+}
+
+pub fn Invite.parse(d: std.json.Value) -> Option<Invite> {
+    let code = json_str(d,"code")
+    if code.len() == 0u64 { return .None }
+    let guild = if json_field(d,"guild") is .Some(g) { json_str(g,"id") } else { "" }
+    let channel = if json_field(d,"channel") is .Some(c) { json_str(c,"id") } else { "" }
+    let inviter = if json_field(d,"inviter") is .Some(u) { json_str(u,"id") } else { "" }
+    .Some(Invite {
+        code:code,
+        guild:guild,
+        channel:channel,
+        inviter_id:inviter,
+        uses:strict_decimal(json_number(d,"uses")),
+        max_uses:strict_decimal(json_number(d,"max_uses")),
+        max_age:strict_decimal(json_number(d,"max_age")),
+        temporary:json_bool(d,"temporary"),
+        created_at:json_str(d,"created_at"),
+        expires_at:json_str(d,"expires_at"),
+        approximate_member_count:strict_decimal(json_number(d,"approximate_member_count")),
+        approximate_presence_count:strict_decimal(json_number(d,"approximate_presence_count")),
+    })
+}
+
+@derive(std.Eq, std.Show)
+pub struct InviteFetchOptions {
+    pub with_counts: bool = false,
+    pub with_expiration: bool = false,
+    pub guild_scheduled_event: str = "",
+}
+
+pub fn InviteFetchOptions.new() -> InviteFetchOptions { InviteFetchOptions {} }
+
+@derive(std.Eq, std.Show)
+pub struct InviteOptions {
+    pub max_age: u64 = 86400u64,
+    pub max_uses: u64 = 0u64,
+    pub temporary: bool = false,
+    pub unique: bool = false,
+    pub target_type: Option<u64> = .None,
+    pub target_user: str = "",
+    pub target_application: str = "",
+    pub reason: str = "",
+}
+
+pub fn InviteOptions.new() -> InviteOptions { InviteOptions {} }
+
+priv fn valid_invite_code(code: str) -> bool {
+    if code.len() == 0u64 || code.len() > 64u64 { return false }
+    for i in 0..code.len() {
+        let c = code.byte(i)
+        if c <= 32u8 || c == '/' || c == '?' || c == '#' { return false }
+    }
+    true
+}
+
+priv fn valid_invite_options(o: InviteOptions) -> bool {
+    if o.max_age > 604800u64 || o.max_uses > 100u64 { return false }
+    if o.target_type is .Some(v) { if v > 2u64 { return false } }
+    if o.target_user.len() > 0u64 && !valid_id(o.target_user) { return false }
+    if o.target_application.len() > 0u64 && !valid_id(o.target_application) { return false }
+    true
+}
+
+priv fn parse_invite_reply(r: RestReply) -> Result<Invite, ApiError> {
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind:"parse" }) }
+    match Invite.parse(v) {
+        .Some(i) => .Ok(i),
+        .None => .Err(ApiError { kind:"parse" }),
+    }
+}
+
+priv fn parse_invite_list(r: RestReply) -> Result<Vec<Invite>, ApiError> {
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind:"parse" }) }
+    let .List { items } = v else { return .Err(ApiError { kind:"parse" }) }
+    let out: Vec<Invite> = []
+    for i in 0..items.len() {
+        let .Some(inv) = Invite.parse(items.get(i).clone()) else { return .Err(ApiError { kind:"parse" }) }
+        out.push(inv)
+    }
+    .Ok(out)
+}
+
+pub fn Rest.invite(mut api: Rest, code: str, options: InviteFetchOptions) -> Result<Invite, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_invite_code(code) { return .Err(ApiError { kind:"validation" }) }
+    if options.guild_scheduled_event.len() > 0u64 && !valid_id(options.guild_scheduled_event) { return .Err(ApiError { kind:"validation" }) }
+    let path = std.text.with_capacity(160u64)
+    path.push("/invites/${code}?with_counts=${if options.with_counts { "true" } else { "false" }}&with_expiration=${if options.with_expiration { "true" } else { "false" }}")
+    if options.guild_scheduled_event.len() > 0u64 { path.push("&guild_scheduled_event_id=${options.guild_scheduled_event}") }
+    let r = match api.checked("GET", path, "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    parse_invite_reply(r)
+}
+
+pub fn Rest.create_invite(mut api: Rest, channel: str, options: InviteOptions) -> Result<Invite, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(channel) || !valid_invite_options(options) { return .Err(ApiError { kind:"validation" }) }
+    let body = std.text.with_capacity(160u64)
+    body.push("{\"max_age\":${options.max_age},\"max_uses\":${options.max_uses},\"temporary\":${if options.temporary { "true" } else { "false" }},\"unique\":${if options.unique { "true" } else { "false" }}")
+    if options.target_type is .Some(v) { body.push(",\"target_type\":${v}") }
+    if options.target_user.len() > 0u64 { body.push(",\"target_user_id\":${json_string(options.target_user)}") }
+    if options.target_application.len() > 0u64 { body.push(",\"target_application_id\":${json_string(options.target_application)}") }
+    body.push("}")
+    let r = match api.checked_reason("POST", "/channels/${channel}/invites", body, optional_reason(options.reason)) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    parse_invite_reply(r)
+}
+
+pub fn Rest.delete_invite(mut api: Rest, code: str, reason: str) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_invite_code(code) { return .Err(ApiError { kind:"validation" }) }
+    api.checked_reason("DELETE", "/invites/${code}", "", optional_reason(reason))
+}
+
+pub fn Rest.guild_invites(mut api: Rest, guild: str) -> Result<Vec<Invite>, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) { return .Err(ApiError { kind:"validation" }) }
+    let r = match api.checked("GET", "/guilds/${guild}/invites", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    parse_invite_list(r)
+}
+
+pub fn Rest.channel_invites(mut api: Rest, channel: str) -> Result<Vec<Invite>, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(channel) { return .Err(ApiError { kind:"validation" }) }
+    let r = match api.checked("GET", "/channels/${channel}/invites", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    parse_invite_list(r)
+}

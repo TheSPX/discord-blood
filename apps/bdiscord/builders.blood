@@ -1149,6 +1149,8 @@ pub struct MessageBuilder {
     pub suppress_notifications: bool = false,
     pub allowed_mentions: AllowedMentions = AllowedMentions {},
     pub reply_to: str = "",
+    pub files: Vec<FileUpload> = [],
+    pub kept_attachments: Vec<KeptAttachment> = [],
     pub embed_chars: u64 = 0u64,
     pub invalid: bool = false,
     pub reason: str = "",
@@ -1276,6 +1278,77 @@ pub fn MessageBuilder.allowed_mentions(mut m: MessageBuilder, a: AllowedMentions
     m.allowed_mentions = a.clone()
 }
 
+pub fn MessageBuilder.attach(mut m: MessageBuilder, f: FileUpload) {
+    if m.invalid { return }
+    if m.files.len() >= MAX_UPLOAD_FILES {
+        m.invalid = true
+        m.reason = "message has more than 10 files"
+        return
+    }
+    if !valid_upload_name(f.name) || !valid_content_type(f.content_type) || f.data.len() == 0u64 || f.data.len() > MAX_UPLOAD_FILE_BYTES || std.text.char_count(f.description) > 1024u64 || std.bytes.rfind(f.data,b"BloodDiscordFormBoundary070") is .Some(_) {
+        m.invalid = true
+        m.reason = "invalid file upload"
+        return
+    }
+    m.files.push(f.clone())
+}
+
+pub fn MessageBuilder.keep_attachment(mut m: MessageBuilder, id: str) {
+    if m.invalid { return }
+    if !valid_id(id) {
+        m.invalid = true
+        m.reason = "invalid attachment id"
+        return
+    }
+    for a in m.kept_attachments.view_of() {
+        if a.id == id {
+            m.invalid = true
+            m.reason = "duplicate attachment id"
+            return
+        }
+    }
+    m.kept_attachments.push(KeptAttachment { id:id.clone() })
+}
+
+pub fn MessageBuilder.keep_attachment_description(mut m: MessageBuilder, id: str, description: str) {
+    if m.invalid { return }
+    if !valid_id(id) || std.text.char_count(description) > 1024u64 {
+        m.invalid = true
+        m.reason = "invalid kept attachment"
+        return
+    }
+    for a in m.kept_attachments.view_of() {
+        if a.id == id {
+            m.invalid = true
+            m.reason = "duplicate attachment id"
+            return
+        }
+    }
+    m.kept_attachments.push(KeptAttachment { id:id.clone(), description:description.clone() })
+}
+
+priv fn attachments_metadata(kept: Vec<KeptAttachment>, files: Vec<FileUpload>) -> str {
+    let out = std.text.with_capacity((kept.len() + files.len()) * 64u64 + 2u64)
+    out.push("[")
+    let first = true
+    for i in 0..kept.len() {
+        if !first { out.push(",") }
+        out.push("{\"id\":${json_string(kept[i].id)}")
+        if kept[i].description.len() > 0u64 { out.push(",\"description\":${json_string(kept[i].description)}") }
+        out.push("}")
+        first = false
+    }
+    for i in 0..files.len() {
+        if !first { out.push(",") }
+        out.push("{\"id\":${i},\"filename\":${json_string(files[i].name)}")
+        if files[i].description.len() > 0u64 { out.push(",\"description\":${json_string(files[i].description)}") }
+        out.push("}")
+        first = false
+    }
+    out.push("]")
+    out
+}
+
 pub fn MessageBuilder.build(m: MessageBuilder) -> Result<str, str> {
     if m.invalid { return .Err(m.reason.clone()) }
     let mentions = match allowed_mentions_json(m.allowed_mentions) {
@@ -1287,10 +1360,12 @@ pub fn MessageBuilder.build(m: MessageBuilder) -> Result<str, str> {
         if m.ephemeral { flags = flags | EPHEMERAL_FLAG }
         if m.suppress_notifications { flags = flags | 4096u64 }
         let out: str = std.text.with_capacity(m.panel.len() + mentions.len() + 96u64)
-        out.push("{\"flags\":${flags},\"allowed_mentions\":${mentions},\"components\":${m.panel}}")
+        out.push("{\"flags\":${flags},\"allowed_mentions\":${mentions},\"components\":${m.panel}")
+        if m.files.len() > 0u64 || m.kept_attachments.len() > 0u64 { out.push(",\"attachments\":${attachments_metadata(m.kept_attachments, m.files)}") }
+        out.push("}")
         return .Ok(out)
     }
-    if m.content.len() == 0u64 && m.embeds.len() == 0u64 && m.rows.len() == 0u64 && m.poll.len() == 0u64 {
+    if m.content.len() == 0u64 && m.embeds.len() == 0u64 && m.rows.len() == 0u64 && m.poll.len() == 0u64 && m.files.len() == 0u64 && m.kept_attachments.len() == 0u64 {
         return .Err("empty message")
     }
     let flags: u64 = 0u64
@@ -1318,6 +1393,7 @@ pub fn MessageBuilder.build(m: MessageBuilder) -> Result<str, str> {
     }
     if m.poll.len() > 0u64 { out.push(",\"poll\":${m.poll}") }
     if m.reply_to.len() > 0u64 { out.push(",\"message_reference\":{\"message_id\":${json_string(m.reply_to)}}") }
+    if m.files.len() > 0u64 || m.kept_attachments.len() > 0u64 { out.push(",\"attachments\":${attachments_metadata(m.kept_attachments, m.files)}") }
     out.push("}")
     .Ok(out)
 }
@@ -1339,11 +1415,7 @@ pub fn MessageBuilder.update(m: MessageBuilder) -> Reply {
 }
 
 pub fn MessageBuilder.send(m: MessageBuilder, mut api: Rest, channel: str) -> Result<RestReply, str> needs { http.Client, std.sys.Clock } {
-    if !valid_id(channel) { return .Err("invalid channel") }
-    match m.build() {
-        .Ok(json) => api.request("POST", "/channels/${channel}/messages", json),
-        .Err(reason) => .Err(reason),
-    }
+    api.send_message(channel, m)
 }
 
 /// A raw kind-7 update reply carrying message data `data`.

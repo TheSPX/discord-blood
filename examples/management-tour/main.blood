@@ -1,0 +1,63 @@
+/// Offline tour of the 0.11.0 management, moderation, event, collector and attachment APIs.
+/// It builds payloads and parses fixtures without a token, network request or Discord connection.
+namespace management_tour;
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemStdio } {
+        let guild = bdiscord.Guild {
+            id:"1", name:"Dev Guild", owner:"9",
+            roles:[
+                bdiscord.Role { id:"1", name:"@everyone", bits:bdiscord.PERM_VIEW_CHANNEL | bdiscord.PERM_SEND_MESSAGES | bdiscord.PERM_MENTION_EVERYONE, position:"0", guild:"1" },
+                bdiscord.Role { id:"2", name:"Moderator", bits:bdiscord.PERM_MANAGE_MESSAGES | bdiscord.PERM_MODERATE_MEMBERS, position:"5", guild:"1" },
+            ],
+        }
+        let member = bdiscord.Member { id:"2", guild:"1", username:"alice", nick:"Ali", roles:["2"] }
+        let channel = bdiscord.Channel {
+            id:"3", guild:"1", name:"general", kind:"0", parent:"",
+            overwrites:[bdiscord.Overwrite.role("1", 0u64, bdiscord.PERM_SEND_MESSAGES)],
+        }
+        let now: std.time.Timestamp = try {
+            std.time.parse_rfc3339("2026-01-01T00:00:00Z")?
+        } catch {
+            std.Malformed { .. } => return 1
+        }
+        let raw = channel.permissions_for(guild, member)
+        let effective = channel.effective_permissions(guild, member, now)
+        std.sys.Stdio.eprintln("permissions: raw=${raw} effective=${effective}")
+
+        let .Ok(audit_json) = bdiscord.decode_json(r#"{"audit_log_entries":[{"id":"10","action_type":20,"user_id":"2","target_id":"3","reason":"Cleanup","changes":[{"key":"nick","old_value":"Old","new_value":"New"}]}],"users":[{"id":"2"}]}"#) else { return 1 }
+        let .Some(log) = bdiscord.AuditLog.parse(audit_json) else { return 1 }
+        std.sys.Stdio.eprintln("audit: entries=${log.entries.len()} reason=${log.entries[0].reason}")
+
+        let spec = bdiscord.ScheduledEventBuilder.new("Community night", "2026-12-30T20:00:00Z", "external")
+        spec.description("Voice lounge")
+        spec.end("2026-12-30T21:00:00Z")
+        spec.location("Voice lounge")
+        spec.reason("Create event")
+        let .Ok(event_json) = spec.build() else { return 1 }
+        std.sys.Stdio.eprintln("event: ${event_json}")
+
+        let collector = bdiscord.Collector.reaction(bdiscord.CollectorScope { channel:"20", author:"30" }, "10", "👍", 1000u64, 2u64)
+        let accepted = collector.accept(bdiscord.Event { kind:"MESSAGE_REACTION_ADD", id:"10", channel:"20", user_id:"30", text:"👍" }, 1u64)
+        std.sys.Stdio.eprintln("collector: accepted=${accepted} values=${collector.texts.len()}")
+
+        let files: Vec<bdiscord.FileUpload> = []
+        files.push(bdiscord.FileUpload.new("report.txt", b"ok"))
+        let payload = "{\"content\":\"Report\",\"attachments\":[{\"id\":0,\"filename\":\"report.txt\"}]}"
+        let .Ok(multipart) = bdiscord.build_multipart(payload, files) else { return 1 }
+        std.sys.Stdio.eprintln("multipart: bytes=${multipart.len()}")
+
+        let .Ok(invite_json) = bdiscord.decode_json(r#"{"code":"abc","guild":{"id":"1"},"channel":{"id":"2"},"uses":4,"max_uses":10,"max_age":86400,"temporary":false}"#) else { return 1 }
+        let .Some(invite) = bdiscord.Invite.parse(invite_json) else { return 1 }
+        std.sys.Stdio.eprintln("invite: ${invite.code} uses=${invite.uses}")
+
+        let .Ok(emoji_json) = bdiscord.decode_json(r#"{"id":"10","name":"wave","roles":["2"],"animated":true,"available":true}"#) else { return 1 }
+        let .Some(emoji) = bdiscord.Emoji.parse(emoji_json) else { return 1 }
+        std.sys.Stdio.eprintln("emoji: ${emoji.name} animated=${emoji.animated}")
+
+        let .Ok(sticker_json) = bdiscord.decode_json(r#"{"id":"20","name":"Wave","description":"A wave","tags":"wave","type":2,"format_type":1,"available":true}"#) else { return 1 }
+        let .Some(sticker) = bdiscord.Sticker.parse(sticker_json) else { return 1 }
+        std.sys.Stdio.eprintln("sticker: ${sticker.name} format=${sticker.format_type}")
+        0
+    }
+}

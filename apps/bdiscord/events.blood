@@ -1,0 +1,65 @@
+/// Expanded Gateway event models for voice states and presences.
+namespace bdiscord;
+
+@derive(std.Eq, std.Show)
+pub struct VoiceState {
+    pub guild: str = "",
+    pub channel: str = "",
+    pub user_id: str = "",
+    pub session_id: str = "",
+    pub deaf: bool = false,
+    pub mute: bool = false,
+    pub self_deaf: bool = false,
+    pub self_mute: bool = false,
+    pub self_stream: bool = false,
+    pub self_video: bool = false,
+    pub suppress: bool = false,
+    pub request_to_speak_timestamp: str = "",
+    pub member: Option<Member> = .None,
+}
+
+pub fn VoiceState.parse(d: std.json.Value) -> Option<VoiceState> {
+    let user_id = json_str(d,"user_id")
+    if !valid_id(user_id) { return .None }
+    let guild = json_str(d,"guild_id")
+    let member: Option<Member> = if json_field(d,"member") is .Some(m) { Member.parse(guild, m) } else { Option.None }
+    .Some(VoiceState {
+        guild:guild,
+        channel:json_str(d,"channel_id"),
+        user_id:user_id,
+        session_id:json_str(d,"session_id"),
+        deaf:json_bool(d,"deaf"),
+        mute:json_bool(d,"mute"),
+        self_deaf:json_bool(d,"self_deaf"),
+        self_mute:json_bool(d,"self_mute"),
+        self_stream:json_bool(d,"self_stream"),
+        self_video:json_bool(d,"self_video"),
+        suppress:json_bool(d,"suppress"),
+        request_to_speak_timestamp:json_str(d,"request_to_speak_timestamp"),
+        member:member,
+    })
+}
+
+@derive(std.Eq, std.Show)
+pub struct Presence {
+    pub guild: str = "",
+    pub user_id: str = "",
+    pub status: str = "",
+    pub activities: str = "",
+    pub client_status: str = "",
+}
+
+pub fn Presence.parse(d: std.json.Value) -> Option<Presence> {
+    let .Some(user) = json_field(d,"user") else { return .None }
+    let user_id = json_str(user,"id")
+    if !valid_id(user_id) { return .None }
+    let activities = if json_field(d,"activities") is .Some(v) { v.encode() } else { "[]" }
+    let client_status = if json_field(d,"client_status") is .Some(v) { v.encode() } else { "{}" }
+    .Some(Presence {
+        guild:json_str(d,"guild_id"),
+        user_id:user_id,
+        status:json_str(d,"status"),
+        activities:activities,
+        client_status:client_status,
+    })
+}

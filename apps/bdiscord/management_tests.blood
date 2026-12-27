@@ -1,0 +1,415 @@
+namespace bdiscord;
+
+test "permission constants match Discord permission bits" {
+    assert PERM_CREATE_INSTANT_INVITE == 0x1u64
+    assert PERM_KICK_MEMBERS == 0x2u64
+    assert PERM_BAN_MEMBERS == 0x4u64
+    assert PERM_ADMINISTRATOR == 0x8u64
+    assert PERM_MANAGE_CHANNELS == 0x10u64
+    assert PERM_MANAGE_GUILD == 0x20u64
+    assert PERM_ADD_REACTIONS == 0x40u64
+    assert PERM_VIEW_AUDIT_LOG == 0x80u64
+    assert PERM_PRIORITY_SPEAKER == 0x100u64
+    assert PERM_STREAM == 0x200u64
+    assert PERM_VIEW_CHANNEL == 0x400u64
+    assert PERM_SEND_MESSAGES == 0x800u64
+    assert PERM_SEND_TTS_MESSAGES == 0x1000u64
+    assert PERM_MANAGE_MESSAGES == 0x2000u64
+    assert PERM_EMBED_LINKS == 0x4000u64
+    assert PERM_ATTACH_FILES == 0x8000u64
+    assert PERM_READ_MESSAGE_HISTORY == 0x10000u64
+    assert PERM_MENTION_EVERYONE == 0x20000u64
+    assert PERM_USE_EXTERNAL_EMOJIS == 0x40000u64
+    assert PERM_VIEW_GUILD_INSIGHTS == 0x80000u64
+    assert PERM_CONNECT == 0x100000u64
+    assert PERM_SPEAK == 0x200000u64
+    assert PERM_MUTE_MEMBERS == 0x400000u64
+    assert PERM_DEAFEN_MEMBERS == 0x800000u64
+    assert PERM_MOVE_MEMBERS == 0x1000000u64
+    assert PERM_USE_VAD == 0x2000000u64
+    assert PERM_CHANGE_NICKNAME == 0x4000000u64
+    assert PERM_MANAGE_NICKNAMES == 0x8000000u64
+    assert PERM_MANAGE_ROLES == 0x10000000u64
+    assert PERM_MANAGE_WEBHOOKS == 0x20000000u64
+    assert PERM_MANAGE_GUILD_EXPRESSIONS == 0x40000000u64
+    assert PERM_USE_APPLICATION_COMMANDS == 0x80000000u64
+    assert PERM_REQUEST_TO_SPEAK == 0x100000000u64
+    assert PERM_MANAGE_EVENTS == 0x200000000u64
+    assert PERM_MANAGE_THREADS == 0x400000000u64
+    assert PERM_CREATE_PUBLIC_THREADS == 0x800000000u64
+    assert PERM_CREATE_PRIVATE_THREADS == 0x1000000000u64
+    assert PERM_USE_EXTERNAL_STICKERS == 0x2000000000u64
+    assert PERM_SEND_MESSAGES_IN_THREADS == 0x4000000000u64
+    assert PERM_USE_EMBEDDED_ACTIVITIES == 0x8000000000u64
+    assert PERM_MODERATE_MEMBERS == 0x10000000000u64
+    assert PERM_VIEW_CREATOR_MONETIZATION_ANALYTICS == 0x20000000000u64
+    assert PERM_USE_SOUNDBOARD == 0x40000000000u64
+    assert PERM_CREATE_GUILD_EXPRESSIONS == 0x80000000000u64
+    assert PERM_CREATE_EVENTS == 0x100000000000u64
+    assert PERM_USE_EXTERNAL_SOUNDS == 0x200000000000u64
+    assert PERM_SEND_VOICE_MESSAGES == 0x400000000000u64
+    assert PERM_SET_VOICE_CHANNEL_STATUS == 0x1000000000000u64
+    assert PERM_SEND_POLLS == 0x2000000000000u64
+    assert PERM_USE_EXTERNAL_APPS == 0x4000000000000u64
+    assert PERM_PIN_MESSAGES == 0x8000000000000u64
+    assert PERM_BYPASS_SLOWMODE == 0x10000000000000u64
+}
+
+test "permission names labels and unknown bits are preserved" {
+    assert permission_name(PERM_SEND_POLLS) == "SEND_POLLS"
+    assert permission_name(PERM_MODERATE_MEMBERS) == "MODERATE_MEMBERS"
+    assert permission_bit_label(PERM_PIN_MESSAGES) == "Pin Messages"
+    assert permission_bit_label(PERM_BYPASS_SLOWMODE) == "Bypass Slowmode"
+    let unknown = 1u64 << 60u64
+    assert permission_name(unknown) == "unknown"
+    assert permission_bit_label(unknown) == "Unknown Permission"
+    assert has_permission(PERM_ADMINISTRATOR, PERM_SEND_POLLS)
+    assert !has_permission(PERM_VIEW_CHANNEL, PERM_SEND_POLLS)
+    let g = Guild { id:"1", name:"G", owner:"9", roles:[Role { id:"1", name:"@everyone", bits:unknown | PERM_VIEW_CHANNEL, position:"0" }] }
+    let m = Member { id:"2", guild:"1", username:"u", nick:"", roles:[] }
+    let c = Channel { id:"3", guild:"1", name:"general", kind:"0", parent:"" }
+    let bits = c.permissions_for(g,m)
+    assert (bits & unknown) != 0u64
+    assert (bits & PERM_VIEW_CHANNEL) != 0u64
+}
+
+test "audit reason header is encoded and validated" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_patch("/api/v10/guilds/1/members/2",200,"{}")
+        let api = Rest.new("stub")
+        let .Ok(r) = api.request_reason("PATCH","/guilds/1/members/2","{}",.Some("Nickname cleanup / test")) else { assert false; return }
+        assert r.status == 200u16
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[0].headers.get("x-audit-log-reason") == .Some("Nickname%20cleanup%20%2F%20test")
+        assert api.request_reason("PATCH","/guilds/1/members/2","{}",.Some(std.text.repeat("a",513u64))).is_err()
+        assert http.ClientStubCtrl.request_count() == 1u64
+    }
+}
+
+test "checked reason maps Discord errors and sends the header" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_patch("/api/v10/guilds/1/members/2",403,r#"{"code":50013,"message":"Missing Permissions"}"#)
+        let api = Rest.new("stub")
+        let .Err(e) = api.checked_reason("PATCH","/guilds/1/members/2","{}",.Some("Role update")) else { assert false; return }
+        assert e.status == 403u16 && e.code == 50013u64
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[0].headers.get("x-audit-log-reason") == .Some("Role%20update")
+    }
+}
+
+priv fn mg_guild_json() -> str {
+    r#"{"id":"1","name":"Guild","owner_id":"9","icon":"ic","splash":"sp","discovery_splash":"ds","banner":"bn","description":"Desc","features":["COMMUNITY","NEWS"],"verification_level":2,"default_message_notifications":1,"explicit_content_filter":2,"mfa_level":1,"premium_tier":2,"preferred_locale":"en-US","system_channel_id":"5","rules_channel_id":"6","public_updates_channel_id":"7","max_members":5000,"vanity_url_code":"guild","widget_enabled":true,"approximate_member_count":42,"approximate_presence_count":7,"roles":[{"id":"1","name":"@everyone","permissions":"1024","position":0,"color":0,"hoist":false,"managed":false,"mentionable":false,"flags":0},{"id":"2","name":"Mod","permissions":"8192","position":5,"color":255,"hoist":true,"managed":false,"mentionable":true,"flags":0}]}"#
+}
+
+priv fn mg_member_json() -> str {
+    r#"{"user":{"id":"2","username":"alice"},"nick":"Ali","roles":["2"],"joined_at":"2026-01-01T00:00:00Z","premium_since":"2026-01-02T00:00:00Z","deaf":false,"mute":true,"pending":false,"communication_disabled_until":"2026-01-03T00:00:00Z","avatar":"av","flags":4}"#
+}
+
+priv fn mg_role_json() -> str {
+    r#"{"id":"3","name":"Verified","permissions":"8192","position":3,"color":65280,"hoist":true,"icon":"ic","unicode_emoji":"","managed":false,"mentionable":true,"flags":1,"tags":{"bot_id":"4"}}"#
+}
+
+priv fn mg_channel_json() -> str {
+    r#"{"id":"2","guild_id":"1","name":"general","type":0,"parent_id":"4","topic":"Talk","flags":0,"position":3,"nsfw":false,"rate_limit_per_user":5,"bitrate":64000,"user_limit":0,"last_message_id":"99","default_auto_archive_duration":1440,"default_thread_rate_limit_per_user":10,"default_sort_order":1,"default_forum_layout":2,"permission_overwrites":[{"id":"1","type":0,"allow":"1024","deny":"0"}]}"#
+}
+
+priv fn mg_preview_json() -> str {
+    r#"{"id":"1","name":"Guild","description":"Desc","icon":"ic","splash":"sp","discovery_splash":"ds","features":["COMMUNITY"],"approximate_member_count":42,"approximate_presence_count":7,"emojis":[{"id":"5","name":"wave"}]}"#
+}
+
+test "guild models parse extended fields" {
+    let .Ok(gd) = decode_json(mg_guild_json()) else { assert false; return }
+    let .Some(g) = Guild.parse(gd) else { assert false; return }
+    assert g.id == "1" && g.name == "Guild" && g.owner == "9"
+    assert g.icon == "ic" && g.splash == "sp" && g.discovery_splash == "ds" && g.banner == "bn" && g.description == "Desc"
+    assert g.features.len() == 2u64 && g.features[0] == "COMMUNITY" && g.features[1] == "NEWS"
+    assert g.verification_level == 2u64 && g.default_message_notifications == 1u64 && g.explicit_content_filter == 2u64
+    assert g.mfa_level == 1u64 && g.premium_tier == 2u64 && g.preferred_locale == "en-US"
+    assert g.system_channel == "5" && g.rules_channel == "6" && g.public_updates_channel == "7"
+    assert g.max_members == 5000u64 && g.vanity_url_code == "guild" && g.widget_enabled
+    assert g.approximate_member_count == 42u64 && g.approximate_presence_count == 7u64
+    assert g.roles.len() == 2u64 && g.roles[1].guild == "1" && g.roles[1].color == 255u64 && g.roles[1].hoist && g.roles[1].mentionable
+    let .Ok(md) = decode_json(mg_member_json()) else { assert false; return }
+    let .Some(m) = Member.parse("1", md) else { assert false; return }
+    assert m.id == "2" && m.username == "alice" && m.nick == "Ali" && m.roles.len() == 1u64
+    assert m.joined_at == "2026-01-01T00:00:00Z" && m.premium_since == "2026-01-02T00:00:00Z"
+    assert m.mute && !m.deaf && !m.pending && m.communication_disabled_until == "2026-01-03T00:00:00Z"
+    assert m.avatar == "av" && m.flags == 4u64
+    let .Ok(rd) = decode_json(mg_role_json()) else { assert false; return }
+    let .Some(r) = Role.parse(rd) else { assert false; return }
+    assert r.id == "3" && r.name == "Verified" && r.bits == 8192u64 && r.position == "3"
+    assert r.color == 65280u64 && r.hoist && r.icon == "ic" && r.mentionable && r.flags == 1u64
+    assert r.tags.contains("\"bot_id\":\"4\"")
+    let .Ok(cd) = decode_json(mg_channel_json()) else { assert false; return }
+    let .Some(c) = Channel.parse(cd) else { assert false; return }
+    assert c.id == "2" && c.guild == "1" && c.name == "general" && c.kind == "0" && c.parent == "4"
+    assert c.topic == "Talk" && c.position == 3u64 && !c.nsfw && c.rate_limit_per_user == 5u64
+    assert c.bitrate == 64000u64 && c.last_message_id == "99" && c.default_auto_archive_duration == 1440u64
+    assert c.default_thread_rate_limit_per_user == 10u64 && c.default_sort_order == 1u64 && c.default_forum_layout == 2u64
+    assert c.overwrites.len() == 1u64 && c.overwrites[0].allow == 1024u64
+}
+
+test "guild and preview endpoints use exact routes and audit reasons" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_get("/api/v10/guilds/1",200,mg_guild_json())
+        http.ClientStubCtrl.on_patch("/api/v10/guilds/1",200,mg_guild_json())
+        http.ClientStubCtrl.on_get("/api/v10/guilds/1/preview",200,mg_preview_json())
+        let api = Rest.new("stub")
+        let .Ok(g) = api.guild("1") else { assert false; return }
+        assert g.name == "Guild" && g.roles.len() == 2u64
+        let .Ok(edited) = api.modify_guild("1", GuildEdit { name:.Some("New"), description:.Some("New desc"), verification_level:.Some(2u64), reason:"Rename guild" }) else { assert false; return }
+        assert edited.name == "Guild"
+        let .Ok(p) = api.guild_preview("1") else { assert false; return }
+        assert p.id == "1" && p.features.len() == 1u64 && p.emojis.contains("wave")
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 3u64
+        let .Json { data } = sent[1].body else { assert false; return }
+        assert data.contains("\"name\":\"New\"") && data.contains("\"description\":\"New desc\"") && data.contains("\"verification_level\":2")
+        assert sent[1].headers.get("x-audit-log-reason") == .Some("Rename%20guild")
+        assert api.guild("bad").is_err()
+        assert api.modify_guild("1", GuildEdit {}).is_err()
+        assert api.modify_guild("1", GuildEdit { name:.Some("x") }).is_err()
+        assert api.modify_guild("1", GuildEdit { afk_timeout:.Some(123u64) }).is_err()
+        assert api.guild_preview("bad").is_err()
+    }
+}
+
+test "guild channel management uses exact routes and bodies" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_get("/api/v10/guilds/1/channels",200,"[${mg_channel_json()}]")
+        http.ClientStubCtrl.on_post("/api/v10/guilds/1/channels",201,mg_channel_json())
+        http.ClientStubCtrl.on_patch("/api/v10/channels/2",200,mg_channel_json())
+        http.ClientStubCtrl.on_delete("/api/v10/channels/2",204,"")
+        let api = Rest.new("stub")
+        let g = Guild { id:"1", name:"Guild", owner:"9" }
+        let .Ok(channels) = g.channels(mut api) else { assert false; return }
+        assert channels.len() == 1u64 && channels[0].id == "2"
+        let .Ok(created) = g.create_channel(mut api, ChannelEdit { name:.Some("general"), kind:.Some(0u64), topic:.Some("Talk"), reason:"Create channel" }) else { assert false; return }
+        assert created.id == "2"
+        let c = Channel { id:"2", guild:"1", name:"general", kind:"0", parent:"" }
+        let .Ok(edited) = c.edit(mut api, ChannelEdit { name:.Some("renamed"), nsfw:.Some(true), rate_limit_per_user:.Some(5u64), reason:"Edit channel" }) else { assert false; return }
+        assert edited.id == "2"
+        let .Ok(deleted) = c.delete(mut api, "Delete channel") else { assert false; return }
+        assert deleted.status == 204u16
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 4u64
+        let .Json { data: create_body } = sent[1].body else { assert false; return }
+        assert create_body.contains("\"name\":\"general\"") && create_body.contains("\"type\":0") && create_body.contains("\"topic\":\"Talk\"")
+        let .Json { data: edit_body } = sent[2].body else { assert false; return }
+        assert edit_body.contains("\"name\":\"renamed\"") && edit_body.contains("\"nsfw\":true") && edit_body.contains("\"rate_limit_per_user\":5")
+        assert sent[2].headers.get("x-audit-log-reason") == .Some("Edit%20channel")
+        assert sent[3].headers.get("x-audit-log-reason") == .Some("Delete%20channel")
+        assert g.create_channel(mut api, ChannelEdit { name:.Some("x") }).is_err()
+        assert g.create_channel(mut api, ChannelEdit { name:.Some("x"), kind:.Some(99u64) }).is_err()
+        assert c.edit(mut api, ChannelEdit {}).is_err()
+        assert c.edit(mut api, ChannelEdit { bitrate:.Some(1000u64) }).is_err()
+        assert c.delete(mut api, "").is_ok()
+    }
+}
+
+test "guild member management uses exact routes and bodies" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Test } {
+        std.sys.Clock.Test.advance(std.time.seconds(1_767_225_600i64))
+        http.ClientStubCtrl.on_get("/api/v10/guilds/1/members/2",200,mg_member_json())
+        http.ClientStubCtrl.on(http.Method.Get,http.StubMatch.Target { target:"/api/v10/guilds/1/members?limit=10" },200,"[${mg_member_json()}]")
+        http.ClientStubCtrl.on(http.Method.Get,http.StubMatch.Target { target:"/api/v10/guilds/1/members/search?query=alice&limit=5" },200,"[${mg_member_json()}]")
+        http.ClientStubCtrl.on_patch("/api/v10/guilds/1/members/2",200,mg_member_json())
+        http.ClientStubCtrl.on_put("/api/v10/guilds/1/members/2/roles/3",204,"")
+        http.ClientStubCtrl.on_delete("/api/v10/guilds/1/members/2/roles/3",204,"")
+        http.ClientStubCtrl.on_delete("/api/v10/guilds/1/members/2",204,"")
+        let api = Rest.new("stub")
+        let g = Guild { id:"1", name:"Guild", owner:"9" }
+        let .Ok(m) = g.member(mut api, "2") else { assert false; return }
+        assert m.id == "2"
+        assert m.nick == "Ali"
+        assert m.roles.len() == 1u64
+        assert m.roles[0] == "2"
+        let .Ok(list) = g.members(mut api, 10u64, "") else { assert false; return }
+        assert list.len() == 1u64
+        let .Ok(found) = g.search_members(mut api, "alice", 5u64) else { assert false; return }
+        assert found.len() == 1u64
+        let .Ok(edited) = m.edit(mut api, MemberEdit { nick:.Some("New"), roles:.Some(["2","3"]), mute:.Some(false), communication_disabled_until:.Some("2026-01-04T00:00:00Z"), reason:"Member edit" }) else { assert false; return }
+        assert edited.id == "2"
+        assert m.add_role(mut api, "3", "Add role").is_ok()
+        assert m.remove_role(mut api, "3", "Remove role").is_ok()
+        assert m.kick(mut api, "Kick member").is_ok()
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 7u64
+        let .Json { data } = sent[3].body else { assert false; return }
+        assert data.contains("\"nick\":\"New\"") && data.contains("\"roles\":[\"2\",\"3\"]") && data.contains("\"mute\":false")
+        assert data.contains("\"communication_disabled_until\":\"2026-01-04T00:00:00Z\"")
+        assert sent[3].headers.get("x-audit-log-reason") == .Some("Member%20edit")
+        assert sent[4].headers.get("x-audit-log-reason") == .Some("Add%20role")
+        assert sent[6].headers.get("x-audit-log-reason") == .Some("Kick%20member")
+        assert g.member(mut api, "bad").is_err()
+        assert g.members(mut api, 0u64, "").is_err()
+        assert g.members(mut api, 10u64, "bad").is_err()
+        assert g.search_members(mut api, "", 5u64).is_err()
+        assert m.edit(mut api, MemberEdit {}).is_err()
+        assert m.edit(mut api, MemberEdit { nick:.Some(std.text.repeat("x", 33u64)) }).is_err()
+        assert m.edit(mut api, MemberEdit { communication_disabled_until:.Some("not a time") }).is_err()
+    }
+}
+
+test "guild role management uses exact routes and bodies" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_get("/api/v10/guilds/1/roles",200,"[${mg_role_json()}]")
+        http.ClientStubCtrl.on_post("/api/v10/guilds/1/roles",201,mg_role_json())
+        http.ClientStubCtrl.on_patch("/api/v10/guilds/1/roles/3",200,mg_role_json())
+        http.ClientStubCtrl.on_delete("/api/v10/guilds/1/roles/3",204,"")
+        http.ClientStubCtrl.on_patch("/api/v10/guilds/1/roles",200,"[${mg_role_json()}]")
+        let api = Rest.new("stub")
+        let g = Guild { id:"1", name:"Guild", owner:"9" }
+        let .Ok(roles) = g.roles(mut api) else { assert false; return }
+        assert roles.len() == 1u64 && roles[0].guild == "1" && roles[0].color == 65280u64
+        let .Ok(created) = g.create_role(mut api, RoleEdit { name:.Some("Verified"), permissions:.Some(8192u64), color:.Some(65280u64), hoist:.Some(true), mentionable:.Some(true), reason:"Create role" }) else { assert false; return }
+        assert created.id == "3" && created.guild == "1"
+        let .Ok(edited) = created.edit(mut api, RoleEdit { name:.Some("Renamed"), color:.Some(255u64), reason:"Edit role" }) else { assert false; return }
+        assert edited.id == "3"
+        assert created.delete(mut api, "Delete role").is_ok()
+        let .Ok(reordered) = g.set_role_positions(mut api, [RolePosition { id:"3", position:4u64 }], "Reorder") else { assert false; return }
+        assert reordered.len() == 1u64 && reordered[0].guild == "1"
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 5u64
+        let .Json { data: create_body } = sent[1].body else { assert false; return }
+        assert create_body.contains("\"name\":\"Verified\"") && create_body.contains("\"permissions\":\"8192\"") && create_body.contains("\"color\":65280")
+        let .Json { data: edit_body } = sent[2].body else { assert false; return }
+        assert edit_body.contains("\"name\":\"Renamed\"") && edit_body.contains("\"color\":255")
+        let .Json { data: pos_body } = sent[4].body else { assert false; return }
+        assert pos_body == "[{\"id\":\"3\",\"position\":4}]"
+        assert sent[1].headers.get("x-audit-log-reason") == .Some("Create%20role")
+        assert g.create_role(mut api, RoleEdit {}).is_err()
+        assert g.create_role(mut api, RoleEdit { name:.Some("x"), color:.Some(0x1000000u64) }).is_err()
+        assert g.create_role(mut api, RoleEdit { name:.Some("x"), icon:.Some("i"), unicode_emoji:.Some("e") }).is_err()
+        assert g.set_role_positions(mut api, [RolePosition { id:"3", position:1u64 }, RolePosition { id:"3", position:2u64 }], "").is_err()
+        let managed = Role { id:"4", name:"Managed", bits:0u64, position:"1", managed:true, guild:"1" }
+        assert managed.edit(mut api, RoleEdit { name:.Some("x") }).is_err()
+        assert managed.delete(mut api, "").is_err()
+    }
+}
+
+test "channel overwrite endpoints validate and serialize" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_put("/api/v10/channels/2/permissions/3",204,"")
+        http.ClientStubCtrl.on_delete("/api/v10/channels/2/permissions/3",204,"")
+        let api = Rest.new("stub")
+        let c = Channel { id:"2", guild:"1", name:"general", kind:"0", parent:"", overwrites:[Overwrite.role("3", 1024u64, 0u64)] }
+        let .Some(ow) = c.overwrite_for("3", "0") else { assert false; return }
+        assert ow.allow == 1024u64 && ow.deny == 0u64 && ow.valid()
+        assert !Overwrite { target:"bad", kind:"0", allow:0u64, deny:0u64 }.valid()
+        assert c.set_overwrite(mut api, "3", "0", 1024u64, 0u64, "Set overwrite").is_ok()
+        assert c.delete_overwrite(mut api, "3", "Delete overwrite").is_ok()
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 2u64
+        let .Json { data } = sent[0].body else { assert false; return }
+        assert data == "{\"type\":0,\"allow\":\"1024\",\"deny\":\"0\"}"
+        assert sent[0].headers.get("x-audit-log-reason") == .Some("Set%20overwrite")
+        assert sent[1].headers.get("x-audit-log-reason") == .Some("Delete%20overwrite")
+        assert c.set_overwrite(mut api, "bad", "0", 0u64, 0u64, "").is_err()
+        assert c.set_overwrite(mut api, "3", "2", 0u64, 0u64, "").is_err()
+        assert c.delete_overwrite(mut api, "bad", "").is_err()
+    }
+}
+
+test "effective permissions apply implicit rules timeouts and threads" {
+    let .Some(now) = mg_parse_time("2026-01-01T00:00:00Z") else { assert false; return }
+    let g = Guild { id:"1", name:"Guild", owner:"9", roles:[
+        Role { id:"1", name:"@everyone", bits:PERM_VIEW_CHANNEL | PERM_SEND_MESSAGES | PERM_MENTION_EVERYONE | PERM_ATTACH_FILES | PERM_EMBED_LINKS | PERM_SEND_TTS_MESSAGES | PERM_READ_MESSAGE_HISTORY, position:"0", guild:"1" },
+        Role { id:"2", name:"Admin", bits:PERM_ADMINISTRATOR, position:"5", guild:"1" },
+    ] }
+    let m = Member { id:"2", guild:"1", username:"u", nick:"", roles:[] }
+    let c = Channel { id:"3", guild:"1", name:"general", kind:"0", parent:"", overwrites:[Overwrite.role("1", 0u64, PERM_SEND_MESSAGES)] }
+    let raw = c.permissions_for(g,m)
+    assert has_permission(raw, PERM_MENTION_EVERYONE) && !has_permission(raw, PERM_SEND_MESSAGES)
+    let eff = c.effective_permissions(g,m,now)
+    assert has_permission(eff, PERM_VIEW_CHANNEL) && has_permission(eff, PERM_READ_MESSAGE_HISTORY)
+    assert !has_permission(eff, PERM_SEND_MESSAGES) && !has_permission(eff, PERM_MENTION_EVERYONE)
+    assert !has_permission(eff, PERM_ATTACH_FILES) && !has_permission(eff, PERM_EMBED_LINKS) && !has_permission(eff, PERM_SEND_TTS_MESSAGES)
+    let hidden = Channel { id:"4", guild:"1", name:"secret", kind:"0", parent:"", overwrites:[Overwrite.role("1", 0u64, PERM_VIEW_CHANNEL)] }
+    assert hidden.effective_permissions(g,m,now) == 0u64
+    let timed = Member { id:"2", guild:"1", username:"u", nick:"", roles:[], communication_disabled_until:"2026-01-01T01:00:00Z" }
+    let timeout_bits = c.effective_permissions(g,timed,now)
+    assert has_permission(timeout_bits, PERM_VIEW_CHANNEL) && has_permission(timeout_bits, PERM_READ_MESSAGE_HISTORY)
+    assert !has_permission(timeout_bits, PERM_SEND_MESSAGES) && !has_permission(timeout_bits, PERM_MENTION_EVERYONE)
+    let admin = Member { id:"3", guild:"1", username:"a", nick:"", roles:["2"], communication_disabled_until:"2026-01-01T01:00:00Z" }
+    assert has_permission(c.effective_permissions(g,admin,now), PERM_SEND_MESSAGES)
+    let owner = Member { id:"9", guild:"1", username:"o", nick:"", roles:[], communication_disabled_until:"2026-01-01T01:00:00Z" }
+    assert has_permission(c.effective_permissions(g,owner,now), PERM_SEND_MESSAGES)
+    let thread = Channel { id:"5", guild:"1", name:"thread", kind:"11", parent:"3" }
+    let parent = Channel { id:"3", guild:"1", name:"general", kind:"0", parent:"", overwrites:[] }
+    let thread_bits = thread.effective_permissions_in_thread(parent,g,m,now)
+    assert has_permission(thread_bits, PERM_VIEW_CHANNEL) && !has_permission(thread_bits, PERM_SEND_MESSAGES)
+    assert !has_permission(thread_bits, PERM_SEND_MESSAGES_IN_THREADS)
+    let g2 = Guild { id:"1", name:"Guild", owner:"9", roles:[Role { id:"1", name:"@everyone", bits:PERM_VIEW_CHANNEL | PERM_SEND_MESSAGES | PERM_SEND_MESSAGES_IN_THREADS, position:"0", guild:"1" }] }
+    let thread_ok = thread.effective_permissions_in_thread(parent,g2,m,now)
+    assert has_permission(thread_ok, PERM_SEND_MESSAGES_IN_THREADS) && !has_permission(thread_ok, PERM_SEND_MESSAGES)
+    let voice = Channel { id:"6", guild:"1", name:"voice", kind:"2", parent:"", overwrites:[Overwrite.role("1", 0u64, PERM_CONNECT)] }
+    let voice_bits = voice.effective_permissions(g,m,now)
+    assert has_permission(voice_bits, PERM_VIEW_CHANNEL) && !has_permission(voice_bits, PERM_SPEAK)
+}
+
+test "role hierarchy handles equal positions managed roles and owner" {
+    let g = Guild { id:"1", name:"Guild", owner:"9", roles:[
+        Role { id:"1", name:"@everyone", bits:0u64, position:"0", guild:"1" },
+        Role { id:"2", name:"A", bits:0u64, position:"5", guild:"1" },
+        Role { id:"3", name:"B", bits:0u64, position:"5", guild:"1" },
+        Role { id:"4", name:"Managed", bits:0u64, position:"7", managed:true, guild:"1" },
+    ] }
+    let a = Member { id:"2", guild:"1", username:"a", nick:"", roles:["2"] }
+    let b = Member { id:"3", guild:"1", username:"b", nick:"", roles:["3"] }
+    let owner = Member { id:"9", guild:"1", username:"o", nick:"" }
+    assert g.outranks(a,b) && !g.outranks(b,a)
+    assert g.outranks(owner,a) && !g.outranks(a,owner)
+    assert g.can_manage_member(owner,a) && g.can_manage_member(a,b)
+    let role_a = g.role("2") ?? Role { id:"", name:"", bits:0u64, position:"0" }
+    let role_b = g.role("3") ?? Role { id:"", name:"", bits:0u64, position:"0" }
+    let managed = g.role("4") ?? Role { id:"", name:"", bits:0u64, position:"0" }
+    assert !g.can_manage_role(owner,managed)
+    assert g.can_manage_role(owner,role_a)
+    assert g.can_manage_role(a,role_b)
+    assert !g.can_manage_role(a,role_a)
+    let top = g.highest_role(a)
+    assert top is .Some(_)
+    let .Some(hr) = top else { assert false; return }
+    assert hr.id == "2"
+    let no_roles = Member { id:"5", guild:"1", username:"n", nick:"" }
+    let .Some(everyone) = g.highest_role(no_roles) else { assert false; return }
+    assert everyone.id == "1"
+    assert !g.outranks(no_roles, no_roles) && !g.outranks(no_roles, a)
+}
+
+priv fn mg_parse_time(iso: str) -> Option<std.time.Timestamp> {
+    let t: Option<std.time.Timestamp> = try {
+        .Some(std.time.parse_rfc3339(iso)?)
+    } catch {
+        std.Malformed { .. } => .None
+    }
+    t
+}
+
+test "managed roles cannot be reordered" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        let api = Rest.new("stub")
+        let g = Guild { id:"1", name:"Guild", owner:"9", roles:[Role { id:"4", name:"Managed", bits:0u64, position:"1", managed:true, guild:"1" }] }
+        assert g.set_role_positions(mut api, [RolePosition { id:"4", position:2u64 }], "").is_err()
+        assert http.ClientStubCtrl.request_count() == 0u64
+    }
+}
+
+test "checked reason maps rate limit body retry_after" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_patch("/api/v10/guilds/1/members/2",429,r#"{"retry_after":2,"global":false}"#)
+        let api = Rest.new("stub")
+        let .Err(e) = api.checked_reason("PATCH","/guilds/1/members/2","{}",.None) else { assert false; return }
+        assert e.is_rate_limit() && e.status == 429u16 && e.retry_after_ms() == 2000u64
+    }
+}

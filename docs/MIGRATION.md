@@ -1,3 +1,18 @@
+# Migrating to 0.11.0 (preview)
+
+0.11.0 is additive. Existing 0.10 calls keep working; new struct fields have defaults and new REST functions are additive.
+
+- **Permissions:** the full `PERM_*` constant set is available. `Channel.permissions_for` keeps its 0.10 overwrite behavior; use `Channel.effective_permissions` / `Channel.effective_permissions_in_thread` for implicit `VIEW_CHANNEL`, `SEND_MESSAGES`, voice `CONNECT`, timeout and thread rules. Unknown permission bits are preserved.
+- **Audit reasons:** `Rest.request_reason` and `Rest.checked_reason` take `Option<str>` and send `X-Audit-Log-Reason` (URL-encoded, ≤512 characters). Existing `Rest.request`/`Rest.checked` are unchanged.
+- **Management:** `GuildEdit`, `ChannelEdit`, `MemberEdit`, `RoleEdit`, `RolePosition`, `GuildPreview` and the new `Guild.*` / `Member.*` / `Role.*` / `Channel.*` methods are additive. `Guild`, `Channel`, `Member` and `Role` gained fields with defaults; exhaustive struct literals may need a rest pattern.
+- **Moderation and audit logs:** `Ban`, `BanOptions`, `BulkBanResult`, `PruneOptions`, `PruneResult`, `AuditLog`, `AuditEntry`, `AuditChange` and `AuditOptions` are new. Raw `Rest.audit` remains available.
+- **Scheduled events:** `ScheduledEvent`, `ScheduledEventBuilder`, `ScheduledEventEdit`, `ScheduledEventUser` and the `Guild.*event*` / `ScheduledEvent.*` methods are new. Recurrence rules are deferred.
+- **Expanded events:** `Event` gained optional guild/channel/ban/scheduled-event/voice/presence/attachment snapshots with defaults. `event_from` now decodes more Gateway events. Existing event literals keep working.
+- **Collectors:** `Collector` gained reaction fields (`message_id`, `emoji`, `include_remove`, `keys`) with defaults. `Collector.messages` and `Collector.reaction` are convenience constructors. Existing message/button/select/modal collectors are unchanged.
+- **Attachments:** `Message` gained `attachments` with a default. `MessageBuilder` gained `files`, `attach`, `keep_attachment` and `keep_attachment_description`; `Rest.edit_message` and `Message.edit_builder` edit messages while preserving listed existing attachments. `Rest.send_message` and `build_multipart` support multiple files; `Webhook.execute`/`edit_message` automatically use multipart when files are attached. `Rest.upload` remains available. Upload limits now follow current Discord defaults: 20 MiB default per file (higher limits may apply for Nitro/boosted servers), 25 MiB per request, up to 10 files.
+- **Additional coverage:** `Invite`, `Emoji`, `Sticker`, `ThreadMember`, `Rest.channel`, `Rest.message`, `Rest.messages`, pins, typing, crossposting and thread-member endpoints are additive. `ThreadEdit` gained optional `rate_limit_per_user` and `applied_tags`.
+- **Packaging:** the library/CLI split and official `.Blood` dependency model from 0.10.0 are unchanged. Independent projects install with `blood pkg add github:ayoubboto/discord-blood@v0.11.0-preview --path apps/bdiscord`.
+
 # Migrating to 0.10.0 (packaging)
 
 The SDK library and the CLI entry point are now separate packages:

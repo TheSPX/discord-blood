@@ -1,0 +1,149 @@
+namespace bdiscord;
+
+priv fn att_message_json() -> str {
+    r#"{"id":"10","channel_id":"20","author":{"id":"30"},"content":"hi","timestamp":"2026","attachments":[{"id":"40","filename":"a.txt","description":"text","content_type":"text/plain","size":3,"url":"https://cdn/a","proxy_url":"https://media/a","height":0,"width":0,"ephemeral":false,"flags":0}]}"#
+}
+
+test "attachments parse from messages and resolved interactions" {
+    let .Ok(d) = decode_json(att_message_json()) else { assert false; return }
+    let .Some(m) = Message.parse(d) else { assert false; return }
+    assert m.attachments.len() == 1u64
+    let a = m.attachments[0].clone()
+    assert a.id == "40" && a.filename == "a.txt" && a.description == "text" && a.content_type == "text/plain"
+    assert a.size == 3u64 && a.url == "https://cdn/a" && a.proxy_url == "https://media/a" && !a.ephemeral
+    let .Ok(id) = decode_json(r#"{"id":"1","type":2,"token":"tok","data":{"name":"cmd","type":1,"resolved":{"attachments":{"40":{"id":"40","filename":"a.txt","size":3,"url":"https://cdn/a","proxy_url":"https://media/a"}}}},"member":{"user":{"id":"2","username":"u"}}}"#) else { assert false; return }
+    let .Some(e) = event_from("INTERACTION_CREATE", id, "!") else { assert false; return }
+    assert e.attachments().len() == 1u64 && e.attachments()[0].filename == "a.txt"
+}
+
+test "message builder attaches files and includes metadata" {
+    let m = MessageBuilder.new()
+    m.content("Files")
+    let f1 = FileUpload.new("a.txt", b"hello")
+    f1.description("greeting")
+    m.attach(f1)
+    let f2 = FileUpload.new("b.bin", b"\x00\xff\x01")
+    f2.content_type("application/octet-stream")
+    m.attach(f2)
+    let .Ok(json) = m.build() else { assert false; return }
+    assert json.contains("\"attachments\":[")
+    assert json.contains("{\"id\":0,\"filename\":\"a.txt\"")
+    assert json.contains("\"description\":\"greeting\"")
+    assert json.contains("{\"id\":1,\"filename\":\"b.bin\"}")
+    let bad = MessageBuilder.new()
+    bad.attach(FileUpload.new("../bad", b"x"))
+    assert bad.build().is_err()
+    let bad2 = MessageBuilder.new()
+    bad2.attach(FileUpload.new("empty", b""))
+    assert bad2.build().is_err()
+    let bad3 = MessageBuilder.new()
+    bad3.attach(FileUpload.new("a.txt", b"BloodDiscordFormBoundary070"))
+    assert bad3.build().is_err()
+    let bad4 = MessageBuilder.new()
+    for i in 0..11u64 { bad4.attach(FileUpload.new("f${i}.txt", b"x")) }
+    assert bad4.build().is_err()
+}
+
+test "send message with files uses multipart and preserves binary data" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_post("/api/v10/channels/2/messages",200,"{}")
+        let api = Rest.new("stub")
+        let m = MessageBuilder.new()
+        m.content("Files")
+        m.attach(FileUpload.new("a.txt", b"hello"))
+        m.attach(FileUpload.new("b.bin", b"\x00\xff\x01"))
+        let .Ok(r) = m.send(mut api, "2") else { assert false; return }
+        assert r.status == 200u16
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 1u64
+        let .Bytes { data } = sent[0].body else { assert false; return }
+        let text = std.text.from_utf8_lossy(data.view_of())
+        assert text.contains("name=\"payload_json\"") && text.contains("\"content\":\"Files\"")
+        assert text.contains("name=\"files[0]\"; filename=\"a.txt\"") && text.contains("hello")
+        assert text.contains("name=\"files[1]\"; filename=\"b.bin\"")
+        assert std.bytes.rfind(data.view_of(), b"\x00\xff\x01") is .Some(_)
+        assert sent[0].headers.get("content-type") == .Some("multipart/form-data; boundary=BloodDiscordFormBoundary070")
+        let json_only = MessageBuilder.new()
+        json_only.content("Plain")
+        assert json_only.send(mut api, "2").is_ok()
+        assert http.ClientStubCtrl.request_count() == 2u64
+    }
+}
+
+test "webhook execution supports files" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_post("/api/v10/webhooks/1/tok",200,"{}")
+        let api = Rest.new("")
+        let hook = Webhook.new("1", "tok")
+        let m = MessageBuilder.new()
+        m.content("Deploy")
+        m.attach(FileUpload.new("log.txt", b"ok"))
+        let .Ok(r) = hook.execute(mut api, m, WebhookOptions { username:"CI" }) else { assert false; return }
+        assert r.status == 200u16
+        let sent = http.ClientStubCtrl.requests()
+        let .Bytes { data } = sent[0].body else { assert false; return }
+        let text = std.text.from_utf8_lossy(data.view_of())
+        assert text.contains("name=\"payload_json\"") && text.contains("\"username\":\"CI\"")
+        assert text.contains("name=\"files[0]\"; filename=\"log.txt\"") && text.contains("ok")
+        assert !sent[0].headers.contains("authorization")
+    }
+}
+
+test "upload limits follow current Discord defaults" {
+    assert MAX_UPLOAD_FILE_BYTES == 20_971_520u64
+    assert MAX_UPLOAD_REQUEST_BYTES == 26_214_400u64
+    assert MAX_UPLOAD_FILES == 10u64
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_post("/api/v10/channels/2/messages",200,"{}")
+        let api = Rest.new("stub")
+        assert api.upload("2", "ok.txt", b"x").is_ok()
+        assert api.upload("2", "../bad", b"x").is_err()
+    }
+}
+
+test "editing a message preserves kept attachments and appends new files" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_patch("/api/v10/channels/2/messages/9",200,"{}")
+        let api = Rest.new("stub")
+        let m = MessageBuilder.new()
+        m.content("Updated")
+        m.keep_attachment("40")
+        m.keep_attachment_description("41", "new alt text")
+        m.attach(FileUpload.new("new.txt", b"new"))
+        let .Ok(r) = api.edit_message("2", "9", m) else { assert false; return }
+        assert r.status == 200u16
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 1u64
+        let .Bytes { data } = sent[0].body else { assert false; return }
+        let text = std.text.from_utf8_lossy(data.view_of())
+        assert text.contains("\"attachments\":[{\"id\":\"40\"},{\"id\":\"41\",\"description\":\"new alt text\"},{\"id\":0,\"filename\":\"new.txt\"}]")
+        assert text.contains("name=\"files[0]\"; filename=\"new.txt\"")
+        let msg = Message { id:"9", channel:"2", author:"3", content:"hi", timestamp:"" }
+        let m2 = MessageBuilder.new()
+        m2.content("Text only")
+        m2.keep_attachment("40")
+        assert msg.edit_builder(mut api, m2).is_ok()
+        let sent2 = http.ClientStubCtrl.requests()
+        assert sent2.len() == 2u64
+        let .Json { data: json } = sent2[1].body else { assert false; return }
+        assert json.contains("\"attachments\":[{\"id\":\"40\"}]")
+        let bad = MessageBuilder.new()
+        bad.keep_attachment("bad")
+        assert bad.build().is_err()
+        let dup = MessageBuilder.new()
+        dup.keep_attachment("40")
+        dup.keep_attachment("40")
+        assert dup.build().is_err()
+        let long = MessageBuilder.new()
+        long.keep_attachment_description("40", std.text.repeat("x", 1025u64))
+        assert long.build().is_err()
+        let send = MessageBuilder.new()
+        send.content("x")
+        send.keep_attachment("40")
+        assert api.send_message("2", send).is_err()
+    }
+}

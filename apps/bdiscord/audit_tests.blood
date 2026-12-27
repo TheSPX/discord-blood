@@ -1,0 +1,49 @@
+namespace bdiscord;
+
+priv fn audit_json() -> str {
+    r#"{"audit_log_entries":[{"id":"10","action_type":20,"user_id":"2","target_id":"3","reason":"Cleanup","changes":[{"key":"nick","old_value":"Old","new_value":"New"},{"key":"roles","new_value":["4"]}],"options":{"application_id":"5"},"created_at":"2026-01-01T00:00:00Z"}],"users":[{"id":"2","username":"alice"}],"webhooks":[{"id":"6"}],"integrations":[{"id":"7"}],"threads":[{"id":"8"}],"scheduled_events":[{"id":"9"}]}"#
+}
+
+test "audit log parses entries changes and related ids" {
+    let .Ok(d) = decode_json(audit_json()) else { assert false; return }
+    let .Some(log) = AuditLog.parse(d) else { assert false; return }
+    assert log.entries.len() == 1u64
+    let e = log.entries[0].clone()
+    assert e.id == "10" && e.action_type == 20u64 && e.user_id == "2" && e.target_id == "3" && e.reason == "Cleanup"
+    assert e.created_at == "2026-01-01T00:00:00Z"
+    assert e.changes.len() == 2u64
+    assert e.changes[0].key == "nick" && e.changes[0].old_value == "\"Old\"" && e.changes[0].new_value == "\"New\""
+    assert e.changes[1].key == "roles" && e.changes[1].new_value == "[\"4\"]"
+    assert e.options.contains("\"application_id\":\"5\"")
+    assert log.users.len() == 1u64 && log.users[0] == "2"
+    assert log.webhooks.len() == 1u64 && log.webhooks[0] == "6"
+    assert log.integrations.len() == 1u64 && log.integrations[0] == "7"
+    assert log.threads.len() == 1u64 && log.threads[0] == "8"
+    assert log.scheduled_events.len() == 1u64 && log.scheduled_events[0] == "9"
+}
+
+test "audit log endpoint builds filters and validates" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on(http.Method.Get,http.StubMatch.Target { target:"/api/v10/guilds/1/audit-logs?limit=25&before=100&after=50&action_type=20&user_id=2" },200,audit_json())
+        let api = Rest.new("stub")
+        let .Ok(log) = api.audit_log("1", AuditOptions { limit:25u64, before:"100", after:"50", action_type:.Some(20u64), user_id:"2" }) else { assert false; return }
+        assert log.entries.len() == 1u64 && log.entries[0].reason == "Cleanup"
+        assert http.ClientStubCtrl.request_count() == 1u64
+        assert api.audit_log("bad", AuditOptions {}).is_err()
+        assert api.audit_log("1", AuditOptions { limit:0u64 }).is_err()
+        assert api.audit_log("1", AuditOptions { limit:101u64 }).is_err()
+        assert api.audit_log("1", AuditOptions { before:"bad" }).is_err()
+        assert api.audit_log("1", AuditOptions { after:"bad" }).is_err()
+        assert api.audit_log("1", AuditOptions { user_id:"bad" }).is_err()
+    }
+}
+
+test "audit log rejects malformed payloads" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_get("/api/v10/guilds/1/audit-logs",200,"not json")
+        let api = Rest.new("stub")
+        assert api.audit_log("1", AuditOptions {}).is_err()
+    }
+}

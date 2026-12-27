@@ -84,6 +84,13 @@ pub struct Event {
     pub role_data: Option<Role> = .None,
     pub thread_data: Option<Thread> = .None,
     pub poll_data: Option<Poll> = .None,
+    pub guild_data: Option<Guild> = .None,
+    pub channel_data: Option<Channel> = .None,
+    pub ban_data: Option<Ban> = .None,
+    pub scheduled_event_data: Option<ScheduledEvent> = .None,
+    pub voice_state_data: Option<VoiceState> = .None,
+    pub presence_data: Option<Presence> = .None,
+    pub attachments_data: Vec<Attachment> = [],
 }
 
 pub fn Event.option(e: Event, key: str) -> str {
@@ -111,6 +118,13 @@ pub fn Event.thread(e: Event) -> Option<Thread> { e.thread_data.clone() }
 pub fn Event.poll(e: Event) -> Option<Poll> { e.poll_data.clone() }
 pub fn Event.target_user(e: Event) -> Option<UserRef> { e.target_user_data.clone() }
 pub fn Event.target_message(e: Event) -> Option<Message> { e.target_message_data.clone() }
+pub fn Event.guild_snapshot(e: Event) -> Option<Guild> { e.guild_data.clone() }
+pub fn Event.channel_snapshot(e: Event) -> Option<Channel> { e.channel_data.clone() }
+pub fn Event.ban(e: Event) -> Option<Ban> { e.ban_data.clone() }
+pub fn Event.scheduled_event(e: Event) -> Option<ScheduledEvent> { e.scheduled_event_data.clone() }
+pub fn Event.voice_state(e: Event) -> Option<VoiceState> { e.voice_state_data.clone() }
+pub fn Event.presence(e: Event) -> Option<Presence> { e.presence_data.clone() }
+pub fn Event.attachments(e: Event) -> Vec<Attachment> { e.attachments_data.clone() }
 
 /// One follow-up message sent after an interaction response. `data` is complete
 /// message data (content/embeds/components/flags); `ephemeral` is informational.
@@ -383,6 +397,18 @@ priv fn read_fields(mut e: Event, data: std.json.Value, field: str) {
 }
 
 /// Decode one Dispatch event. Drop bot/webhook messages before calling application code.
+priv fn read_resolved_attachments(mut e: Event, data: std.json.Value) {
+    if json_field(data,"resolved") is .Some(resolved) {
+        if json_field(resolved,"attachments") is .Some(att) {
+            if att is .Object { keys, values } {
+                for i in 0..keys.len() {
+                    if Attachment.parse(values.get(i).clone()) is .Some(a) { e.attachments_data.push(a) }
+                }
+            }
+        }
+    }
+}
+
 pub fn event_from(t: str, d: std.json.Value, prefix: str) -> Option<Event> {
     let e = Event { kind: t.clone(), guild: json_str(d, "guild_id"), channel: json_str(d, "channel_id"), id: json_str(d, "id") }
     if t == "MESSAGE_CREATE" {
@@ -451,6 +477,7 @@ pub fn event_from(t: str, d: std.json.Value, prefix: str) -> Option<Event> {
             e.name = component_custom_id(d)
             read_fields(mut e, data, "components")
         } else { return .None }
+        read_resolved_attachments(mut e, data)
         if e.name.len() == 0 { return .None }
         e.text = if k == "2" && e.values.len() == 0 { option_text(data) } else { e.values.get(0) ?? "" }
     } else if t == "READY" {
@@ -465,7 +492,7 @@ pub fn event_from(t: str, d: std.json.Value, prefix: str) -> Option<Event> {
         e.thread_data = Thread.parse(d)
         e.channel = json_str(d,"id")
         e.guild = json_str(d,"guild_id")
-    } else if t == "GUILD_MEMBER_ADD" || t == "GUILD_MEMBER_UPDATE" {
+    } else if t == "GUILD_MEMBER_ADD" || t == "GUILD_MEMBER_UPDATE" || t == "GUILD_MEMBER_REMOVE" {
         let guild = json_str(d,"guild_id")
         if valid_id(guild) { e.member_data = Member.parse(guild, d) }
         if json_field(d,"user") is .Some(u) {
@@ -484,6 +511,61 @@ pub fn event_from(t: str, d: std.json.Value, prefix: str) -> Option<Event> {
         }
     } else if t == "GUILD_ROLE_DELETE" {
         e.id = json_str(d,"role_id")
+    } else if t == "GUILD_CREATE" || t == "GUILD_UPDATE" || t == "GUILD_DELETE" {
+        e.guild = json_str(d,"id")
+        e.guild_data = Guild.parse(d)
+    } else if t == "CHANNEL_CREATE" || t == "CHANNEL_UPDATE" || t == "CHANNEL_DELETE" {
+        e.channel = json_str(d,"id")
+        e.guild = json_str(d,"guild_id")
+        e.channel_data = Channel.parse(d)
+    } else if t == "CHANNEL_PINS_UPDATE" {
+        e.channel = json_str(d,"channel_id")
+        e.guild = json_str(d,"guild_id")
+        e.text = json_str(d,"last_pin_timestamp")
+    } else if t == "MESSAGE_DELETE" {
+        e.id = json_str(d,"id")
+        e.channel = json_str(d,"channel_id")
+        e.guild = json_str(d,"guild_id")
+    } else if t == "MESSAGE_DELETE_BULK" {
+        e.channel = json_str(d,"channel_id")
+        e.guild = json_str(d,"guild_id")
+        e.values = json_str_list(d,"ids")
+    } else if t == "GUILD_BAN_ADD" || t == "GUILD_BAN_REMOVE" {
+        e.guild = json_str(d,"guild_id")
+        e.ban_data = Ban.parse(d)
+        if json_field(d,"user") is .Some(u) {
+            e.user_id = json_str(u,"id")
+            e.user = json_str(u,"username")
+        }
+    } else if t == "GUILD_SCHEDULED_EVENT_CREATE" || t == "GUILD_SCHEDULED_EVENT_UPDATE" || t == "GUILD_SCHEDULED_EVENT_DELETE" {
+        e.guild = json_str(d,"guild_id")
+        e.id = json_str(d,"id")
+        e.scheduled_event_data = ScheduledEvent.parse(d)
+    } else if t == "GUILD_SCHEDULED_EVENT_USER_ADD" || t == "GUILD_SCHEDULED_EVENT_USER_REMOVE" {
+        e.guild = json_str(d,"guild_id")
+        e.id = json_str(d,"guild_scheduled_event_id")
+        e.user_id = json_str(d,"user_id")
+    } else if t == "VOICE_STATE_UPDATE" {
+        e.guild = json_str(d,"guild_id")
+        e.channel = json_str(d,"channel_id")
+        e.user_id = json_str(d,"user_id")
+        e.voice_state_data = VoiceState.parse(d)
+    } else if t == "PRESENCE_UPDATE" {
+        e.guild = json_str(d,"guild_id")
+        if json_field(d,"user") is .Some(u) {
+            e.user_id = json_str(u,"id")
+            e.user = json_str(u,"username")
+        }
+        e.presence_data = Presence.parse(d)
+    } else if t == "TYPING_START" {
+        e.channel = json_str(d,"channel_id")
+        e.guild = json_str(d,"guild_id")
+        e.user_id = json_str(d,"user_id")
+    } else if t == "WEBHOOKS_UPDATE" {
+        e.channel = json_str(d,"channel_id")
+        e.guild = json_str(d,"guild_id")
+    } else if t == "GUILD_INTEGRATIONS_UPDATE" {
+        e.guild = json_str(d,"guild_id")
     } else if json_field(d,"user") is .Some(u) {
         e.user_id = json_str(u,"id")
         e.user = json_str(u,"username")

@@ -1,0 +1,127 @@
+/// Typed guild audit-log reads. Raw [[Rest.audit]] remains available for callers that
+/// need the unparsed page.
+namespace bdiscord;
+
+@derive(std.Eq, std.Show)
+pub struct AuditChange {
+    pub key: str,
+    pub old_value: str = "",
+    pub new_value: str = "",
+}
+
+pub fn AuditChange.parse(d: std.json.Value) -> Option<AuditChange> {
+    let key = json_str(d,"key")
+    if key.len() == 0u64 { return .None }
+    let old_value = if json_field(d,"old_value") is .Some(v) { v.encode() } else { "" }
+    let new_value = if json_field(d,"new_value") is .Some(v) { v.encode() } else { "" }
+    .Some(AuditChange { key:key, old_value:old_value, new_value:new_value })
+}
+
+@derive(std.Eq, std.Show)
+pub struct AuditEntry {
+    pub id: str,
+    pub action_type: u64 = 0u64,
+    pub user_id: str = "",
+    pub target_id: str = "",
+    pub reason: str = "",
+    pub changes: Vec<AuditChange> = [],
+    pub options: str = "",
+    pub created_at: str = "",
+}
+
+pub fn AuditEntry.parse(d: std.json.Value) -> Option<AuditEntry> {
+    let id = json_str(d,"id")
+    if !valid_id(id) { return .None }
+    let changes: Vec<AuditChange> = []
+    if json_field(d,"changes") is .Some(list) {
+        if list is .List {items} {
+            for i in 0..items.len() {
+                if AuditChange.parse(items.get(i).clone()) is .Some(c) { changes.push(c) }
+            }
+        }
+    }
+    let options = if json_field(d,"options") is .Some(v) { v.encode() } else { "" }
+    .Some(AuditEntry {
+        id:id,
+        action_type:strict_decimal(json_number(d,"action_type")),
+        user_id:json_str(d,"user_id"),
+        target_id:json_str(d,"target_id"),
+        reason:json_str(d,"reason"),
+        changes:changes,
+        options:options,
+        created_at:json_str(d,"created_at"),
+    })
+}
+
+@derive(std.Eq, std.Show)
+pub struct AuditLog {
+    pub entries: Vec<AuditEntry> = [],
+    pub users: Vec<str> = [],
+    pub webhooks: Vec<str> = [],
+    pub integrations: Vec<str> = [],
+    pub threads: Vec<str> = [],
+    pub scheduled_events: Vec<str> = [],
+}
+
+priv fn audit_id_list(v: std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if json_field(v,key) is .Some(list) {
+        if list is .List {items} {
+            for i in 0..items.len() {
+                let id = json_str(items.get(i).clone(),"id")
+                if valid_id(id) { out.push(id) }
+            }
+        }
+    }
+    out
+}
+
+pub fn AuditLog.parse(d: std.json.Value) -> Option<AuditLog> {
+    let entries: Vec<AuditEntry> = []
+    if json_field(d,"audit_log_entries") is .Some(list) {
+        if list is .List {items} {
+            for i in 0..items.len() {
+                if AuditEntry.parse(items.get(i).clone()) is .Some(e) { entries.push(e) }
+            }
+        }
+    }
+    .Some(AuditLog {
+        entries:entries,
+        users:audit_id_list(d,"users"),
+        webhooks:audit_id_list(d,"webhooks"),
+        integrations:audit_id_list(d,"integrations"),
+        threads:audit_id_list(d,"threads"),
+        scheduled_events:audit_id_list(d,"scheduled_events"),
+    })
+}
+
+@derive(std.Eq, std.Show)
+pub struct AuditOptions {
+    pub limit: u64 = 50u64,
+    pub before: str = "",
+    pub after: str = "",
+    pub action_type: Option<u64> = .None,
+    pub user_id: str = "",
+}
+
+pub fn Rest.audit_log(mut api: Rest, guild: str, options: AuditOptions) -> Result<AuditLog, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) || options.limit == 0u64 || options.limit > 100u64 { return .Err(ApiError { kind:"validation" }) }
+    if options.before.len() > 0u64 && !valid_id(options.before) { return .Err(ApiError { kind:"validation" }) }
+    if options.after.len() > 0u64 && !valid_id(options.after) { return .Err(ApiError { kind:"validation" }) }
+    if options.user_id.len() > 0u64 && !valid_id(options.user_id) { return .Err(ApiError { kind:"validation" }) }
+    let path = std.text.with_capacity(160u64)
+    path.push("/guilds/${guild}/audit-logs?limit=${options.limit}")
+    if options.before.len() > 0u64 { path.push("&before=${options.before}") }
+    if options.after.len() > 0u64 { path.push("&after=${options.after}") }
+    if options.action_type is .Some(v) { path.push("&action_type=${v}") }
+    if options.user_id.len() > 0u64 { path.push("&user_id=${options.user_id}") }
+    let r = match api.checked("GET", path, "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind:"parse" }) }
+    match AuditLog.parse(v) {
+        .Some(log) => .Ok(log),
+        .None => .Err(ApiError { kind:"parse" }),
+    }
+}

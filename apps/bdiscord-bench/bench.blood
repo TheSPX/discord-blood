@@ -173,3 +173,84 @@ pub fn bench_gateway_due(mut b: std.perf.Bencher) -> u64 {
     }
     acc
 }
+
+pub fn bench_permission_calc(mut b: std.perf.Bencher) -> u64 {
+    let g = bdiscord.Guild { id:"1", name:"G", owner:"9", roles:[
+        bdiscord.Role { id:"1", name:"@everyone", bits:bdiscord.PERM_VIEW_CHANNEL | bdiscord.PERM_SEND_MESSAGES, position:"0", guild:"1" },
+        bdiscord.Role { id:"2", name:"Mod", bits:bdiscord.PERM_MANAGE_MESSAGES, position:"5", guild:"1" },
+    ] }
+    let m = bdiscord.Member { id:"2", guild:"1", username:"u", nick:"", roles:["2"] }
+    let c = bdiscord.Channel { id:"3", guild:"1", name:"general", kind:"0", parent:"", overwrites:[bdiscord.Overwrite.role("1", 0u64, bdiscord.PERM_SEND_MESSAGES)] }
+    let acc: u64 = 0u64
+    while b.step() {
+        acc = acc.wrapping_add(c.permissions_for(g, m).black_box())
+    }
+    acc
+}
+
+pub fn bench_effective_permissions(mut b: std.perf.Bencher) -> u64 {
+    let now: std.time.Timestamp = try {
+        std.time.parse_rfc3339("2026-01-01T00:00:00Z")?
+    } catch {
+        std.Malformed { .. } => return 0u64
+    }
+    let g = bdiscord.Guild { id:"1", name:"G", owner:"9", roles:[
+        bdiscord.Role { id:"1", name:"@everyone", bits:bdiscord.PERM_VIEW_CHANNEL | bdiscord.PERM_SEND_MESSAGES | bdiscord.PERM_MENTION_EVERYONE, position:"0", guild:"1" },
+    ] }
+    let m = bdiscord.Member { id:"2", guild:"1", username:"u", nick:"", roles:[] }
+    let c = bdiscord.Channel { id:"3", guild:"1", name:"general", kind:"0", parent:"", overwrites:[bdiscord.Overwrite.role("1", 0u64, bdiscord.PERM_SEND_MESSAGES)] }
+    let acc: u64 = 0u64
+    while b.step() {
+        acc = acc.wrapping_add(c.effective_permissions(g, m, now).black_box())
+    }
+    acc
+}
+
+pub fn bench_audit_parse(mut b: std.perf.Bencher) -> u64 {
+    let .Ok(v) = bdiscord.decode_json(r#"{"audit_log_entries":[{"id":"10","action_type":20,"user_id":"2","target_id":"3","reason":"Cleanup","changes":[{"key":"nick","old_value":"Old","new_value":"New"}]}],"users":[{"id":"2"}],"webhooks":[{"id":"6"}],"integrations":[{"id":"7"}],"threads":[{"id":"8"}],"scheduled_events":[{"id":"9"}]}"#) else { return 0u64 }
+    let acc: u64 = 0u64
+    while b.step() {
+        if bdiscord.AuditLog.parse(v) is .Some(log) { acc = acc.wrapping_add(log.entries.len().black_box()) }
+    }
+    acc
+}
+
+pub fn bench_collector_accept(mut b: std.perf.Bencher) -> u64 {
+    let e = bdiscord.Event { kind:"MESSAGE_CREATE", id:"10", channel:"20", user_id:"30", text:"hi" }
+    let acc: u64 = 0u64
+    while b.step() {
+        let c = bdiscord.Collector.messages(bdiscord.CollectorScope { channel:"20", author:"30" }, 1000u64, 100u64)
+        if c.accept(e, 1u64) { acc = acc.wrapping_add(1u64.black_box()) }
+    }
+    acc
+}
+
+pub fn bench_multipart_build(mut b: std.perf.Bencher) -> u64 {
+    let files: Vec<bdiscord.FileUpload> = []
+    files.push(bdiscord.FileUpload.new("a.txt", b"hello"))
+    files.push(bdiscord.FileUpload.new("b.bin", b"\x00\xff"))
+    let payload = "{\"content\":\"hi\",\"attachments\":[{\"id\":0,\"filename\":\"a.txt\"},{\"id\":1,\"filename\":\"b.bin\"}]}"
+    let acc: u64 = 0u64
+    while b.step() {
+        if bdiscord.build_multipart(payload, files) is .Ok(data) { acc = acc.wrapping_add(data.len().black_box()) }
+    }
+    acc
+}
+
+pub fn bench_scheduled_event_parse(mut b: std.perf.Bencher) -> u64 {
+    let .Ok(v) = bdiscord.decode_json(r#"{"id":"10","guild_id":"1","channel_id":"2","name":"Community night","scheduled_start_time":"2026-12-30T20:00:00Z","privacy_level":2,"status":1,"entity_type":2,"user_count":5}"#) else { return 0u64 }
+    let acc: u64 = 0u64
+    while b.step() {
+        if bdiscord.ScheduledEvent.parse(v) is .Some(e) { acc = acc.wrapping_add(e.name.len().black_box()) }
+    }
+    acc
+}
+
+pub fn bench_attachment_parse(mut b: std.perf.Bencher) -> u64 {
+    let .Ok(v) = bdiscord.decode_json(r#"{"id":"40","filename":"a.txt","description":"text","content_type":"text/plain","size":3,"url":"https://cdn/a","proxy_url":"https://media/a"}"#) else { return 0u64 }
+    let acc: u64 = 0u64
+    while b.step() {
+        if bdiscord.Attachment.parse(v) is .Some(a) { acc = acc.wrapping_add(a.filename.len().black_box()) }
+    }
+    acc
+}

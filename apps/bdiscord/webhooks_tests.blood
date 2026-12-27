@@ -127,3 +127,9 @@ test "webhook management endpoints validate names and channels" {
         assert second_ok
     }
 }
+
+test "webhook show redacts the token" {
+    let hook = Webhook.new("1", "secret-token")
+    let text = "${hook}"
+    assert text.contains("1") && text.contains("<redacted>") && !text.contains("secret-token")
+}

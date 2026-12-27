@@ -22,10 +22,48 @@ pub fn Rest.checked(mut api: Rest, method: str, path: str, body: str) -> Result<
     }
     if r.status >= 200 && r.status < 300 { return .Ok(r) }
     let code = if decode_json(r.body) is .Ok(d) { strict_decimal(json_number(d,"code")) } else { 0u64 }
-    .Err(ApiError {kind:if r.status == 429 { "rate_limit" } else { "http" },status:r.status,code:code,retry_ms:r.retry_after_ms})
+    let retry_ms = if r.status == 429u16 { rate_limit_wait_ms(r) } else { r.retry_after_ms }
+    .Err(ApiError {kind:if r.status == 429 { "rate_limit" } else { "http" },status:r.status,code:code,retry_ms:retry_ms})
 }
 
-pub struct Guild { pub id: str, pub name: str, pub owner: str, pub roles: Vec<Role> = [] }
+/// Like [[Rest.checked]], with an optional audit-log reason sent as X-Audit-Log-Reason.
+pub fn Rest.checked_reason(mut api: Rest, method: str, path: str, body: str, reason: Option<str>) -> Result<RestReply,ApiError> needs { http.Client,std.sys.Clock } {
+    let r = match api.request_reason(method,path,body,reason) {
+        .Ok(r) => r,
+        .Err(stage) => return .Err(ApiError {kind:stage}),
+    }
+    if r.status >= 200 && r.status < 300 { return .Ok(r) }
+    let code = if decode_json(r.body) is .Ok(d) { strict_decimal(json_number(d,"code")) } else { 0u64 }
+    let retry_ms = if r.status == 429u16 { rate_limit_wait_ms(r) } else { r.retry_after_ms }
+    .Err(ApiError {kind:if r.status == 429 { "rate_limit" } else { "http" },status:r.status,code:code,retry_ms:retry_ms})
+}
+
+pub struct Guild {
+    pub id: str,
+    pub name: str,
+    pub owner: str,
+    pub roles: Vec<Role> = [],
+    pub icon: str = "",
+    pub splash: str = "",
+    pub discovery_splash: str = "",
+    pub banner: str = "",
+    pub description: str = "",
+    pub features: Vec<str> = [],
+    pub verification_level: u64 = 0u64,
+    pub default_message_notifications: u64 = 0u64,
+    pub explicit_content_filter: u64 = 0u64,
+    pub mfa_level: u64 = 0u64,
+    pub premium_tier: u64 = 0u64,
+    pub preferred_locale: str = "",
+    pub system_channel: str = "",
+    pub rules_channel: str = "",
+    pub public_updates_channel: str = "",
+    pub max_members: u64 = 0u64,
+    pub vanity_url_code: str = "",
+    pub widget_enabled: bool = false,
+    pub approximate_member_count: u64 = 0u64,
+    pub approximate_presence_count: u64 = 0u64,
+}
 /// One channel permission overwrite: `kind` is "0" for a role, "1" for a member.
 pub struct Overwrite { pub target: str, pub kind: str, pub allow: u64, pub deny: u64 }
 pub struct ForumTag { pub id: str, pub name: str, pub moderated: bool = false, pub emoji: str = "" }
@@ -41,21 +79,95 @@ pub struct Channel {
     pub available_tags: Vec<ForumTag> = [],
     pub default_auto_archive_duration: u64 = 0u64,
     pub default_thread_rate_limit_per_user: u64 = 0u64,
+    pub position: u64 = 0u64,
+    pub nsfw: bool = false,
+    pub rate_limit_per_user: u64 = 0u64,
+    pub bitrate: u64 = 0u64,
+    pub user_limit: u64 = 0u64,
+    pub last_message_id: str = "",
+    pub default_forum_layout: u64 = 0u64,
+    pub default_sort_order: u64 = 0u64,
 }
-pub struct Member { pub id: str, pub guild: str, pub username: str, pub nick: str, pub roles: Vec<str> = [] }
-pub struct Role { pub id: str, pub name: str, pub bits: u64, pub position: str }
-pub struct Message { pub id: str, pub channel: str, pub author: str, pub content: str, pub timestamp: str, pub poll: Option<Poll> = .None, pub reactions: Vec<Reaction> = [] }
+@derive(std.Eq, std.Show)
+pub struct Member {
+    pub id: str,
+    pub guild: str,
+    pub username: str,
+    pub nick: str,
+    pub roles: Vec<str> = [],
+    pub joined_at: str = "",
+    pub premium_since: str = "",
+    pub deaf: bool = false,
+    pub mute: bool = false,
+    pub pending: bool = false,
+    pub communication_disabled_until: str = "",
+    pub avatar: str = "",
+    pub flags: u64 = 0u64,
+}
+pub struct Role {
+    pub id: str,
+    pub name: str,
+    pub bits: u64,
+    pub position: str,
+    pub color: u64 = 0u64,
+    pub hoist: bool = false,
+    pub icon: str = "",
+    pub unicode_emoji: str = "",
+    pub managed: bool = false,
+    pub mentionable: bool = false,
+    pub flags: u64 = 0u64,
+    pub tags: str = "",
+    pub guild: str = "",
+}
+pub struct Message { pub id: str, pub channel: str, pub author: str, pub content: str, pub timestamp: str, pub poll: Option<Poll> = .None, pub reactions: Vec<Reaction> = [], pub attachments: Vec<Attachment> = [] }
+
+priv fn json_str_list(v: std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if json_field(v,key) is .Some(list) {
+        if list is .List {items} {
+            for i in 0..items.len() {
+                if items.get(i).clone() is .Str { value } { out.push(value.clone()) }
+            }
+        }
+    }
+    out
+}
 
 pub fn Guild.parse(d: std.json.Value) -> Option<Guild> {
     let id = json_str(d,"id")
     if !valid_id(id) { return .None }
-    let g = Guild {id:id,name:json_str(d,"name"),owner:json_str(d,"owner_id")}
+    let g = Guild {
+        id:id,
+        name:json_str(d,"name"),
+        owner:json_str(d,"owner_id"),
+        icon:json_str(d,"icon"),
+        splash:json_str(d,"splash"),
+        discovery_splash:json_str(d,"discovery_splash"),
+        banner:json_str(d,"banner"),
+        description:json_str(d,"description"),
+        features:json_str_list(d,"features"),
+        verification_level:strict_decimal(json_number(d,"verification_level")),
+        default_message_notifications:strict_decimal(json_number(d,"default_message_notifications")),
+        explicit_content_filter:strict_decimal(json_number(d,"explicit_content_filter")),
+        mfa_level:strict_decimal(json_number(d,"mfa_level")),
+        premium_tier:strict_decimal(json_number(d,"premium_tier")),
+        preferred_locale:json_str(d,"preferred_locale"),
+        system_channel:json_str(d,"system_channel_id"),
+        rules_channel:json_str(d,"rules_channel_id"),
+        public_updates_channel:json_str(d,"public_updates_channel_id"),
+        max_members:strict_decimal(json_number(d,"max_members")),
+        vanity_url_code:json_str(d,"vanity_url_code"),
+        widget_enabled:json_bool(d,"widget_enabled"),
+        approximate_member_count:strict_decimal(json_number(d,"approximate_member_count")),
+        approximate_presence_count:strict_decimal(json_number(d,"approximate_presence_count")),
+    }
     if json_field(d,"roles") is .Some(list) {
         if list is .List {items} {
             for i in 0..items.len() {
-                let r = items.get(i).clone()
-                let key = json_str(r,"id")
-                if valid_id(key) { g.roles.push(Role {id:key,name:json_str(r,"name"),bits:strict_decimal(json_str(r,"permissions")),position:json_number(r,"position")}) }
+                if Role.parse(items.get(i).clone()) is .Some(role) {
+                    role.guild = g.id.clone()
+                    g.roles.push(role)
+                }
             }
         }
     }
@@ -72,14 +184,46 @@ pub fn Role.has(r: Role, bit: u64) -> bool { has_permission(r.bits,bit) }
 pub fn Role.parse(d: std.json.Value) -> Option<Role> {
     let id = json_str(d,"id")
     if !valid_id(id) { return .None }
-    .Some(Role {id:id,name:json_str(d,"name"),bits:strict_decimal(json_str(d,"permissions")),position:json_number(d,"position")})
+    let color = if json_field(d,"colors") is .Some(colors) {
+        strict_decimal(json_number(colors,"primary_color"))
+    } else {
+        strict_decimal(json_number(d,"color"))
+    }
+    let tags = if json_field(d,"tags") is .Some(t) { t.encode() } else { "" }
+    .Some(Role {
+        id:id,
+        name:json_str(d,"name"),
+        bits:strict_decimal(json_str(d,"permissions")),
+        position:json_number(d,"position"),
+        color:color,
+        hoist:json_bool(d,"hoist"),
+        icon:json_str(d,"icon"),
+        unicode_emoji:json_str(d,"unicode_emoji"),
+        managed:json_bool(d,"managed"),
+        mentionable:json_bool(d,"mentionable"),
+        flags:strict_decimal(json_number(d,"flags")),
+        tags:tags,
+    })
 }
 
 pub fn Member.parse(guild: str,d: std.json.Value) -> Option<Member> {
     let .Some(user) = json_field(d,"user") else { return .None }
     let id = json_str(user,"id")
     if !valid_id(id) || !valid_id(guild) { return .None }
-    let m = Member {id:id,guild:guild.clone(),username:json_str(user,"username"),nick:json_str(d,"nick")}
+    let m = Member {
+        id:id,
+        guild:guild.clone(),
+        username:json_str(user,"username"),
+        nick:json_str(d,"nick"),
+        joined_at:json_str(d,"joined_at"),
+        premium_since:json_str(d,"premium_since"),
+        deaf:json_bool(d,"deaf"),
+        mute:json_bool(d,"mute"),
+        pending:json_bool(d,"pending"),
+        communication_disabled_until:json_str(d,"communication_disabled_until"),
+        avatar:json_str(d,"avatar"),
+        flags:strict_decimal(json_number(d,"flags")),
+    }
     if json_field(d,"roles") is .Some(list) {
         if list is .List {items} {
             for i in 0..items.len() {
@@ -110,6 +254,14 @@ pub fn Channel.parse(d: std.json.Value) -> Option<Channel> {
         flags:strict_decimal(json_number(d,"flags")),
         default_auto_archive_duration:strict_decimal(json_number(d,"default_auto_archive_duration")),
         default_thread_rate_limit_per_user:strict_decimal(json_number(d,"default_thread_rate_limit_per_user")),
+        position:strict_decimal(json_number(d,"position")),
+        nsfw:json_bool(d,"nsfw"),
+        rate_limit_per_user:strict_decimal(json_number(d,"rate_limit_per_user")),
+        bitrate:strict_decimal(json_number(d,"bitrate")),
+        user_limit:strict_decimal(json_number(d,"user_limit")),
+        last_message_id:json_str(d,"last_message_id"),
+        default_forum_layout:strict_decimal(json_number(d,"default_forum_layout")),
+        default_sort_order:strict_decimal(json_number(d,"default_sort_order")),
     }
     if json_field(d,"permission_overwrites") is .Some(list) {
         if list is .List {items} {
@@ -176,7 +328,9 @@ pub fn Guild.outranks(g: Guild, actor: Member, target: Member) -> bool {
     if !valid_id(actor.id) || !valid_id(target.id) || actor.id == target.id { return false }
     if target.id == g.owner { return false }
     if actor.id == g.owner { return true }
-    g.highest_position(actor) > g.highest_position(target)
+    let .Some(actor_role) = g.highest_role(actor) else { return false }
+    let .Some(target_role) = g.highest_role(target) else { return false }
+    g.role_outranks(actor_role, target_role)
 }
 
 /// Effective permissions of a member in a channel: the guild union, then the @everyone
@@ -228,6 +382,13 @@ pub fn Message.parse(d: std.json.Value) -> Option<Message> {
                     if eid.len() > 0u64 { "${name}:${eid}" } else { name }
                 } else { "" }
                 m.reactions.push(Reaction { emoji:emoji, count:strict_decimal(json_number(r,"count")), me:json_bool(r,"me") })
+            }
+        }
+    }
+    if json_field(d,"attachments") is .Some(list) {
+        if list is .List {items} {
+            for i in 0..items.len() {
+                if Attachment.parse(items.get(i).clone()) is .Some(a) { m.attachments.push(a) }
             }
         }
     }

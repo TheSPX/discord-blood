@@ -1,0 +1,146 @@
+namespace bdiscord;
+
+priv fn mod_member_json() -> str {
+    r#"{"user":{"id":"2","username":"alice"},"nick":"Ali","roles":["3"]}"#
+}
+
+test "moderation models parse bans bulk results and prune results" {
+    let .Ok(bd) = decode_json(r#"{"reason":"Spam","user":{"id":"2","username":"alice","avatar":"av"}}"#) else { assert false; return }
+    let .Some(b) = Ban.parse(bd) else { assert false; return }
+    assert b.user_id == "2" && b.username == "alice" && b.avatar == "av" && b.reason == "Spam"
+    let .Ok(bulk) = decode_json(r#"{"banned_users":["2","3"],"failed_users":["4"]}"#) else { assert false; return }
+    let r = BulkBanResult.parse(bulk)
+    assert r.banned_users.len() == 2u64 && r.banned_users[0] == "2" && r.failed_users.len() == 1u64 && r.failed_users[0] == "4"
+    let .Ok(pr) = decode_json(r#"{"pruned":7}"#) else { assert false; return }
+    assert PruneResult.parse(pr).pruned == 7u64
+}
+
+test "guild ban unban bans and bulk ban use exact routes" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_put("/api/v10/guilds/1/bans/2",204,"")
+        http.ClientStubCtrl.on_delete("/api/v10/guilds/1/bans/2",204,"")
+        http.ClientStubCtrl.on(http.Method.Get,http.StubMatch.Target { target:"/api/v10/guilds/1/bans?limit=10" },200,r#"[{"reason":"Spam","user":{"id":"2","username":"alice"}}]"#)
+        http.ClientStubCtrl.on_get("/api/v10/guilds/1/bans/2",200,r#"{"reason":"Spam","user":{"id":"2","username":"alice"}}"#)
+        http.ClientStubCtrl.on_post("/api/v10/guilds/1/bulk-ban",200,r#"{"banned_users":["2","3"],"failed_users":["4"]}"#)
+        let api = Rest.new("stub")
+        let g = Guild { id:"1", name:"Guild", owner:"9" }
+        assert g.ban(mut api, "2", BanOptions { delete_message_seconds:3600u64, reason:"Spam" }).is_ok()
+        assert g.unban(mut api, "2", "Appeal").is_ok()
+        let .Ok(bans) = g.bans(mut api, 10u64, "") else { assert false; return }
+        assert bans.len() == 1u64 && bans[0].user_id == "2" && bans[0].reason == "Spam"
+        let .Ok(info) = g.ban_info(mut api, "2") else { assert false; return }
+        assert info.user_id == "2"
+        let .Ok(result) = g.bulk_ban(mut api, ["2","3"], 60u64, "Raid") else { assert false; return }
+        assert result.banned_users.len() == 2u64 && result.failed_users.len() == 1u64
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 5u64
+        let .Json { data: ban_body } = sent[0].body else { assert false; return }
+        assert ban_body == "{\"delete_message_seconds\":3600}"
+        assert sent[0].headers.get("x-audit-log-reason") == .Some("Spam")
+        assert sent[1].headers.get("x-audit-log-reason") == .Some("Appeal")
+        let .Json { data: bulk_body } = sent[4].body else { assert false; return }
+        assert bulk_body == "{\"user_ids\":[\"2\",\"3\"],\"delete_message_seconds\":60}"
+        assert sent[4].headers.get("x-audit-log-reason") == .Some("Raid")
+        assert g.ban(mut api, "2", BanOptions { delete_message_seconds:604801u64 }).is_err()
+        assert g.ban(mut api, "bad", BanOptions {}).is_err()
+        assert g.unban(mut api, "bad", "").is_err()
+        assert g.bans(mut api, 0u64, "").is_err()
+        assert g.bans(mut api, 10u64, "bad").is_err()
+        assert g.ban_info(mut api, "bad").is_err()
+        assert g.bulk_ban(mut api, [], 0u64, "").is_err()
+        assert g.bulk_ban(mut api, ["2","2"], 0u64, "").is_err()
+        assert g.bulk_ban(mut api, ["bad"], 0u64, "").is_err()
+        assert g.bulk_ban(mut api, ["2"], 604801u64, "").is_err()
+    }
+}
+
+test "member timeout and prune endpoints use exact routes" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Test } {
+        std.sys.Clock.Test.advance(std.time.seconds(1_767_222_000i64))
+        http.ClientStubCtrl.on_patch("/api/v10/guilds/1/members/2",200,mod_member_json())
+        http.ClientStubCtrl.on_post("/api/v10/guilds/1/prune",200,r#"{"pruned":3}"#)
+        http.ClientStubCtrl.on(http.Method.Get,http.StubMatch.Target { target:"/api/v10/guilds/1/prune?days=7&include_roles=3,4" },200,r#"{"pruned":2}"#)
+        let api = Rest.new("stub")
+        let g = Guild { id:"1", name:"Guild", owner:"9" }
+        let m = Member { id:"2", guild:"1", username:"alice", nick:"Ali", roles:["3"] }
+        let .Ok(timed) = m.timeout(mut api, "2026-01-01T01:00:00Z", "Cool down") else { assert false; return }
+        assert timed.id == "2"
+        let .Ok(cleared) = m.remove_timeout(mut api, "Clear timeout") else { assert false; return }
+        assert cleared.id == "2"
+        let .Ok(pruned) = g.prune_members(mut api, PruneOptions { days:7u64, compute_prune_count:true, include_roles:["3","4"], reason:"Inactive" }) else { assert false; return }
+        assert pruned.pruned == 3u64
+        let .Ok(count) = g.prune_count(mut api, 7u64, ["3","4"]) else { assert false; return }
+        assert count.pruned == 2u64
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 4u64
+        let .Json { data: timeout_body } = sent[0].body else { assert false; return }
+        assert timeout_body == "{\"communication_disabled_until\":\"2026-01-01T01:00:00Z\"}"
+        let .Json { data: clear_body } = sent[1].body else { assert false; return }
+        assert clear_body == "{\"communication_disabled_until\":null}"
+        let .Json { data: prune_body } = sent[2].body else { assert false; return }
+        assert prune_body == "{\"days\":7,\"compute_prune_count\":true,\"include_roles\":[\"3\",\"4\"]}"
+        assert sent[2].headers.get("x-audit-log-reason") == .Some("Inactive")
+        assert m.timeout(mut api, "", "").is_err()
+        assert m.timeout(mut api, "not a time", "").is_err()
+        assert m.timeout(mut api, "2025-12-31T22:00:00Z", "").is_err()
+        assert m.timeout(mut api, "2026-02-01T00:00:00Z", "").is_err()
+        assert g.prune_members(mut api, PruneOptions { days:0u64 }).is_err()
+        assert g.prune_members(mut api, PruneOptions { days:31u64 }).is_err()
+        assert g.prune_members(mut api, PruneOptions { include_roles:["bad"] }).is_err()
+        assert g.prune_count(mut api, 0u64, []).is_err()
+        assert g.prune_count(mut api, 7u64, ["bad"]).is_err()
+    }
+}
+
+test "bulk delete and message delete preserve validation" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Test } {
+        std.sys.Clock.Test.advance(std.time.millis(1_767_225_600_000i64))
+        let now = 1_767_225_600_000u64
+        let recent_ms = now - 86_400_000u64
+        let recent = ((recent_ms - DISCORD_EPOCH_MS) << 22u64)
+        let old_ms = now - BULK_MAX_AGE_MS - 86_400_000u64
+        let old = ((old_ms - DISCORD_EPOCH_MS) << 22u64)
+        let id1 = "${recent}"
+        let id2 = "${recent + 1u64}"
+        let old_id = "${old}"
+        http.ClientStubCtrl.on_post("/api/v10/channels/2/messages/bulk-delete",204,"")
+        http.ClientStubCtrl.on_delete("/api/v10/channels/2/messages/9",204,"")
+        let api = Rest.new("stub")
+        assert api.bulk_delete_messages("2", [id1.clone(), id2.clone()], "Cleanup").is_ok()
+        let msg = Message { id:"9", channel:"2", author:"3", content:"hi", timestamp:"" }
+        assert msg.delete(mut api, "Remove").is_ok()
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 2u64
+        let .Json { data } = sent[0].body else { assert false; return }
+        assert data == "{\"messages\":[\"${id1}\",\"${id2}\"]}"
+        assert sent[0].headers.get("x-audit-log-reason") == .Some("Cleanup")
+        assert sent[1].headers.get("x-audit-log-reason") == .Some("Remove")
+        assert api.bulk_delete_messages("2", [id1.clone()], "").is_err()
+        assert api.bulk_delete_messages("2", [id1.clone(), id1.clone()], "").is_err()
+        assert api.bulk_delete_messages("2", [id1.clone(), old_id], "").is_err()
+        assert api.bulk_delete_messages("2", [id1.clone(), "bad"], "").is_err()
+        assert api.bulk_delete_messages("bad", [id1.clone(), id2.clone()], "").is_err()
+        let bad = Message { id:"bad", channel:"2", author:"3", content:"hi", timestamp:"" }
+        assert bad.delete(mut api, "").is_err()
+    }
+}
+
+test "ban with zero delete seconds and ban pagination" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_put("/api/v10/guilds/1/bans/2",204,"")
+        http.ClientStubCtrl.on(http.Method.Get,http.StubMatch.Target { target:"/api/v10/guilds/1/bans?limit=10&before=5" },200,r#"[{"reason":"Spam","user":{"id":"2","username":"alice"}}]"#)
+        let api = Rest.new("stub")
+        let g = Guild { id:"1", name:"Guild", owner:"9" }
+        assert g.ban(mut api, "2", BanOptions {}).is_ok()
+        let .Ok(bans) = g.bans(mut api, 10u64, "5") else { assert false; return }
+        assert bans.len() == 1u64 && bans[0].user_id == "2"
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 2u64
+        let .Json { data } = sent[0].body else { assert false; return }
+        assert data == "{}"
+    }
+}

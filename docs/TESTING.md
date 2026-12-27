@@ -1,5 +1,28 @@
 # Testing
 
+## 0.11.0 preview candidate · Management, Events & Attachments (Windows x86-64)
+
+Windows x86-64, Blood 0.0.22, branch `develop/0.11.0` from `741e28dbab3924e29b8c471fe17984b1a2c7253b` (`v0.10.0-preview`). This pass adds permissions/hierarchy helpers, guild/channel/member/role management, moderation and audit logs, scheduled events, expanded event models, reaction collectors, multi-file attachments, invites, emojis/stickers, channel/message utilities and thread members.
+
+| Check | Result |
+| --- | --- |
+| `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: check` |
+| `blood lint apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: 0 lint findings` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=393 executed=393 passed=393 failed=0 skipped=0 refused=0` |
+| `blood bench apps/bdiscord-bench --samples 10 --min-ms 200 --json` | 23 benchmarks, exit 0 |
+| `blood build --dev apps/bdiscord-cli -o bdiscord` | ok |
+| `blood build --dev apps/hello -o showcase` | ok |
+| `./bdiscord.exe --version` | `bdiscord 0.11.0` |
+| `./showcase.exe --demo` | Components V2 panel JSON, exit 0 |
+| Independent Git-package consumer | local Git repo tagged `v0.11.0-preview`; 5 verified dependencies; check ok; lint exit 0 (28 upstream `http`/`tls` advice lines, 0 `bdiscord` findings); test 4/4; build ok; run without token exits 2 |
+| Management tour | check ok; build ok; offline run exit 0 (8 output lines) |
+
+The 344 v0.10.0 baseline tests remain present (0 missing); 49 new tests bring the total to 393. The 23 benchmarks include 7 new management/collector/attachment benchmarks with `black_box` guards; the recorded baseline is in `docs/performance-baseline.json` and `docs/PERFORMANCE.md`.
+
+**Not verified:** Linux x86-64 and GitHub Actions. The GitHub Actions billing restriction is unresolved; CI workflows were preserved but not executed. Live Discord operations were not performed. Do not treat Windows results as cross-platform verification.
+
+**Deferred:** scheduled-event recurrence rules, File Upload modal component, AutoMod, advanced guild settings, soundboard, stage instances, entitlements, HTTP interaction servers, command permissions requiring Bearer/OAuth2, and voice/DAVE.
+
 ## 0.10.0 preview candidate · Final release gate (Windows x86-64)
 
 Final review of the release candidate found one webhook authorization defect: the transport treated every `/webhooks/` path as a token execution path, so webhook management endpoints (`GET`/`PATCH`/`DELETE /webhooks/{id}`) omitted the bot `Authorization` header. Fixed with a shared `webhook_token_path` check: only `/webhooks/{id}/{token}...` execution paths omit Authorization and accept an empty-token `Rest`; management endpoints require a bot token and send Authorization. Regression assertions were added to the existing webhook tests, so the test count remains **344**.

@@ -1,6 +1,123 @@
-# API reference (0.10.0 preview candidate)
+# API reference (0.11.0 preview candidate)
 
-> **Packaging note (0.10.0 Milestone 1):** the SDK is the `bdiscord` library package in `apps/bdiscord`; the `bdiscord` executable is built from the separate `apps/bdiscord-cli` package. Independent projects install the library with `blood pkg add github:ayoubboto/discord-blood@v0.10.0-preview --path apps/bdiscord`; see [Installation](INSTALL.md). The public `bdiscord` namespace and API are unchanged from 0.9.0.
+> **Packaging note (0.11.0):** the SDK is the `bdiscord` library package in `apps/bdiscord`; the `bdiscord` executable is built from the separate `apps/bdiscord-cli` package. Independent projects install the library with `blood pkg add github:ayoubboto/discord-blood@v0.11.0-preview --path apps/bdiscord`; see [Installation](INSTALL.md). The public `bdiscord` namespace and API are additive from 0.10.0.
+
+## Framework additions in 0.11
+
+All additions are additive; existing 0.10 calls keep working.
+
+### Permissions, hierarchy and overwrites
+
+| API | Usage |
+| --- | --- |
+| Complete `PERM_*` constants | Every Discord permission bit, including `PERM_SEND_POLLS`, `PERM_MODERATE_MEMBERS`, `PERM_PIN_MESSAGES` and `PERM_BYPASS_SLOWMODE`. Unknown bits are preserved by calculations. |
+| `permission_name(bit)`, `permission_bit_label(bit)` | Name and human-readable label for a single permission bit; unknown bits return `"unknown"` / `"Unknown Permission"`. |
+| `Channel.effective_permissions(c, g, m, now)` | Applies implicit `VIEW_CHANNEL`, `SEND_MESSAGES`, voice `CONNECT`, timeout and thread rules on top of `Channel.permissions_for`. |
+| `Channel.effective_permissions_in_thread(c, parent, g, m, now)` | Thread-aware effective permissions using the parent channel and `SEND_MESSAGES_IN_THREADS`. |
+| `Member.timed_out(m, now)` | Whether `communication_disabled_until` is still in the future. `Member.timeout`/`Member.edit` validate a future timeout up to 28 days; Discord also rejects timeouts for owners and administrators. |
+| `Guild.highest_role(g, m)`, `Guild.can_manage_role(g, actor, role)`, `Guild.can_manage_member(g, actor, target)` | Hierarchy helpers; equal positions are ordered by snowflake id (lower id higher), managed roles cannot be edited, deleted or reordered, and the owner outranks members. |
+| `Overwrite.role`, `Overwrite.member`, `Overwrite.valid`, `Channel.overwrite_for`, `Channel.set_overwrite`, `Channel.delete_overwrite` | Typed overwrite construction, lookup and channel overwrite endpoints. |
+| `Rest.request_reason`, `Rest.checked_reason` | Optional audit-log reason sent as `X-Audit-Log-Reason` (URL-encoded, ≤512 characters). |
+
+```blood
+let raw = channel.permissions_for(guild, member)
+let effective = channel.effective_permissions(guild, member, now)
+let can_manage = guild.can_manage_role(actor, role)
+```
+
+### Guild, channel, member and role management
+
+| API | Usage |
+| --- | --- |
+| `GuildEdit`, `ChannelEdit`, `MemberEdit`, `RoleEdit`, `RolePosition`, `GuildPreview` | Additive edit structs; `Option` fields mean "leave unchanged". |
+| `Rest.guild`, `Rest.modify_guild`, `Rest.guild_preview` | Get, modify and preview a guild. |
+| `Guild.channels`, `Guild.create_channel`, `Channel.edit`, `Channel.delete` | Channel listing, creation, editing and deletion. |
+| `Guild.member`, `Guild.members`, `Guild.search_members`, `Member.edit`, `Member.add_role`, `Member.remove_role`, `Member.kick` | Member lookup, pagination, search, edit, role changes and kick. |
+| `Guild.roles`, `Guild.create_role`, `Role.edit`, `Role.delete`, `Guild.set_role_positions` | Role CRUD and position updates. |
+| Extended `Guild`, `Channel`, `Member`, `Role` fields | Icon/banner/description/features, channel position/nsfw/rate limits, member joined/premium/timeout/avatar/flags, role color/hoist/managed/mentionable/flags/tags. |
+
+```blood
+let .Ok(guild) = api.guild("1") else { ... }
+let .Ok(member) = guild.member(mut api, "2") else { ... }
+let .Ok(role) = guild.create_role(mut api, RoleEdit { name:.Some("Verified"), permissions:.Some(bdiscord.PERM_MANAGE_MESSAGES), color:.Some(0x2ECC71), reason:"Verification role" }) else { ... }
+```
+
+### Moderation and audit logs
+
+| API | Usage |
+| --- | --- |
+| `Ban`, `BanOptions`, `BulkBanResult`, `PruneOptions`, `PruneResult` | Typed moderation models. |
+| `Guild.ban`, `Guild.unban`, `Guild.bans`, `Guild.ban_info`, `Guild.bulk_ban`, `Guild.prune_members`, `Guild.prune_count` | Ban, unban, list, bulk ban (≤200 users) and prune operations. |
+| `Member.timeout`, `Member.remove_timeout`, `Message.delete`, `Rest.bulk_delete_messages` | Timeout and message deletion helpers; bulk delete preserves the 2–100 and 14-day rules. |
+| `AuditLog`, `AuditEntry`, `AuditChange`, `AuditOptions`, `Rest.audit_log` | Typed audit-log page with `limit`, `before`, `after`, `action_type` and `user_id` filters. Raw `Rest.audit` remains available. |
+
+```blood
+let .Ok(bans) = guild.bans(mut api, 50u64, "") else { ... }
+let .Ok(log) = api.audit_log("1", AuditOptions { limit:25u64, action_type:.Some(20u64) }) else { ... }
+```
+
+### Scheduled events and expanded event models
+
+| API | Usage |
+| --- | --- |
+| `ScheduledEvent`, `ScheduledEventBuilder`, `ScheduledEventEdit`, `ScheduledEventUser` | Scheduled event models and builder. |
+| `Guild.scheduled_events`, `Guild.scheduled_event`, `Guild.create_event`, `ScheduledEvent.edit`, `ScheduledEvent.delete`, `ScheduledEvent.users`, `ScheduledEvent.start`, `ScheduledEvent.end`, `ScheduledEvent.cancel` | CRUD, subscribed users and validated status transitions (SCHEDULED → ACTIVE, ACTIVE → COMPLETED, SCHEDULED → CANCELED; completed/canceled are terminal). |
+| `Event.guild_snapshot`, `Event.channel_snapshot`, `Event.ban`, `Event.scheduled_event`, `Event.voice_state`, `Event.presence`, `Event.attachments` | Typed snapshots for expanded Gateway events. |
+| `VoiceState`, `Presence` | Voice-state and presence models. |
+| Expanded `event_from` | Guild, channel, member remove, message delete/bulk, ban, scheduled event, voice state, presence, typing, webhooks and integrations events. |
+
+```blood
+let spec = bdiscord.ScheduledEventBuilder.new("Community night", "2026-12-30T20:00:00Z", "external")
+spec.location("Voice lounge")
+spec.end("2026-12-30T21:00:00Z")
+let .Ok(event) = guild.create_event(mut api, spec) else { ... }
+```
+
+### Collectors
+
+| API | Usage |
+| --- | --- |
+| `Collector.messages(scope, until_ms, limit)` | Explicit message collector constructor. |
+| `Collector.reaction(scope, message, emoji, until_ms, limit)` | Reaction collector for one message and emoji; set `include_remove` to collect removes too. |
+| `Collector.keys` | Dedup state; reaction add/remove/readd sequences are not suppressed. |
+
+```blood
+let c = bdiscord.Collector.reaction(bdiscord.CollectorScope { channel:"20", author:"30" }, "10", "👍", deadline_ms, 2u64)
+client.collect(c)
+```
+
+### Attachments and files
+
+| API | Usage |
+| --- | --- |
+| `Attachment`, `Message.attachments`, `Event.attachments` | Parsed attachment metadata on messages and resolved interaction data. |
+| `FileUpload`, `MessageBuilder.attach`, `build_multipart`, `Rest.send_message`, `Rest.request_multipart` | Multi-file multipart uploads with binary preservation, filename/header validation and boundary collision checks. |
+| `MessageBuilder.keep_attachment`, `MessageBuilder.keep_attachment_description`, `Rest.edit_message`, `Message.edit_builder` | Preserve existing attachments when editing a message; Discord removes any existing attachment not listed in the edit metadata. |
+| `Webhook.execute`, `Webhook.edit_message` | Automatically use multipart when the message has files. |
+| Upload limits | `MAX_UPLOAD_FILE_BYTES` = 20 MiB default per file (higher limits may apply for Nitro/boosted servers), `MAX_UPLOAD_REQUEST_BYTES` = 25 MiB per request, `MAX_UPLOAD_FILES` = 10. `Rest.upload` remains available. |
+
+```blood
+let msg = bdiscord.MessageBuilder.new()
+msg.content("Report")
+msg.attach(bdiscord.FileUpload.new("report.txt", b"ok"))
+let .Ok(reply) = msg.send(mut api, channel) else { ... }
+```
+
+### Additional Discord API coverage
+
+| API | Usage |
+| --- | --- |
+| `Invite`, `InviteFetchOptions`, `InviteOptions`, `Rest.invite`, `Rest.create_invite`, `Rest.delete_invite`, `Rest.guild_invites`, `Rest.channel_invites` | Invite lookup, creation, deletion and listing. |
+| `Emoji`, `EmojiEdit`, `Rest.guild_emojis`, `Rest.emoji`, `Rest.create_emoji`, `Rest.modify_emoji`, `Rest.delete_emoji` | Guild emoji management. |
+| `Sticker`, `StickerCreate`, `StickerEdit`, `Rest.sticker`, `Rest.guild_stickers`, `Rest.guild_sticker`, `Rest.create_sticker`, `Rest.modify_sticker`, `Rest.delete_sticker` | Sticker lookup and guild sticker management. |
+| `Rest.channel`, `Rest.message`, `Rest.messages`, `Rest.pin_message`, `Rest.unpin_message`, `Rest.channel_pins`, `Rest.typing`, `Rest.crosspost_message` | Channel/message reads, pins, typing and crossposting. |
+| `ThreadMember`, `Thread.members`, `Thread.member`, `ThreadEdit.rate_limit_per_user`, `ThreadEdit.applied_tags` | Thread member listing and extended thread editing. |
+
+```blood
+let .Ok(invite) = api.invite("abc", InviteFetchOptions { with_counts:true }) else { ... }
+let .Ok(emojis) = api.guild_emojis("1") else { ... }
+let .Ok(messages) = api.messages("2", 50u64, "", "", "") else { ... }
+```
 
 ## Framework additions in 0.10 (Milestone 2)
 
@@ -177,7 +294,7 @@ msg.content("Deploy finished")
 let .Ok(reply) = hook.execute(mut api, msg, bdiscord.WebhookOptions { username: "CI", thread_id: thread_id }) else { ... }
 ```
 
-- `Webhook.new`, `Webhook.from_url`, `execute`, `edit_message`, `delete_message`, `get_message`.
+- `Webhook.new`, `Webhook.from_url`, `execute`, `edit_message`, `delete_message`, `get_message`. `Webhook` Show output redacts the token.
 - `WebhookOptions` supports `username`, `avatar_url`, `thread_id`, `thread_name`, `applied_tags`, `wait` and `with_components`.
 - `Rest.create_webhook`, `channel_webhooks`, `guild_webhooks`, `webhook`, `modify_webhook(api, id, WebhookEdit { name, avatar, channel })`, `delete_webhook`.
 - Incoming webhooks execute without a bot token: `Rest.new("")` is accepted for webhook token execution paths (`/webhooks/{id}/{token}...`) and Authorization is omitted. Webhook management endpoints (`GET`/`PATCH`/`DELETE /webhooks/{id}`) still require a bot token and send Authorization. Incoming webhook messages reject `ephemeral` and `reply_to`; webhook names reject `clyde`/`discord` (case-insensitive).
