@@ -1,5 +1,26 @@
 # Testing
 
+## Unreleased 0.14.0 M3 checkpoint (Windows x86-64, Blood 0.0.25)
+
+Branch `develop/0.14.0`; M3 commit on top of the M2 checkpoint. No publication, no authenticated Discord operations and no upstream compiler changes.
+
+| Check | Result |
+| --- | --- |
+| `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: check` |
+| `blood lint apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: 0 lint findings` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=539 executed=539 passed=539 failed=0 skipped=0 refused=0` (528 preserved + 11 new M3 tests) |
+| `blood build --dev apps/bdiscord-cli -o bdiscord` | ok |
+| `blood build --dev apps/hello -o showcase` | ok |
+| Benchmarks | 35 benchmarks, exit 0; median of 3 full-suite runs vs 0.13.2 baseline: median delta -0.765% (22 faster, 13 slower), allocations unchanged; raw run in `docs/performance-baseline-0.14.0-m3.json` |
+
+**M3 scope delivered:** `Log.File(LogFileConfig)` and `Log.Stdio(min_level)` effectful layers implementing `std.Log` and `LogControl`; bounded JSON Lines file logging with configurable rotation; credential-field redaction; failure handling and synchronous flush barrier; `LogRecord.emit()` and `Client.log_effectful(...)`. Existing pure logging APIs and default `std.Log.Null` behaviour are preserved.
+
+**M3 tests cover:** config validation bounds; redacted JSON Lines and flush; level filtering; rotation at `max_bytes` with retained-file bounds; 4 concurrent writers × 20 records with valid JSON lines and no loss; invalid config; malformed existing file (invalid UTF-8) failing closed without overwriting; filesystem failure via `std.sys.Fs.Empty`; stdio capture and filtering; `LogRecord.emit`/`Client.log_effectful`; silent `std.Log.Null` default.
+
+**M3 limitations:** writes are synchronous (no background log queue or buffering); each append reads and rewrites the active file, so throughput is bounded by `max_bytes` and filesystem speed; the layer mutex is held during file I/O (serializing concurrent writers); rotation keeps plain files only (no compression); caller-provided message text is not auto-sanitized (credential-like field keys are redacted, matching the existing `LogRecord.redacted` contract); `flush()` is a synchronous barrier and returns false after a failed write.
+
+**Not verified for M3:** live Discord operations, publication, fresh consumer from a tag, Linux networking, GitHub Actions, and M4–M7 effectful handler/storage/scheduler SDK implementation.
+
 ## Unreleased 0.14.0 M2 checkpoint (Windows x86-64, Blood 0.0.25)
 
 Branch `develop/0.14.0`; M2 commit on top of the M1 checkpoint. No publication, no authenticated Discord operations and no upstream compiler changes.

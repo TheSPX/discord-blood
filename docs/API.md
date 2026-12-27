@@ -17,6 +17,13 @@ All additions are additive; existing public APIs and the 507 v0.13.2 baseline te
 - **Shared rate limits:** `RateLimits` (`wait`, `observe`, `global_waiting`, `snapshot`, `adopt`), `RateLimitState` (`bot`, `interactions`, `webhooks`), `RateLimitState.new`, `RateLimitState.shared`, `rate_limit_category`, `RateLimitState.diagnostics_json`, layers `RateLimits.Local` and `RateLimits.Shared`. Bot, interaction-callback and webhook books stay separate; locks are held only for in-memory book operations, never across HTTP. Existing `WorkerLimits`/`RunLimits` remain and share the same state; existing `Rest` APIs and `Rest.book`/`Rest.adopt` are unchanged.
 - **Shared REST/preflight/run entry points:** `Rest.request_shared`, `Rest.request_reason_shared`, `Rest.request_multipart_shared`, `Rest.request_multipart_reason_shared`, `Client.sync_guild_mode_shared`, `Client.sync_global_mode_shared`, `Client.plan_guild_shared`, `Client.plan_global_shared`, `Client.run_report_controlled_shared`, `Client.run_controlled_shared`. Use `provide { RateLimits.Shared(state) }` to coordinate preflight REST calls and runtime workers.
 
+### M3
+
+- **Effectful logging layers:** `Log.File(config: LogFileConfig)` and `Log.Stdio(min_level: LogLevel)` implement Blood's `std.Log` service plus `LogControl` (`flush`, `written`, `dropped`, `rotated`, `last_error`). `LogFileConfig` (`path`, `max_bytes`, `max_files`, `min_level`), `LogFileConfig.new`, `LogFileConfig.validate`, `LOG_FILE_MIN_BYTES`, `LOG_FILE_MAX_BYTES_LIMIT`, `LOG_FILE_MAX_FILES_LIMIT`.
+- **Bounded JSON Lines file logging:** synchronous writes serialized by a short mutex; active file rotates at `max_bytes`; at most `max_files` files (active + `path.1` ... `path.(max_files-1)`) are retained; invalid configuration, oversized records, malformed existing files and filesystem failures drop the record and report a short error code without crashing or truncating.
+- **Stdio logging:** `Log.Stdio` writes redacted JSON Lines to stderr and reports write failures through `LogControl`.
+- **Effectful helpers:** `LogRecord.emit()` and `Client.log_effectful(...)` emit redacted records through `std.Log`; without a provided layer the standard `std.Log.Null` default keeps existing silent behaviour. Existing pure `Logger`, `LogRecord`, `Client.log`, `Client.on_log` and `Client.diagnostics` APIs are unchanged. Caller-provided message text is not auto-sanitized (same contract as `LogRecord.redacted`); credential-like field keys are redacted.
+
 ## Toolchain compatibility in 0.13.2
 
 - The workspace dependency lock is updated to Blood 0.0.25 (`package.lock` commit/ref pins only; official package content hashes are unchanged).

@@ -1,0 +1,316 @@
+namespace bdiscord;
+
+/// Bounded JSON Lines file logging configuration. `max_bytes` is the active file limit and
+/// `max_files` counts the active file plus backups (`path.1` ... `path.(max_files-1)`).
+@derive(std.Eq, std.Show)
+pub struct LogFileConfig {
+    pub path: str = "",
+    pub max_bytes: u64 = 262_144u64,
+    pub max_files: u64 = 3u64,
+    pub min_level: LogLevel = LogLevel.Info,
+}
+
+pub const LOG_FILE_MIN_BYTES: u64 = 256u64;
+pub const LOG_FILE_MAX_BYTES_LIMIT: u64 = 67_108_864u64;
+pub const LOG_FILE_MAX_FILES_LIMIT: u64 = 32u64;
+
+pub fn LogFileConfig.new(path: str) -> LogFileConfig {
+    LogFileConfig { path: path.clone() }
+}
+
+pub fn LogFileConfig.validate(c: LogFileConfig) -> Result<(), str> {
+    if c.path.len() == 0u64 { return .Err("log path is empty") }
+    if c.max_bytes < LOG_FILE_MIN_BYTES || c.max_bytes > LOG_FILE_MAX_BYTES_LIMIT { return .Err("log max_bytes out of range") }
+    if c.max_files < 1u64 || c.max_files > LOG_FILE_MAX_FILES_LIMIT { return .Err("log max_files out of range") }
+    .Ok(())
+}
+
+/// Flush/health view for an effectful logging layer. `flush` is a synchronous barrier: the
+/// built-in layers write each record before returning, so it reports whether the last write
+/// succeeded. `last_error` is a short static code, never a path, token or payload.
+pub shareable service LogControl {
+    fn flush() -> bool;
+    fn written() -> u64;
+    fn dropped() -> u64;
+    fn rotated() -> u64;
+    fn last_error() -> str;
+}
+
+priv struct LogLayerState {
+    pub written: u64 = 0u64,
+    pub dropped: u64 = 0u64,
+    pub rotated: u64 = 0u64,
+    pub last_error: str = "",
+}
+
+priv fn std_level_to_log_level(level: std.log.Level) -> LogLevel {
+    match level {
+        std.log.Level.Trace => LogLevel.Trace,
+        std.log.Level.Debug => LogLevel.Debug,
+        std.log.Level.Info => LogLevel.Info,
+        std.log.Level.Warn => LogLevel.Warn,
+        std.log.Level.Error => LogLevel.Error,
+    }
+}
+
+priv fn log_level_to_std(level: LogLevel) -> Option<std.log.Level> {
+    match level {
+        LogLevel.Off => .None,
+        LogLevel.Error => .Some(std.log.Level.Error),
+        LogLevel.Warn => .Some(std.log.Level.Warn),
+        LogLevel.Info => .Some(std.log.Level.Info),
+        LogLevel.Debug => .Some(std.log.Level.Debug),
+        LogLevel.Trace => .Some(std.log.Level.Trace),
+    }
+}
+
+priv fn std_field_pair(f: std.log.Field) -> (str, str) {
+    match f {
+        .Str(k, v) => (k.to_owned(), v.to_owned()),
+        .Int(k, v) => (k.to_owned(), "${v}"),
+        .Uint(k, v) => (k.to_owned(), "${v}"),
+        .Float(k, v) => (k.to_owned(), "${v}"),
+        .Bool(k, v) => (k.to_owned(), if v { "true" } else { "false" }),
+    }
+}
+
+priv fn record_from_std(level: std.log.Level, target: str, msg: str, fields: [std.log.Field], now_ms: u64) -> LogRecord {
+    let pairs: Vec<(str, str)> = []
+    for f in fields {
+        pairs.push(std_field_pair(f))
+    }
+    LogRecord {
+        level: std_level_to_log_level(level),
+        target: target.clone(),
+        message: msg.clone(),
+        fields: pairs,
+        timestamp_ms: now_ms,
+    }
+}
+
+/// Emit one redacted record through Blood's effectful `std.Log` service. Without a provided
+/// layer the standard `std.Log.Null` default keeps the existing silent behaviour.
+pub fn LogRecord.emit(r: LogRecord) -> bool needs { std.Log } {
+    if r.level is .Off { return false }
+    let safe = r.redacted()
+    let level = match log_level_to_std(safe.level) {
+        .Some(l) => l,
+        .None => return false,
+    }
+    let fields: Vec<std.log.Field> = []
+    for f in safe.fields.view_of() {
+        fields.push(std.log.Field.Str(f.0.clone(), f.1.clone()))
+    }
+    std.Log.emit(level, safe.target, .None, safe.message, fields)
+    true
+}
+
+/// Effectful counterpart to [[Client.log]]: honours `bot.log_level`, redacts fields and emits
+/// through `std.Log`. The existing pure `Client.log`/`Client.on_log` path is unchanged.
+pub fn Client.log_effectful(bot: Client, level: LogLevel, target: str, message: str, fields: Vec<(str, str)>) -> bool needs { std.Log } {
+    if !LogLevel.allows(bot.log_level, level) { return false }
+    let record = LogRecord { level: level, target: target.clone(), message: message.clone(), fields: fields.clone() }
+    record.emit()
+}
+
+priv fn fs_exists(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn fs_remove(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.remove(path)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn fs_rename(from: str, to: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.rename(from, to)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn log_rotate(config: LogFileConfig, mut st: LogLayerState) -> bool needs { std.sys.Fs } {
+    if config.max_files <= 1u64 {
+        if fs_exists(config.path) && !fs_remove(config.path) {
+            st.dropped += 1u64
+            st.last_error = "rotate failed"
+            return false
+        }
+        st.rotated += 1u64
+        return true
+    }
+    let oldest = "${config.path}.${config.max_files - 1u64}"
+    if fs_exists(oldest) && !fs_remove(oldest) {
+        st.dropped += 1u64
+        st.last_error = "rotate failed"
+        return false
+    }
+    let i = config.max_files - 1u64
+    while i > 1u64 {
+        let from = "${config.path}.${i - 1u64}"
+        let to = "${config.path}.${i}"
+        if fs_exists(from) && !fs_rename(from, to) {
+            st.dropped += 1u64
+            st.last_error = "rotate failed"
+            return false
+        }
+        i -= 1u64
+    }
+    if fs_exists(config.path) && !fs_rename(config.path, "${config.path}.1") {
+        st.dropped += 1u64
+        st.last_error = "rotate failed"
+        return false
+    }
+    st.rotated += 1u64
+    true
+}
+
+priv fn log_file_write(config: LogFileConfig, line: str, mut st: LogLayerState) needs { std.sys.Fs } {
+    if LogFileConfig.validate(config) is .Err(_) {
+        st.dropped += 1u64
+        st.last_error = "invalid config"
+        return
+    }
+    if line.len() > config.max_bytes {
+        st.dropped += 1u64
+        st.last_error = "record too large"
+        return
+    }
+    let existing = ""
+    if fs_exists(config.path) {
+        let read: Result<str, str> = try {
+            .Ok(std.sys.Fs.read_text(config.path)?)
+        } catch {
+            std.sys.IoError { .. } => .Err("read failed"),
+            std.Malformed { .. } => .Err("malformed existing log"),
+        }
+        match read {
+            .Ok(text) => existing = text,
+            .Err(code) => {
+                st.dropped += 1u64
+                st.last_error = code
+                return
+            },
+        }
+    }
+    if existing.len() + line.len() > config.max_bytes {
+        if existing.len() > 0u64 && !log_rotate(config, mut st) { return }
+        let wrote = try { std.sys.Fs.write_atomic(config.path, std.bytes.of_str(line))?; true } catch { std.sys.IoError { .. } => false }
+        if !wrote {
+            st.dropped += 1u64
+            st.last_error = "write failed"
+            return
+        }
+        st.written += 1u64
+        st.last_error = ""
+        return
+    }
+    let body = "${existing}${line}"
+    let wrote = try { std.sys.Fs.write_atomic(config.path, std.bytes.of_str(body))?; true } catch { std.sys.IoError { .. } => false }
+    if !wrote {
+        st.dropped += 1u64
+        st.last_error = "write failed"
+        return
+    }
+    st.written += 1u64
+    st.last_error = ""
+}
+
+/// Bounded JSON Lines file layer. Writes are synchronous and serialized by a short mutex; the
+/// active file rotates at `max_bytes` and at most `max_files` files are retained. Invalid
+/// configuration, malformed existing files and filesystem failures drop the record and report a
+/// short error code instead of crashing or silently truncating.
+pub layer Log.File(config: LogFileConfig): std.Log, LogControl needs { std.sys.Fs, std.sys.Clock } {
+    let state: std.sync.Shared<std.sync.Mutex<LogLayerState>> = std.sync.Shared.new_mutex<LogLayerState>(LogLayerState {})
+
+    fn enabled(level: std.log.Level, target: str) -> bool {
+        let _ = target
+        LogLevel.allows(config.min_level, std_level_to_log_level(level))
+    }
+    fn emit(level: std.log.Level, target: str, ctx: Option<std.log.SpanContext>, msg: str, fields: [std.log.Field]) {
+        let _ = ctx
+        let record = record_from_std(level, target, msg, fields, std.sys.Clock.now() / 1_000_000u64)
+        let line = "${record.redacted().json()}\n"
+        std.sync.Shared.with_mutex<LogLayerState, ()>(state, |mut st: LogLayerState| {
+            log_file_write(config, line.clone(), mut st)
+        })
+    }
+    fn begin_span(level: std.log.Level, target: str, parent: Option<std.log.SpanContext>, name: str, fields: [std.log.Field]) -> Option<std.log.SpanOpen> {
+        let _ = level
+        let _ = target
+        let _ = parent
+        let _ = name
+        let _ = fields
+        .None
+    }
+    fn end_span(move open: std.log.SpanOpen, status: std.log.SpanStatus, fields: [std.log.Field]) {
+        let _ = std.log.SpanOpen.into_parts(move open)
+        let _ = status
+        let _ = fields
+    }
+    fn flush() -> bool {
+        std.sync.Shared.with_mutex<LogLayerState, bool>(state, |mut st: LogLayerState| -> bool { st.last_error.len() == 0u64 })
+    }
+    fn written() -> u64 {
+        std.sync.Shared.with_mutex<LogLayerState, u64>(state, |mut st: LogLayerState| -> u64 { st.written })
+    }
+    fn dropped() -> u64 {
+        std.sync.Shared.with_mutex<LogLayerState, u64>(state, |mut st: LogLayerState| -> u64 { st.dropped })
+    }
+    fn rotated() -> u64 {
+        std.sync.Shared.with_mutex<LogLayerState, u64>(state, |mut st: LogLayerState| -> u64 { st.rotated })
+    }
+    fn last_error() -> str {
+        std.sync.Shared.with_mutex<LogLayerState, str>(state, |mut st: LogLayerState| -> str { st.last_error.clone() })
+    }
+}
+
+/// JSON Lines stderr layer. Writes are synchronous; a failed write increments `dropped` and
+/// reports `"stdio write failed"` through [[LogControl]].
+pub layer Log.Stdio(min_level: LogLevel): std.Log, LogControl needs { std.sys.Stdio, std.sys.Clock } {
+    let state: std.sync.Shared<std.sync.Mutex<LogLayerState>> = std.sync.Shared.new_mutex<LogLayerState>(LogLayerState {})
+
+    fn enabled(level: std.log.Level, target: str) -> bool {
+        let _ = target
+        LogLevel.allows(min_level, std_level_to_log_level(level))
+    }
+    fn emit(level: std.log.Level, target: str, ctx: Option<std.log.SpanContext>, msg: str, fields: [std.log.Field]) {
+        let _ = ctx
+        let record = record_from_std(level, target, msg, fields, std.sys.Clock.now() / 1_000_000u64)
+        let line = "${record.redacted().json()}\n"
+        let ok = try { std.sys.Stdio.write_err_bytes_no_sigpipe(std.bytes.of_str(line))?; true } catch { std.sys.IoError { .. } => false }
+        std.sync.Shared.with_mutex<LogLayerState, ()>(state, |mut st: LogLayerState| {
+            if ok {
+                st.written += 1u64
+                st.last_error = ""
+            } else {
+                st.dropped += 1u64
+                st.last_error = "stdio write failed"
+            }
+        })
+    }
+    fn begin_span(level: std.log.Level, target: str, parent: Option<std.log.SpanContext>, name: str, fields: [std.log.Field]) -> Option<std.log.SpanOpen> {
+        let _ = level
+        let _ = target
+        let _ = parent
+        let _ = name
+        let _ = fields
+        .None
+    }
+    fn end_span(move open: std.log.SpanOpen, status: std.log.SpanStatus, fields: [std.log.Field]) {
+        let _ = std.log.SpanOpen.into_parts(move open)
+        let _ = status
+        let _ = fields
+    }
+    fn flush() -> bool {
+        std.sync.Shared.with_mutex<LogLayerState, bool>(state, |mut st: LogLayerState| -> bool { st.last_error.len() == 0u64 })
+    }
+    fn written() -> u64 {
+        std.sync.Shared.with_mutex<LogLayerState, u64>(state, |mut st: LogLayerState| -> u64 { st.written })
+    }
+    fn dropped() -> u64 {
+        std.sync.Shared.with_mutex<LogLayerState, u64>(state, |mut st: LogLayerState| -> u64 { st.dropped })
+    }
+    fn rotated() -> u64 {
+        std.sync.Shared.with_mutex<LogLayerState, u64>(state, |mut st: LogLayerState| -> u64 { st.rotated })
+    }
+    fn last_error() -> str {
+        std.sync.Shared.with_mutex<LogLayerState, str>(state, |mut st: LogLayerState| -> str { st.last_error.clone() })
+    }
+}
