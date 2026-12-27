@@ -2,7 +2,7 @@
 
 ## 0.13.0 preview candidate — authorized live verification (Windows x86-64)
 
-Windows x86-64, Blood 0.0.24, `v0.13.0-preview` candidate package code at `9a9fe818ad9bb554a3cb2fa8eef06a8d101d7cc79` (workspace docs HEAD `803fda2`). Authorized 60-minute soak used the previously authorized test category `1585866421605371914`; the rotated token was read from a restricted local file and was not printed.
+Windows x86-64, Blood 0.0.24, `v0.13.0-preview` candidate package code at `9a9fe818ad9bb554a3cb2fa8eef06a8d101d7cc79` (workspace docs HEAD `803fda2`). Authorized 60-minute soak used a previously authorized private test category (identifier redacted); the rotated token was read from a restricted local file and was not printed.
 
 | Check | Result |
 | --- | --- |
@@ -11,14 +11,14 @@ Windows x86-64, Blood 0.0.24, `v0.13.0-preview` candidate package code at `9a9fe
 | Delivery counters | `acknowledgements_succeeded=10 acknowledgements_failed=0 deliveries_succeeded=64 deliveries_failed=0 rate_limited=0 queue_saturated=0 expired_jobs=0 duplicate_interactions=0` |
 | Unfinished work | `unfinished_jobs=0 unfinished_acks=0` |
 | Task counters | `due=60 enqueued=60 skipped=0 saturated=0 cancelled=1 finished=0 timed_out=0` |
-| RSS (120 samples, 30 s) | first 11.80 MiB; max 12.27 MiB; at 10 min 12.25 MiB; final 11.00 MiB; 10?60 min growth **-1.25 MiB** |
+| RSS (120 samples, 30 s) | first 11.80 MiB; max 12.27 MiB; at 10 min 12.25 MiB; final 11.00 MiB; 10–60 min growth **-1.25 MiB** |
 | Callback request-start latency | min 666 ms; median 690 ms; **p95 718 ms**; max 718 ms across 10 callbacks |
 | Original latency target | **MISSED** — 718 ms p95 vs 500 ms target (218 ms over) |
 | Callback `http.Client.open` duration | 399–532 ms (separate post-start phase) |
 | Controlled RESUME diagnostic | `connections=2 ready=1 acks=6 interrupted=true resume_sent=1 resumed=1 recovery_acks=4 close=close_requested completion=completed` — PASS |
 | Cleanup | temporary channel and `/bloodverify` command deleted; token hits in live logs: 0 |
 
-**Latency measurement distinction:** the 718 ms p95 is **interaction snowflake creation ? callback request start** (`http.Client.open` start), using OS boot time plus the monotonic clock. It is **not** Discord-confirmed acknowledgement latency. The `http.Client.open` duration (399–532 ms) is a separate phase after request start; total to response headers was approximately 1065–1205 ms. Existing logs do not timestamp interaction receipt, so the pre-open split between Discord Gateway delivery, SDK dispatch/handler, acknowledgement queue/worker scheduling and HTTP client setup cannot be isolated without new instrumentation. No rate-limit suppression, queue saturation, expiry or duplicate interactions occurred. No production code change or broad optimization rewrite was made.
+**Latency measurement distinction:** the 718 ms p95 is **interaction snowflake creation → callback request start** (`http.Client.open` start), using OS boot time plus the monotonic clock. It is **not** Discord-confirmed acknowledgement latency. The `http.Client.open` duration (399–532 ms) is a separate phase after request start; total to response headers was approximately 1065–1205 ms. Existing logs do not timestamp interaction receipt, so the pre-open split between Discord Gateway delivery, SDK dispatch/handler, acknowledgement queue/worker scheduling and HTTP client setup cannot be isolated without new instrumentation. No rate-limit suppression, queue saturation, expiry or duplicate interactions occurred. No production code change or broad optimization rewrite was made.
 
 **Manual observations:** real `/bloodverify` slash command, button, select menu, modal open and modal submission were performed by the user. Deferred-plan edits/actions were observed (`Verified note=hello mw=1 count=1`, `Deferred action: hello`, `Verified note=cooldown1 mw=2 count=2`, `Deferred action: cooldown1`); a second invocation within 5 seconds showed the private cooldown message. The callback log recorded 10 requests total (8 during the guided interaction window and 2 later); the exact types of the two later callbacks were not independently identified.
 
