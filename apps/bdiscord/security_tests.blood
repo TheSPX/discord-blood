@@ -89,3 +89,10 @@ test "security: sticker creation sends the audit reason" {
         assert sent[0].headers.get("x-audit-log-reason") == .Some("Add%20sticker")
     }
 }
+
+test "security: log redaction covers key session bearer auth and webhook fields" {
+    let r = LogRecord { fields: [("api_key","secret-api"), ("private_key","secret-private"), ("session_id","secret-session"), ("bearer","secret-bearer"), ("auth","secret-auth"), ("webhook","secret-webhook"), ("signature","secret-sig"), ("passwd","secret-pass"), ("author","safe-author"), ("safe","ok")] }
+    let safe = r.redacted()
+    for i in 0..8u64 { assert safe.fields[i].1 == "[redacted]" }
+    assert safe.fields[8].1 == "safe-author" && safe.fields[9].1 == "ok"
+}

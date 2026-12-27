@@ -44,7 +44,7 @@ pub struct LogRecord {
 
 priv fn secret_key(key: str) -> bool {
     let k = std.text.lower(key)
-    k.contains("token") || k.contains("secret") || k.contains("authorization") || k.contains("password") || k.contains("cookie") || k.contains("url") || k.contains("credential")
+    k.contains("token") || k.contains("secret") || k.contains("authorization") || k.contains("password") || k.contains("passwd") || k.contains("pwd") || k.contains("cookie") || k.contains("url") || k.contains("credential") || k.contains("key") || k.contains("session") || k.contains("bearer") || k.contains("signature") || k.contains("webhook") || k.contains("oauth") || k == "auth" || k.contains("auth_") || k.contains("_auth") || k.contains("authentication")
 }
 
 pub fn LogRecord.redacted(r: LogRecord) -> LogRecord {
