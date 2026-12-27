@@ -1,5 +1,50 @@
 # Testing
 
+## v0.13.2-preview — Blood 0.0.25 toolchain compatibility (Windows x86-64)
+
+Windows x86-64, Blood 0.0.25 (`#02fef4fd`, store vintage `#e480e909`), branch `release/0.13.2-preview` from the published `v0.13.1-preview` merge commit (`f9fdedc874a6b03fd1635327798a683070e01133`). This release is offline-verified and focused live-verified, and is published as the `v0.13.2-preview` pre-release; source and Windows archives and SHA-256 checksums are published with the release. Blood 0.0.24 remains available for comparison.
+
+| Check | Result |
+| --- | --- |
+| `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: check` |
+| `blood lint apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: 0 lint findings` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=507 executed=507 passed=507 failed=0 skipped=0 refused=0` |
+| `blood build --dev apps/bdiscord-cli -o bdiscord` | `ok`; `bdiscord --version` → `bdiscord 0.13.2` |
+| `blood build --dev apps/hello -o showcase` | `ok`; `showcase --demo` exit 0; `showcase --plan 4 2 4` printed four shard rows |
+| CLI demonstrations | 12 offline commands produced identical output to Blood 0.0.24 |
+| Benchmarks | 35 benchmarks; median delta +0.02% vs Blood 0.0.24 (17 faster, 18 slower); allocations unchanged; see [PERFORMANCE.md](PERFORMANCE.md) |
+| Fresh consumer from published tag | 6 verified dependencies; check ok; lint 0 findings; tests 5/5; build ok; run without token exits 2 |
+| Fresh consumer lock | `bdiscord 0.13.2`, tag `v0.13.2-preview`, content hash `blake3:3da14194c903a925c7a188e9711fa4d1d4669c8c636fadf85364ccbd9f014860` |
+| Published source and Windows archives | downloaded and verified; fresh extraction and SHA-256 checksums verified |
+| Published assets | downloaded and SHA-256 verified; fresh consumer from public tag verified |
+| Toolchain | Blood 0.0.25 Windows x86-64 archive SHA-256 `5a1b0c39c73243f5371d05e60f9f9880255f1d8e3b5069a86c4c77f4bf81b914` verified; Blood 0.0.24 retained |
+| Dependency lock | `blood pkg update` updated 6 commits and 2 refs to v0.0.25 commit `427981f4d5a53da52eaa1f70b75170bd23c2de46`; all package content hashes unchanged |
+| Public API | No changes; 507 existing tests preserved |
+| CI configuration | Workflow updated to Blood 0.0.25 and pinned action commits; GitHub Actions is not currently running for this repository and was not run |
+| Credential hygiene | Current tree, release artifacts and live logs scanned for tokens and private identifiers; none found |
+| Live verification | Completed for v0.13.2-preview: 5-minute Gateway stability, controlled RESUME, representative slash/button/select/modal interactions; see below |
+
+**Not verified for 0.13.2:** live Linux networking, GitHub Actions execution, voice/DAVE, OAuth2 command permissions, HTTP interaction signature verification and TLS/crypto audit. Unauthorized/permission-denial, autocomplete and module authorization checks were last live-verified for 0.13.1-preview; the 0.13.1-preview live verification record below remains historical.
+
+## v0.13.2-preview — focused live verification (Windows x86-64)
+
+Windows x86-64, Blood 0.0.25, package content hash `blake3:3da14194c903a925c7a188e9711fa4d1d4669c8c636fadf85364ccbd9f014860`. The authorized test guild was the bot's only guild; no other server was used. No existing member roles were changed and no rate limits were intentionally triggered.
+
+| Check | Result |
+| --- | --- |
+| 5-minute Gateway stability | `connections=1 ready=1 acks=7 interrupted=false resume_sent=0 resumed=0 close=close_requested completion=stopped` |
+| Unexpected reconnections | 0 |
+| Delivery counters | `acknowledgements_succeeded=5 acknowledgements_failed=0 deliveries_succeeded=10 deliveries_failed=0 rate_limited=0 queue_saturated=0 expired_jobs=0 duplicate_interactions=0` |
+| Unfinished work | `unfinished_jobs=0 unfinished_acks=0` |
+| Task counters | `due=5 enqueued=5 skipped=0 saturated=0 cancelled=1 finished=0 timed_out=0` |
+| Controlled RESUME | `connections=2 ready=1 acks=4 interrupted=true resume_sent=1 resumed=1 recovery_acks=2 close=close_requested completion=completed` — PASS |
+| Representative interactions | AUTH button, AUTH select (`Alpha`), modal open and submit, and `/bloodverify note:hello` each ran once; protected REST actions executed once each; no duplicate interactions |
+| Cleanup | temporary channel and temporary commands deleted; DM test message deleted; DM channel deletion attempted (Discord did not allow bot deletion); token hits in live logs: 0; no leftover live processes |
+
+**Live permission-denial note:** the 0.13.2 focused run did not repeat unauthorized/permission-denial, autocomplete or module authorization checks; those were last live-verified for 0.13.1-preview. The 0.13.2 DM test message was deleted; the DM channel retains pre-existing unrelated messages and could not be deleted by the bot.
+
+**Not live-verified for 0.13.2:** unauthorized/permission-denial, autocomplete and module authorization checks, live Linux networking, GitHub Actions, voice/DAVE, OAuth2 command permissions, HTTP interaction signature verification, TLS/crypto audit and live mid-run per-task cancellation. The 0.13.1-preview live verification record below remains historical.
+
 ## v0.13.1-preview — security and repository quality hotfix (Windows x86-64)
 
 Windows x86-64, Blood 0.0.24, branch `hotfix/0.13.1-preview` from the published `v0.13.0-preview` commit (`994db5047b5d31a2521bdf562dfb47188ba02a83`). This hotfix is offline-verified and focused live-verified. It is published as the `v0.13.1-preview` pre-release; source and Windows archives and SHA-256 checksums are published with the release.

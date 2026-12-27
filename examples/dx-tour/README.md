@@ -15,4 +15,4 @@ blood build --dev dx_tour.main -o dx-tour
 
 The program prints the dispatched command reply, component reply, redacted log JSON, client description and diagnostics JSON, then exits 0.
 
-The manifest targets the `v0.13.1-preview` hotfix candidate tag. Until that tag is published, use the published `v0.13.0-preview` tag or the workspace package as described in [docs/INSTALL.md](../../docs/INSTALL.md).
+The manifest targets the published `v0.13.2-preview` tag. See [docs/INSTALL.md](../../docs/INSTALL.md) for the full installation steps.

@@ -1,10 +1,10 @@
 # Discord Blood SDK
 
-**v0.13.1-preview — security and repository quality hotfix**
+**v0.13.2-preview — Blood 0.0.25 toolchain compatibility**
 
 [Overview](../README.md) · [Install](INSTALL.md) · [Quickstart](QUICKSTART.md) · [API](API.md) · [Architecture](ARCHITECTURE.md) · [Compatibility](COMPATIBILITY.md) · [Roadmap](ROADMAP.md) · [Upgrade](MIGRATION.md) · [Tests](TESTING.md) · [Performance](PERFORMANCE.md) · [Live verification](LIVE-VERIFICATION.md) · [History](history/README.md) · [Security](../SECURITY.md) · [Contributing](../CONTRIBUTING.md) · [Changelog](../CHANGELOG.md)
 
-> **Status:** `v0.13.1-preview` is the current published security and repository quality hotfix pre-release on top of `v0.13.0-preview`. The previous `v0.13.0-preview` release remains available. See the [project overview](../README.md) and [0.13.1 release notes](release-notes-0.13.1-preview.md).
+> **Status:** `v0.13.2-preview` is the current published Blood 0.0.25 toolchain compatibility pre-release on top of `v0.13.1-preview`. See the [project overview](../README.md) and [0.13.2 release notes](release-notes-0.13.2-preview.md).
 
 ## Choose a starting point
 
@@ -21,7 +21,8 @@
 | Understand the module layout | [Architecture](ARCHITECTURE.md) |
 | Upgrade an existing application | [Migration](MIGRATION.md) |
 | Review the 0.13.0 release | [0.13.0-preview notes](release-notes-0.13.0-preview.md) |
-| Review the 0.13.1 hotfix changes | [Changelog](../CHANGELOG.md) · [0.13.1-preview release notes](release-notes-0.13.1-preview.md) |
+| Review the 0.13.2 toolchain changes | [Changelog](../CHANGELOG.md) · [0.13.2-preview release notes](release-notes-0.13.2-preview.md) |
+| Review the 0.13.1 hotfix changes | [0.13.1-preview release notes](release-notes-0.13.1-preview.md) |
 | Try management, moderation and attachments offline | [Management tour](../examples/management-tour/main.blood) |
 | Build a paged guide and a feedback form | [Studio](STUDIO.md) |
 | Review GitHub presentation notes | [GitHub presentation](GITHUB-PRESENTATION.md) |
@@ -30,7 +31,7 @@
 
 ## Run your first example
 
-Install Blood 0.0.24 and a native linker. Extract the workspace to its own directory. Run these commands from the folder containing `workspace.blood`.
+Install Blood 0.0.25 and a native linker. Extract the workspace to its own directory. Run these commands from the folder containing `workspace.blood`.
 
 ```sh
 blood build --dev apps/hello -o showcase

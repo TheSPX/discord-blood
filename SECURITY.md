@@ -4,11 +4,12 @@
 
 | Version | Status |
 | --- | --- |
-| `v0.13.1-preview` | Current published pre-release |
-| `v0.13.0-preview` | Previous published pre-release |
+| `v0.13.2-preview` | Current published pre-release (Blood 0.0.25 toolchain compatibility) |
+| `v0.13.1-preview` | Previous published pre-release |
+| `v0.13.0-preview` | Earlier published pre-release |
 | Older previews | Unsupported |
 
-The 0.13.1 hotfix is additive on top of `v0.13.0-preview`: all 492 baseline tests remain present and 15 Blood-native security regression tests were added (507 total). Blood 0.0.24 is required.
+The 0.13.2-preview toolchain compatibility release is built on the published `v0.13.1-preview` pre-release. It keeps all 492 baseline tests and 15 Blood-native security regression tests (507 total) and requires Blood 0.0.25. No public API changes are included.
 
 ## Reporting a vulnerability
 
@@ -25,10 +26,12 @@ Do not test against production credentials, production guilds or real moderation
 
 ## Security verification
 
+- The 0.13.2-preview toolchain compatibility release is verified on Windows x86-64 with Blood 0.0.25: `blood check` ok, `blood lint` 0 findings, **507/507** native tests passing, 35 benchmarks, both builds, fresh consumer installation and focused live verification. The 0.13.1-preview live verification record remains historical.
 - The 0.13.1 hotfix is offline-verified and focused live-verified on Windows x86-64 with Blood 0.0.24: `blood check` ok, `blood lint` 0 findings, and **507/507** native tests passing (492 v0.13.0-preview baseline tests preserved + 15 security regression tests).
 - The 15 security regression tests cover component route authorization and route policy preservation, autocomplete parent checks and middleware, sticker multipart injection and audit reasons, structured log redaction, `RestReply` Show redaction and bucket sanitization, terminal sanitization, Gateway transport slot cleanup, REST path and webhook-token validation, cache token-path bypass, bounded collectors and rate-limit attempt observation.
-- Focused live verification: 15-minute Gateway stability PASS (`connections=1 ready=1 acks=22 interrupted=false resume_sent=0 resumed=0 close=close_requested completion=stopped`; delivery failures 0; `rate_limited=0`; unfinished 0/0); controlled RESUME PASS (`connections=2 ready=1 interrupted=true resume_sent=1 resumed=1 recovery_acks=3 completion=completed`); authorized/unauthorized component interactions, module permission checks, ownership, middleware and autocomplete verified; rejected interactions did not run handlers or REST actions; cleanup complete; token hits 0; no existing member roles changed.
-- Published source and Windows archives and SHA-256 checksums are available with the release. The focused live verification record is in [docs/LIVE-VERIFICATION.md](docs/LIVE-VERIFICATION.md); the 0.13.0-preview live record remains historical. See [docs/TESTING.md](docs/TESTING.md) and [docs/history/](docs/history/README.md).
+- Focused live verification for 0.13.2-preview: 5-minute Gateway stability PASS (`connections=1 ready=1 acks=7 interrupted=false resume_sent=0 resumed=0 close=close_requested completion=stopped`; delivery failures 0; `rate_limited=0`; unfinished 0/0); controlled RESUME PASS (`connections=2 ready=1 interrupted=true resume_sent=1 resumed=1 recovery_acks=2 completion=completed`); representative slash command, button, select menu and modal interactions each ran once with protected REST actions and no duplicates; cleanup complete; token hits 0.
+- Focused live verification for 0.13.1-preview: 15-minute Gateway stability PASS (`connections=1 ready=1 acks=22 interrupted=false resume_sent=0 resumed=0 close=close_requested completion=stopped`; delivery failures 0; `rate_limited=0`; unfinished 0/0); controlled RESUME PASS (`connections=2 ready=1 interrupted=true resume_sent=1 resumed=1 recovery_acks=3 completion=completed`); authorized/unauthorized component interactions, module permission checks, ownership, middleware and autocomplete verified; rejected interactions did not run handlers or REST actions; cleanup complete; token hits 0; no existing member roles changed.
+- Published source and Windows archives and SHA-256 checksums are available with the release. The focused live verification records are in [docs/LIVE-VERIFICATION.md](docs/LIVE-VERIFICATION.md); the 0.13.0-preview live record remains historical. See [docs/TESTING.md](docs/TESTING.md) and [docs/history/](docs/history/README.md).
 
 ## Credential handling
 
@@ -54,7 +57,7 @@ Do not test against production credentials, production guilds or real moderation
 
 ## Dependency and release integrity
 
-- Blood 0.0.24 is required. The workspace uses official `.Blood` packages pinned in `package.lock`; the historical `vendor/blood-6e78ffe/` snapshot is preserved for reference and attribution and is not part of the workspace build.
+- Blood 0.0.25 is required for `v0.13.2-preview`; `v0.13.1-preview` used Blood 0.0.24. The workspace uses official `.Blood` packages pinned in `package.lock`; the historical `vendor/blood-6e78ffe/` snapshot is preserved for reference and attribution and is not part of the workspace build.
 - The SDK, examples and tests are Blood-native and require no external language runtime.
 - Source archives exclude binaries, credentials and local stores. Windows packages contain the compiled `bdiscord.exe` and `showcase.exe` binaries, source workspace, documentation, examples and licenses.
 - Release artifacts are published with `SHA256SUMS`. Verify checksums before use:
@@ -67,7 +70,8 @@ Do not test against production credentials, production guilds or real moderation
 - No HTTP interaction signature verification, OAuth2 command permissions or voice/DAVE support is claimed.
 - Live verification is Windows x86-64 only; live Linux networking is unverified. GitHub Actions is not currently running for this repository.
 - Caller-provided log messages and raw payloads are not automatically sanitized or mention-limited.
-- Live permission denial was verified in a temporary DM with the authorized user because the test guild owner has administrator permissions; no roles were changed and the DM channel remains empty. Live mid-run per-task cancellation was not verified.
+- The 0.13.2-preview focused live run covered Gateway stability, controlled RESUME and representative authorized interactions; unauthorized/permission-denial, autocomplete and module authorization checks were last live-verified for 0.13.1-preview. The 0.13.1-preview live verification record remains historical.
+- Live permission denial was verified in a temporary DM with the authorized user during 0.13.1 verification because the test guild owner has administrator permissions; no roles were changed. The 0.13.2 DM test message was deleted; the DM channel retains pre-existing unrelated messages and could not be deleted by the bot. Live mid-run per-task cancellation was not verified.
 - No arbitrary background callbacks or forced termination are provided; scheduled work is declarative and cancellation is cooperative.
 
 ## Historical privacy note
