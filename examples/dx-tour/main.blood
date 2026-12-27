@@ -1,0 +1,74 @@
+/// Offline tour of the 0.13.0 developer-experience additions. No token, network request or
+/// Discord connection is used. It is a small SDK example, not a functional bot.
+namespace dx_tour;
+
+priv fn echo(ctx: bdiscord.CommandContext, state: bdiscord.StateStore) -> Result<bdiscord.Reply, bdiscord.CommandError> {
+    let name = ctx.options.text("name")?
+    let count = state.increment("echo:${name}", ctx.now_ms, 1u64, 0u64) ?? 0u64
+    .Ok(bdiscord.reply("hello ${name} ${count}"))
+}
+
+priv fn count_middleware(ctx: bdiscord.CommandContext, state: bdiscord.StateStore) -> Result<(), bdiscord.CommandError> {
+    let _ = state.increment("middleware", ctx.now_ms, 1u64, 0u64)
+    .Ok(())
+}
+
+priv fn component(ctx: bdiscord.ComponentContext, state: bdiscord.StateStore) -> Result<bdiscord.Reply, bdiscord.CommandError> {
+    let id = ctx.required_param("id")?
+    .Ok(bdiscord.reply("component ${id} owner ${ctx.owner_matches()}"))
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemStdio } {
+        let config = bdiscord.ClientConfig { log_level: bdiscord.LogLevel.Info }
+        let report = bdiscord.ClientConfig.check(config)
+        if !report.ok() {
+            std.sys.Stdio.eprintln(report.first())
+            return 1u8
+        }
+        let bot = bdiscord.Client.new(config)
+
+        let module = bdiscord.CommandModule.new("tour")
+        let _ = module.middleware(bdiscord.Middleware { name: "count", run: count_middleware })
+        let spec = bdiscord.SlashBuilder.new("echo", "Echo a name")
+        spec.text_option("name", "Name", true, 64u64)
+        let _ = module.command_typed(spec, bdiscord.Cooldown { ms: 1000u64, scope: "user" }, echo)
+        let _ = bot.mount(module)
+
+        let route = bdiscord.ComponentRoute.new("button", "tour:{owner}:{id}", component)
+        route.owner_param("owner")
+        route.require_permission(bdiscord.PERM_MANAGE_CHANNELS)
+        route.check(bdiscord.Check.guild_only())
+        let _ = bot.component_route(route)
+
+        let task = bdiscord.TaskSpec.new("heartbeat", 60_000u64)
+        task.action("GET", "/gateway/bot", "")
+        let _ = bot.task(task)
+
+        let state = bdiscord.DispatchState.new()
+        let command = bdiscord.Event {
+            kind: "slash", name: "echo", user_id: "2", guild: "7",
+            keys: ["name"], values: ["Blood"],
+        }
+        let .Some(reply) = bot.dispatch_at(mut state, command, 0u64) else { return 1u8 }
+        std.sys.Stdio.eprintln("command: ${reply.data}")
+
+        let click = bdiscord.Event {
+            kind: "button", name: "tour:2:42", user_id: "2", guild: "7",
+            permissions: bdiscord.PERM_MANAGE_CHANNELS,
+        }
+        let .Some(component_reply) = bot.dispatch_at(mut state, click, 1u64) else { return 1u8 }
+        std.sys.Stdio.eprintln("component: ${component_reply.data}")
+
+        let record = bdiscord.LogRecord {
+            level: bdiscord.LogLevel.Info,
+            target: "tour",
+            message: "caller message is not auto-sanitized",
+            fields: [("token", "secret-token"), ("safe", "ok")],
+        }
+        std.sys.Stdio.eprintln("log: ${record.redacted().json()}")
+        std.sys.Stdio.eprintln("describe: ${bot.describe()}")
+        std.sys.Stdio.eprintln("diagnostics: ${bot.diagnostics().json()}")
+        0u8
+    }
+}

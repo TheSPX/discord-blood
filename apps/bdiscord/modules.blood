@@ -7,6 +7,15 @@ pub struct Cooldown {
     pub scope: str = "user",
 }
 
+/// Identifies one cooldown slot for introspection/reset without positional string arguments.
+@derive(std.Eq, std.Show)
+pub struct CooldownKey {
+    pub command: str = "",
+    pub scope: str = "",
+    pub guild: str = "",
+    pub actor: str = "",
+}
+
 @derive(Copy)
 pub struct Guard { pub check: fn(Event) -> bool }
 
@@ -17,9 +26,16 @@ pub struct CommandFailure {
     pub command: str,
     pub detail: str = "",
     pub retry_ms: u64 = 0,
+    /// Structured error for typed handlers; `.None` for legacy string handlers.
+    pub error: Option<CommandError> = .None,
 }
 
 priv fn default_failure(f: CommandFailure) -> str {
+    if f.error is .Some(err) {
+        if err.kind is .User || err.kind is .Validation || err.kind is .Permission || err.kind is .Guard || err.kind is .Cooldown || err.kind is .Capacity || err.kind is .Cancelled {
+            if err.message.len() > 0u64 { return err.message.clone() }
+        }
+    }
     if f.kind == "permission" { return "Missing permission." }
     if f.kind == "guard" { return "This command is unavailable here." }
     if f.kind == "cooldown" { return "Try again in ${f.retry_ms} ms." }
@@ -34,6 +50,7 @@ pub fn Client.on_failure(mut bot: Client, handler: fn(CommandFailure) -> str) {
 priv fn rejected_with(bot: Client,handler: Option<fn(CommandFailure) -> str>,e: Event,kind: str,detail: str,wait: u64) -> Option<Reply> {
     if e.kind == "autocomplete" { return .Some(suggestions([])) }
     let failure = CommandFailure {kind:kind.clone(),command:e.name.clone(),detail:detail.clone(),retry_ms:wait}
+    let _ = bot.log(LogLevel.Warn, "command", "command rejected", [("kind", kind.clone()), ("command", e.name.clone())])
     let message = if handler is .Some(render) {
         render(failure).clone()
     } else if bot.failure_handler is .Some(render) {
@@ -50,18 +67,105 @@ priv fn rejected(bot: Client,e: Event,kind: str,detail: str,wait: u64) -> Option
     rejected_with(bot,.None,e,kind,detail,wait)
 }
 
+priv fn rejected_error(bot: Client,handler: Option<fn(CommandFailure) -> str>,e: Event,err: CommandError) -> Option<Reply> {
+    if e.kind == "autocomplete" { return .Some(suggestions([])) }
+    let failure = err.to_failure(e.name)
+    let _ = bot.log(LogLevel.Warn, "command", "command rejected", [("kind", failure.kind.clone()), ("command", e.name.clone())])
+    let message = if handler is .Some(render) {
+        render(failure).clone()
+    } else if bot.failure_handler is .Some(render) {
+        render(failure).clone()
+    } else {
+        default_failure(failure)
+    }
+    let safe = if message.len() == 0 { "Command unavailable." } else { message }
+    if interaction_event(e.kind) { return .Some(ephemeral(safe)) }
+    .Some(Reply {})
+}
+
+/// Lifecycle hooks and ownership for one mounted module.
+pub struct ModuleHooks {
+    pub name: str = "",
+    pub load: Option<fn(ModuleEvent) -> Result<(), str>> = .None,
+    pub unload: Option<fn(ModuleEvent) -> Result<(), str>> = .None,
+}
+
 /// A named, statically linked extension. Only mount after configuration.
 pub struct CommandModule {
     pub name: str,
     priv routes: Vec<Route> = [],
+    priv component_routes: Vec<ComponentRoute> = [],
     priv guards: Vec<Guard> = [],
+    priv middleware: Vec<Middleware> = [],
     priv reminders: Schedule = Schedule {},
     priv failure_handler: Option<fn(CommandFailure) -> str> = .None,
+    priv load_handler: Option<fn(ModuleEvent) -> Result<(), str>> = .None,
+    priv unload_handler: Option<fn(ModuleEvent) -> Result<(), str>> = .None,
     priv invalid: bool = false,
 }
 
 pub fn CommandModule.guard(mut m: CommandModule, check: fn(Event) -> bool) {
     m.guards.push(Guard {check:check})
+}
+
+/// Add module-wide middleware. It runs after checks/guards and before cooldown consumption.
+pub fn CommandModule.middleware(mut m: CommandModule, mw: Middleware) -> Result<(), str> {
+    if mw.name.len() == 0u64 || m.middleware.len() >= 16u64 {
+        m.invalid = true
+        return .Err("invalid middleware")
+    }
+    m.middleware.push(mw.clone())
+    .Ok(())
+}
+
+/// Install a synchronous module load hook. A failing load aborts mount/replace.
+pub fn CommandModule.on_load(mut m: CommandModule, handler: fn(ModuleEvent) -> Result<(), str>) {
+    m.load_handler = .Some(handler)
+}
+
+/// Install a synchronous module unload hook. A failing unload keeps the module mounted.
+pub fn CommandModule.on_unload(mut m: CommandModule, handler: fn(ModuleEvent) -> Result<(), str>) {
+    m.unload_handler = .Some(handler)
+}
+
+/// Apply route-level checks, middleware and cooldown to one command in this module.
+pub fn CommandModule.policy(mut m: CommandModule, command: str, policy: CommandPolicy) -> Result<(), str> {
+    if policy.cooldown.ms > 86_400_000u64 || (policy.cooldown.scope != "user" && policy.cooldown.scope != "channel" && policy.cooldown.scope != "guild") {
+        m.invalid = true
+        return .Err("invalid cooldown")
+    }
+    for i in 0..m.routes.len() {
+        if m.routes[i].kind == "slash" && m.routes[i].key == command {
+            m.routes[i].checks = policy.checks.clone()
+            m.routes[i].middleware = policy.middleware.clone()
+            m.routes[i].cooldown = policy.cooldown.clone()
+            return .Ok(())
+        }
+    }
+    .Err("unknown command")
+}
+
+/// Register a parameterized persistent component route owned by this module.
+pub fn CommandModule.component_route(mut m: CommandModule, route: ComponentRoute) -> Result<(), str> {
+    if !component_route_valid(route) {
+        m.invalid = true
+        return .Err("invalid component route")
+    }
+    for existing in m.component_routes.view_of() {
+        if existing.kind == route.kind && existing.pattern == route.pattern { return .Err("duplicate component route") }
+    }
+    m.component_routes.push(route.clone())
+    .Ok(())
+}
+
+/// Register a parameterized persistent component route directly on a client.
+pub fn Client.component_route(mut bot: Client, route: ComponentRoute) -> Result<(), str> {
+    if !component_route_valid(route) { return .Err("invalid component route") }
+    for existing in bot.component_routes.view_of() {
+        if existing.kind == route.kind && existing.pattern == route.pattern { return .Err("duplicate component route") }
+    }
+    bot.component_routes.push(route.clone())
+    .Ok(())
 }
 
 /// Per-module failure renderer. It takes precedence over `Client.on_failure` for
@@ -108,12 +212,18 @@ pub fn CommandModule.component(mut m: CommandModule,kind: str,key: str,handler: 
 }
 
 pub fn Client.mount(mut bot: Client,m: CommandModule) -> Result<(),str> {
-    if !valid_key(m.name) || m.invalid || m.routes.len() == 0 { return .Err("invalid module") }
-    let staged = Client {routes:bot.routes.clone(),schedule:bot.schedule.clone()}
+    if !valid_key(m.name) || m.invalid || (m.routes.len() == 0 && m.component_routes.len() == 0) { return .Err("invalid module") }
+    let staged = Client {
+        routes: bot.routes.clone(),
+        schedule: bot.schedule.clone(),
+        component_routes: bot.component_routes.clone(),
+        module_hooks: bot.module_hooks.clone(),
+    }
     for r in m.reminders.items.view_of() {
         if !staged.schedule.add(r) {return .Err("reminder collision or capacity")}
     }
     for existing in bot.routes.view_of() { if existing.owner == m.name { return .Err("duplicate module") } }
+    for existing in bot.component_routes.view_of() { if existing.owner == m.name { return .Err("duplicate module") } }
     for i in 0..m.routes.len() {
         let next = m.routes[i].clone()
         for prev in staged.routes.view_of() {
@@ -123,11 +233,31 @@ pub fn Client.mount(mut bot: Client,m: CommandModule) -> Result<(),str> {
         route.owner = m.name.clone()
         route.guards = m.guards.clone()
         route.failure_handler = m.failure_handler
+        let route_middleware = route.middleware.clone()
+        route.middleware = m.middleware.clone()
+        for mw in route_middleware.view_of() { route.middleware.push(mw.clone()) }
         staged.routes.push(route)
     }
+    for i in 0..m.component_routes.len() {
+        let route = m.component_routes[i].clone()
+        for prev in staged.component_routes.view_of() {
+            if prev.kind == route.kind && prev.pattern == route.pattern { return .Err("duplicate component route") }
+        }
+        route.owner = m.name.clone()
+        staged.component_routes.push(route)
+    }
     if staged.commands() is .Err(reason) { return .Err(reason) }
+    let load_event = ModuleEvent { name: m.name.clone(), phase: ModulePhase.Load }
+    if m.load_handler is .Some(handler) {
+        match handler(load_event) {
+            .Ok(_) => (),
+            .Err(_) => return .Err("module load failed"),
+        }
+    }
     bot.schedule = staged.schedule
     bot.routes = staged.routes
+    bot.component_routes = staged.component_routes
+    bot.module_hooks.push(ModuleHooks { name: m.name.clone(), load: m.load_handler, unload: m.unload_handler })
     .Ok(())
 }
 
@@ -135,26 +265,112 @@ pub fn Client.unmount(mut bot: Client,name: str) -> bool {
     if !valid_key(name) { return false }
     let kept: Vec<Route> = []
     for i in 0..bot.routes.len() { if bot.routes[i].owner != name { kept.push(bot.routes[i].clone()) } }
-    if kept.len() == bot.routes.len() { return false }
+    let kept_components: Vec<ComponentRoute> = []
+    for i in 0..bot.component_routes.len() { if bot.component_routes[i].owner != name { kept_components.push(bot.component_routes[i].clone()) } }
+    if kept.len() == bot.routes.len() && kept_components.len() == bot.component_routes.len() { return false }
+    let unload_event = ModuleEvent { name: name.clone(), phase: ModulePhase.Unload }
+    let hook_index: Option<u64> = .None
+    for i in 0..bot.module_hooks.len() {
+        if bot.module_hooks[i].name == name { hook_index = .Some(i); break }
+    }
+    if hook_index is .Some(i) {
+        if bot.module_hooks[i].unload is .Some(handler) {
+            match handler(unload_event) {
+                .Ok(_) => (),
+                .Err(_) => return false,
+            }
+        }
+    }
     let remaining: Vec<Reminder> = []
     for r in bot.schedule.items.view_of() {if r.owner != name {remaining.push(r.clone())}}
     bot.schedule.items = remaining
     bot.routes = kept
+    bot.component_routes = kept_components
+    if hook_index is .Some(i) {
+        let kept_hooks: Vec<ModuleHooks> = []
+        for j in 0..bot.module_hooks.len() { if j != i { kept_hooks.push(bot.module_hooks[j].clone()) } }
+        bot.module_hooks = kept_hooks
+    }
     true
 }
 
 /// Explicit state per Gateway loop. Retain one instance for repeated offline dispatches.
+/// The lock serializes dispatch and cooldown check/consume across concurrent callers; the
+/// bounded `state` store has its own short lock and is passed to typed handlers by borrow.
 pub struct DispatchState {
+    priv lock: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0u64),
     priv views: Vec<ActivePage> = [],
     pub capacity: u64 = 4096,
     priv entries: Vec<CacheEntry> = [],
+    pub state: StateStore = StateStore.new(64u64, 0u64),
+}
+
+/// Bounded try-lock: contended dispatch returns a safe busy reply instead of spinning forever
+/// or silently deadlocking a recursive handler.
+priv fn dispatch_try_lock(state: DispatchState) -> bool {
+    let attempts: u64 = 0u64
+    while attempts < 64u64 {
+        let (_, ok) = state.lock.compare_exchange(0u64, 1u64, std.sync.Ordering.AcqRel, std.sync.Ordering.Acquire)
+        if ok { return true }
+        attempts += 1u64
+    }
+    false
+}
+
+priv fn dispatch_unlock(state: DispatchState) {
+    state.lock.store(0u64, std.sync.Ordering.Release)
+}
+
+priv fn cooldown_key_for(key: CooldownKey) -> str {
+    if key.guild.len() > 0 && !valid_id(key.guild) { return "" }
+    let id = if key.scope == "user" { key.actor.clone() } else if key.scope == "channel" { key.actor.clone() } else { key.guild.clone() }
+    if !valid_id(id) { return "" }
+    "${key.command}/${key.scope}/${key.guild}/${id}"
 }
 
 priv fn cooldown_key(e: Event,scope: str) -> str {
-    if e.guild.len() > 0 && !valid_id(e.guild) { return "" }
-    let id = if scope == "user" { e.user_id.clone() } else if scope == "channel" { e.channel.clone() } else { e.guild.clone() }
-    if !valid_id(id) { return "" }
-    "${e.name}/${scope}/${e.guild}/${id}"
+    let actor = if scope == "channel" { e.channel.clone() } else { e.user_id.clone() }
+    cooldown_key_for(CooldownKey { command: e.name.clone(), scope: scope.clone(), guild: e.guild.clone(), actor: actor })
+}
+
+/// Remaining cooldown in milliseconds for one command/scope/actor. Returns 0 when free or busy.
+pub fn DispatchState.cooldown_remaining(state: DispatchState, key: CooldownKey, now_ms: u64) -> u64 {
+    let slot = cooldown_key_for(key)
+    if slot.len() == 0u64 { return 0u64 }
+    if !dispatch_try_lock(state) { return 0u64 }
+    let remaining: u64 = 0u64
+    for i in 0..state.entries.len() {
+        if state.entries[i].key == slot && state.entries[i].expires_ms > now_ms {
+            remaining = state.entries[i].expires_ms - now_ms
+            break
+        }
+    }
+    dispatch_unlock(state)
+    remaining
+}
+
+/// Clear one cooldown slot. Returns false when absent or when dispatch is busy.
+pub fn DispatchState.reset_cooldown(mut state: DispatchState, key: CooldownKey) -> bool {
+    let slot = cooldown_key_for(key)
+    if slot.len() == 0u64 { return false }
+    if !dispatch_try_lock(state) { return false }
+    let kept: Vec<CacheEntry> = []
+    let removed = false
+    for i in 0..state.entries.len() {
+        if state.entries[i].key == slot { removed = true } else { kept.push(state.entries[i].clone()) }
+    }
+    state.entries = kept
+    dispatch_unlock(state)
+    removed
+}
+
+/// Clear every cooldown slot. Returns the number removed, or 0 when dispatch is busy.
+pub fn DispatchState.clear_cooldowns(mut state: DispatchState) -> u64 {
+    if !dispatch_try_lock(state) { return 0u64 }
+    let removed = state.entries.len()
+    state.entries = []
+    dispatch_unlock(state)
+    removed
 }
 
 priv fn permitted(r: Route,e: Event) -> bool {
@@ -163,6 +379,151 @@ priv fn permitted(r: Route,e: Event) -> bool {
         if !check(e) { return false }
     }
     true
+}
+
+priv fn valid_param_name(s: str) -> bool {
+    if s.len() == 0u64 || s.len() > 24u64 { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let ok = if i == 0u64 { c >= 'a' && c <= 'z' || c == '_' } else { c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' }
+        if !ok { return false }
+    }
+    true
+}
+
+priv fn component_pattern_valid(pattern: str) -> bool {
+    if pattern.len() == 0u64 || pattern.len() > 100u64 { return false }
+    let segments = pattern.split(":")
+    if segments.len() == 0u64 || segments.len() > 16u64 { return false }
+    let names: Vec<str> = []
+    for i in 0..segments.len() {
+        let seg = segments[i].clone()
+        if seg.len() == 0u64 { return false }
+        if seg == "*" {
+            if i + 1u64 != segments.len() { return false }
+            continue
+        }
+        if seg.starts_with("{") && seg.ends_with("}") && seg.len() >= 3u64 {
+            let name = seg[1u64..seg.len() - 1u64].clone()
+            if !valid_param_name(name) { return false }
+            for prev in names.view_of() { if prev == name { return false } }
+            names.push(name)
+            continue
+        }
+        if seg.contains("{") || seg.contains("}") || seg.contains("*") { return false }
+    }
+    true
+}
+
+priv fn component_pattern_has_param(pattern: str, name: str) -> bool {
+    let segments = pattern.split(":")
+    for i in 0..segments.len() {
+        let seg = segments[i].clone()
+        if seg == "*" && name == "*" { return true }
+        if seg.starts_with("{") && seg.ends_with("}") && seg.len() >= 3u64 {
+            if seg[1u64..seg.len() - 1u64] == name { return true }
+        }
+    }
+    false
+}
+
+priv fn component_pattern_has_any_param(pattern: str) -> bool {
+    let segments = pattern.split(":")
+    for i in 0..segments.len() {
+        let seg = segments[i].clone()
+        if seg == "*" { return true }
+        if seg.starts_with("{") && seg.ends_with("}") && seg.len() >= 3u64 { return true }
+    }
+    false
+}
+
+priv fn component_route_valid(route: ComponentRoute) -> bool {
+    if route.kind != "button" && route.kind != "select" && route.kind != "modal" { return false }
+    if !component_pattern_valid(route.pattern) || !component_pattern_has_any_param(route.pattern) { return false }
+    if route.owner_param.len() > 0u64 {
+        if route.owner_param == "*" { return false }
+        if !component_pattern_has_param(route.pattern, route.owner_param) { return false }
+    }
+    true
+}
+
+priv fn component_match(pattern: str, custom_id: str) -> Option<Vec<(str, str)>> {
+    if custom_id.len() == 0u64 || custom_id.len() > 100u64 { return .None }
+    let p = pattern.split(":")
+    let id = custom_id.split(":")
+    let params: Vec<(str, str)> = []
+    let wildcard = p.len() > 0u64 && p[p.len() - 1u64] == "*"
+    if wildcard {
+        let prefix = p.len() - 1u64
+        if id.len() <= prefix { return .None }
+        for i in 0..prefix {
+            let seg = p[i].clone()
+            let value = id[i].clone()
+            if seg.starts_with("{") && seg.ends_with("}") && seg.len() >= 3u64 {
+                if value.len() == 0u64 { return .None }
+                params.push((seg[1u64..seg.len() - 1u64].clone(), value))
+            } else if seg != value {
+                return .None
+            }
+        }
+        let rest = std.text.join(id.slice(prefix, id.len()), ":")
+        if rest.len() == 0u64 { return .None }
+        params.push(("*", rest))
+        return .Some(params)
+    }
+    if id.len() != p.len() { return .None }
+    for i in 0..p.len() {
+        let seg = p[i].clone()
+        let value = id[i].clone()
+        if seg.starts_with("{") && seg.ends_with("}") && seg.len() >= 3u64 {
+            if value.len() == 0u64 { return .None }
+            params.push((seg[1u64..seg.len() - 1u64].clone(), value))
+        } else if seg != value {
+            return .None
+        }
+    }
+    .Some(params)
+}
+
+priv fn component_score(pattern: str) -> u64 {
+    let segments = pattern.split(":")
+    let score: u64 = 0u64
+    for i in 0..segments.len() {
+        let seg = segments[i].clone()
+        if seg == "*" { score += 1u64 }
+        else if seg.starts_with("{") && seg.ends_with("}") && seg.len() >= 3u64 { score += 10u64 }
+        else { score += 100u64 }
+    }
+    score
+}
+
+priv struct ComponentMatch {
+    index: u64 = 0u64,
+    params: Vec<(str, str)> = [],
+}
+
+priv fn component_best_match(bot: Client, e: Event) -> Option<ComponentMatch> {
+    let best: Option<ComponentMatch> = .None
+    let best_score: u64 = 0u64
+    for i in 0..bot.component_routes.len() {
+        let route = bot.component_routes[i].clone()
+        if route.kind != e.kind { continue }
+        if component_match(route.pattern, e.name) is .Some(params) {
+            let score = component_score(route.pattern)
+            if best is .None || score > best_score {
+                best = .Some(ComponentMatch { index: i, params: params })
+                best_score = score
+            }
+        }
+    }
+    best
+}
+
+priv fn component_param(params: Vec<(str, str)>, name: str) -> str {
+    for i in 0..params.len() {
+        if params[i].0 == name { return params[i].1.clone() }
+    }
+    ""
 }
 
 /// Event kinds that carry an interaction callback token.
@@ -391,7 +752,23 @@ priv fn message_data_valid(data: str) -> bool {
 /// JSON data; deferred acknowledgements may omit data. Autocomplete always answers with choices.
 /// Follow-ups, edit-original and delete-original are allowed only for callback kinds 4/5/6/7;
 /// edit and delete cannot be combined, and follow-ups are bounded by MAX_FOLLOWUPS.
+priv fn deferred_plan_valid(p: DeferredPlan) -> bool {
+    if p.actions.len() > MAX_REST_ACTIONS { return false }
+    for a in p.actions.view_of() { if !rest_action_valid(a) { return false } }
+    if p.followups.len() > MAX_FOLLOWUPS { return false }
+    if p.edit_original is .Some(_) && p.delete_original { return false }
+    if p.edit_original is .Some(data) { if !message_data_valid(data) { return false } }
+    for f in p.followups.view_of() { if !message_data_valid(f.data) { return false } }
+    true
+}
+
 priv fn reply_valid_for(e: Event,r: Reply) -> bool {
+    if r.actions.len() > MAX_REST_ACTIONS { return false }
+    for a in r.actions.view_of() { if !rest_action_valid(a) { return false } }
+    if r.deferred_plan is .Some(plan) {
+        if r.kind != 5u64 && r.kind != 6u64 { return false }
+        if !deferred_plan_valid(plan) { return false }
+    }
     if !interaction_event(e.kind) { return true }
     if !callback_kind_valid(e,r.kind) { return false }
     if r.data.len() == 0 {
@@ -411,7 +788,19 @@ priv fn reply_valid_for(e: Event,r: Reply) -> bool {
 }
 
 /// Order is permission, guards, cooldown, observers, responder. Only success consumes a slot.
+/// Concurrent callers sharing one `DispatchState` are serialized so cooldown checks and
+/// consumption cannot race.
 pub fn Client.dispatch_at(bot: Client,mut state: DispatchState,e: Event,now_ms: u64) -> Option<Reply> {
+    if !dispatch_try_lock(state) {
+        if interaction_event(e.kind) { return .Some(ephemeral("Busy. Try again shortly.")) }
+        return .Some(Reply {})
+    }
+    let result = bot.dispatch_inner(mut state,e,now_ms)
+    dispatch_unlock(state)
+    result
+}
+
+priv fn Client.dispatch_inner(bot: Client,mut state: DispatchState,e: Event,now_ms: u64) -> Option<Reply> {
     if interaction_event(e.kind) && !bot.accepts_interaction(e.guild,e.channel) {return .None}
     if e.kind == "button" && e.name.starts_with("db:p:") {
         if page_click(mut state,e,now_ms) is .Some(page) {return .Some(page.clone())}
@@ -427,7 +816,24 @@ pub fn Client.dispatch_at(bot: Client,mut state: DispatchState,e: Event,now_ms: 
     for r in bot.routes.view_of() {
         if r.kind != e.kind || r.key != e.name { continue }
         if !has_permission(e.permissions,r.permission) { return rejected_with(bot,r.failure_handler,e,"permission","",0) }
+        for c in r.checks.view_of() {
+            if !c.evaluate(e) { return rejected_with(bot,r.failure_handler,e,"guard","",0) }
+        }
         if !permitted(r,e) { return rejected_with(bot,r.failure_handler,e,"guard","",0) }
+        for mw in r.middleware.view_of() {
+            let ctx = CommandContext {
+                event: e.clone(),
+                command: r.key.clone(),
+                subcommand: e.subcommand.clone(),
+                options: CommandOptions { event: e.clone() },
+                now_ms: now_ms,
+            }
+            let run = mw.run
+            match run(ctx, state.state) {
+                .Ok(_) => (),
+                .Err(err) => return rejected_error(bot,r.failure_handler,e,err),
+            }
+        }
         let key = ""
         let free = state.entries.len()
         let duration = r.cooldown.ms
@@ -446,7 +852,27 @@ pub fn Client.dispatch_at(bot: Client,mut state: DispatchState,e: Event,now_ms: 
             if free >= state.capacity { return rejected_with(bot,r.failure_handler,e,"capacity","",0) }
         }
         let has_observers = bot.observers.len() > 0u64
-        let result = if r.checked is .Some(handler) {
+        let result = if r.typed is .Some(handler) {
+            let input = if has_observers { bot.notify(e) } else { e.clone() }
+            let ctx = CommandContext {
+                event: input.clone(),
+                command: r.key.clone(),
+                subcommand: input.subcommand.clone(),
+                options: CommandOptions { event: input.clone() },
+                now_ms: now_ms,
+            }
+            match handler(ctx, state.state) {
+                .Ok(answer) => answer.clone(),
+                .Err(err) => return rejected_error(bot,r.failure_handler,e,err),
+            }
+        } else if r.typed_event is .Some(handler) {
+            let input = if has_observers { bot.notify(e) } else { e.clone() }
+            let ctx = EventContext { event: input.clone(), now_ms: now_ms }
+            match handler(ctx, state.state) {
+                .Ok(answer) => answer.clone(),
+                .Err(err) => return rejected_error(bot,r.failure_handler,e,err),
+            }
+        } else if r.checked is .Some(handler) {
             let answer = if has_observers { handler(bot.notify(e)) } else { handler(e) }
             match answer {
                 .Ok(answer) => answer.clone(),
@@ -469,6 +895,42 @@ pub fn Client.dispatch_at(bot: Client,mut state: DispatchState,e: Event,now_ms: 
         }
         return .Some(result)
     }
+    if e.kind == "button" || e.kind == "select" || e.kind == "modal" {
+        if component_best_match(bot, e) is .Some(matched) {
+            let route = bot.component_routes[matched.index].clone()
+            if !has_permission(e.permissions, route.require_permission) {
+                return rejected_error(bot,.None,e,CommandError.permission("Missing permission."))
+            }
+            for c in route.checks.view_of() {
+                if !c.evaluate(e) {
+                    return rejected_error(bot,.None,e,CommandError.guard("This component is unavailable here."))
+                }
+            }
+            if route.owner_param.len() > 0u64 {
+                let owner = component_param(matched.params, route.owner_param)
+                if owner.len() == 0u64 || owner != e.user_id {
+                    return rejected_error(bot,.None,e,CommandError.permission("This component belongs to someone else."))
+                }
+            }
+            let ctx = ComponentContext {
+                event: e.clone(),
+                kind: e.kind.clone(),
+                pattern: route.pattern.clone(),
+                params: matched.params.clone(),
+                owner_param: route.owner_param.clone(),
+                now_ms: now_ms,
+            }
+            let run = route.handler
+            match run(ctx, state.state) {
+                .Ok(answer) => {
+                    let owned = answer.clone()
+                    if !reply_valid_for(e, owned) { return rejected_with(bot,.None,e,"handler","empty_reply",0) }
+                    return .Some(owned)
+                },
+                .Err(err) => return rejected_error(bot,.None,e,err),
+            }
+        }
+    }
     if bot.observers.len() > 0u64 { let _ = bot.notify(e) }
     if e.kind == "autocomplete" { return .Some(suggestions([])) }
     .None
@@ -486,12 +948,29 @@ pub fn CommandModule.remind(mut m: CommandModule,r: Reminder) -> bool {
     true
 }
 
-/// Swap all owned routes and reminders atomically before the next run.
+/// Swap all owned routes, component routes, reminders and hooks atomically before the next run.
 pub fn Client.replace_module(mut bot: Client,m: CommandModule) -> Result<(),str> {
-    let staged = Client {routes:bot.routes.clone(),schedule:bot.schedule.clone()}
+    let staged = Client {
+        routes: bot.routes.clone(),
+        schedule: bot.schedule.clone(),
+        component_routes: bot.component_routes.clone(),
+        module_hooks: bot.module_hooks.clone(),
+    }
+    let old_load_handler: Option<fn(ModuleEvent) -> Result<(), str>> = .None
+    for h in bot.module_hooks.view_of() {
+        if h.name == m.name { old_load_handler = h.load; break }
+    }
     if !staged.unmount(m.name) {return .Err("module not mounted")}
-    if staged.mount(m) is .Err(reason) {return .Err(reason.clone())}
+    if staged.mount(m) is .Err(reason) {
+        if old_load_handler is .Some(handler) {
+            let event = ModuleEvent { name: m.name.clone(), phase: ModulePhase.Load }
+            let _ = handler(event)
+        }
+        return .Err(reason.clone())
+    }
     bot.routes = staged.routes
     bot.schedule = staged.schedule
+    bot.component_routes = staged.component_routes
+    bot.module_hooks = staged.module_hooks
     .Ok(())
 }

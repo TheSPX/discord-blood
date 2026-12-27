@@ -1,0 +1,78 @@
+# Compatibility guardrails
+
+**Baseline:** `v0.12.1-preview`, merge commit `3120dd984c00daf79d1c43cba7bb9de3a5a5a9ce`, 441 native tests.
+
+## Rules for v0.13.0
+
+1. **Additive public API only.** Do not remove or rename existing public functions, structs, fields, constants or enum variants.
+2. **Defaulted fields for struct extensions.** New fields on public structs must have defaults so existing struct literals remain source-compatible. This applies to `ClientConfig`, `Client`, `Reply`, `Route`, `Delivery`, `DeliveryMetrics`, `CommandFailure`, `RunSignals` and `DispatchState`.
+3. **Legacy handler signatures stay valid.** `fn(Event) -> Reply`, `fn(Event) -> Result<Reply, str>`, `CommandModule.command`, `Client.command`, `Client.slash`, `Client.on` and `Client.on_failure` keep their existing behavior.
+4. **Legacy literals stay valid.** `Reply { kind: 5 }`, `CommandFailure { kind: ..., command: ... }`, `Delivery { ... }`, `RunReport { ... }` and `RunSignals { ... }` without new fields must compile.
+5. **Existing diagnostics keys stay present.** `RunReport.diagnostics_json` may add keys but must not remove or rename existing ones.
+6. **No test deletions.** All 441 baseline tests remain present and passing. New tests are additive.
+7. **No new runtime dependency or language.** SDK and test implementation remain Blood; no Studio application and no upstream `std`/`pkg` changes.
+8. **Feasibility adaptations are documented.** Blood 0.0.24 stored handlers cannot carry `needs`, so typed handlers receive `StateStore` explicitly and plan REST work with `Reply.action`; the worker executes actions with the shared rate book.
+
+## Scope correction
+
+Discord Blood is a universal Discord SDK. v0.13.0 does not include a reference bot or any product-specific example. A standalone general-purpose Discord bot demonstration is deferred until separate approval.
+
+## StateStore capacity limits
+
+`StateStore` is a fixed-size, in-memory, lock-protected store:
+
+- Maximum live entries: `STATE_MAX_ENTRIES = 32` (`StateStore.new(cap, ttl)` clamps larger values to 32).
+- Maximum key length: `STATE_KEY_BYTES = 32` UTF-8 bytes.
+- Maximum value length: `STATE_VALUE_BYTES = 128` UTF-8 bytes.
+- Storage is a fixed array of atomic words (32 rows × 24 words); there is no heap growth with capacity or use.
+- `StateStore.new` accepts a smaller capacity for tighter bounds. Capacity is safe to configure from 0 to 32; values above 32 are clamped, never allocated.
+- Durable persistence is application-owned. `StateStore` is not a database and is lost on process exit.
+
+## Cooperative shutdown limits
+
+- `RunControl` is cooperative. It cannot forcibly terminate arbitrary handlers or in-flight HTTP calls.
+- `shutdown_grace_ms` is validated but is not a hard preemption deadline.
+- On stop, the Gateway loop exits between socket operations, urgent acknowledgements drain, and the delivery worker stops after its current job.
+- Remaining queued jobs are reported in `RunReport.unfinished_jobs`; remaining urgent acknowledgements are reported in `RunReport.unfinished_acks` when a worker fails. `merge_worker_failure` preserves both counters.
+- `unfinished_acks` is normally 0 because the callback worker drains urgent acknowledgements; a failed callback worker records the remaining queue length.
+
+## Dispatch locking
+
+`DispatchState` uses a bounded try-lock. A contended dispatch returns a safe `Busy. Try again shortly.` reply instead of spinning indefinitely or silently deadlocking. The lock is held while the handler runs, so slow handlers should use `Reply.defer_plan` to acknowledge first; a handler must not recursively dispatch on the same `DispatchState`.
+
+## Deferred work feasibility
+
+Blood 0.0.24 function pointers are not `Portable` and cannot cross the bounded worker queues. Acknowledgement-first deferred work is therefore a bounded `DeferredPlan` (edit, delete, follow-ups, REST actions) applied only after the callback POST succeeds. It never sends a second acknowledgement and never carries the interaction token.
+
+## Component authorization
+
+`ComponentRoute` parameters are routing data only. Ownership (`owner_param`), permission masks (`require_permission`) and `Check`s are evaluated server-side before the handler runs. Handlers must still verify resource ownership and authorization through their own server-side lookups; custom-id parameters never replace those checks.
+
+## Scheduled tasks (M5)
+
+Blood 0.0.24 function pointers are neither `Shareable` nor `Portable`; they cannot be captured by a concurrent task or stored in the bounded worker queues. Scheduled work is therefore a bounded, declarative `TaskSpec` of REST actions executed by the existing delivery worker, not an arbitrary background callback.
+
+- At most 32 tasks per client; at most 8 REST actions per task.
+- `TaskScheduler.tick` is non-blocking: it only uses `try_send` into the bounded delivery queue, so Gateway heartbeats and urgent acknowledgements are not blocked.
+- Default drift policy skips missed intervals; `catch_up` advances from the old deadline one occurrence per tick.
+- `timeout_ms` reports late scheduling as `TaskMetrics.timed_out` and bounds queued action expiry; expired queued actions are counted in `DeliveryMetrics.expired_jobs`.
+- Queue saturation is counted in `TaskMetrics.saturated` and `skipped`; no catch-up burst is generated.
+- Cancellation is cooperative: `Client.cancel_task` marks a task cancelled for the next tick; `RunControl` stops scheduling at shutdown. Forced termination is not supported.
+- `RunReport.tasks` and `diagnostics_json` report task counters; `merge_worker_failure` preserves them.
+
+## Structured logging and diagnostics (M6)
+
+- `LogLevel` (`Off`, `Error`, `Warn`, `Info`, `Debug`, `Trace`), `LogRecord`, `Logger`, `Client.on_log`, `Client.log`.
+- Default `ClientConfig.log_level` is `Off`; disabled logging is a fast path.
+- `LogRecord.redacted()` replaces values for credential-like field keys (`token`, `secret`, `authorization`, `password`, `cookie`, `url`, `credential`) before a sink sees them. **Caller-provided `message` text is not automatically sanitized**; keep secrets out of `message`. SDK-emitted messages never include tokens.
+- `Client.describe()` and `Client.diagnostics()` expose identifier-free static configuration/counts; live run counters remain in `RunReport.diagnostics_json`.
+- Structured logs are emitted for Gateway lifecycle and command rejections. Worker delivery diagnostics remain the existing bounded counters and stderr messages because function-pointer sinks cannot cross the worker queues.
+
+## Verification
+
+- `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` — 492/492 passing at the M7/M8 offline checkpoint (485 checkpoint tests preserved + 7 new).
+- `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` — ok.
+- `blood lint apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` — 0 findings.
+- `blood bench apps/bdiscord-bench` — 35 benchmarks; see [PERFORMANCE.md](PERFORMANCE.md).
+- Fresh consumer install from the local candidate tag, both builds, package integrity and example checks are recorded in [TESTING.md](TESTING.md).
+- Live 60-minute soak: **completed** for v0.13.0-preview; Gateway/delivery/tasks/RESUME passed, but p95 callback request-start latency was **718 ms** versus the original **500 ms** target. See [LIVE-VERIFICATION.md](LIVE-VERIFICATION.md) and [TESTING.md](TESTING.md).

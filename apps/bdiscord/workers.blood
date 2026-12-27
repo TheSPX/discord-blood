@@ -16,6 +16,10 @@ pub struct Delivery {
     pub followups: Vec<Followup> = [],
     pub followup_path: str = "",
     pub post_expires: u64 = 0,
+    /// Bounded REST actions planned by a pure handler; executed after ack/send.
+    pub actions: Vec<RestAction> = [],
+    /// Acknowledgement-first deferred plan. It runs only after the callback POST succeeds.
+    pub deferred_plan: Option<DeferredPlan> = .None,
 }
 
 pub fn accepted(result: Result<RestReply, str>) -> bool {
@@ -67,11 +71,11 @@ priv fn respond(token: str, job: Delivery, jobs: std.sync.Channel<Delivery>) nee
         }
         return
     }
-    if job.edit.len() > 0 {
+    if job.edit.len() > 0 || job.actions.len() > 0 {
         if jobs.try_send(job.clone()).is_err() {
             DeliveryCount.queue_saturated()
             std.sys.Stdio.eprintln("work queue full, command skipped")
-            deliver_edit(token,job.edit,message_data_text("Busy. No action taken."))
+            if job.edit.len() > 0 { deliver_edit(token,job.edit,message_data_text("Busy. No action taken.")) }
         }
     }
 }
@@ -110,7 +114,56 @@ priv fn deliver_post(token: str, job: Delivery) needs { WorkerLimits, DeliveryCo
     }
 }
 
+priv fn deliver_actions(token: str, actions: Vec<RestAction>) needs { WorkerLimits, DeliveryCount, http.Client, std.sys.Clock, std.sys.Stdio } {
+    for a in actions.view_of() {
+        let call = RestRequest {
+            token: token.clone(),
+            method: a.method.clone(),
+            path: a.path.clone(),
+            body: a.body.clone(),
+            reason: a.reason.clone(),
+        }
+        match worker_http(call) {
+            .Ok(r) => {
+                if r.status >= 200 && r.status < 300 {
+                    DeliveryCount.delivery_ok()
+                } else {
+                    DeliveryCount.delivery_failed()
+                    std.sys.Stdio.eprintln("action failed")
+                }
+            },
+            .Err(_) => {
+                DeliveryCount.delivery_failed()
+                std.sys.Stdio.eprintln("action failed")
+            },
+        }
+    }
+}
+
+priv fn deliver_deferred(token: str, job: Delivery) needs { WorkerLimits, DeliveryCount, http.Client, std.sys.Clock, std.sys.Stdio } {
+    let deadline = if job.post_expires != 0u64 { job.post_expires } else { job.expires }
+    let now = std.sys.Clock.now()
+    if deadline != 0u64 && now >= deadline {
+        DeliveryCount.expired_job()
+        if job.edit.len() > 0u64 { deliver_edit(token, job.edit, message_data_text("Queue timeout. No action taken.")) }
+        return
+    }
+    let .Some(plan) = job.deferred_plan else { return }
+    let result_job = job.clone()
+    result_job.deferred_plan = .None
+    result_job.edit_original = plan.edit_original.clone()
+    result_job.delete_original = plan.delete_original
+    result_job.followups = plan.followups.clone()
+    result_job.actions = plan.actions.clone()
+    deliver_post(token, result_job)
+    if result_job.actions.len() > 0u64 { deliver_actions(token, result_job.actions) }
+}
+
 priv fn work(token: str, job: Delivery) needs { WorkerLimits, DeliveryCount, http.Client, std.sys.Clock, std.sys.Stdio } {
+    if job.deferred_plan is .Some(_) {
+        deliver_deferred(token, job)
+        return
+    }
     if job.post {
         let deadline = if job.post_expires != 0u64 { job.post_expires } else { job.expires }
         if deadline != 0u64 && std.sys.Clock.now() >= deadline {
@@ -118,6 +171,15 @@ priv fn work(token: str, job: Delivery) needs { WorkerLimits, DeliveryCount, htt
             return
         }
         deliver_post(token, job)
+        if job.actions.len() > 0u64 { deliver_actions(token, job.actions) }
+        return
+    }
+    if job.edit.len() == 0u64 && job.actions.len() > 0u64 {
+        if job.expires != 0u64 && std.sys.Clock.now() >= job.expires {
+            DeliveryCount.expired_job()
+            return
+        }
+        deliver_actions(token, job.actions)
         return
     }
     if job.edit.len() == 0 && job.expires != 0 && std.sys.Clock.now() >= job.expires {
@@ -136,6 +198,7 @@ priv fn work(token: str, job: Delivery) needs { WorkerLimits, DeliveryCount, htt
             }
         }
         deliver_edit(token,job.edit,result)
+        if job.actions.len() > 0u64 { deliver_actions(token, job.actions) }
     } else {
         let .Ok(r) = post_json(token,job.path,job.body) else {
             DeliveryCount.delivery_failed()
@@ -147,6 +210,7 @@ priv fn work(token: str, job: Delivery) needs { WorkerLimits, DeliveryCount, htt
             std.sys.Stdio.eprintln("send HTTP ${r.status}")
         } else {
             DeliveryCount.delivery_ok()
+            if job.actions.len() > 0u64 { deliver_actions(token, job.actions) }
         }
     }
 }
@@ -158,11 +222,31 @@ priv fn callbacks(token: str, urgent: std.sync.Channel<Delivery>, jobs: std.sync
     }
 }
 
-priv fn deliveries(token: str, jobs: std.sync.Channel<Delivery>) needs { WorkerLimits, DeliveryCount, http.Client, std.sys.Clock, std.sys.Stdio } {
+priv fn deliveries_controlled(token: str, jobs: std.sync.Channel<Delivery>, control: RunControl) needs { WorkerLimits, DeliveryCount, http.Client, std.sys.Clock, std.sys.Stdio } {
     while true {
-        let job = try { jobs.recv()? } catch { std.sync.ChannelClosed {} => break }
-        work(token,job)
+        if control.is_stopping() {
+            DeliveryCount.unfinished_jobs(jobs.len())
+            break
+        }
+        match jobs.recv_timeout(50_000_000u64) {
+            .Ok(job) => work(token,job),
+            .Err(std.sync.RecvTimeoutError.Timeout) => {
+                if control.is_stopping() {
+                    DeliveryCount.unfinished_jobs(jobs.len())
+                    break
+                }
+            },
+            .Err(std.sync.RecvTimeoutError.Closed) => {
+                if control.is_stopping() { DeliveryCount.unfinished_jobs(jobs.len()) }
+                break
+            },
+        }
     }
+}
+
+priv fn deliveries(token: str, jobs: std.sync.Channel<Delivery>) needs { WorkerLimits, DeliveryCount, http.Client, std.sys.Clock, std.sys.Stdio } {
+    let control = RunControl.new()
+    deliveries_controlled(token,jobs,control)
 }
 
 pub fn Client.run(bot: Client, token: str, seconds: u64) -> Result<str,str> needs {
@@ -192,28 +276,57 @@ pub fn Client.run_report(bot: Client, token: str, seconds: u64, gate: std.sync.C
     std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env,
     std.sys.Stdio, http.HostLookup, http.Client, std.tasks.Tasks
 } {
+    let control = RunControl.new()
+    bot.run_report_controlled(token,seconds,gate,control)
+}
+
+/// Like [[Client.run_report]], with a cooperative stop handle. On stop the Gateway loop exits
+/// promptly, queued acknowledgements drain, and the delivery worker stops after its current
+/// job; remaining jobs are reported in `delivery.unfinished_jobs`.
+pub fn Client.run_report_controlled(bot: Client, token: str, seconds: u64, gate: std.sync.Channel<StartGate>, control: RunControl) -> RunReport needs {
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env,
+    std.sys.Stdio, http.HostLookup, http.Client, std.tasks.Tasks
+} {
     if bot.shard_count == 0 || bot.shard_id >= bot.shard_count { return RunReport { invalid: true, transcript: "invalid shard configuration" } }
     if token.len() == 0 || seconds == 0 || seconds > 315_360_000 { return RunReport { invalid: true, transcript: "invalid token or duration" } }
+    if bot.shutdown_grace_ms > 60_000u64 { return RunReport { invalid: true, transcript: "shutdown grace must be at most 60000 ms" } }
     if bot.commands() is .Err(reason) { return RunReport { invalid: true, transcript: reason.clone() } }
     let urgent = std.sync.Channel.new<Delivery>(64)
     let jobs = std.sync.Channel.new<Delivery>(64)
     let report: RunReport = provide { RunLimits, RunDelivery, GatewayTransport.Live } {
         let merged = scope {
-            let sender = fork { deliveries(token,jobs) }
+            let sender = fork { deliveries_controlled(token,jobs,control) }
             let acker = fork { callbacks(token,urgent,jobs) }
-            let outcome = listen_loop(bot,token,seconds,urgent,jobs,gate)
+            let outcome = listen_loop_controlled(bot,token,seconds,urgent,jobs,gate,control)
             urgent.close()
             let acks = std.tasks.Task.join(move acker)
+            if acks.is_err() { DeliveryCount.unfinished_acks(urgent.len()) }
             jobs.close()
             let sends = std.tasks.Task.join(move sender)
+            if sends.is_err() { DeliveryCount.unfinished_jobs(jobs.len()) }
             merge_worker_failure(move outcome, WorkerStatus { acks_failed: acks.is_err(), sends_failed: sends.is_err() })
         }
         let delivery: DeliveryMetrics = DeliveryCount.snapshot()
+        let unfinished: UnfinishedWork = DeliveryCount.unfinished_snapshot()
         merged.delivery = delivery
+        merged.unfinished_jobs = unfinished.jobs
+        merged.unfinished_acks = unfinished.acks
         merged
     }
     let _ = std.sync.Channel.into_vec(move urgent)
     let _ = std.sync.Channel.into_vec(move jobs)
+    report
+}
+
+/// Run with a cooperative stop handle and a single-shard start gate.
+pub fn Client.run_controlled(bot: Client, token: str, seconds: u64, control: RunControl) -> RunReport needs {
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env,
+    std.sys.Stdio, http.HostLookup, http.Client, std.tasks.Tasks
+} {
+    let gate = std.sync.Channel.new<StartGate>(1)
+    let _ = gate.send(StartGate.new(SessionStartLimit {remaining:std.u64.MAX,max_concurrency:1}))
+    let report = bot.run_report_controlled(token,seconds,gate,control)
+    let _ = std.sync.Channel.into_vec(move gate)
     report
 }
 
@@ -249,7 +362,7 @@ priv fn enqueue(bot: Client, token: str, t: str, d: std.json.Value, app: str, ur
         }
         let channel = if msg.channel.len() == 0 { e.channel.clone() } else { msg.channel.clone() }
         if valid_id(channel) && msg.data.len() > 0 {
-            if jobs.try_send(Delivery { path: "/channels/${channel}/messages", body: msg.data, expires: now + 15_000_000_000u64 }).is_err() {
+            if jobs.try_send(Delivery { path: "/channels/${channel}/messages", body: msg.data, expires: now + 15_000_000_000u64, actions: msg.actions.clone() }).is_err() {
                 DeliveryCount.queue_saturated()
                 std.sys.Stdio.eprintln("message queue full")
             }
@@ -261,12 +374,13 @@ priv fn enqueue(bot: Client, token: str, t: str, d: std.json.Value, app: str, ur
     let task = Delivery { path: "/interactions/${e.id}/${secret}/callback", expires: now + 2_800_000_000u64 }
     if custom is .Some(r) {
         if !reply_valid_for(e,r) { return }
+        task.actions = r.actions.clone()
         if r.data.len() == 0 {
             task.body = "{\"type\":${r.kind}}"
         } else {
             task.body = "{\"type\":${r.kind},\"data\":${r.data}}"
         }
-        let has_post = r.followups.len() > 0u64 || r.edit_original is .Some(_) || r.delete_original
+        let has_post = r.followups.len() > 0u64 || r.edit_original is .Some(_) || r.delete_original || r.deferred_plan is .Some(_)
         if has_post && valid_id(app) {
             task.post = true
             task.deferred = r.kind == 5u64 || r.kind == 6u64
@@ -281,6 +395,11 @@ priv fn enqueue(bot: Client, token: str, t: str, d: std.json.Value, app: str, ur
             }
             if r.followups.len() > 0u64 {
                 task.followups = r.followups.clone()
+                task.followup_path = "/webhooks/${app}/${secret}"
+            }
+            if r.deferred_plan is .Some(plan) {
+                task.deferred_plan = .Some(plan.clone())
+                task.edit = "/webhooks/${app}/${secret}/messages/@original"
                 task.followup_path = "/webhooks/${app}/${secret}"
             }
         }

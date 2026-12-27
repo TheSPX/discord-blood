@@ -1,0 +1,158 @@
+/// Structured, credential-safe logging and identifier-free diagnostics.
+namespace bdiscord;
+
+@derive(Copy, std.Eq, std.Show)
+pub enum LogLevel { Off, Error, Warn, Info, Debug, Trace }
+
+pub fn LogLevel.rank(l: LogLevel) -> u64 {
+    match l {
+        LogLevel.Off => 0u64,
+        LogLevel.Error => 1u64,
+        LogLevel.Warn => 2u64,
+        LogLevel.Info => 3u64,
+        LogLevel.Debug => 4u64,
+        LogLevel.Trace => 5u64,
+    }
+}
+
+pub fn LogLevel.name(l: LogLevel) -> str {
+    match l {
+        LogLevel.Off => "off",
+        LogLevel.Error => "error",
+        LogLevel.Warn => "warn",
+        LogLevel.Info => "info",
+        LogLevel.Debug => "debug",
+        LogLevel.Trace => "trace",
+    }
+}
+
+pub fn LogLevel.allows(min: LogLevel, level: LogLevel) -> bool {
+    if min is .Off || level is .Off { return false }
+    LogLevel.rank(level) <= LogLevel.rank(min)
+}
+
+/// One structured log record. `fields` are key/value pairs; `redacted` removes values for
+/// credential-like keys before a sink sees them.
+@derive(std.Eq, std.Show)
+pub struct LogRecord {
+    pub level: LogLevel = LogLevel.Info,
+    pub target: str = "",
+    pub message: str = "",
+    pub fields: Vec<(str, str)> = [],
+    pub timestamp_ms: u64 = 0u64,
+}
+
+priv fn secret_key(key: str) -> bool {
+    let k = std.text.lower(key)
+    k.contains("token") || k.contains("secret") || k.contains("authorization") || k.contains("password") || k.contains("cookie") || k.contains("url") || k.contains("credential")
+}
+
+pub fn LogRecord.redacted(r: LogRecord) -> LogRecord {
+    let safe: Vec<(str, str)> = []
+    for i in 0..r.fields.len() {
+        let key = r.fields[i].0.clone()
+        let value = r.fields[i].1.clone()
+        if secret_key(key) { safe.push((key, "[redacted]")) } else { safe.push((key, value)) }
+    }
+    LogRecord {
+        level: r.level,
+        target: r.target.clone(),
+        message: r.message.clone(),
+        fields: safe,
+        timestamp_ms: r.timestamp_ms,
+    }
+}
+
+pub fn LogRecord.json(r: LogRecord) -> str {
+    let out: str = std.text.with_capacity(256u64)
+    out.push("{\"level\":${json_string(LogLevel.name(r.level))}")
+    out.push(",\"target\":${json_string(r.target)}")
+    out.push(",\"message\":${json_string(r.message)}")
+    out.push(",\"timestamp_ms\":${r.timestamp_ms}")
+    out.push(",\"fields\":{")
+    for i in 0..r.fields.len() {
+        if i > 0u64 { out.push(",") }
+        out.push("${json_string(r.fields[i].0)}:${json_string(r.fields[i].1)}")
+    }
+    out.push("}}")
+    out
+}
+
+/// Filtering logger with an optional sink. `log` returns whether the record was emitted.
+@derive(Copy)
+pub struct Logger {
+    pub min_level: LogLevel = LogLevel.Off,
+    pub sink: Option<fn(LogRecord)> = .None,
+}
+
+pub fn Logger.new(min_level: LogLevel) -> Logger {
+    Logger { min_level: min_level }
+}
+
+pub fn Logger.sink(mut l: Logger, handler: fn(LogRecord)) {
+    l.sink = .Some(handler)
+}
+
+pub fn Logger.log(l: Logger, record: LogRecord) -> bool {
+    if !LogLevel.allows(l.min_level, record.level) { return false }
+    let safe = record.redacted()
+    if l.sink is .Some(handler) { handler(safe) }
+    true
+}
+
+pub fn Client.on_log(mut bot: Client, handler: fn(LogRecord)) {
+    bot.log_handler = .Some(handler)
+}
+
+/// Emit one structured record when the client's configured level allows it. The record is
+/// redacted before the sink sees it; no token is ever added by the SDK.
+pub fn Client.log(bot: Client, level: LogLevel, target: str, message: str, fields: Vec<(str, str)>) -> bool {
+    if !LogLevel.allows(bot.log_level, level) { return false }
+    let record = LogRecord { level: level, target: target.clone(), message: message.clone(), fields: fields.clone() }
+    let safe = record.redacted()
+    if bot.log_handler is .Some(handler) { handler(safe) }
+    true
+}
+
+/// Static, identifier-free client summary for startup diagnostics.
+pub fn Client.describe(bot: Client) -> str {
+    let out: str = std.text.with_capacity(256u64)
+    out.push("{\"intents\":${bot.intents}")
+    out.push(",\"prefix\":${json_string(bot.prefix)}")
+    out.push(",\"shard_id\":${bot.shard_id},\"shard_count\":${bot.shard_count}")
+    out.push(",\"routes\":${bot.routes.len()},\"component_routes\":${bot.component_routes.len()}")
+    out.push(",\"modules\":${bot.module_hooks.len()},\"tasks\":${bot.task_scheduler.items.len()}")
+    out.push(",\"log_level\":${json_string(LogLevel.name(bot.log_level))}}")
+    out
+}
+
+/// Static diagnostics snapshot. Live run counters remain in `RunReport.diagnostics_json`.
+@derive(std.Eq, std.Show)
+pub struct Diagnostics {
+    pub routes: u64 = 0u64,
+    pub component_routes: u64 = 0u64,
+    pub modules: u64 = 0u64,
+    pub tasks: u64 = 0u64,
+    pub cooldowns: u64 = 0u64,
+    pub gateway: GatewayMetrics = GatewayMetrics {},
+    pub delivery: DeliveryMetrics = DeliveryMetrics {},
+    pub task_metrics: TaskMetrics = TaskMetrics {},
+}
+
+pub fn Diagnostics.json(d: Diagnostics) -> str {
+    let out: str = std.text.with_capacity(256u64)
+    out.push("{\"routes\":${d.routes},\"component_routes\":${d.component_routes},\"modules\":${d.modules},\"tasks\":${d.tasks},\"cooldowns\":${d.cooldowns}")
+    out.push(",\"gateway\":{\"connections\":${d.gateway.connections},\"ready\":${d.gateway.ready},\"acks\":${d.gateway.acks},\"resume_sent\":${d.gateway.resume_sent},\"resumed\":${d.gateway.resumed}}")
+    out.push(",\"delivery\":{\"acknowledgements_succeeded\":${d.delivery.acknowledgements_succeeded},\"acknowledgements_failed\":${d.delivery.acknowledgements_failed},\"deliveries_succeeded\":${d.delivery.deliveries_succeeded},\"deliveries_failed\":${d.delivery.deliveries_failed},\"rate_limited\":${d.delivery.rate_limited},\"queue_saturated\":${d.delivery.queue_saturated},\"expired_jobs\":${d.delivery.expired_jobs},\"duplicate_interactions\":${d.delivery.duplicate_interactions}}")
+    out.push(",\"task_metrics\":{\"due\":${d.task_metrics.due},\"enqueued\":${d.task_metrics.enqueued},\"skipped\":${d.task_metrics.skipped},\"saturated\":${d.task_metrics.saturated},\"cancelled\":${d.task_metrics.cancelled},\"finished\":${d.task_metrics.finished},\"timed_out\":${d.task_metrics.timed_out}}}")
+    out
+}
+
+pub fn Client.diagnostics(bot: Client) -> Diagnostics {
+    Diagnostics {
+        routes: bot.routes.len(),
+        component_routes: bot.component_routes.len(),
+        modules: bot.module_hooks.len(),
+        tasks: bot.task_scheduler.items.len(),
+    }
+}

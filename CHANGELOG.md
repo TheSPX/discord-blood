@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.13.0 preview candidate — Developer Experience & Reliability
+
+- **Lifecycle/config:** `ConfigIssue`, `ConfigReport`, `ClientConfig.check`, `Client.check`, `Client.try_new`, `RunControl`, `LifecycleEvent`, `Client.on_lifecycle`, `Client.run_controlled`/`run_report_controlled`/`start_controlled`, `RUN_STOPPED`, `RunReport.stopped`, `RunReport.unfinished_jobs`/`unfinished_acks`.
+- **Typed contexts/state:** `CommandContext`, `EventContext`, `CommandOptions`, `CommandError`, `CommandErrorKind`, `StateStore` (32 entries, 32-byte keys, 128-byte values; in-memory only), `Client.on_event`, `Client.command_typed`/`slash_typed`, `CommandModule.command_typed`.
+- **Modules/middleware:** `Check`, `Middleware`, `CommandPolicy`, `CommandModule.middleware`/`policy`/`on_load`/`on_unload`, `ModuleEvent`, `ModulePhase`, `ModuleHooks`, `CooldownKey`, `DispatchState.cooldown_remaining`/`reset_cooldown`/`clear_cooldowns`.
+- **Components/deferred plans:** `ComponentRoute`, `ComponentContext`, `CommandModule.component_route`, `Client.component_route`, `DeferredPlan`, `Reply.defer_plan`/`defer_update_plan`; server-side ownership/permission/check enforcement; bounded acknowledgement-first plans.
+- **Scheduled tasks:** `TaskSpec`, `TaskScheduler`, `TaskTick`, `TaskMetrics`, `TaskInfo`, `Client.task`/`cancel_task`/`tasks`; bounded declarative REST actions, non-blocking tick, drift/catch-up/timeout/saturation/cancellation metrics.
+- **Logging/diagnostics:** `LogLevel`, `LogRecord`, `Logger`, `Client.on_log`/`log`/`describe`/`diagnostics`, `Diagnostics`; credential-like field redaction; caller-provided message text is not auto-sanitized.
+- **Docs/examples:** installation, quickstart, API, migration, compatibility, performance, testing, live verification checklist, release notes and `examples/dx-tour`.
+- **Verification:** 492/492 native tests (441 v0.12.1 baseline preserved + 51 new), 35 benchmarks, check ok, lint 0 findings, CLI/showcase builds, fresh consumer and examples verified.
+- **Live verification (Windows x86-64, Blood 0.0.24):** 60-minute soak `connections=1 ready=1 acks=87 interrupted=false resume_sent=0 resumed=0 close=close_requested completion=stopped`; delivery `ack_ok=10 ack_fail=0 delivery_ok=64 delivery_fail=0 rate_limited=0 queue_saturated=0 expired=0 duplicates=0 unfinished_jobs=0 unfinished_acks=0`; tasks `due=60 enqueued=60 skipped=0 saturated=0 cancelled=1 finished=0 timed_out=0`; RSS 120 samples, first 11.80 MiB, max 12.27 MiB, final 11.00 MiB, 10?60 min -1.25 MiB; controlled RESUME `connections=2 ready=1 acks=6 interrupted=true resume_sent=1 resumed=1 recovery_acks=4 close=close_requested completion=completed` PASS. **Latency shortfall:** callback request-start p95 was 718 ms versus the original 500 ms target (218 ms over); this is interaction snowflake ? `http.Client.open` start, not Discord-confirmed acknowledgement latency. `http.Client.open` duration was 399–532 ms, a separate post-start phase. No production code change or optimization rewrite was made.
+- **Known limitations:** no arbitrary background callbacks or forced termination; no live mid-run per-task cancellation; component `owner_param` binding not live-tested; structured log sink not live-tested; no live Linux networking; GitHub Actions blocked by billing; no voice/DAVE, OAuth2 command permissions, HTTP interaction signature verification or TLS/crypto audit; no reference bot or v0.14.0 work.
+# Changelog
+
 ## 0.12.1 preview candidate â€” Gateway reliability hotfix
 
 - **Confirmed v0.12.0 defect.** The published `v0.12.0-preview` redacted `GatewayTransport.Live` read timeouts to `"gateway transport error"`, while the production Gateway loop recognized timeouts by checking for `"timed out"`. Ordinary 500 ms read timeouts were therefore treated as transport failures, causing reconnect/resume loops or startup failure on live Gateway sessions.

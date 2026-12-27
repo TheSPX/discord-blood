@@ -520,27 +520,63 @@ priv fn cap_log(mut out: str) needs { std.sys.Stdio } {
 priv fn listen_loop(bot: Client, token: str, seconds: u64, urgent: std.sync.Channel<Delivery>, jobs: std.sync.Channel<Delivery>, gate: std.sync.Channel<StartGate>) -> RunReport needs {
     std.sys.Clock, std.sys.Env, WorkerLimits, DeliveryCount, std.sys.Stdio, http.Client, GatewayTransport
 } {
+    let control = RunControl.new()
+    listen_loop_controlled(bot,token,seconds,urgent,jobs,gate,control)
+}
+
+priv fn sleep_or_stop(ms: u64, control: RunControl) -> bool needs { std.sys.Clock } {
+    let remaining = ms
+    while remaining > 0u64 {
+        if control.is_stopping() { return true }
+        let slice = if remaining > 50u64 { 50u64 } else { remaining }
+        std.time.sleep(std.time.millis(slice.to_i64()))
+        remaining -= slice
+    }
+    control.is_stopping()
+}
+
+priv fn listen_loop_controlled(bot: Client, token: str, seconds: u64, urgent: std.sync.Channel<Delivery>, jobs: std.sync.Channel<Delivery>, gate: std.sync.Channel<StartGate>, control: RunControl) -> RunReport needs {
+    std.sys.Clock, std.sys.Env, WorkerLimits, DeliveryCount, std.sys.Stdio, http.Client, GatewayTransport
+} {
     let out: str = std.text.with_capacity(1024u64)
     let deadline: u64 = std.sys.Clock.now() + seconds * 1_000_000_000u64
     let stream = StreamState { collectors: bot.collectors.clone() }
     let reminders = bot.schedule.clone()
+    let tasks = bot.task_scheduler.clone()
+    let task_metrics = TaskMetrics {}
     let seen = InteractionSeen { cap: 512 }
     // Protocol state lives in GatewaySession (session.blood); this loop only does I/O.
     let machine = GatewaySession.new(bot.shard_id, bot.shard_count, bot.intents)
     let identify_after: u64 = 0
     // Set when the loop gives up because the reconnect backoff no longer fits before the deadline.
     let transport_exhausted = false
+    let stopped = false
     // How the last socket was released (CLOSE_* in session.blood).
     let metrics = GatewayMetrics {}
     let close_state = "none"
+    let _ = bot.log(LogLevel.Info, "gateway", "starting", [("shard", "${bot.shard_id}")])
+    let start_event = LifecycleEvent { phase: LifecyclePhase.Starting, shard_id: bot.shard_id, shard_count: bot.shard_count }
+    if emit_lifecycle(bot, start_event) is .Err(_) {
+        return RunReport { invalid: true, transcript: "lifecycle starting hook failed\n" }
+    }
     while !machine.stopping && std.sys.Clock.now() < deadline {
+        if control.is_stopping() {
+            stopped = true
+            machine.stopping = true
+            break
+        }
         cap_log(mut out)
         let clock = std.sys.Clock.now()
         if machine.session_id.len() == 0 && clock < identify_after {
             // The IDENTIFY cooldown does not fit before the deadline: an established session that
             // cannot reconnect within the runtime budget is transport exhaustion.
             if identify_after >= deadline { transport_exhausted = true; break }
-            std.time.sleep(std.time.millis(((identify_after - clock) / 1_000_000 + 1).to_i64()))
+            let wait_ms = (identify_after - clock) / 1_000_000 + 1u64
+            if sleep_or_stop(wait_ms, control) {
+                stopped = true
+                machine.stopping = true
+                break
+            }
         }
         let url: str = gateway_url_with_query(machine.resume_base)
         let dial: Result<u64, GatewayTransportError> = GatewayTransport.connect(url, std.sys.Clock.now())
@@ -550,7 +586,12 @@ priv fn listen_loop(bot: Client, token: str, seconds: u64, urgent: std.sync.Chan
                 out.push("gateway connect failed: $m\n")
                 cap_log(mut out)
                 if std.sys.Clock.now() + machine.backoff_ms * 1_000_000u64 < deadline {
-                    std.time.sleep(std.time.millis((machine.backoff_ms - jitter_offset(machine.backoff_ms / 4,std.sys.Clock.now())).to_i64()))
+                    let wait_ms = machine.backoff_ms - jitter_offset(machine.backoff_ms / 4,std.sys.Clock.now())
+                    if sleep_or_stop(wait_ms, control) {
+                        stopped = true
+                        machine.stopping = true
+                        break
+                    }
                 } else { transport_exhausted = true; break }
                 machine.backoff_ms = next_backoff(machine.backoff_ms)
                 continue
@@ -563,6 +604,12 @@ priv fn listen_loop(bot: Client, token: str, seconds: u64, urgent: std.sync.Chan
         // socket so the session stays resumable (Discord invalidates sessions closed 1000/1001).
         let disc = ""
         while !machine.stopping && std.sys.Clock.now() < deadline {
+            if control.is_stopping() {
+                stopped = true
+                machine.stopping = true
+                disc = "graceful"
+                break
+            }
             cap_log(mut out)
             let now: u64 = std.sys.Clock.now()
             // Idle sweep: expired collectors release their retained data even without new events.
@@ -581,6 +628,10 @@ priv fn listen_loop(bot: Client, token: str, seconds: u64, urgent: std.sync.Chan
                 if hb_err is .Some(m) { out.push("heartbeat failed: $m\n"); disc = "transport"; break }
             }
             if online && bot.shard_id == 0 && reminders.items.len() > 0 { let _ = reminders.tick(now,jobs) }
+            if online && bot.shard_id == 0 && tasks.items.len() > 0 {
+                let tick = tasks.tick(now, jobs)
+                task_metrics = task_metrics.record(tick)
+            }
             let dl: u64 = std.sys.Clock.now() + 500_000_000u64
             let ev: Result<Option<GatewayEvent>, GatewayTransportError> = try {
                 .Ok(GatewayTransport.next_event(conn, dl)?)
@@ -627,9 +678,20 @@ priv fn listen_loop(bot: Client, token: str, seconds: u64, urgent: std.sync.Chan
                             // Initial READY keeps configured collectors; a replacement session cancels them.
                             if stream.session_ready() { stream.cancel_all() }
                             out.push("${machine.reason}\n")
+                            let _ = bot.log(LogLevel.Info, "gateway", "ready", [("shard", "${bot.shard_id}")])
+                            let ready_event = LifecycleEvent { phase: LifecyclePhase.Ready, shard_id: bot.shard_id, shard_count: bot.shard_count }
+                            if emit_lifecycle(bot, ready_event) is .Err(_) {
+                                out.push("lifecycle ready hook failed\n")
+                                machine.fatal = true
+                                machine.stopping = true
+                                disc = "fatal"
+                                break
+                            }
                         } else if machine.dispatch_t == "RESUMED" {
                             online = true
                             out.push("${machine.reason}\n")
+                            let resumed_event = LifecycleEvent { phase: LifecyclePhase.Resumed, shard_id: bot.shard_id, shard_count: bot.shard_count, resumed: true }
+                            if emit_lifecycle(bot, resumed_event) is .Err(_) { out.push("lifecycle resumed hook failed\n") }
                         }
                         let .Some(d) = json_field(root, "d") else { continue }
                         enqueue(bot, token, machine.dispatch_t, d, machine.app_id, urgent, jobs, mut seen, mut stream)
@@ -694,16 +756,35 @@ priv fn listen_loop(bot: Client, token: str, seconds: u64, urgent: std.sync.Chan
             out.push("gateway reconnecting within ${machine.backoff_ms} ms\n")
             cap_log(mut out)
             if std.sys.Clock.now() + machine.backoff_ms * 1_000_000u64 < deadline {
-                std.time.sleep(std.time.millis((machine.backoff_ms - jitter_offset(machine.backoff_ms / 4,std.sys.Clock.now())).to_i64()))
+                let wait_ms = machine.backoff_ms - jitter_offset(machine.backoff_ms / 4,std.sys.Clock.now())
+                if sleep_or_stop(wait_ms, control) {
+                    stopped = true
+                    machine.stopping = true
+                    break
+                }
             } else { transport_exhausted = true; break }
             machine.backoff_ms = next_backoff(machine.backoff_ms)
         }
     }
     stream.cancel_all()
-    let signals = RunSignals { fatal: machine.fatal, established: machine.established, stopping: machine.stopping, transport_exhausted: transport_exhausted }
+    if stopped {
+        let _ = bot.log(LogLevel.Info, "gateway", "stopping", [("shard", "${bot.shard_id}")])
+        let stopping_event = LifecycleEvent { phase: LifecyclePhase.Stopping, shard_id: bot.shard_id, shard_count: bot.shard_count }
+        if emit_lifecycle(bot, stopping_event) is .Err(_) { out.push("lifecycle stopping hook failed\n") }
+    }
+    if machine.fatal {
+        let failed_event = LifecycleEvent { phase: LifecyclePhase.Failed, reason: "fatal", shard_id: bot.shard_id, shard_count: bot.shard_count }
+        if emit_lifecycle(bot, failed_event) is .Err(_) { out.push("lifecycle failed hook failed\n") }
+    }
+    if stopped {
+        let stopped_event = LifecycleEvent { phase: LifecyclePhase.Stopped, shard_id: bot.shard_id, shard_count: bot.shard_count }
+        if emit_lifecycle(bot, stopped_event) is .Err(_) { out.push("lifecycle stopped hook failed\n") }
+    }
+    let signals = RunSignals { fatal: machine.fatal, established: machine.established, stopping: machine.stopping, transport_exhausted: transport_exhausted, stopped: stopped }
     let completion = run_completion(signals)
     let report = outcome_report(signals, completion, machine.fatal_code, out)
     report.metrics = metrics
+    report.tasks = task_metrics
     report.close = close_state.clone()
     report
 }

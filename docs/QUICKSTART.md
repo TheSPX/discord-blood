@@ -1,0 +1,160 @@
+# Quickstart (0.13.0 preview candidate)
+
+This guide shows the smallest useful Discord Blood bot and the main 0.13.0 developer-experience features. Install the package first with [INSTALL.md](INSTALL.md). Blood 0.0.24 is required.
+
+## 1. Minimal bot
+
+```blood
+namespace mybot;
+
+priv fn ping(e: bdiscord.Event) -> bdiscord.Reply {
+    bdiscord.reply("Pong!")
+}
+
+pub fn main() -> u8 {
+    provide {
+        std.sys.SystemFs, std.sys.Env.Snapshot, std.sys.SystemStdio,
+        std.sys.Clock.Live, std.sys.Net.Live, std.sys.Dns.Live,
+        std.sys.Poll.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, http.DnsLookup,
+        http.ClientFetch(http.ClientFetchConfig.default()), std.tasks.Tasks = std.tasks.PoolTasks,
+    } {
+        let client = bdiscord.Client.new(bdiscord.ClientConfig.default())
+        client.command("ping", "Reply with Pong", ping)
+        client.start(86_400, false)
+    }
+}
+```
+
+`ClientConfig.default()` requests only the `GUILDS` intent. `ClientConfig.guild_bot()` adds guild messages and the privileged message-content intent.
+
+## 2. Validate configuration and register a typed command
+
+```blood
+let config = bdiscord.ClientConfig { log_level: bdiscord.LogLevel.Info }
+let report = bdiscord.ClientConfig.check(config)
+if !report.ok() {
+    std.sys.Stdio.eprintln(report.first())
+    return 2u8
+}
+let bot = bdiscord.Client.new(config)
+```
+
+Typed handlers receive `CommandContext` and the bounded `StateStore` explicitly:
+
+```blood
+priv fn echo(ctx: bdiscord.CommandContext, state: bdiscord.StateStore) -> Result<bdiscord.Reply, bdiscord.CommandError> {
+    let name = ctx.options.text("name")?
+    let count = state.increment("echo:${name}", ctx.now_ms, 1u64, 0u64) ?? 0u64
+    .Ok(bdiscord.reply("hello ${name} ${count}"))
+}
+
+let spec = bdiscord.SlashBuilder.new("echo", "Echo a name")
+spec.text_option("name", "Name", true, 64u64)
+let _ = bot.slash_typed(spec, echo)
+```
+
+`CommandOptions` provides `text`, `optional_text`, `integer`, `number`, `boolean`, `user`, `channel`, `role`, `attachment`, `focused`, `has` and `raw`. Validation failures return `CommandError` with a field name.
+
+## 3. Middleware, checks and cooldowns
+
+```blood
+priv fn count_middleware(ctx: bdiscord.CommandContext, state: bdiscord.StateStore) -> Result<(), bdiscord.CommandError> {
+    let _ = state.increment("middleware", ctx.now_ms, 1u64, 0u64)
+    .Ok(())
+}
+
+let module = bdiscord.CommandModule.new("tools")
+let _ = module.middleware(bdiscord.Middleware { name: "count", run: count_middleware })
+let _ = module.command_typed(spec, bdiscord.Cooldown { ms: 1000u64, scope: "user" }, echo)
+let _ = bot.mount(module)
+```
+
+Route policy:
+
+```blood
+let policy = bdiscord.CommandPolicy {
+    cooldown: bdiscord.Cooldown { ms: 1000u64, scope: "user" },
+    checks: [
+        bdiscord.Check.permission_all(bdiscord.PERM_MANAGE_CHANNELS),
+        bdiscord.Check.guild_only(),
+    ],
+    middleware: [bdiscord.Middleware { name: "count", run: count_middleware }],
+}
+let _ = module.policy("echo", policy)
+```
+
+Order is permission → policy checks → module guards → module middleware → route middleware → cooldown → handler. Rejected checks/middleware do not consume a cooldown. Cooldowns can be inspected with `DispatchState.cooldown_remaining`, `reset_cooldown` and `clear_cooldowns` using a `CooldownKey`.
+
+## 4. Parameterized component routes
+
+```blood
+priv fn component(ctx: bdiscord.ComponentContext, state: bdiscord.StateStore) -> Result<bdiscord.Reply, bdiscord.CommandError> {
+    let id = ctx.required_param("id")?
+    .Ok(bdiscord.reply("component ${id} owner ${ctx.owner_matches()}"))
+}
+
+let route = bdiscord.ComponentRoute.new("button", "tour:{owner}:{id}", component)
+route.owner_param("owner")
+route.require_permission(bdiscord.PERM_MANAGE_CHANNELS)
+route.check(bdiscord.Check.guild_only())
+let _ = bot.component_route(route)
+```
+
+Patterns are colon-delimited; `{name}` captures one segment and a final `*` captures the remainder. Ownership, permission masks and checks are enforced server-side before the handler runs. Custom-id parameters are routing data only; handlers must still verify resource ownership through their own server-side lookups.
+
+## 5. Acknowledgement-first deferred plans
+
+Blood 0.0.24 function pointers cannot cross the bounded worker queues, so deferred work is a bounded `DeferredPlan` rather than an arbitrary callback:
+
+```blood
+priv fn slow(ctx: bdiscord.CommandContext, state: bdiscord.StateStore) -> Result<bdiscord.Reply, bdiscord.CommandError> {
+    let plan = bdiscord.DeferredPlan.new()
+    plan.edit("Done")
+    plan.action("POST", "/channels/2/messages", "{\"content\":\"follow-up\"}")
+    .Ok(bdiscord.Reply.defer_plan(plan))
+}
+```
+
+The worker sends the callback first and applies the plan only after a successful acknowledgement. It never sends a second acknowledgement and never receives the interaction token. Plans are bounded to 8 REST actions and 25 follow-ups.
+
+## 6. Declarative scheduled tasks
+
+```blood
+let task = bdiscord.TaskSpec.new("heartbeat", 60_000u64)
+task.action("GET", "/gateway/bot", "")
+task.timeout(10_000u64)
+let _ = bot.task(task)
+```
+
+Tasks are bounded to 32 per client and 8 REST actions per task. `TaskScheduler.tick` is non-blocking and only uses `try_send` into the bounded delivery queue, so Gateway heartbeats and urgent acknowledgements are not blocked. Missed intervals are skipped by default; `catch_up` advances from the old deadline one occurrence per tick. `Client.cancel_task(name)` marks a task cancelled for the next tick; `RunControl` stops scheduling at shutdown. Cancellation is cooperative; forced termination is not supported.
+
+## 7. Structured logging and diagnostics
+
+```blood
+let record = bdiscord.LogRecord {
+    level: bdiscord.LogLevel.Info,
+    target: "app",
+    message: "started",
+    fields: [("token", "secret-token"), ("safe", "ok")],
+}
+std.sys.Stdio.eprintln(record.redacted().json())
+```
+
+`LogRecord.redacted()` replaces values for credential-like field keys (`token`, `secret`, `authorization`, `password`, `cookie`, `url`, `credential`). **Caller-provided message text is not automatically sanitized**; keep secrets out of `message`. `Client.log` uses the configured `log_level` and sink; default is `Off`. `Client.describe()` and `Client.diagnostics()` are identifier-free static summaries; live run counters are in `RunReport.diagnostics_json`.
+
+## 8. Graceful stop
+
+```blood
+let control = bdiscord.RunControl.new()
+let report = bot.run_controlled(token, 86_400u64, control)
+```
+
+`RunControl.stop()` is cooperative: the Gateway loop exits between socket operations, urgent acknowledgements drain, and the delivery worker stops after its current job. Remaining jobs are reported in `RunReport.unfinished_jobs`; `shutdown_grace_ms` is validated but is not a hard preemption deadline.
+
+## Limits to know
+
+- `StateStore`: 32 entries, 32-byte keys, 128-byte values; in-memory only; durable persistence is application-owned.
+- `DispatchState` uses a bounded try-lock; contended dispatch returns `Busy. Try again shortly.` instead of deadlocking. Slow handlers should use `Reply.defer_plan`.
+- No arbitrary background callbacks or forced task termination.
+- No voice/DAVE, OAuth2 command permissions, HTTP interaction signature verification, or TLS/crypto audit.
+- Live verification is a separate, explicitly authorized step; see [LIVE-VERIFICATION.md](LIVE-VERIFICATION.md).

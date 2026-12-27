@@ -1,0 +1,262 @@
+namespace bdiscord;
+
+priv fn mw_mark_a(ctx: CommandContext, state: StateStore) -> Result<(), CommandError> {
+    let _ = state.increment("mw_a", ctx.now_ms, 1u64, 0u64)
+    .Ok(())
+}
+
+priv fn mw_mark_b(ctx: CommandContext, state: StateStore) -> Result<(), CommandError> {
+    let _ = state.increment("mw_b", ctx.now_ms, 1u64, 0u64)
+    .Ok(())
+}
+
+priv fn mw_block(ctx: CommandContext, state: StateStore) -> Result<(), CommandError> {
+    if ctx.event.text == "block" { return .Err(CommandError.guard("Blocked by middleware.")) }
+    .Ok(())
+}
+
+priv fn mw_handler(ctx: CommandContext, state: StateStore) -> Result<Reply, CommandError> {
+    let a = state.get("mw_a", ctx.now_ms) ?? "0"
+    let b = state.get("mw_b", ctx.now_ms) ?? "0"
+    .Ok(reply("mw ${a} ${b}"))
+}
+
+priv fn mw_ok_handler(ctx: CommandContext, state: StateStore) -> Result<Reply, CommandError> {
+    .Ok(reply("ok"))
+}
+
+priv fn check_custom(e: Event) -> bool { e.text == "allowed" }
+
+priv fn module_load_ok(e: ModuleEvent) -> Result<(), str> {
+    if e.phase is .Load { return .Ok(()) }
+    .Err("wrong phase")
+}
+
+priv fn module_unload_ok(e: ModuleEvent) -> Result<(), str> {
+    if e.phase is .Unload { return .Ok(()) }
+    .Err("wrong phase")
+}
+
+priv fn module_load_fail(e: ModuleEvent) -> Result<(), str> {
+    let _ = e
+    .Err("load refused")
+}
+
+priv fn module_unload_fail(e: ModuleEvent) -> Result<(), str> {
+    let _ = e
+    .Err("unload refused")
+}
+
+priv fn component_echo(ctx: ComponentContext, state: StateStore) -> Result<Reply, CommandError> {
+    let id = ctx.required_param("ticket_id")?
+    .Ok(reply("ticket ${id} owner ${ctx.owner_matches()}"))
+}
+
+priv fn component_exact_event(e: Event) -> Reply {
+    let _ = e
+    reply("exact")
+}
+
+priv fn component_wild(ctx: ComponentContext, state: StateStore) -> Result<Reply, CommandError> {
+    let rest = ctx.required_param("*")?
+    .Ok(reply("wild ${rest}"))
+}
+
+priv fn deferred_handler(ctx: CommandContext, state: StateStore) -> Result<Reply, CommandError> {
+    let plan = DeferredPlan.new()
+    plan.edit("done")
+    plan.action("POST", "/channels/2/messages", "{}")
+    .Ok(Reply.defer_plan(plan))
+}
+
+priv fn deferred_many(ctx: CommandContext, state: StateStore) -> Result<Reply, CommandError> {
+    let plan = DeferredPlan.new()
+    for i in 0..9u64 { plan.action("GET", "/channels/2", "") }
+    .Ok(Reply.defer_plan(plan))
+}
+
+test "middleware runs in order and short-circuits without consuming cooldown" {
+    let bot = Client {}
+    let m = CommandModule.new("mw")
+    assert m.middleware(Middleware { name:"a", run:mw_mark_a }).is_ok()
+    assert m.middleware(Middleware { name:"b", run:mw_mark_b }).is_ok()
+    assert m.middleware(Middleware { name:"block", run:mw_block }).is_ok()
+    assert m.command_typed(SlashBuilder.new("run","Run"), Cooldown { ms:1000u64, scope:"user" }, mw_handler).is_ok()
+    assert bot.mount(m).is_ok()
+    let state = DispatchState.new()
+    let blocked = Event { kind:"slash", name:"run", user_id:"2", guild:"7", text:"block" }
+    let .Some(blocked_reply) = bot.dispatch_at(mut state, blocked, 0u64) else { assert false; return }
+    assert blocked_reply.data.contains("Blocked by middleware.")
+    let ok = Event { kind:"slash", name:"run", user_id:"2", guild:"7", text:"ok" }
+    let .Some(first) = bot.dispatch_at(mut state, ok, 10u64) else { assert false; return }
+    assert first.data.contains("mw 2 2")
+    let .Some(second) = bot.dispatch_at(mut state, ok, 20u64) else { assert false; return }
+    assert second.data.contains("Try again in 990 ms.")
+}
+
+test "policy checks enforce permission, guild and custom checks before middleware" {
+    let bot = Client {}
+    let m = CommandModule.new("checks")
+    assert m.command_typed(SlashBuilder.new("secure","Secure"), Cooldown { ms:1000u64, scope:"user" }, mw_ok_handler).is_ok()
+    let policy = CommandPolicy {
+        cooldown: Cooldown { ms:1000u64, scope:"user" },
+        checks: [
+            Check.permission_all(PERM_MANAGE_CHANNELS),
+            Check.guild_only(),
+            Check.custom(check_custom),
+        ],
+        middleware: [Middleware { name:"mark", run:mw_mark_a }],
+    }
+    assert m.policy("secure", policy).is_ok()
+    assert bot.mount(m).is_ok()
+    let state = DispatchState.new()
+    let no_perm = Event { kind:"slash", name:"secure", user_id:"2", guild:"7", text:"allowed" }
+    let .Some(r1) = bot.dispatch_at(mut state, no_perm, 0u64) else { assert false; return }
+    assert r1.data.contains("unavailable")
+    let wrong_text = Event { kind:"slash", name:"secure", user_id:"2", guild:"7", text:"nope", permissions:PERM_MANAGE_CHANNELS }
+    let .Some(r2) = bot.dispatch_at(mut state, wrong_text, 1u64) else { assert false; return }
+    assert r2.data.contains("unavailable")
+    let dm = Event { kind:"slash", name:"secure", user_id:"2", guild:"", text:"allowed", permissions:PERM_MANAGE_CHANNELS }
+    let .Some(r3) = bot.dispatch_at(mut state, dm, 2u64) else { assert false; return }
+    assert r3.data.contains("unavailable")
+    let ok = Event { kind:"slash", name:"secure", user_id:"2", guild:"7", text:"allowed", permissions:PERM_MANAGE_CHANNELS }
+    let .Some(r4) = bot.dispatch_at(mut state, ok, 3u64) else { assert false; return }
+    assert r4.data.contains("ok")
+    assert state.state.get("mw_a", 3u64) == .Some("1")
+    assert Check.permission_any(PERM_MANAGE_CHANNELS | PERM_MANAGE_MESSAGES).evaluate(Event { permissions: PERM_MANAGE_MESSAGES })
+    assert Check.permission_any(PERM_MANAGE_CHANNELS).evaluate(Event { permissions: PERM_ADMINISTRATOR })
+    assert !Check.permission_any(PERM_MANAGE_CHANNELS).evaluate(Event { permissions: PERM_MANAGE_MESSAGES })
+}
+
+test "module lifecycle hooks gate mount, unmount and replacement" {
+    let bot = Client {}
+    let bad = CommandModule.new("bad")
+    bad.on_load(module_load_fail)
+    assert bad.command_typed(SlashBuilder.new("x","X"), Cooldown {}, mw_ok_handler).is_ok()
+    assert bot.mount(bad).is_err() && bot.routes.len() == 0u64
+
+    let good = CommandModule.new("good")
+    good.on_load(module_load_ok)
+    good.on_unload(module_unload_ok)
+    assert good.command_typed(SlashBuilder.new("x","X"), Cooldown {}, mw_ok_handler).is_ok()
+    assert bot.mount(good).is_ok() && bot.routes.len() == 1u64
+    assert bot.unmount("good") && bot.routes.len() == 0u64
+
+    let sticky = CommandModule.new("sticky")
+    sticky.on_unload(module_unload_fail)
+    assert sticky.command_typed(SlashBuilder.new("x","X"), Cooldown {}, mw_ok_handler).is_ok()
+    assert bot.mount(sticky).is_ok()
+    assert !bot.unmount("sticky") && bot.routes.len() == 1u64
+
+    let old = CommandModule.new("desk")
+    old.on_load(module_load_ok)
+    old.on_unload(module_unload_ok)
+    assert old.command_typed(SlashBuilder.new("before","Before"), Cooldown {}, mw_ok_handler).is_ok()
+    assert bot.mount(old).is_ok()
+    let replacement = CommandModule.new("desk")
+    replacement.on_load(module_load_fail)
+    assert replacement.command_typed(SlashBuilder.new("after","After"), Cooldown {}, mw_ok_handler).is_ok()
+    assert bot.replace_module(replacement).is_err()
+    assert bot.routes.len() == 2u64
+    let has_before = for r in bot.routes.view_of() { if r.key == "before" { break true } } else { false }
+    assert has_before
+}
+
+test "cooldown introspection and reset manage active slots" {
+    let bot = Client {}
+    let m = CommandModule.new("cool")
+    assert m.command_typed(SlashBuilder.new("run","Run"), Cooldown { ms:1000u64, scope:"user" }, mw_ok_handler).is_ok()
+    assert bot.mount(m).is_ok()
+    let state = DispatchState.new()
+    let e = Event { kind:"slash", name:"run", user_id:"2", guild:"7" }
+    let .Some(_) = bot.dispatch_at(mut state, e, 0u64) else { assert false; return }
+    let key = CooldownKey { command:"run", scope:"user", guild:"7", actor:"2" }
+    assert state.cooldown_remaining(key, 100u64) == 900u64
+    assert state.reset_cooldown(key)
+    assert state.cooldown_remaining(key, 100u64) == 0u64
+    let .Some(_) = bot.dispatch_at(mut state, e, 100u64) else { assert false; return }
+    assert state.clear_cooldowns() == 1u64
+    assert state.cooldown_remaining(key, 100u64) == 0u64
+}
+
+test "contended dispatch returns busy instead of deadlocking" {
+    let bot = Client {}
+    bot.command_typed("echo", "Echo", mw_ok_handler)
+    let state = DispatchState.new()
+    assert dispatch_try_lock(state)
+    let .Some(busy) = bot.dispatch_at(mut state, Event { kind:"slash", name:"echo", user_id:"2", guild:"7" }, 0u64) else { assert false; return }
+    assert busy.data.contains("Busy")
+    dispatch_unlock(state)
+    let .Some(ok) = bot.dispatch_at(mut state, Event { kind:"slash", name:"echo", user_id:"2", guild:"7" }, 1u64) else { assert false; return }
+    assert ok.data.contains("ok")
+}
+
+test "component routes decode params and enforce owner, permission and checks" {
+    let bot = Client {}
+    let route = ComponentRoute.new("button", "ticket:close:{owner}:{ticket_id}", component_echo)
+    route.owner_param("owner")
+    route.require_permission(PERM_MANAGE_CHANNELS)
+    route.check(Check.guild_only())
+    assert bot.component_route(route).is_ok()
+    let state = DispatchState.new()
+    let ok = Event { kind:"button", name:"ticket:close:6:42", user_id:"6", guild:"7", permissions:PERM_MANAGE_CHANNELS }
+    let .Some(r1) = bot.dispatch_at(mut state, ok, 0u64) else { assert false; return }
+    assert r1.data.contains("ticket 42 owner true")
+    let wrong_owner = Event { kind:"button", name:"ticket:close:6:42", user_id:"8", guild:"7", permissions:PERM_MANAGE_CHANNELS }
+    let .Some(r2) = bot.dispatch_at(mut state, wrong_owner, 1u64) else { assert false; return }
+    assert r2.data.contains("belongs to someone else")
+    let no_perm = Event { kind:"button", name:"ticket:close:6:42", user_id:"6", guild:"7" }
+    let .Some(r3) = bot.dispatch_at(mut state, no_perm, 2u64) else { assert false; return }
+    assert r3.data.contains("Missing permission")
+    let dm = Event { kind:"button", name:"ticket:close:6:42", user_id:"6", guild:"", permissions:PERM_MANAGE_CHANNELS }
+    let .Some(r4) = bot.dispatch_at(mut state, dm, 3u64) else { assert false; return }
+    assert r4.data.contains("unavailable")
+    let bad = ComponentRoute.new("button", "ticket:{ticket_id}", component_echo)
+    bad.owner_param("missing")
+    assert bot.component_route(bad).is_err()
+    let duplicate = ComponentRoute.new("button", "ticket:close:{owner}:{ticket_id}", component_echo)
+    assert bot.component_route(duplicate).is_err()
+}
+
+test "exact component routes win and wildcard captures the remainder" {
+    let bot = Client {}
+    bot.on("button", "ticket:close:6:42", component_exact_event)
+    let route = ComponentRoute.new("button", "ticket:close:{owner}:{ticket_id}", component_echo)
+    assert bot.component_route(route).is_ok()
+    let wild = ComponentRoute.new("button", "ticket:*", component_wild)
+    assert bot.component_route(wild).is_ok()
+    let state = DispatchState.new()
+    let exact = Event { kind:"button", name:"ticket:close:6:42", user_id:"6", guild:"7" }
+    let .Some(r1) = bot.dispatch_at(mut state, exact, 0u64) else { assert false; return }
+    assert r1.data.contains("exact")
+    let param = Event { kind:"button", name:"ticket:close:6:99", user_id:"6", guild:"7" }
+    let .Some(r2) = bot.dispatch_at(mut state, param, 1u64) else { assert false; return }
+    assert r2.data.contains("ticket 99 owner true")
+    let wildcard = Event { kind:"button", name:"ticket:abc:def", user_id:"6", guild:"7" }
+    let .Some(r3) = bot.dispatch_at(mut state, wildcard, 2u64) else { assert false; return }
+    assert r3.data.contains("wild abc:def")
+}
+
+test "module component routes mount and unmount with ownership" {
+    let bot = Client {}
+    let m = CommandModule.new("tickets")
+    assert m.component_route(ComponentRoute.new("button", "ticket:{ticket_id}", component_echo)).is_ok()
+    assert bot.mount(m).is_ok()
+    let state = DispatchState.new()
+    let e = Event { kind:"button", name:"ticket:42", user_id:"6", guild:"7" }
+    let .Some(r) = bot.dispatch_at(mut state, e, 0u64) else { assert false; return }
+    assert r.data.contains("ticket 42")
+    assert bot.unmount("tickets")
+    assert bot.dispatch_at(mut state, e, 1u64) is .None
+}
+
+test "deferred plans are validated and bounded" {
+    let bot = Client {}
+    bot.command_typed("defer", "Defer", deferred_handler)
+    bot.command_typed("many", "Many", deferred_many)
+    let state = DispatchState.new()
+    let .Some(ok) = bot.dispatch_at(mut state, Event { kind:"slash", name:"defer", user_id:"2", guild:"7" }, 0u64) else { assert false; return }
+    assert ok.kind == 5u64 && ok.deferred_plan is .Some(_)
+    let .Some(bad) = bot.dispatch_at(mut state, Event { kind:"slash", name:"many", user_id:"2", guild:"7" }, 1u64) else { assert false; return }
+    assert bad.deferred_plan is .None && bad.data.contains("unavailable")
+}

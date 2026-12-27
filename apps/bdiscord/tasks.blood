@@ -1,0 +1,242 @@
+/// Bounded, declarative scheduled tasks. Blood 0.0.24 function pointers are not `Shareable`
+/// or `Portable`, so scheduled work is a bounded list of REST actions executed by the existing
+/// delivery worker rather than an arbitrary background callback.
+namespace bdiscord;
+
+/// One scheduled task. `interval_ms == 0` means one-shot. `timeout_ms` bounds both how late a
+/// due occurrence may start and how long its queued action may wait.
+@derive(std.Eq, std.Show)
+pub struct TaskSpec {
+    pub name: str = "",
+    pub interval_ms: u64 = 0u64,
+    pub initial_delay_ms: u64 = 0u64,
+    pub max_runs: u64 = 0u64,
+    pub catch_up: bool = false,
+    pub timeout_ms: u64 = 0u64,
+    pub actions: Vec<RestAction> = [],
+}
+
+pub fn TaskSpec.new(name: str, interval_ms: u64) -> TaskSpec {
+    TaskSpec { name: name.clone(), interval_ms: interval_ms }
+}
+
+pub fn TaskSpec.action(mut s: TaskSpec, method: str, path: str, body: str) -> TaskSpec {
+    s.actions.push(RestAction { method: method.clone(), path: path.clone(), body: body.clone() })
+    s.clone()
+}
+
+pub fn TaskSpec.initial_delay(mut s: TaskSpec, ms: u64) -> TaskSpec {
+    s.initial_delay_ms = ms
+    s.clone()
+}
+
+pub fn TaskSpec.max_runs(mut s: TaskSpec, n: u64) -> TaskSpec {
+    s.max_runs = n
+    s.clone()
+}
+
+pub fn TaskSpec.catch_up(mut s: TaskSpec, on: bool) -> TaskSpec {
+    s.catch_up = on
+    s.clone()
+}
+
+pub fn TaskSpec.timeout(mut s: TaskSpec, ms: u64) -> TaskSpec {
+    s.timeout_ms = ms
+    s.clone()
+}
+
+pub fn task_spec_valid(s: TaskSpec) -> bool {
+    if !valid_key(s.name) { return false }
+    if s.interval_ms != 0u64 && s.interval_ms < 1_000u64 { return false }
+    if s.initial_delay_ms > 86_400_000u64 { return false }
+    if s.max_runs > 1_000_000u64 { return false }
+    if s.timeout_ms > 60_000u64 { return false }
+    if s.actions.len() == 0u64 || s.actions.len() > MAX_REST_ACTIONS { return false }
+    for a in s.actions.view_of() { if !rest_action_valid(a) { return false } }
+    true
+}
+
+@derive(std.Eq, std.Show)
+pub struct TaskState {
+    pub spec: TaskSpec,
+    pub next_due_ms: u64 = 0u64,
+    pub runs: u64 = 0u64,
+    pub armed: bool = false,
+    pub cancelled: bool = false,
+    pub finished: bool = false,
+}
+
+@derive(std.Eq, std.Show)
+pub struct TaskInfo {
+    pub name: str = "",
+    pub interval_ms: u64 = 0u64,
+    pub runs: u64 = 0u64,
+    pub next_due_ms: u64 = 0u64,
+    pub cancelled: bool = false,
+    pub finished: bool = false,
+}
+
+@derive(Copy, std.Eq, std.Show)
+pub struct TaskTick {
+    pub due: u64 = 0u64,
+    pub enqueued: u64 = 0u64,
+    pub skipped: u64 = 0u64,
+    pub saturated: u64 = 0u64,
+    pub cancelled: u64 = 0u64,
+    pub finished: u64 = 0u64,
+    pub timed_out: u64 = 0u64,
+}
+
+@derive(Copy, std.Eq, std.Show)
+pub struct TaskMetrics {
+    pub due: u64 = 0u64,
+    pub enqueued: u64 = 0u64,
+    pub skipped: u64 = 0u64,
+    pub saturated: u64 = 0u64,
+    pub cancelled: u64 = 0u64,
+    pub finished: u64 = 0u64,
+    pub timed_out: u64 = 0u64,
+}
+
+pub fn TaskMetrics.record(mut m: TaskMetrics, t: TaskTick) -> TaskMetrics {
+    m.due += t.due
+    m.enqueued += t.enqueued
+    m.skipped += t.skipped
+    m.saturated += t.saturated
+    m.cancelled += t.cancelled
+    m.finished += t.finished
+    m.timed_out += t.timed_out
+    m
+}
+
+/// Bounded scheduler. It never blocks: `tick` only performs non-blocking `try_send` into the
+/// bounded delivery queue, so Gateway heartbeats and urgent acknowledgements stay responsive.
+pub struct TaskScheduler {
+    pub items: Vec<TaskState> = [],
+    pub max_tasks: u64 = 32u64,
+}
+
+pub fn TaskScheduler.new() -> TaskScheduler { TaskScheduler {} }
+
+pub fn TaskScheduler.add(mut s: TaskScheduler, spec: TaskSpec) -> bool {
+    if !task_spec_valid(spec) || s.items.len() >= s.max_tasks { return false }
+    for item in s.items.view_of() { if item.spec.name == spec.name { return false } }
+    s.items.push(TaskState { spec: spec.clone() })
+    true
+}
+
+pub fn TaskScheduler.cancel(mut s: TaskScheduler, name: str) -> bool {
+    for i in 0..s.items.len() {
+        if s.items[i].spec.name == name {
+            if s.items[i].cancelled || s.items[i].finished { return false }
+            s.items[i].cancelled = true
+            return true
+        }
+    }
+    false
+}
+
+pub fn TaskScheduler.infos(s: TaskScheduler) -> Vec<TaskInfo> {
+    let out: Vec<TaskInfo> = []
+    for i in 0..s.items.len() {
+        let item = s.items[i].clone()
+        out.push(TaskInfo {
+            name: item.spec.name.clone(),
+            interval_ms: item.spec.interval_ms,
+            runs: item.runs,
+            next_due_ms: item.next_due_ms,
+            cancelled: item.cancelled,
+            finished: item.finished,
+        })
+    }
+    out
+}
+
+/// Advance one scheduler tick at `now_ns`. At most one occurrence per task is enqueued per
+/// tick. Missed intervals are skipped by default; `catch_up` advances from the old deadline.
+pub fn TaskScheduler.tick(mut s: TaskScheduler, now_ns: u64, jobs: std.sync.Channel<Delivery>) -> TaskTick {
+    let tick = TaskTick {}
+    let now_ms = now_ns / 1_000_000u64
+    let kept: Vec<TaskState> = []
+    for i in 0..s.items.len() {
+        let item = s.items[i].clone()
+        if item.cancelled {
+            tick.cancelled += 1u64
+            continue
+        }
+        if item.finished { continue }
+        if !item.armed {
+            item.next_due_ms = now_ms + item.spec.initial_delay_ms
+            item.armed = true
+        }
+        if item.next_due_ms > now_ms {
+            kept.push(item)
+            continue
+        }
+        tick.due += 1u64
+        if item.spec.max_runs > 0u64 && item.runs >= item.spec.max_runs {
+            item.finished = true
+            tick.finished += 1u64
+            continue
+        }
+        if item.spec.timeout_ms > 0u64 && now_ms > item.next_due_ms + item.spec.timeout_ms {
+            tick.timed_out += 1u64
+            tick.skipped += 1u64
+            if item.spec.interval_ms == 0u64 {
+                item.finished = true
+                tick.finished += 1u64
+            } else {
+                item.next_due_ms = if item.spec.catch_up { item.next_due_ms + item.spec.interval_ms } else { now_ms + item.spec.interval_ms }
+                kept.push(item)
+            }
+            continue
+        }
+        let timeout_ms = if item.spec.timeout_ms > 0u64 { item.spec.timeout_ms } else { 15_000u64 }
+        let expires = if timeout_ms > (std.u64.MAX - now_ns) / 1_000_000u64 { std.u64.MAX } else { now_ns + timeout_ms * 1_000_000u64 }
+        let job = Delivery { actions: item.spec.actions.clone(), expires: expires }
+        if jobs.try_send(job).is_err() {
+            tick.saturated += 1u64
+            tick.skipped += 1u64
+            if item.spec.interval_ms == 0u64 {
+                item.finished = true
+                tick.finished += 1u64
+            } else {
+                item.next_due_ms = if item.spec.catch_up { item.next_due_ms + item.spec.interval_ms } else { now_ms + item.spec.interval_ms }
+                kept.push(item)
+            }
+            continue
+        }
+        tick.enqueued += 1u64
+        item.runs += 1u64
+        if item.spec.interval_ms == 0u64 || (item.spec.max_runs > 0u64 && item.runs >= item.spec.max_runs) {
+            item.finished = true
+            tick.finished += 1u64
+            continue
+        }
+        if item.spec.catch_up {
+            item.next_due_ms = item.next_due_ms + item.spec.interval_ms
+        } else {
+            let missed = (now_ms - item.next_due_ms) / item.spec.interval_ms
+            tick.skipped += missed
+            item.next_due_ms = now_ms + item.spec.interval_ms
+        }
+        kept.push(item)
+    }
+    s.items = kept
+    tick
+}
+
+/// Register a bounded scheduled task. The first tick arms its initial delay.
+pub fn Client.task(mut bot: Client, spec: TaskSpec) -> Result<(), str> {
+    if !bot.task_scheduler.add(spec) { return .Err("invalid or duplicate task") }
+    .Ok(())
+}
+
+/// Cancel a registered task. Cancellation takes effect on the next scheduler tick.
+pub fn Client.cancel_task(mut bot: Client, name: str) -> bool {
+    bot.task_scheduler.cancel(name)
+}
+
+pub fn Client.tasks(bot: Client) -> Vec<TaskInfo> {
+    bot.task_scheduler.infos()
+}

@@ -1,0 +1,295 @@
+/// Bounded, lock-protected in-memory state. All storage is atomic so a store can be read and
+/// updated from concurrent tasks without a mutable capture. Durable persistence is app-owned.
+namespace bdiscord;
+
+pub const STATE_MAX_ENTRIES: u64 = 32u64;
+pub const STATE_KEY_BYTES: u64 = 32u64;
+pub const STATE_VALUE_BYTES: u64 = 128u64;
+
+priv const STATE_KEY_WORDS: u64 = 4u64;
+priv const STATE_VALUE_WORDS: u64 = 16u64;
+priv const STATE_ROW_WORDS: u64 = 24u64;
+priv const STATE_KEY_LEN: u64 = 20u64;
+priv const STATE_VALUE_LEN: u64 = 21u64;
+priv const STATE_EXPIRES: u64 = 22u64;
+priv const STATE_SEQ: u64 = 23u64;
+
+priv fn state_row() -> [std.sync.Atomic<u64>; 24] {
+    [
+        std.sync.Atomic.new<u64>(0u64), std.sync.Atomic.new<u64>(0u64), std.sync.Atomic.new<u64>(0u64), std.sync.Atomic.new<u64>(0u64),
+        std.sync.Atomic.new<u64>(0u64), std.sync.Atomic.new<u64>(0u64), std.sync.Atomic.new<u64>(0u64), std.sync.Atomic.new<u64>(0u64),
+        std.sync.Atomic.new<u64>(0u64), std.sync.Atomic.new<u64>(0u64), std.sync.Atomic.new<u64>(0u64), std.sync.Atomic.new<u64>(0u64),
+        std.sync.Atomic.new<u64>(0u64), std.sync.Atomic.new<u64>(0u64), std.sync.Atomic.new<u64>(0u64), std.sync.Atomic.new<u64>(0u64),
+        std.sync.Atomic.new<u64>(0u64), std.sync.Atomic.new<u64>(0u64), std.sync.Atomic.new<u64>(0u64), std.sync.Atomic.new<u64>(0u64),
+        std.sync.Atomic.new<u64>(0u64), std.sync.Atomic.new<u64>(0u64), std.sync.Atomic.new<u64>(0u64), std.sync.Atomic.new<u64>(0u64),
+    ]
+}
+
+/// Bounded in-memory string state: at most 32 live entries, 32-byte keys and 128-byte values.
+/// Every operation takes a short spinlock; read-modify-write helpers are atomic across tasks.
+pub struct StateStore {
+    priv lock: std.sync.Atomic<u64>,
+    priv rows: [[std.sync.Atomic<u64>; 24]; 32],
+    priv cap: std.sync.Atomic<u64>,
+    priv ttl_ms: std.sync.Atomic<u64>,
+    priv next_seq: std.sync.Atomic<u64>,
+}
+
+pub fn StateStore.new(cap: u64, ttl_ms: u64) -> StateStore {
+    let clamped = if cap > STATE_MAX_ENTRIES { STATE_MAX_ENTRIES } else { cap }
+    StateStore {
+        lock: std.sync.Atomic.new<u64>(0u64),
+        rows: [
+            state_row(), state_row(), state_row(), state_row(), state_row(), state_row(), state_row(), state_row(),
+            state_row(), state_row(), state_row(), state_row(), state_row(), state_row(), state_row(), state_row(),
+            state_row(), state_row(), state_row(), state_row(), state_row(), state_row(), state_row(), state_row(),
+            state_row(), state_row(), state_row(), state_row(), state_row(), state_row(), state_row(), state_row(),
+        ],
+        cap: std.sync.Atomic.new<u64>(clamped),
+        ttl_ms: std.sync.Atomic.new<u64>(ttl_ms),
+        next_seq: std.sync.Atomic.new<u64>(1u64),
+    }
+}
+
+priv fn state_lock(s: StateStore) {
+    while true {
+        let (_, ok) = s.lock.compare_exchange(0u64, 1u64, std.sync.Ordering.AcqRel, std.sync.Ordering.Acquire)
+        if ok { break }
+    }
+}
+
+priv fn state_unlock(s: StateStore) {
+    s.lock.store(0u64, std.sync.Ordering.Release)
+}
+
+priv fn state_expiry(now_ms: u64, ttl_ms: u64) -> u64 {
+    if ttl_ms == 0u64 { return 0u64 }
+    if ttl_ms > std.u64.MAX - now_ms { return std.u64.MAX }
+    now_ms + ttl_ms
+}
+
+priv fn state_row_used(row: [std.sync.Atomic<u64>; 24]) -> bool {
+    row[STATE_KEY_LEN].load(std.sync.Ordering.Acquire) > 0u64
+}
+
+priv fn state_row_live(row: [std.sync.Atomic<u64>; 24], now_ms: u64) -> bool {
+    if !state_row_used(row) { return false }
+    let expires = row[STATE_EXPIRES].load(std.sync.Ordering.Acquire)
+    expires == 0u64 || now_ms < expires
+}
+
+priv fn state_row_clear(row: [std.sync.Atomic<u64>; 24]) {
+    row[STATE_KEY_LEN].store(0u64, std.sync.Ordering.Release)
+    row[STATE_VALUE_LEN].store(0u64, std.sync.Ordering.Release)
+    row[STATE_EXPIRES].store(0u64, std.sync.Ordering.Release)
+    row[STATE_SEQ].store(0u64, std.sync.Ordering.Release)
+}
+
+priv fn state_write_text(row: [std.sync.Atomic<u64>; 24], offset: u64, text: str) {
+    let words = (text.len() + 7u64) / 8u64
+    for i in 0..words {
+        let word: u64 = 0u64
+        for j in 0..8u64 {
+            let idx = i * 8u64 + j
+            if idx < text.len() {
+                word |= (text.byte(idx).to_u64()) << (j * 8u64)
+            }
+        }
+        row[offset + i].store(word, std.sync.Ordering.Release)
+    }
+}
+
+priv fn state_read_text(row: [std.sync.Atomic<u64>; 24], offset: u64, len: u64) -> str {
+    if len == 0u64 { return "" }
+    let bytes = std.bytes.Bytes.new()
+    let words = (len + 7u64) / 8u64
+    for i in 0..words {
+        let word = row[offset + i].load(std.sync.Ordering.Acquire)
+        for j in 0..8u64 {
+            let idx = i * 8u64 + j
+            if idx < len {
+                bytes.push_byte(((word >> (j * 8u64)) & 255u64).to_u8())
+            }
+        }
+    }
+    std.text.from_utf8(bytes.into_vec()) ?? ""
+}
+
+priv fn state_key(row: [std.sync.Atomic<u64>; 24]) -> str {
+    state_read_text(row, 0u64, row[STATE_KEY_LEN].load(std.sync.Ordering.Acquire))
+}
+
+priv fn state_value(row: [std.sync.Atomic<u64>; 24]) -> str {
+    state_read_text(row, STATE_KEY_WORDS, row[STATE_VALUE_LEN].load(std.sync.Ordering.Acquire))
+}
+
+priv fn state_write_entry(row: [std.sync.Atomic<u64>; 24], key: str, value: str, expires: u64, seq: u64) {
+    state_write_text(row, 0u64, key)
+    state_write_text(row, STATE_KEY_WORDS, value)
+    row[STATE_KEY_LEN].store(key.len(), std.sync.Ordering.Release)
+    row[STATE_VALUE_LEN].store(value.len(), std.sync.Ordering.Release)
+    row[STATE_EXPIRES].store(expires, std.sync.Ordering.Release)
+    row[STATE_SEQ].store(seq, std.sync.Ordering.Release)
+}
+
+priv fn state_find(s: StateStore, key: str, now_ms: u64) -> Option<u64> {
+    for i in 0..STATE_MAX_ENTRIES {
+        if !state_row_live(s.rows[i], now_ms) { continue }
+        if state_key(s.rows[i]) == key { return .Some(i) }
+    }
+    .None
+}
+
+priv fn state_empty(s: StateStore) -> Option<u64> {
+    for i in 0..STATE_MAX_ENTRIES {
+        if !state_row_used(s.rows[i]) { return .Some(i) }
+    }
+    .None
+}
+
+priv fn state_count_locked(s: StateStore) -> u64 {
+    let n: u64 = 0u64
+    for i in 0..STATE_MAX_ENTRIES { if state_row_used(s.rows[i]) { n += 1u64 } }
+    n
+}
+
+priv fn state_prune_locked(s: StateStore, now_ms: u64) -> u64 {
+    let removed: u64 = 0u64
+    for i in 0..STATE_MAX_ENTRIES {
+        if state_row_used(s.rows[i]) && !state_row_live(s.rows[i], now_ms) {
+            state_row_clear(s.rows[i])
+            removed += 1u64
+        }
+    }
+    removed
+}
+
+pub fn StateStore.get(s: StateStore, key: str, now_ms: u64) -> Option<str> {
+    if key.len() == 0u64 || key.len() > STATE_KEY_BYTES { return .None }
+    state_lock(s)
+    let out: Option<str> = .None
+    if state_find(s, key, now_ms) is .Some(i) { out = .Some(state_value(s.rows[i])) }
+    state_unlock(s)
+    out
+}
+
+pub fn StateStore.put(s: StateStore, key: str, value: str, now_ms: u64, ttl_ms: u64) -> bool {
+    if key.len() == 0u64 || key.len() > STATE_KEY_BYTES || value.len() > STATE_VALUE_BYTES { return false }
+    state_lock(s)
+    let _ = state_prune_locked(s, now_ms)
+    let ttl = if ttl_ms == 0u64 { s.ttl_ms.load(std.sync.Ordering.Acquire) } else { ttl_ms }
+    let expires = state_expiry(now_ms, ttl)
+    let seq = s.next_seq.fetch_add(1u64, std.sync.Ordering.AcqRel)
+    let existing = state_find(s, key, now_ms)
+    let cap = s.cap.load(std.sync.Ordering.Acquire)
+    if existing is .None && (cap == 0u64 || state_count_locked(s) >= cap) {
+        state_unlock(s)
+        return false
+    }
+    let target: Option<u64> = if existing is .Some(i) { .Some(i) } else { state_empty(s) }
+    if target is .None {
+        state_unlock(s)
+        return false
+    }
+    let .Some(i) = target else { state_unlock(s); return false }
+    state_write_entry(s.rows[i], key, value, expires, seq)
+    state_unlock(s)
+    true
+}
+
+pub fn StateStore.put_if_absent(s: StateStore, key: str, value: str, now_ms: u64, ttl_ms: u64) -> bool {
+    if key.len() == 0u64 || key.len() > STATE_KEY_BYTES || value.len() > STATE_VALUE_BYTES { return false }
+    state_lock(s)
+    let _ = state_prune_locked(s, now_ms)
+    if state_find(s, key, now_ms) is .Some(_) {
+        state_unlock(s)
+        return false
+    }
+    let cap = s.cap.load(std.sync.Ordering.Acquire)
+    let target = state_empty(s)
+    if cap == 0u64 || state_count_locked(s) >= cap || target is .None {
+        state_unlock(s)
+        return false
+    }
+    let .Some(i) = target else { state_unlock(s); return false }
+    let ttl = if ttl_ms == 0u64 { s.ttl_ms.load(std.sync.Ordering.Acquire) } else { ttl_ms }
+    let expires = state_expiry(now_ms, ttl)
+    let seq = s.next_seq.fetch_add(1u64, std.sync.Ordering.AcqRel)
+    state_write_entry(s.rows[i], key, value, expires, seq)
+    state_unlock(s)
+    true
+}
+
+pub fn StateStore.take(s: StateStore, key: str, now_ms: u64) -> Option<str> {
+    if key.len() == 0u64 || key.len() > STATE_KEY_BYTES { return .None }
+    state_lock(s)
+    let out: Option<str> = .None
+    if state_find(s, key, now_ms) is .Some(i) {
+        out = .Some(state_value(s.rows[i]))
+        state_row_clear(s.rows[i])
+    }
+    state_unlock(s)
+    out
+}
+
+pub fn StateStore.increment(s: StateStore, key: str, now_ms: u64, delta: u64, ttl_ms: u64) -> Option<u64> {
+    if key.len() == 0u64 || key.len() > STATE_KEY_BYTES { return .None }
+    state_lock(s)
+    let _ = state_prune_locked(s, now_ms)
+    let ttl = if ttl_ms == 0u64 { s.ttl_ms.load(std.sync.Ordering.Acquire) } else { ttl_ms }
+    let expires = state_expiry(now_ms, ttl)
+    let seq = s.next_seq.fetch_add(1u64, std.sync.Ordering.AcqRel)
+    let existing = state_find(s, key, now_ms)
+    let cap = s.cap.load(std.sync.Ordering.Acquire)
+    if existing is .None && (cap == 0u64 || state_count_locked(s) >= cap) {
+        state_unlock(s)
+        return .None
+    }
+    let target: Option<u64> = if existing is .Some(i) { .Some(i) } else { state_empty(s) }
+    if target is .None {
+        state_unlock(s)
+        return .None
+    }
+    let .Some(i) = target else { state_unlock(s); return .None }
+    let old = if existing is .Some(_) { strict_decimal(state_value(s.rows[i])) } else { 0u64 }
+    let value = if old > std.u64.MAX - delta { std.u64.MAX } else { old + delta }
+    state_write_entry(s.rows[i], key, "${value}", expires, seq)
+    state_unlock(s)
+    .Some(value)
+}
+
+pub fn StateStore.remove(s: StateStore, key: str) -> bool {
+    if key.len() == 0u64 || key.len() > STATE_KEY_BYTES { return false }
+    state_lock(s)
+    let removed = false
+    if state_find(s, key, 0u64) is .Some(i) {
+        state_row_clear(s.rows[i])
+        removed = true
+    }
+    state_unlock(s)
+    removed
+}
+
+pub fn StateStore.prune(s: StateStore, now_ms: u64) -> u64 {
+    state_lock(s)
+    let removed = state_prune_locked(s, now_ms)
+    state_unlock(s)
+    removed
+}
+
+pub fn StateStore.clear(s: StateStore) {
+    state_lock(s)
+    for i in 0..STATE_MAX_ENTRIES { state_row_clear(s.rows[i]) }
+    state_unlock(s)
+}
+
+pub fn StateStore.len(s: StateStore) -> u64 {
+    state_lock(s)
+    let n: u64 = 0u64
+    for i in 0..STATE_MAX_ENTRIES { if state_row_used(s.rows[i]) { n += 1u64 } }
+    state_unlock(s)
+    n
+}
+
+pub fn StateStore.cap(s: StateStore) -> u64 { s.cap.load(std.sync.Ordering.Acquire) }
+pub fn StateStore.ttl_ms(s: StateStore) -> u64 { s.ttl_ms.load(std.sync.Ordering.Acquire) }

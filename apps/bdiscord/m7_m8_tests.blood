@@ -1,0 +1,115 @@
+namespace bdiscord;
+
+priv fn m7_ok(ctx: CommandContext, state: StateStore) -> Result<Reply, CommandError> {
+    let _ = ctx
+    .Ok(reply("ok"))
+}
+
+priv fn m7_component(ctx: ComponentContext, state: StateStore) -> Result<Reply, CommandError> {
+    let _ = ctx
+    .Ok(reply("ok"))
+}
+
+priv fn m7_task(name: str, interval_ms: u64) -> TaskSpec {
+    let spec = TaskSpec.new(name, interval_ms)
+    spec.action("GET", "/channels/2", "")
+    spec
+}
+
+test "task scheduler enforces the 32-task bound and recovers after cancellation" {
+    let s = TaskScheduler.new()
+    for i in 0..32u64 {
+        assert s.add(m7_task("t${i}", 1000u64))
+    }
+    let extra = m7_task("extra", 1000u64)
+    assert !s.add(extra)
+    assert s.cancel("t0")
+    let jobs = std.sync.Channel.new<Delivery>(1)
+    let tick = s.tick(0u64, jobs)
+    assert tick.cancelled == 1u64
+    let _ = std.sync.Channel.into_vec(move jobs)
+    assert s.add(extra)
+    assert s.infos().len() == 32u64
+}
+
+test "task max_runs stops a repeating task" {
+    let s = TaskScheduler.new()
+    let spec = m7_task("limited", 1000u64)
+    spec.max_runs(2u64)
+    assert s.add(spec)
+    let jobs = std.sync.Channel.new<Delivery>(8)
+    let a = s.tick(0u64, jobs)
+    let b = s.tick(1_000_000_000u64, jobs)
+    let c = s.tick(2_000_000_000u64, jobs)
+    assert a.enqueued == 1u64 && b.enqueued == 1u64 && c.enqueued == 0u64
+    assert b.finished == 1u64
+    let pending = std.sync.Channel.into_vec(move jobs)
+    assert pending.len() == 2u64
+}
+
+test "task catch_up stays bounded by max_runs" {
+    let s = TaskScheduler.new()
+    let spec = m7_task("catch", 1000u64)
+    spec.catch_up(true)
+    spec.max_runs(2u64)
+    assert s.add(spec)
+    let jobs = std.sync.Channel.new<Delivery>(8)
+    let a = s.tick(0u64, jobs)
+    let b = s.tick(5_000_000_000u64, jobs)
+    let c = s.tick(6_000_000_000u64, jobs)
+    assert a.enqueued == 1u64 && b.enqueued == 1u64 && c.enqueued == 0u64
+    assert b.finished == 1u64
+    let pending = std.sync.Channel.into_vec(move jobs)
+    assert pending.len() == 2u64
+}
+
+test "task saturation recovers on the next interval" {
+    let s = TaskScheduler.new()
+    assert s.add(m7_task("saturated", 1000u64))
+    let jobs = std.sync.Channel.new<Delivery>(1)
+    assert jobs.try_send(Delivery {}).is_ok()
+    let first = s.tick(0u64, jobs)
+    assert first.saturated == 1u64 && first.enqueued == 0u64
+    let _ = jobs.try_recv()
+    let second = s.tick(1_000_000_000u64, jobs)
+    assert second.enqueued == 1u64 && second.saturated == 0u64
+    let pending = std.sync.Channel.into_vec(move jobs)
+    assert pending.len() == 1u64
+}
+
+test "caller-provided log messages are not automatically sanitized" {
+    let record = LogRecord {
+        level: LogLevel.Info,
+        message: "token=secret-token",
+        fields: [("token", "secret-token"), ("safe", "ok")],
+    }
+    let safe = record.redacted()
+    assert safe.message == "token=secret-token"
+    assert safe.fields[0].1 == "[redacted]" && safe.fields[1].1 == "ok"
+    let json = safe.json()
+    assert json.contains("token=secret-token") && !json.contains("\"token\":\"secret-token\"")
+}
+
+test "diagnostics snapshot counts routes, components and tasks" {
+    let bot = Client {}
+    bot.command_typed("ping", "Ping", m7_ok)
+    let route = ComponentRoute.new("button", "x:{id}", m7_component)
+    assert bot.component_route(route).is_ok()
+    let spec = m7_task("tick", 1000u64)
+    assert bot.task(spec).is_ok()
+    let d = bot.diagnostics()
+    assert d.routes == 1u64 && d.component_routes == 1u64 && d.tasks == 1u64
+    let .Ok(v) = decode_json(d.json()) else { assert false; return }
+    assert json_number(v, "routes") == "1" && json_number(v, "component_routes") == "1"
+    assert json_number(v, "tasks") == "1" && !d.json().contains("token")
+}
+
+test "task timeout and initial delay bounds are validated" {
+    let s = TaskScheduler.new()
+    let slow = m7_task("slow", 1000u64)
+    slow.timeout(60_001u64)
+    assert !s.add(slow)
+    let delayed = m7_task("delayed", 1000u64)
+    delayed.initial_delay(86_400_001u64)
+    assert !s.add(delayed)
+}

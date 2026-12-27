@@ -1,0 +1,162 @@
+/// Configuration validation, lifecycle hooks and cooperative stop control.
+namespace bdiscord;
+
+/// One configuration problem. `field` and `code` are stable for tooling; `message` is safe to
+/// print and never contains credentials.
+@derive(std.Eq, std.Show)
+pub struct ConfigIssue {
+    pub field: str = "",
+    pub code: str = "",
+    pub message: str = "",
+}
+
+/// All configuration problems found in one pass. An empty list means valid.
+@derive(std.Eq, std.Show)
+pub struct ConfigReport {
+    pub issues: Vec<ConfigIssue> = [],
+}
+
+pub fn ConfigReport.ok(r: ConfigReport) -> bool { r.issues.len() == 0u64 }
+
+/// The first issue message, or an empty string when the report is valid.
+pub fn ConfigReport.first(r: ConfigReport) -> str {
+    if r.issues.len() == 0u64 { return "" }
+    r.issues[0].message.clone()
+}
+
+/// Identifier-free JSON for startup diagnostics.
+pub fn ConfigReport.json(r: ConfigReport) -> str {
+    let out: str = std.text.with_capacity(256u64)
+    out.push("[")
+    for i in 0..r.issues.len() {
+        if i > 0u64 { out.push(",") }
+        let issue = r.issues[i].clone()
+        out.push("{\"field\":${json_string(issue.field)},\"code\":${json_string(issue.code)},\"message\":${json_string(issue.message)}}")
+    }
+    out.push("]")
+    out
+}
+
+priv fn config_issue(mut r: ConfigReport, field: str, code: str, message: str) {
+    r.issues.push(ConfigIssue { field: field.clone(), code: code.clone(), message: message.clone() })
+}
+
+/// Validate every field of `ClientConfig` and return all issues at once.
+pub fn ClientConfig.check(c: ClientConfig) -> ConfigReport {
+    let report = ConfigReport {}
+    if c.intents == 0u64 { config_issue(mut report, "intents", "intents_zero", "intents must not be zero") }
+    if c.shard_count == 0u64 || c.shard_id >= c.shard_count {
+        config_issue(mut report, "shard", "invalid_shard", "invalid shard configuration")
+    }
+    if c.interaction_scope is .Some(s) {
+        if !valid_id(s.guild) || !valid_id(s.channel) {
+            config_issue(mut report, "interaction_scope", "invalid_scope", "invalid interaction scope")
+        }
+    }
+    if std.text.char_count(c.prefix) > 32u64 {
+        config_issue(mut report, "prefix", "prefix_too_long", "prefix must be at most 32 characters")
+    }
+    if c.token_env.len() == 0u64 {
+        config_issue(mut report, "token_env", "empty_env_name", "token env name must not be empty")
+    }
+    if c.application_id_env.len() == 0u64 {
+        config_issue(mut report, "application_id_env", "empty_env_name", "application id env name must not be empty")
+    }
+    if c.guild_id_env.len() == 0u64 {
+        config_issue(mut report, "guild_id_env", "empty_env_name", "guild id env name must not be empty")
+    }
+    if c.shutdown_grace_ms > 60_000u64 {
+        config_issue(mut report, "shutdown_grace_ms", "grace_too_large", "shutdown grace must be at most 60000 ms")
+    }
+    report
+}
+
+/// Validate the client configuration and command metadata together.
+pub fn Client.check(bot: Client) -> ConfigReport {
+    let config = ClientConfig {
+        intents: bot.intents,
+        prefix: bot.prefix.clone(),
+        interaction_scope: bot.interaction_scope.clone(),
+        shard_id: bot.shard_id,
+        shard_count: bot.shard_count,
+        probe_resume: bot.probe_resume,
+        builtins: bot.builtins,
+        token_env: bot.token_env.clone(),
+        application_id_env: bot.application_id_env.clone(),
+        guild_id_env: bot.guild_id_env.clone(),
+        shutdown_grace_ms: bot.shutdown_grace_ms,
+    }
+    let report = ClientConfig.check(config)
+    if bot.commands() is .Err(reason) {
+        config_issue(mut report, "commands", "invalid_commands", reason)
+    }
+    report
+}
+
+/// Construct a client only when its configuration is valid. `Client.new` remains infallible
+/// for source compatibility.
+pub fn Client.try_new(config: ClientConfig) -> Result<Client, ConfigReport> {
+    let report = ClientConfig.check(config)
+    if !report.ok() { return .Err(report) }
+    .Ok(Client.new(config))
+}
+
+/// Cooperative stop request. `stop` is safe to call from another task; the Gateway loop checks
+/// it between socket operations and during bounded sleep slices.
+pub struct RunControl {
+    priv flag: std.sync.Atomic<u64>,
+}
+
+pub fn RunControl.new() -> RunControl {
+    RunControl { flag: std.sync.Atomic.new<u64>(0u64) }
+}
+
+/// Request a graceful stop. Returns true only for the first request.
+pub fn RunControl.stop(c: RunControl) -> bool {
+    let (old, _) = c.flag.compare_exchange(0u64, 1u64, std.sync.Ordering.AcqRel, std.sync.Ordering.Acquire)
+    old == 0u64
+}
+
+pub fn RunControl.is_stopping(c: RunControl) -> bool {
+    c.flag.load(std.sync.Ordering.Acquire) != 0u64
+}
+
+@derive(Copy, std.Eq, std.Show)
+pub enum LifecyclePhase { Starting, Ready, Resumed, Stopping, Stopped, Failed }
+
+@derive(Copy, std.Eq, std.Show)
+pub enum ModulePhase { Load, Unload }
+
+/// Module lifecycle notification. Hooks are synchronous and run during mount/unmount/replace.
+@derive(std.Eq, std.Show)
+pub struct ModuleEvent {
+    pub name: str = "",
+    pub phase: ModulePhase = ModulePhase.Load,
+}
+
+/// Lifecycle notification. It carries no token, user, guild or channel identifiers.
+@derive(std.Eq, std.Show)
+pub struct LifecycleEvent {
+    pub phase: LifecyclePhase,
+    pub reason: str = "",
+    pub shard_id: u64 = 0u64,
+    pub shard_count: u64 = 1u64,
+    pub resumed: bool = false,
+}
+
+/// Install one synchronous lifecycle hook. `Starting` and `Ready` errors fail startup;
+/// later hook errors are reported in the transcript and do not prevent shutdown.
+pub fn Client.on_lifecycle(mut bot: Client, handler: fn(LifecycleEvent) -> Result<(), str>) {
+    bot.lifecycle_handler = .Some(handler)
+}
+
+pub fn emit_lifecycle(bot: Client, event: LifecycleEvent) -> Result<(), str> {
+    if bot.lifecycle_handler is .Some(handler) {
+        let ev: LifecycleEvent = event.clone()
+        match handler(ev) {
+            .Ok(_) => return .Ok(()),
+            .Err(message) => return .Err(message.clone()),
+        }
+    }
+    .Ok(())
+}

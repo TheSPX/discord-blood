@@ -1,6 +1,34 @@
-# Performance baseline (0.12.1 preview candidate)
+# Performance baseline (0.13.0 preview candidate)
 
 This document records reproducible native Blood measurements for the SDK hot paths. It is a baseline, not a cross-machine comparison. Re-run on the same machine and compiler before comparing changes.
+
+## 0.13.0 preview candidate (M0–M6, 35 benchmarks)
+
+Raw results: [`docs/performance-baseline-0.13.0-m6.json`](performance-baseline-0.13.0-m6.json). Environment: Windows x86-64, AMD Ryzen 7 7800X3D, Blood 0.0.24, `blood bench --samples 10 --min-ms 200 --json`.
+
+| Benchmark | Median ns/iter | Allocs/iter | Notes |
+| --- | ---: | ---: | --- |
+| `bench_task_tick` | 97.87 | 3 | Non-blocking scheduler tick with bounded queue |
+| `bench_log_off` | 5.15 | 0 | Disabled logging fast path |
+| `bench_log_redacted_json` | 225.35 | 2 | Redaction + JSON formatting |
+| `bench_client_describe` | 155.22 | 3 | Identifier-free static summary |
+| `bench_middleware_dispatch` | 1125.09 | 6 | Typed command through module middleware |
+| `bench_component_match` | 652.96 | 11 | Parameterized component route dispatch |
+| `bench_deferred_plan` | 86.70 | 5 | Bounded deferred plan construction |
+| `bench_state_get` | 41.07 | 2 | Bounded atomic state read |
+| `bench_state_increment` | 73.47 | 2 | Atomic increment |
+| `bench_typed_dispatch` | 1039.12 | 14 | Typed command + state + reply |
+| `bench_dispatch_slash_1` | 351.98 | 6 | +9.3% vs 0.12.1 baseline (322.12) |
+| `bench_dispatch_slash_10` | 371.57 | 6 | +6.4% vs baseline (349.23) |
+| `bench_dispatch_slash_100` | 843.62 | 6 | +8.5% vs baseline (777.64) |
+| `bench_gateway_backoff` | 0.43 | 0 | Allocation-free |
+| `bench_gateway_due` | 0.44 | 0 | Allocation-free |
+
+All existing hot paths remain within the documented 10% wall-clock tolerance; allocation counts are unchanged. Peak RSS for the benchmark process stayed around 4.0–4.2 MiB. The 0.13.0 additions are bounded: `StateStore` is a fixed atomic table, `TaskScheduler` is capped at 32 tasks, and deferred/action plans are capped at 8 REST actions. The 0.12.1 baseline remains in [`docs/performance-baseline.json`](performance-baseline.json).
+
+### Live interaction latency (v0.13.0-preview, Windows x86-64)
+
+The authorized 60-minute soak measured **callback request-start latency** (interaction snowflake creation → `http.Client.open` start) across 10 callbacks: min 666 ms, median 690 ms, **p95 718 ms**, max 718 ms. **This missed the original 500 ms p95 target by 218 ms.** It is not Discord-confirmed acknowledgement latency. The separate `http.Client.open` duration was 399–532 ms (request start to response headers), so total to response headers was approximately 1065–1205 ms. Existing logs do not timestamp interaction receipt, so the pre-open split cannot be isolated without new instrumentation. No rate-limit suppression, queue saturation, expiry or duplicate interactions occurred. No optimization rewrite was attempted for this release; the shortfall is documented in [TESTING.md](TESTING.md) and [release notes](release-notes-0.13.0-preview.md).
 
 ## Environment
 

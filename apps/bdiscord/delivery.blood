@@ -31,6 +31,14 @@ pub struct DeliveryMetrics {
     pub duplicate_interactions: u64 = 0,
 }
 
+/// Work still queued when a cooperative stop ended the workers. Kept outside
+/// [[DeliveryMetrics]] so that public Copy struct stays within its 64-byte budget.
+@derive(Copy, std.Eq, std.Show)
+pub struct UnfinishedWork {
+    pub jobs: u64 = 0,
+    pub acks: u64 = 0,
+}
+
 priv shareable service DeliveryCount {
     fn acknowledgement_ok();
     fn acknowledgement_failed();
@@ -40,11 +48,15 @@ priv shareable service DeliveryCount {
     fn queue_saturated();
     fn expired_job();
     fn duplicate_interaction();
+    fn unfinished_jobs(n: u64);
+    fn unfinished_acks(n: u64);
     fn snapshot() -> DeliveryMetrics;
+    fn unfinished_snapshot() -> UnfinishedWork;
 }
 
 priv layer RunDelivery: DeliveryCount {
     let state: std.sync.Shared<std.sync.Mutex<DeliveryMetrics>> = std.sync.Shared.new_mutex<DeliveryMetrics>(DeliveryMetrics {})
+    let unfinished: std.sync.Shared<std.sync.Mutex<UnfinishedWork>> = std.sync.Shared.new_mutex<UnfinishedWork>(UnfinishedWork {})
 
     fn acknowledgement_ok() {
         std.sync.Shared.with_mutex<DeliveryMetrics,()>(state, |mut m: DeliveryMetrics| { m.acknowledgements_succeeded += 1u64 })
@@ -78,7 +90,19 @@ priv layer RunDelivery: DeliveryCount {
         std.sync.Shared.with_mutex<DeliveryMetrics,()>(state, |mut m: DeliveryMetrics| { m.duplicate_interactions += 1u64 })
     }
 
+    fn unfinished_jobs(n: u64) {
+        std.sync.Shared.with_mutex<UnfinishedWork,()>(unfinished, |mut m: UnfinishedWork| { m.jobs = n })
+    }
+
+    fn unfinished_acks(n: u64) {
+        std.sync.Shared.with_mutex<UnfinishedWork,()>(unfinished, |mut m: UnfinishedWork| { m.acks = n })
+    }
+
     fn snapshot() -> DeliveryMetrics {
         std.sync.Shared.with_mutex<DeliveryMetrics,DeliveryMetrics>(state, |mut m: DeliveryMetrics| -> DeliveryMetrics { m })
+    }
+
+    fn unfinished_snapshot() -> UnfinishedWork {
+        std.sync.Shared.with_mutex<UnfinishedWork,UnfinishedWork>(unfinished, |mut m: UnfinishedWork| -> UnfinishedWork { m })
     }
 }

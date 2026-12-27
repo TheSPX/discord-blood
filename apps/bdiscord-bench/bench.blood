@@ -254,3 +254,159 @@ pub fn bench_attachment_parse(mut b: std.perf.Bencher) -> u64 {
     }
     acc
 }
+
+priv fn bench_typed_handler(ctx: bdiscord.CommandContext, state: bdiscord.StateStore) -> Result<bdiscord.Reply, bdiscord.CommandError> {
+    let name = ctx.options.text("name")?
+    let count = state.increment("bench:${name}", ctx.now_ms, 1u64, 0u64) ?? 0u64
+    .Ok(bdiscord.reply("${name}:${count}"))
+}
+
+pub fn bench_state_get(mut b: std.perf.Bencher) -> u64 {
+    let s = bdiscord.StateStore.new(32u64, 0u64)
+    let _ = s.put("key", "value", 0u64, 0u64)
+    let acc: u64 = 0u64
+    while b.step() {
+        if s.get("key", 0u64) is .Some(v) { acc = acc.wrapping_add(v.len()) }
+    }
+    acc
+}
+
+pub fn bench_state_increment(mut b: std.perf.Bencher) -> u64 {
+    let s = bdiscord.StateStore.new(32u64, 0u64)
+    let acc: u64 = 0u64
+    while b.step() {
+        acc = acc.wrapping_add(s.increment("counter", 0u64, 1u64, 0u64) ?? 0u64)
+    }
+    acc
+}
+
+pub fn bench_typed_dispatch(mut b: std.perf.Bencher) -> u64 {
+    let bot = bdiscord.Client {}
+    bot.command_typed("echo", "Echo", bench_typed_handler)
+    let e = bdiscord.Event { kind:"slash", name:"echo", user_id:"2", guild:"7", keys:["name"], values:["alice"] }
+    let state = bdiscord.DispatchState.new()
+    let acc: u64 = 0u64
+    while b.step() {
+        if bot.dispatch_at(mut state, e, 0u64) is .Some(r) { acc = acc.wrapping_add(r.data.len()) }
+    }
+    acc
+}
+
+pub fn bench_config_check(mut b: std.perf.Bencher) -> u64 {
+    let config = bdiscord.ClientConfig.default()
+    let acc: u64 = 0u64
+    while b.step() {
+        let report = bdiscord.ClientConfig.check(config)
+        acc = acc.wrapping_add(report.issues.len())
+    }
+    acc
+}
+
+pub fn bench_reply_action(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0u64
+    while b.step() {
+        let r = bdiscord.reply("planned")
+        r.action("POST", "/channels/2/messages", "{}")
+        acc = acc.wrapping_add(r.actions.len())
+    }
+    acc
+}
+
+priv fn bench_mw(ctx: bdiscord.CommandContext, state: bdiscord.StateStore) -> Result<(), bdiscord.CommandError> {
+    .Ok(())
+}
+
+priv fn bench_typed_ok(ctx: bdiscord.CommandContext, state: bdiscord.StateStore) -> Result<bdiscord.Reply, bdiscord.CommandError> {
+    .Ok(bdiscord.reply("ok"))
+}
+
+priv fn bench_component(ctx: bdiscord.ComponentContext, state: bdiscord.StateStore) -> Result<bdiscord.Reply, bdiscord.CommandError> {
+    .Ok(bdiscord.reply("ok"))
+}
+
+pub fn bench_middleware_dispatch(mut b: std.perf.Bencher) -> u64 {
+    let bot = bdiscord.Client {}
+    let m = bdiscord.CommandModule.new("bench")
+    let _ = m.middleware(bdiscord.Middleware { name:"mw", run:bench_mw })
+    let _ = m.command_typed(bdiscord.SlashBuilder.new("ping","Ping"), bdiscord.Cooldown {}, bench_typed_ok)
+    let _ = bot.mount(m)
+    let e = bdiscord.Event { kind:"slash", name:"ping", user_id:"2", guild:"7" }
+    let state = bdiscord.DispatchState.new()
+    let acc: u64 = 0u64
+    while b.step() {
+        if bot.dispatch_at(mut state, e, 0u64) is .Some(r) { acc = acc.wrapping_add(r.data.len()) }
+    }
+    acc
+}
+
+pub fn bench_component_match(mut b: std.perf.Bencher) -> u64 {
+    let bot = bdiscord.Client {}
+    let _ = bot.component_route(bdiscord.ComponentRoute.new("button", "ticket:{id}", bench_component))
+    let e = bdiscord.Event { kind:"button", name:"ticket:42", user_id:"2", guild:"7" }
+    let state = bdiscord.DispatchState.new()
+    let acc: u64 = 0u64
+    while b.step() {
+        if bot.dispatch_at(mut state, e, 0u64) is .Some(r) { acc = acc.wrapping_add(r.data.len()) }
+    }
+    acc
+}
+
+pub fn bench_deferred_plan(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0u64
+    while b.step() {
+        let p = bdiscord.DeferredPlan.new()
+        p.edit("done")
+        p.action("POST", "/channels/2/messages", "{}")
+        acc = acc.wrapping_add(p.actions.len() + 1u64)
+    }
+    acc
+}
+
+pub fn bench_task_tick(mut b: std.perf.Bencher) -> u64 {
+    let s = bdiscord.TaskScheduler.new()
+    let spec = bdiscord.TaskSpec.new("tick", 1000u64)
+    spec.action("GET", "/channels/2", "")
+    let _ = s.add(spec)
+    let jobs = std.sync.Channel.new<bdiscord.Delivery>(1024)
+    let now: u64 = 0u64
+    let acc: u64 = 0u64
+    while b.step() {
+        now += 1_000_000_000u64
+        let t = s.tick(now, jobs)
+        acc = acc.wrapping_add(t.enqueued + t.saturated)
+    }
+    let _ = std.sync.Channel.into_vec(move jobs)
+    acc
+}
+
+pub fn bench_log_redacted_json(mut b: std.perf.Bencher) -> u64 {
+    let record = bdiscord.LogRecord {
+        level: bdiscord.LogLevel.Info,
+        target: "gateway",
+        message: "connected",
+        fields: [("token", "secret-token"), ("safe", "ok")],
+    }
+    let acc: u64 = 0u64
+    while b.step() {
+        acc = acc.wrapping_add(record.redacted().json().len())
+    }
+    acc
+}
+
+pub fn bench_log_off(mut b: std.perf.Bencher) -> u64 {
+    let bot = bdiscord.Client {}
+    let acc: u64 = 0u64
+    while b.step() {
+        if bot.log(bdiscord.LogLevel.Info, "test", "hidden", []) { acc = acc.wrapping_add(1u64) }
+    }
+    acc
+}
+
+pub fn bench_client_describe(mut b: std.perf.Bencher) -> u64 {
+    let bot = bdiscord.Client {}
+    let acc: u64 = 0u64
+    while b.step() {
+        acc = acc.wrapping_add(bot.describe().len())
+    }
+    acc
+}
