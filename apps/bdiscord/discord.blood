@@ -38,6 +38,8 @@ pub struct RestReply {
     pub body: str = "",
     /// `X-RateLimit-Bucket`, or "" when Discord sent none.
     pub bucket: str = "",
+    /// `X-RateLimit-Limit`, or -1 when the header was absent.
+    pub limit: i64 = -1i64,
     /// `X-RateLimit-Remaining`, or -1 when the header was absent.
     pub remaining: i64 = -1i64,
     /// `X-RateLimit-Reset-After` in milliseconds (0 when absent).
@@ -46,6 +48,8 @@ pub struct RestReply {
     pub retry_after_ms: u64 = 0u64,
     /// `X-RateLimit-Global` (true for a global rate limit).
     pub global: bool = false,
+    /// `X-RateLimit-Scope` (`user`, `global`, `shared`), or "" when absent.
+    pub scope: str = "",
 }
 
 impl std.Show for RestReply {
@@ -54,7 +58,9 @@ impl std.Show for RestReply {
         s.push("${x.status}")
         s.push(", body: <redacted>, bucket: ")
         s.push(sanitize_terminal(x.bucket))
-        s.push(", remaining: ${x.remaining}, reset_after_ms: ${x.reset_after_ms}, retry_after_ms: ${x.retry_after_ms}, global: ${if x.global { "true" } else { "false" }} }")
+        s.push(", limit: ${x.limit}, remaining: ${x.remaining}, reset_after_ms: ${x.reset_after_ms}, retry_after_ms: ${x.retry_after_ms}, global: ${if x.global { "true" } else { "false" }}, scope: ")
+        s.push(sanitize_terminal(x.scope))
+        s.push(" }")
     }
 }
 
@@ -139,6 +145,15 @@ priv fn valid_rest_path(path: str) -> bool {
 /// One HTTP attempt: authorized request, [[rest_timeout]], reply read as text with its
 /// rate-limit headers. Never sleeps and never retries.
 priv fn rest_attempt(call: RestRequest) -> Result<RestReply, str> needs { http.Client } {
+    let timeout: http.ClientTimeout = if call.path.starts_with("/interactions/") {
+        http.ClientTimeout { connect_ms: 1200, headers_ms: 2000, total_ms: 2400, idle_ms: 1500 }
+    } else { rest_timeout() }
+    rest_attempt_with_timeout(call, timeout)
+}
+
+/// One HTTP attempt with an explicit timeout. Used by the acknowledgement path so a queued
+/// callback cannot outlive its interaction deadline. Never sleeps and never retries.
+priv fn rest_attempt_with_timeout(call: RestRequest, timeout: http.ClientTimeout) -> Result<RestReply, str> needs { http.Client } {
     if !valid_rest_path(call.path) { return .Err("invalid REST path") }
     if call.method != "GET" && call.method != "POST" && call.method != "PATCH" && call.method != "DELETE" && call.method != "PUT" { return .Err("unsupported HTTP method") }
     let url: str = api_url(call.path)
@@ -169,9 +184,7 @@ priv fn rest_attempt(call: RestRequest) -> Result<RestReply, str> needs { http.C
             _ => return .Err("bad authorization header"),
         }
     }
-    let timed: http.ClientRequest = signed.with_timeout(if call.path.starts_with("/interactions/") {
-        http.ClientTimeout { connect_ms: 1200, headers_ms: 2000, total_ms: 2400, idle_ms: 1500 }
-    } else { rest_timeout() })
+    let timed: http.ClientRequest = signed.with_timeout(timeout)
     let req: http.ClientRequest = if call.multipart.len() > 0 {
         let headed = try { timed.with_header("Content-Type","multipart/form-data; boundary=${UPLOAD_BOUNDARY}")? } catch { _ => return .Err("invalid upload header") }
         let bytes = call.multipart.clone()
@@ -190,10 +203,12 @@ priv fn rest_attempt(call: RestRequest) -> Result<RestReply, str> needs { http.C
                 status: resp.status,
                 body: text,
                 bucket: rl.bucket,
+                limit: rl.limit,
                 remaining: rl.remaining,
                 reset_after_ms: rl.reset_after_ms,
                 retry_after_ms: rl.retry_after_ms,
                 global: rl.global,
+                scope: rl.scope,
             })
         },
         .Err(m) => .Err(m),

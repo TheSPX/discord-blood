@@ -7,10 +7,12 @@ namespace bdiscord;
 @derive(std.Eq, std.Show)
 pub struct RateLimit {
     pub bucket: str = "",
+    pub limit: i64 = -1i64,
     pub remaining: i64 = -1i64,
     pub reset_after_ms: u64 = 0u64,
     pub retry_after_ms: u64 = 0u64,
     pub global: bool = false,
+    pub scope: str = "",
 }
 
 /// The largest value `seconds_to_ms` accepts before it would overflow (about 584 million years).
@@ -102,6 +104,10 @@ pub fn rate_limit_of(resp: http.ClientResponse) -> RateLimit {
         Option.Some(b) => b.clone(),
         Option.None => "",
     }
+    let limit: i64 = match resp.header("X-RateLimit-Limit") {
+        Option.Some(v) => parse_i64_or(v, -1i64),
+        Option.None => -1i64,
+    }
     let remaining: i64 = match resp.header("X-RateLimit-Remaining") {
         Option.Some(v) => parse_i64_or(v, -1i64),
         Option.None => -1i64,
@@ -118,7 +124,11 @@ pub fn rate_limit_of(resp: http.ClientResponse) -> RateLimit {
         Option.Some(v) => v.trim().clone() == "true",
         Option.None => false,
     }
-    RateLimit { bucket: bucket, remaining: remaining, reset_after_ms: reset_after_ms, retry_after_ms: retry_after_ms, global: global }
+    let scope: str = match resp.header("X-RateLimit-Scope") {
+        Option.Some(v) => v.trim().clone(),
+        Option.None => "",
+    }
+    RateLimit { bucket: bucket, limit: limit, remaining: remaining, reset_after_ms: reset_after_ms, retry_after_ms: retry_after_ms, global: global, scope: scope }
 }
 
 /// The wait a 429 reply asks for, in milliseconds: its `Retry-After` header, else `retry_after`

@@ -1,0 +1,838 @@
+namespace bdiscord;
+
+@derive(std.Eq, std.Show)
+priv struct M5SentFrame {
+    pub shard: u64 = 0u64,
+    pub text: str = "",
+    pub at_ns: u64 = 0u64,
+}
+
+@derive(Copy)
+priv struct M5Conn {
+    pub id: u64 = 0u64,
+    pub shard: Option<u64> = .None,
+    pub open: bool = false,
+    pub hello_sent: bool = false,
+}
+
+priv struct M5GatewayState {
+    pub next_id: u64 = 1u64,
+    pub conns: Vec<M5Conn> = [],
+    pub scripts: Vec<Vec<ScriptStep>> = [],
+    pub positions: Vec<u64> = [],
+    pub step_ns: u64 = 0u64,
+    pub hello_interval_ms: u64 = 41250u64,
+    pub connects: u64 = 0u64,
+    pub aborted: u64 = 0u64,
+    pub closed: Vec<u16> = [],
+    pub sent: Vec<M5SentFrame> = [],
+}
+
+priv fn m5_parse_shard_frame(text: str) -> Option<u64> {
+    if text.contains("\"op\":2") {
+        let pos = text.find("\"shard\":[") ?? 0u64
+        if pos == 0u64 { return .None }
+        let start = pos + 9u64
+        if start >= text.len() { return .None }
+        let digits = text[start..text.len()].clone()
+        return .Some(parse_u64(digits))
+    }
+    if text.contains("\"op\":6") {
+        let marker = "\"session_id\":\"sess-"
+        let pos = text.find(marker) ?? 0u64
+        if pos == 0u64 { return .None }
+        let start = pos + marker.len()
+        if start >= text.len() { return .None }
+        let digits = text[start..text.len()].clone()
+        return .Some(parse_u64(digits))
+    }
+    .None
+}
+
+priv fn m5_gateway_shutdown(move state: std.sync.Mutex<M5GatewayState>) {
+    let _ = std.sync.Mutex.into_inner(move state)
+}
+
+priv fn m5_positions(n: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..n { out.push(0u64) }
+    out
+}
+
+priv fn m5_gateway_mutex(move scripts: Vec<Vec<ScriptStep>>, move positions: Vec<u64>, step_ns: u64, hello_interval_ms: u64) -> std.sync.Mutex<M5GatewayState> {
+    std.sync.Mutex.new(M5GatewayState {
+        scripts: scripts,
+        positions: positions,
+        step_ns: step_ns,
+        hello_interval_ms: hello_interval_ms,
+    })
+}
+
+priv service M5GatewayCtrl {
+    fn sent() -> Vec<M5SentFrame>;
+    fn sent_for(shard: u64) -> Vec<str>;
+    fn connects() -> u64;
+    fn aborted() -> u64;
+    fn closed() -> Vec<u16>;
+    fn remaining(shard: u64) -> u64;
+}
+
+/// Deterministic multi-connection Gateway transport. Connections receive HELLO first; the shard
+/// is learned from the IDENTIFY `shard` array or the RESUME `session_id` (`sess-<index>`). Each
+/// shard has its own script and position that survive reconnects.
+priv layer M5Gateway(move scripts: Vec<Vec<ScriptStep>>, move positions: Vec<u64>, step_ns: u64, hello_interval_ms: u64): GatewayTransport, M5GatewayCtrl needs { std.sim.ClockCtrl, std.sys.Clock } {
+    let state: std.sync.Mutex<M5GatewayState> = m5_gateway_mutex(move scripts, move positions, step_ns, hello_interval_ms)
+    defer m5_gateway_shutdown(move state)
+
+    fn connect(url: str, now: u64) -> Result<u64, GatewayTransportError> {
+        let _ = url
+        let _ = now
+        std.sync.Mutex.with<M5GatewayState, Result<u64, GatewayTransportError>>(state, |mut s: M5GatewayState| -> Result<u64, GatewayTransportError> {
+            let id = s.next_id
+            s.next_id += 1u64
+            s.connects += 1u64
+            s.conns.push(M5Conn { id: id, open: true })
+            .Ok(id)
+        })
+    }
+
+    fn send_text(id: u64, text: str, deadline: u64) -> Result<(), GatewayTransportError> {
+        let _ = deadline
+        let now_ns = std.sys.Clock.now()
+        std.sync.Mutex.with<M5GatewayState, Result<(), GatewayTransportError>>(state, |mut s: M5GatewayState| -> Result<(), GatewayTransportError> {
+            let idx = m5_conn_index(s, id)
+            let .Some(i) = idx else { return .Err(GatewayTransportError { detail: "unknown connection", kind: GatewayTransportErrorKind.Closed }) }
+            if !s.conns[i].open { return .Err(GatewayTransportError { detail: "closed", kind: GatewayTransportErrorKind.Closed }) }
+            let shard = match s.conns[i].shard {
+                .Some(v) => v,
+                .None => match m5_parse_shard_frame(text) {
+                    .Some(v) => { s.conns[i].shard = .Some(v); v },
+                    .None => 0u64,
+                },
+            }
+            s.sent.push(M5SentFrame { shard: shard, text: text.clone(), at_ns: now_ns })
+            .Ok(())
+        })
+    }
+
+    fn next_event(id: u64, deadline: u64) -> Result<Option<GatewayEvent>, GatewayTransportError> {
+        let _ = deadline
+        let step_ns = std.sync.Mutex.with<M5GatewayState, u64>(state, |mut s: M5GatewayState| -> u64 { s.step_ns })
+        if step_ns > 0u64 { std.sim.ClockCtrl.advance(step_ns) }
+        std.sync.Mutex.with<M5GatewayState, Result<Option<GatewayEvent>, GatewayTransportError>>(state, |mut s: M5GatewayState| -> Result<Option<GatewayEvent>, GatewayTransportError> {
+            let idx = m5_conn_index(s, id)
+            let .Some(i) = idx else { return .Err(GatewayTransportError { detail: "unknown connection", kind: GatewayTransportErrorKind.Closed }) }
+            if !s.conns[i].open { return .Err(GatewayTransportError { detail: "closed", kind: GatewayTransportErrorKind.Closed }) }
+            if !s.conns[i].hello_sent {
+                s.conns[i].hello_sent = true
+                let text = "{\"op\":10,\"d\":{\"heartbeat_interval\":${s.hello_interval_ms}}}"
+                return .Ok(Option.Some(GatewayEvent.Text { text: text }))
+            }
+            let .Some(shard) = s.conns[i].shard else {
+                return .Err(GatewayTransportError { detail: "gateway read timeout", kind: GatewayTransportErrorKind.Timeout })
+            }
+            if shard >= s.scripts.len() { return .Err(GatewayTransportError { detail: "gateway read timeout", kind: GatewayTransportErrorKind.Timeout }) }
+            let pos = s.positions[shard]
+            if pos >= s.scripts[shard].len() {
+                return .Err(GatewayTransportError { detail: "gateway read timeout", kind: GatewayTransportErrorKind.Timeout })
+            }
+            let old = std.mem.replace(mut s.scripts[shard][pos], ScriptStep.None)
+            s.positions[shard] = pos + 1u64
+            match move old {
+                ScriptStep.Text { text } => .Ok(Option.Some(GatewayEvent.Text { text: text })),
+                ScriptStep.Closed { code } => .Ok(Option.Some(GatewayEvent.Closed { code: code })),
+                ScriptStep.Other => .Ok(Option.Some(GatewayEvent.Other)),
+                ScriptStep.Error { detail, kind } => .Err(GatewayTransportError { detail: detail, kind: kind }),
+                ScriptStep.Timeout => .Err(GatewayTransportError { detail: "gateway read timeout", kind: GatewayTransportErrorKind.Timeout }),
+                ScriptStep.Delay { ms } => {
+                    std.time.sleep(std.time.millis(ms.to_i64()))
+                    .Ok(Option.Some(GatewayEvent.Other))
+                },
+                ScriptStep.None => .Ok(Option.None),
+            }
+        })
+    }
+
+    fn close(id: u64, code: u16, timeout: u64) {
+        let _ = timeout
+        std.sync.Mutex.with<M5GatewayState, ()>(state, |mut s: M5GatewayState| {
+            let idx = m5_conn_index(s, id)
+            if idx is .Some(i) { s.conns[i].open = false }
+            s.closed.push(code)
+        })
+    }
+
+    fn abort(id: u64) {
+        std.sync.Mutex.with<M5GatewayState, ()>(state, |mut s: M5GatewayState| {
+            let idx = m5_conn_index(s, id)
+            if idx is .Some(i) { s.conns[i].open = false }
+            s.aborted += 1u64
+        })
+    }
+
+    fn sent() -> Vec<M5SentFrame> {
+        std.sync.Mutex.with<M5GatewayState, Vec<M5SentFrame>>(state, |mut s: M5GatewayState| -> Vec<M5SentFrame> { s.sent.clone() })
+    }
+
+    fn sent_for(shard: u64) -> Vec<str> {
+        std.sync.Mutex.with<M5GatewayState, Vec<str>>(state, |mut s: M5GatewayState| -> Vec<str> {
+            let out: Vec<str> = []
+            for f in s.sent.view_of() {
+                if f.shard == shard { out.push(f.text.clone()) }
+            }
+            out
+        })
+    }
+
+    fn connects() -> u64 {
+        std.sync.Mutex.with<M5GatewayState, u64>(state, |mut s: M5GatewayState| -> u64 { s.connects })
+    }
+
+    fn aborted() -> u64 {
+        std.sync.Mutex.with<M5GatewayState, u64>(state, |mut s: M5GatewayState| -> u64 { s.aborted })
+    }
+
+    fn closed() -> Vec<u16> {
+        std.sync.Mutex.with<M5GatewayState, Vec<u16>>(state, |mut s: M5GatewayState| -> Vec<u16> { s.closed.clone() })
+    }
+
+    fn remaining(shard: u64) -> u64 {
+        std.sync.Mutex.with<M5GatewayState, u64>(state, |mut s: M5GatewayState| -> u64 {
+            if shard >= s.scripts.len() { return 0u64 }
+            if s.positions[shard] >= s.scripts[shard].len() { return 0u64 }
+            s.scripts[shard].len() - s.positions[shard]
+        })
+    }
+}
+
+priv fn m5_conn_index(s: M5GatewayState, id: u64) -> Option<u64> {
+    for i in 0..s.conns.len() {
+        if s.conns[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+priv fn m5v15_ready(i: u64) -> ScriptStep {
+    ScriptStep.Text { text: "{\"op\":0,\"s\":1,\"t\":\"READY\",\"d\":{\"session_id\":\"sess-${i}\",\"resume_gateway_url\":\"wss://gateway.discord.gg/\",\"application\":{\"id\":\"9\"},\"user\":{\"username\":\"bot${i}\",\"id\":\"${i}\"}}}" }
+}
+
+priv fn m5v15_resumed() -> ScriptStep {
+    ScriptStep.Text { text: "{\"op\":0,\"s\":2,\"t\":\"RESUMED\",\"d\":{}}" }
+}
+
+priv fn m5v15_with_timeouts(base: Vec<ScriptStep>, n: u64) -> Vec<ScriptStep> {
+    let out = base.clone()
+    for i in 0..n { out.push(ScriptStep.Timeout) }
+    out
+}
+
+priv fn m5v15_discovery(shards: u64, remaining: u64, max_concurrency: u64) -> str {
+    "{\"shards\":${shards},\"session_start_limit\":{\"total\":1000,\"remaining\":${remaining},\"reset_after\":60000,\"max_concurrency\":${max_concurrency}}}"
+}
+
+priv fn m5v15_runtime_config(workers: u64, queue: u64, bg_queue: u64, bg_workers: u64) -> RuntimeConfig {
+    RuntimeConfig {
+        application_id: "9",
+        guild_id: "7",
+        effect_queue_capacity: queue,
+        effect_workers: workers,
+        effect_timeout_ms: 60_000u64,
+        autocomplete_timeout_ms: 2_500u64,
+        background_queue_capacity: bg_queue,
+        background_workers: bg_workers,
+    }
+}
+
+priv layer M5TaskFactory: ShardClientFactory {
+    fn make(shard_id: u64, shard_count: u64) -> Client {
+        let c = Client { intents: 1u64 }
+        c.shard_id = shard_id
+        c.shard_count = shard_count
+        let spec = TaskSpec.new("tick", 0u64)
+        spec.action("POST", "/channels/2/messages", "{}")
+        let _ = c.task(spec)
+        c
+    }
+}
+
+priv layer M5v15App: AppHandlers needs { HandlerRuntime, StateBackend, std.Log, std.tasks.Tasks } {
+    fn job(job: BackgroundJobInvocation, cancel: Option<std.tasks.CancelToken>) -> BackgroundJobOutcome {
+        if HandlerRuntime.is_cancelled(cancel) { return .Cancelled }
+        let stored = StateBackend.increment("ticks", job.started_ms, 1u64, 0u64)
+        match stored {
+            .Ok(_) => .Completed,
+            .Err(_) => .Failed { reason: "storage" },
+        }
+    }
+}
+
+test "m5v15 presence payload validates and encodes opcode three" {
+    let act = PresenceActivity.playing("Blood")
+    act.state("building")
+    let p = PresenceUpdate.online()
+    p.activity(act)
+    let .Ok(body) = presence_payload(p) else { assert false; return }
+    let .Ok(v) = decode_json(body) else { assert false; return }
+    assert json_number(v, "op") == "3"
+    let .Some(d) = json_field(v, "d") else { assert false; return }
+    assert json_str(d, "status") == "online" && !json_bool(d, "afk")
+    assert json_field(d, "since") is .Some
+    let .Some(acts) = json_field(d, "activities") else { assert false; return }
+    let .List { items } = acts else { assert false; return }
+    assert items.len() == 1u64
+    let a = items.get(0u64).clone()
+    assert json_str(a, "name") == "Blood" && json_str(a, "state") == "building" && json_number(a, "type") == "0"
+    let stream = PresenceUpdate.online()
+    stream.activity(PresenceActivity.streaming("Live", "https://www.twitch.tv/blood"))
+    assert presence_payload(stream).is_ok()
+    assert presence_payload(PresenceUpdate { status: "offline" }).is_err()
+    let bad_name = PresenceUpdate.online()
+    bad_name.activity(PresenceActivity { name: "", kind: 0u64 })
+    assert presence_payload(bad_name).is_err()
+    let bad_url = PresenceUpdate.online()
+    bad_url.activity(PresenceActivity { name: "x", kind: 1u64, url: "https://example.com" })
+    assert presence_payload(bad_url).is_err()
+    let bad_url2 = PresenceUpdate.online()
+    bad_url2.activity(PresenceActivity { name: "x", kind: 0u64, url: "https://www.twitch.tv/x" })
+    assert presence_payload(bad_url2).is_err()
+    let two = PresenceUpdate.online()
+    two.activity(PresenceActivity.playing("a"))
+    two.activity(PresenceActivity.playing("b"))
+    assert presence_payload(two).is_err()
+    let idle = PresenceUpdate.idle()
+    idle.since(1234u64)
+    idle.afk(true)
+    assert presence_payload(idle).is_ok()
+}
+
+test "m5v15 gateway pacer enforces send and presence windows without blocking critical frames" {
+    let p = GatewayPacer.new()
+    for i in 0..120u64 { p.record_critical(0u64) }
+    assert p.critical == 120u64 && p.event_count == 120u64
+    p.queue_presence("{\"op\":3}", 0u64)
+    assert !p.can_send_presence(0u64)
+    assert p.take_presence(0u64) is .None
+    assert p.next_wakeup_ns(0u64) == .Some(60_000_000_000u64)
+    // Critical frames are still allowed while the send window is full.
+    p.record_critical(1_000u64)
+    assert p.critical == 121u64
+    let .Some(frame) = p.take_presence(60_000u64) else { assert false; return }
+    assert frame == "{\"op\":3}"
+    p.note_sent()
+    assert p.sent == 1u64
+    // Presence window: five updates per 20 seconds, coalescing pending updates.
+    let q = GatewayPacer.new()
+    for i in 0..5u64 {
+        q.queue_presence("p${i}", 0u64)
+        let .Some(f) = q.take_presence(0u64) else { assert false; return }
+        assert f == "p${i}"
+        q.note_sent()
+    }
+    q.queue_presence("p5", 0u64)
+    assert q.take_presence(0u64) is .None
+    assert q.next_wakeup_ns(0u64) == .Some(20_000_000_000u64)
+    q.queue_presence("p6", 1_000u64)
+    assert q.coalesced == 1u64
+    let .Some(last) = q.take_presence(20_000u64) else { assert false; return }
+    assert last == "p6"
+    q.note_sent()
+    assert q.sent == 6u64
+    // A failed send is counted as dropped and does not block critical frames.
+    q.queue_presence("p7", 20_000u64)
+    let .Some(_) = q.take_presence(20_000u64) else { assert false; return }
+    q.note_dropped()
+    assert q.dropped == 1u64
+    q.record_critical(20_000u64)
+    assert q.critical == 1u64
+    // Presence send deadline never extends past the next heartbeat.
+    assert presence_send_deadline(1_000_000_000u64, 1_100_000_000u64) == 1_100_000_000u64
+    assert presence_send_deadline(1_000_000_000u64, 5_000_000_000u64) == 1_500_000_000u64
+}
+
+test "m5v15 presence queue coalesces and drops invalid updates" {
+    let state = presence_queue_new()
+    let one = PresenceUpdate.online()
+    one.activity(PresenceActivity.playing("one"))
+    let two = PresenceUpdate.idle()
+    two.activity(PresenceActivity.playing("two"))
+    assert presence_queue_set(state, one)
+    assert presence_queue_set(state, two)
+    assert !presence_queue_set(state, PresenceUpdate { status: "offline" })
+    let m = presence_queue_metrics(state)
+    assert m.coalesced == 1u64 && m.dropped == 1u64 && m.sent == 0u64
+    let .Some(p) = presence_queue_pending(state) else { assert false; return }
+    assert p.status == "idle" && p.activities[0].name == "two"
+    presence_queue_release(move state)
+}
+
+test "m5v15 gateway sends initial presence after heartbeat priority" {
+    let steps: Vec<ScriptStep> = [script_hello_interval(1000u64), script_ready(), script_ack(), ScriptStep.Timeout]
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    provide { std.sim.SimClockStore, std.sim.SimClock, ScriptedGateway(move steps, 999_000_000u64), RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Env.Fixed(move env), std.sys.Stdio.Capture } {
+        std.sim.ClockCtrl.advance(10_000_000_000u64)
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let urgent = std.sync.Channel.new<Delivery>(4)
+        let jobs = std.sync.Channel.new<Delivery>(4)
+        let control = RunControl.new()
+        let presence = PresenceUpdate.online()
+        presence.activity(PresenceActivity.playing("Blood"))
+        let bot = Client.new(ClientConfig { presence: .Some(presence) })
+        let report = listen_loop_controlled(bot, "token", 3u64, urgent, jobs, gate, control)
+        let sent = ScriptedGatewayCtrl.sent()
+        let identify_at: i64 = -1i64
+        let heartbeat_at: i64 = -1i64
+        let presence_at: i64 = -1i64
+        for i in 0..sent.len() {
+            let f = sent[i].clone()
+            if identify_at < 0i64 && f.contains("\"op\":2") { identify_at = i.to_i64() }
+            if heartbeat_at < 0i64 && f.contains("\"op\":1") { heartbeat_at = i.to_i64() }
+            if presence_at < 0i64 && f.contains("\"op\":3") { presence_at = i.to_i64() }
+        }
+        assert report.established
+        assert report.ok
+        assert identify_at >= 0i64 && heartbeat_at > identify_at && presence_at > heartbeat_at
+        assert report.presence.sent == 1u64 && report.presence.critical >= 2u64
+        assert sent[presence_at.to_u64()].contains("\"status\":\"online\"") && sent[presence_at.to_u64()].contains("\"name\":\"Blood\"")
+        let _ = std.sync.Channel.into_vec(move urgent)
+        let _ = std.sync.Channel.into_vec(move jobs)
+        let _ = std.sync.Channel.into_vec(move gate)
+    }
+}
+
+test "m5v15 runtime presence queue coalesces and sends the latest update" {
+    let steps = m5v15_with_timeouts([script_hello_interval(5000u64), script_ready()], 20u64)
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    let state = presence_queue_new()
+    let layer_state = state.share()
+    let one = PresenceUpdate.online()
+    one.activity(PresenceActivity.playing("One"))
+    let two = PresenceUpdate.idle()
+    two.activity(PresenceActivity.playing("Two"))
+    assert presence_queue_set(state, one)
+    assert presence_queue_set(state, two)
+    provide { std.sim.SimClockStore, std.sim.SimClock, ScriptedGateway(move steps, 100_000_000u64), RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, GatewayPresence.Queue(layer_state) } {
+        std.sim.ClockCtrl.advance(10_000_000_000u64)
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let urgent = std.sync.Channel.new<Delivery>(4)
+        let jobs = std.sync.Channel.new<Delivery>(4)
+        let control = RunControl.new()
+        let bot = Client {}
+        let report = listen_loop_controlled_presence(bot, "token", 1u64, urgent, jobs, gate, control)
+        let sent = ScriptedGatewayCtrl.sent()
+        let saw_two = false
+        let saw_one = false
+        for f in sent.view_of() {
+            if f.contains("\"op\":3") {
+                if f.contains("Two") { saw_two = true }
+                if f.contains("One") { saw_one = true }
+            }
+        }
+        assert report.ok && report.presence.sent == 1u64 && saw_two && !saw_one
+        let qm = presence_queue_metrics(state)
+        assert qm.coalesced == 1u64 && qm.sent == 1u64
+        let _ = std.sync.Channel.into_vec(move urgent)
+        let _ = std.sync.Channel.into_vec(move jobs)
+        let _ = std.sync.Channel.into_vec(move gate)
+    }
+    presence_queue_release(move state)
+}
+
+test "m5v15 supervisor starts multiple shards with independent state and aggregate diagnostics" {
+    let scripts: Vec<Vec<ScriptStep>> = [
+        m5v15_with_timeouts([m5v15_ready(0u64)], 30u64),
+        m5v15_with_timeouts([m5v15_ready(1u64)], 30u64),
+    ]
+    let positions = m5_positions(scripts.len())
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    provide { std.sim.SimClockStore, std.sim.SimClock, M5Gateway(move scripts, move positions, 10_000_000u64, 41250u64), http.Client.Stub(move cfg), std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.tasks.Tasks = std.tasks.PoolTasks } {
+        http.ClientStubCtrl.on_get("/api/v10/gateway/bot", 200, m5v15_discovery(2u64, 2u64, 2u64))
+        std.sim.ClockCtrl.advance(10_000_000_000u64)
+        let bot = Client { intents: 1u64 }
+        let control = RunControl.new()
+        let report = bot.run_shards_controlled_with_transport("token", 1u64, ShardSupervisorConfig {}, control)
+        assert report.ok && !report.invalid && report.shard_count == 2u64 && report.completed == 2u64 && report.failed == 0u64
+        assert report.shards.len() == 2u64 && report.shards[0].shard_id == 0u64 && report.shards[1].shard_id == 1u64
+        assert report.shards[0].report.ok && report.shards[1].report.ok
+        assert report.shards[0].report.metrics.ready == 1u64 && report.shards[1].report.metrics.ready == 1u64
+        assert report.metrics.connections == 2u64 && report.metrics.ready == 2u64
+        let s0 = M5GatewayCtrl.sent_for(0u64)
+        let s1 = M5GatewayCtrl.sent_for(1u64)
+        let saw0 = false
+        let saw1 = false
+        for f in s0.view_of() { if f.contains("\"op\":2") && f.contains("\"shard\":[0,2]") { saw0 = true } }
+        for f in s1.view_of() { if f.contains("\"op\":2") && f.contains("\"shard\":[1,2]") { saw1 = true } }
+        assert saw0 && saw1
+        let diag = report.diagnostics_json()
+        let .Ok(v) = decode_json(diag) else { assert false; return }
+        assert json_bool(v, "ok") && json_number(v, "shard_count") == "2"
+        let .Some(shards) = json_field(v, "shards") else { assert false; return }
+        let .List { items } = shards else { assert false; return }
+        assert items.len() == 2u64
+        assert !diag.contains("token") && !diag.contains("transcript")
+    }
+}
+
+test "m5v15 supervisor resumes one shard independently" {
+    let s0 = m5v15_with_timeouts([m5v15_ready(0u64), ScriptStep.Closed { code: 4000u16 }, m5v15_resumed()], 30u64)
+    let s1 = m5v15_with_timeouts([m5v15_ready(1u64)], 30u64)
+    let scripts: Vec<Vec<ScriptStep>> = [s0, s1]
+    let positions = m5_positions(scripts.len())
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    provide { std.sim.SimClockStore, std.sim.SimClock, M5Gateway(move scripts, move positions, 0u64, 41250u64), http.Client.Stub(move cfg), std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.tasks.Tasks = std.tasks.PoolTasks } {
+        http.ClientStubCtrl.on_get("/api/v10/gateway/bot", 200, m5v15_discovery(2u64, 2u64, 2u64))
+        std.sim.ClockCtrl.advance(10_000_000_000u64)
+        let bot = Client { intents: 1u64 }
+        let control = RunControl.new()
+        let report = scope {
+            let stopper = fork {
+                let wait_ch = std.sync.Channel.new<u64>(1)
+                let _ = wait_ch.recv_timeout(1_500_000_000u64)
+                wait_ch.close()
+                let _ = std.sync.Channel.into_vec(move wait_ch)
+                control.stop()
+            }
+            let result = bot.run_shards_controlled_with_transport("token", 4u64, ShardSupervisorConfig {}, control)
+            let _ = std.tasks.Task.join(move stopper)
+            result
+        }
+        assert report.metrics.connections == 3u64 && report.metrics.ready == 2u64
+        assert report.metrics.resumed == 1u64 && report.metrics.resume_sent == 1u64
+        assert report.shards[0].report.metrics.connections == 2u64 && report.shards[0].report.metrics.resumed == 1u64
+        assert report.shards[1].report.metrics.connections == 1u64 && report.shards[1].report.metrics.resumed == 0u64
+        let frames = M5GatewayCtrl.sent_for(0u64)
+        let saw_resume = false
+        for f in frames.view_of() { if f.contains("\"op\":6") && f.contains("\"session_id\":\"sess-0\"") { saw_resume = true } }
+        assert saw_resume
+    }
+}
+
+test "m5v15 supervisor stops all shards on fatal close without retry" {
+    let s0 = m5v15_with_timeouts([m5v15_ready(0u64)], 30u64)
+    let s1 = m5v15_with_timeouts([m5v15_ready(1u64), ScriptStep.Closed { code: 4014u16 }], 30u64)
+    let scripts: Vec<Vec<ScriptStep>> = [s0, s1]
+    let positions = m5_positions(scripts.len())
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    provide { std.sim.SimClockStore, std.sim.SimClock, M5Gateway(move scripts, move positions, 0u64, 41250u64), http.Client.Stub(move cfg), std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.tasks.Tasks = std.tasks.PoolTasks } {
+        http.ClientStubCtrl.on_get("/api/v10/gateway/bot", 200, m5v15_discovery(2u64, 2u64, 2u64))
+        std.sim.ClockCtrl.advance(10_000_000_000u64)
+        let bot = Client { intents: 1u64 }
+        let control = RunControl.new()
+        let report = bot.run_shards_controlled_with_transport("token", 2u64, ShardSupervisorConfig { max_restarts: 3u64 }, control)
+        assert !report.ok && report.fatal && report.fatal_code == 4014u16
+        assert report.shards[1].report.fatal && report.shards[1].report.fatal_code == 4014u16 && report.shards[1].attempts == 1u64
+        assert report.restarts == 0u64 && M5GatewayCtrl.connects() == 2u64
+        assert report.shards[0].report.completion == RUN_STOPPED
+    }
+}
+
+test "m5v15 supervisor retries bounded transient failures" {
+    let steps: Vec<ScriptStep> = [
+        ScriptStep.Error { detail: "gateway transport error", kind: GatewayTransportErrorKind.Transport },
+        script_hello(),
+        script_ready(),
+    ]
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    provide { std.sim.SimClockStore, std.sim.SimClock, ScriptedGateway(move steps, 500_000_000u64), http.Client.Stub(move cfg), std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.tasks.Tasks = std.tasks.PoolTasks } {
+        http.ClientStubCtrl.on_get("/api/v10/gateway/bot", 200, m5v15_discovery(1u64, 1u64, 1u64))
+        std.sim.ClockCtrl.advance(10_000_000_000u64)
+        let bot = Client { intents: 1u64 }
+        let control = RunControl.new()
+        let report = bot.run_shards_controlled_with_transport("token", 1u64, ShardSupervisorConfig { max_restarts: 1u64 }, control)
+        assert report.ok && report.shards[0].attempts == 2u64 && report.restarts == 1u64
+        assert report.shards[0].report.ok
+    }
+    let steps2: Vec<ScriptStep> = [
+        ScriptStep.Error { detail: "gateway transport error", kind: GatewayTransportErrorKind.Transport },
+        script_hello(),
+        script_ready(),
+    ]
+    let cfg2 = http.ClientStubConfig.empty()
+    let env2 = std.sys.EnvMap.from_in(.Exact, [])?
+    provide { std.sim.SimClockStore, std.sim.SimClock, ScriptedGateway(move steps2, 500_000_000u64), http.Client.Stub(move cfg2), std.sys.Env.Fixed(move env2), std.sys.Stdio.Capture, std.tasks.Tasks = std.tasks.PoolTasks } {
+        http.ClientStubCtrl.on_get("/api/v10/gateway/bot", 200, m5v15_discovery(1u64, 1u64, 1u64))
+        std.sim.ClockCtrl.advance(10_000_000_000u64)
+        let bot = Client { intents: 1u64 }
+        let control = RunControl.new()
+        let report = bot.run_shards_controlled_with_transport("token", 1u64, ShardSupervisorConfig { max_restarts: 0u64 }, control)
+        assert !report.ok && report.shards[0].attempts == 1u64 && report.restarts == 0u64
+        assert report.shards[0].report.completion == RUN_STARTUP_FAILED
+    }
+}
+
+test "m5v15 multi-shard supervisor runs scheduled tasks only on shard zero" {
+    let scripts: Vec<Vec<ScriptStep>> = [
+        m5v15_with_timeouts([m5v15_ready(0u64)], 30u64),
+        m5v15_with_timeouts([m5v15_ready(1u64)], 30u64),
+    ]
+    let positions = m5_positions(scripts.len())
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    provide { std.sim.SimClockStore, std.sim.SimClock, M5Gateway(move scripts, move positions, 10_000_000u64, 41250u64), http.Client.Stub(move cfg), std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.tasks.Tasks = std.tasks.PoolTasks, M5TaskFactory } {
+        http.ClientStubCtrl.on_get("/api/v10/gateway/bot", 200, m5v15_discovery(2u64, 2u64, 2u64))
+        http.ClientStubCtrl.on_post("/api/v10/channels/2/messages", 200, "{\"id\":\"1\"}")
+        std.sim.ClockCtrl.advance(10_000_000_000u64)
+        let bot = Client { intents: 1u64 }
+        let control = RunControl.new()
+        let report = bot.run_shards_controlled_with_transport_factory("token", 1u64, ShardSupervisorConfig {}, control)
+        assert report.ok && report.tasks.enqueued == 1u64
+        let requests = http.ClientStubCtrl.requests()
+        let hits = 0u64
+        for r in requests.view_of() { if r.url.contains("/channels/2/messages") { hits += 1u64 } }
+        assert hits == 1u64
+    }
+}
+
+test "m5v15 shared rate limits coordinate across concurrent shard tasks" {
+    let state = RateLimitState.shared()
+    provide { RateLimits.Shared(state), std.tasks.Tasks = std.tasks.PoolTasks } {
+        let latch = std.sync.Latch.new(1u64)
+        let results = std.sync.Channel.new<bool>(2)
+        scope {
+            let t1 = fork {
+                let r = RateLimits.reserve("POST", "/channels/4/messages", 0u64, 0u64)
+                if r.granted { RateLimits.complete(r, RestReply { status: 429u16, retry_after_ms: 65_000u64 }, 0u64) }
+                let _ = results.try_send(r.granted)
+                latch.count_down()
+            }
+            let t2 = fork {
+                latch.wait()
+                let r = RateLimits.reserve("POST", "/channels/4/messages", 0u64, 0u64)
+                let _ = results.try_send(r.granted)
+            }
+            let _ = std.tasks.Task.join(move t1)
+            let _ = std.tasks.Task.join(move t2)
+        }
+        let got = std.sync.Channel.into_vec(move results)
+        let granted = 0u64
+        for g in got.view_of() { if g { granted += 1u64 } }
+        assert granted == 1u64
+        assert RateLimits.wait("POST", "/channels/4/messages", 0u64) > 0u64
+    }
+}
+
+test "m5v15 shared rate limits suppress scheduled side effects across shards" {
+    let scripts: Vec<Vec<ScriptStep>> = [
+        m5v15_with_timeouts([m5v15_ready(0u64)], 30u64),
+        m5v15_with_timeouts([m5v15_ready(1u64)], 30u64),
+    ]
+    let positions = m5_positions(scripts.len())
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    let state = RateLimitState.shared()
+    provide { std.sim.SimClockStore, std.sim.SimClock, M5Gateway(move scripts, move positions, 10_000_000u64, 41250u64), RateLimits.Shared(state), http.Client.Stub(move cfg), std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.tasks.Tasks = std.tasks.PoolTasks, M5TaskFactory } {
+        http.ClientStubCtrl.on_get("/api/v10/gateway/bot", 200, m5v15_discovery(2u64, 2u64, 2u64))
+        RateLimits.observe("POST", "/channels/2/messages", RestReply { status: 429u16, retry_after_ms: 65_000u64 }, 0u64)
+        std.sim.ClockCtrl.advance(10_000_000_000u64)
+        let bot = Client { intents: 1u64 }
+        let control = RunControl.new()
+        let report = bot.run_shards_controlled_shared_with_transport_factory("token", 1u64, ShardSupervisorConfig {}, control)
+        assert report.ok && report.delivery.rate_limited == 1u64
+        let requests = http.ClientStubCtrl.requests()
+        let hits = 0u64
+        for r in requests.view_of() { if r.url.contains("/channels/2/messages") { hits += 1u64 } }
+        assert hits == 0u64
+    }
+}
+
+test "m5v15 effectful supervisor runs background jobs only on shard zero" {
+    let scripts: Vec<Vec<ScriptStep>> = [
+        m5v15_with_timeouts([m5v15_ready(0u64)], 30u64),
+        m5v15_with_timeouts([m5v15_ready(1u64)], 30u64),
+    ]
+    let positions = m5_positions(scripts.len())
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    let state_cfg = StateBackendConfig { max_entries: 32u64, max_key_bytes: 32u64, max_value_bytes: 256u64, max_total_bytes: 4096u64 }
+    provide { std.sim.SimClockStore, std.sys.Clock.Live, M5Gateway(move scripts, move positions, 0u64, 41250u64), RateLimits.Local, http.Client.Stub(move cfg), http.LiteralLookup, std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Fixed, std.sys.TlsRoots.Empty, std.tasks.Tasks = std.tasks.PoolTasks, M5v15App, HandlerRuntime.Live("fixture", m5v15_runtime_config(1u64, 8u64, 8u64, 1u64)), StateBackend.Memory(state_cfg), BackgroundScheduler.Local, std.Log.Null } {
+        http.ClientStubCtrl.on_get("/api/v10/gateway/bot", 200, m5v15_discovery(2u64, 2u64, 2u64))
+        let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+        assert BackgroundScheduler.add(BackgroundJobSpec.new("tick", 0u64)).is_ok()
+        let bot = Client { intents: 1u64 }
+        let control = RunControl.new()
+        let report = bot.run_shards_controlled_effectful_jobs_with_transport("fixture", 1u64, ShardSupervisorConfig {}, control)
+        assert report.ok && report.shard_count == 2u64
+        assert report.background.scheduled == 1u64 && report.background.completed == 1u64
+        assert StateBackend.get("ticks", 0u64) == .Ok(.Some("1"))
+        assert report.shards[0].report.background.scheduled == 1u64
+        assert report.shards[1].report.background.scheduled == 0u64
+    }
+}
+
+test "m5v15 scheduler readiness failure fails closed and shuts down workers" {
+    let scripts: Vec<Vec<ScriptStep>> = [m5v15_with_timeouts([m5v15_ready(0u64)], 10u64)]
+    let positions = m5_positions(scripts.len())
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    let state_cfg = StateBackendConfig { max_entries: 32u64, max_key_bytes: 32u64, max_value_bytes: 256u64, max_total_bytes: 4096u64 }
+    provide { std.sim.SimClockStore, std.sys.Clock.Live, M5Gateway(move scripts, move positions, 0u64, 41250u64), RateLimits.Local, http.Client.Stub(move cfg), http.LiteralLookup, std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Fixed, std.sys.TlsRoots.Empty, std.tasks.Tasks = std.tasks.PoolTasks, M5v15App, HandlerRuntime.Live("fixture", m5v15_runtime_config(1u64, 8u64, 8u64, 1u64)), StateBackend.Memory(state_cfg), BackgroundScheduler.Persistent, std.Log.Null } {
+        http.ClientStubCtrl.on_get("/api/v10/gateway/bot", 200, m5v15_discovery(1u64, 1u64, 1u64))
+        let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+        assert StateBackend.put(BACKGROUND_PERSIST_KEY, "not json", 0u64, 0u64).is_ok()
+        let bot = Client { intents: 1u64 }
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let control = RunControl.new()
+        let report = bot.run_report_controlled_effectful_jobs_with_transport("fixture", 1u64, gate, control)
+        let _ = std.sync.Channel.into_vec(move gate)
+        assert report.invalid && !report.ok
+        assert report.transcript.contains("background scheduler failed to start")
+        assert M5GatewayCtrl.connects() == 0u64
+    }
+}
+
+test "m5v15 scheduler stops ticking after cooperative shutdown" {
+    let scripts: Vec<Vec<ScriptStep>> = [m5v15_with_timeouts([m5v15_ready(0u64)], 10u64)]
+    let positions = m5_positions(scripts.len())
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    let state_cfg = StateBackendConfig { max_entries: 32u64, max_key_bytes: 32u64, max_value_bytes: 256u64, max_total_bytes: 4096u64 }
+    provide { std.sim.SimClockStore, std.sys.Clock.Live, M5Gateway(move scripts, move positions, 0u64, 41250u64), RateLimits.Local, http.Client.Stub(move cfg), http.LiteralLookup, std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Fixed, std.sys.TlsRoots.Empty, std.tasks.Tasks = std.tasks.PoolTasks, M5v15App, HandlerRuntime.Live("fixture", m5v15_runtime_config(1u64, 8u64, 8u64, 1u64)), StateBackend.Memory(state_cfg), BackgroundScheduler.Local, std.Log.Null } {
+        http.ClientStubCtrl.on_get("/api/v10/gateway/bot", 200, m5v15_discovery(1u64, 1u64, 1u64))
+        let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+        assert BackgroundScheduler.add(BackgroundJobSpec.new("tick", 100u64)).is_ok()
+        let bot = Client { intents: 1u64 }
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let control = RunControl.new()
+        let report = scope {
+            let stopper = fork {
+                let wait_ch = std.sync.Channel.new<u64>(1)
+                let _ = wait_ch.recv_timeout(150_000_000u64)
+                wait_ch.close()
+                let _ = std.sync.Channel.into_vec(move wait_ch)
+                control.stop()
+            }
+            let result = bot.run_report_controlled_effectful_jobs_with_transport("fixture", 5u64, gate, control)
+            let _ = std.tasks.Task.join(move stopper)
+            result
+        }
+        let _ = std.sync.Channel.into_vec(move gate)
+        assert report.completion == RUN_STOPPED
+        let before = BackgroundScheduler.metrics().scheduled
+        let wait_ch = std.sync.Channel.new<u64>(1)
+        let _ = wait_ch.recv_timeout(150_000_000u64)
+        wait_ch.close()
+        let _ = std.sync.Channel.into_vec(move wait_ch)
+        let after = BackgroundScheduler.metrics().scheduled
+        assert before == after
+    }
+}
+
+test "m5v15 async logging bounds memory and does not block heartbeat" {
+    let steps: Vec<ScriptStep> = m5v15_with_timeouts([script_hello_interval(100u64), script_ready()], 0u64)
+    for i in 0..30u64 { steps.push(script_ack()) }
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    let log_path = "C:\\Users\\PC\\AppData\\Local\\Temp\\blood-0.15-m5-async.jsonl"
+    provide { std.sys.SystemFs } {
+        let _ = try { std.sys.Fs.remove(log_path)?; true } catch { std.sys.IoError { .. } => false }
+    }
+    let log_cfg = LogFileConfig { path: log_path.clone(), max_bytes: 65_536u64, max_files: 2u64, min_level: LogLevel.Info, async_queue_capacity: 2u64 }
+    let release = std.sync.Latch.new(1u64)
+    provide { std.sim.SimClockStore, std.sim.SimClock, ScriptedGateway(move steps, 50_000_000u64), RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.sys.SystemFs, Log.AsyncFile(log_cfg), std.tasks.Tasks = std.tasks.PoolTasks } {
+        std.sim.ClockCtrl.advance(10_000_000_000u64)
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let urgent = std.sync.Channel.new<Delivery>(4)
+        let jobs = std.sync.Channel.new<Delivery>(4)
+        let control = RunControl.new()
+        let bot = Client {}
+        let report = scope {
+            let state = LogAsyncRuntime.worker_state()
+            let worker = fork {
+                let local = state.share()
+                release.wait()
+                Log.async_file_worker(local)
+            }
+            let logger = fork {
+                for i in 0..100u64 {
+                    let value = "${i}"
+                    std.Log.info("queued-${i}", [std.log.Field.Str("i", value)])
+                }
+            }
+            let result = listen_loop_controlled(bot, "token", 1u64, urgent, jobs, gate, control)
+            let _ = std.tasks.Task.join(move logger)
+            assert LogControl.queued() <= 2u64 && LogControl.capacity() == 2u64
+            assert LogControl.dropped() >= 98u64
+            release.count_down()
+            let _ = LogControl.shutdown()
+            let _ = std.tasks.Task.join(move worker)
+            std.sync.Shared.release_mutex<LogAsyncState>(move state)
+            result
+        }
+        assert report.ok && report.established && report.metrics.acks >= 1u64
+        assert LogControl.written() + LogControl.dropped() == 100u64
+        let _ = std.sync.Channel.into_vec(move urgent)
+        let _ = std.sync.Channel.into_vec(move jobs)
+        let _ = std.sync.Channel.into_vec(move gate)
+    }
+    provide { std.sys.SystemFs } {
+        let _ = try { std.sys.Fs.remove(log_path)?; true } catch { std.sys.IoError { .. } => false }
+    }
+}
+
+test "m5v15 resume does not consume identify permit" {
+    let steps: Vec<ScriptStep> = [
+        script_hello(),
+        script_ready(),
+        ScriptStep.Closed { code: 4000u16 },
+        script_hello(),
+        ScriptStep.Text { text: "{\"op\":0,\"s\":2,\"t\":\"RESUMED\",\"d\":{}}" },
+        script_ack(),
+        script_ack(),
+    ]
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    provide { std.sim.SimClockStore, std.sim.SimClock, ScriptedGateway(move steps, 500_000_000u64), RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Env.Fixed(move env), std.sys.Stdio.Capture } {
+        std.sim.ClockCtrl.advance(10_000_000_000u64)
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 2u64, max_concurrency: 1u64 }))
+        let urgent = std.sync.Channel.new<Delivery>(4)
+        let jobs = std.sync.Channel.new<Delivery>(4)
+        let control = RunControl.new()
+        let bot = Client {}
+        let report = listen_loop_controlled(bot, "token", 4u64, urgent, jobs, gate, control)
+        let state = try { gate.recv()? } catch { std.sync.ChannelClosed {} => StartGate { remaining: 0u64 } }
+        let _ = gate.send(move state)
+        let final_state = try { gate.recv()? } catch { std.sync.ChannelClosed {} => StartGate { remaining: 0u64 } }
+        assert report.metrics.resume_sent == 1u64 && report.metrics.resumed == 1u64
+        assert final_state.remaining == 1u64
+        let _ = gate.send(move final_state)
+        let _ = std.sync.Channel.into_vec(move urgent)
+        let _ = std.sync.Channel.into_vec(move jobs)
+        let _ = std.sync.Channel.into_vec(move gate)
+    }
+}
+
+test "m5v15 shard discovery bounds count and session budget" {
+    let cfg = ShardSupervisorConfig.default()
+    assert ShardSupervisorConfig.validate(cfg).is_ok()
+    assert ShardSupervisorConfig.validate(ShardSupervisorConfig { max_shards: 0u64 }).is_err()
+    assert ShardSupervisorConfig.validate(ShardSupervisorConfig { max_shards: 65u64 }).is_err()
+    assert ShardSupervisorConfig.validate(ShardSupervisorConfig { max_restarts: 11u64 }).is_err()
+    assert ShardSupervisorConfig.validate(ShardSupervisorConfig { restart_backoff_ms: 60_001u64 }).is_err()
+    assert ShardSupervisorConfig.validate(ShardSupervisorConfig { presence: .Some(PresenceUpdate { status: "offline" }) }).is_err()
+    let body = m5v15_discovery(2u64, 4u64, 2u64)
+    let .Ok(plan) = Discovery.resolve(body, cfg) else { assert false; return }
+    assert plan.count == 2u64 && plan.recommended == 2u64 && plan.limit.remaining == 4u64
+    let .Ok(wide) = Discovery.resolve(body, ShardSupervisorConfig { shard_count: 4u64, max_shards: 4u64 }) else { assert false; return }
+    assert wide.count == 4u64 && wide.recommended == 2u64
+    assert Discovery.resolve(body, ShardSupervisorConfig { shard_count: 1u64 }).is_err()
+    assert Discovery.resolve(body, ShardSupervisorConfig { max_shards: 1u64 }).is_err()
+    assert Discovery.resolve(m5v15_discovery(2u64, 1u64, 2u64), cfg).is_err()
+    assert Discovery.resolve(m5v15_discovery(2u64, 4u64, 2u64), ShardSupervisorConfig { shard_count: 5u64, max_shards: 4u64 }).is_err()
+    assert Discovery.resolve("not json", cfg).is_err()
+    let g = StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 })
+    assert g.may_retry_bounded(0u64, 2u64) && g.may_retry_bounded(1u64, 2u64) && !g.may_retry_bounded(2u64, 2u64)
+    assert should_retry_bounded(RunReport { transcript: "transport" }, true, g, 1u64, 2u64)
+    assert !should_retry_bounded(RunReport { fatal: true }, true, g, 1u64, 2u64)
+    assert !should_retry_bounded(RunReport { transcript: "transport" }, true, g, 1u64, 1u64)
+}

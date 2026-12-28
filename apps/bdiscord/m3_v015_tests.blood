@@ -1,0 +1,515 @@
+namespace bdiscord;
+
+priv fn m3v15_base(name: str) -> str needs { std.sys.Env } {
+    let dir = std.sys.temp_dir()
+    std.path.join_in(std.path.host_flavor(), dir, "bdiscord-m3-${name}.json")
+}
+
+priv fn m3v15_cleanup(base: str) needs { std.sys.Fs } {
+    let paths: Vec<str> = [
+        base.clone(),
+        state_journal_path(base),
+        state_manifest_path(base),
+        state_backup_path(base, 1u64),
+        state_backup_path(base, 2u64),
+        state_backup_path(base, 3u64),
+        state_backup_path(base, 4u64),
+    ]
+    for p in paths.view_of() {
+        let _ = try { std.sys.Fs.remove(p)?; true } catch { std.sys.IoError { .. } => false }
+    }
+    let flavor = std.path.host_flavor()
+    let parent = std.path.parent_in(flavor, base) ?? ""
+    let leaf = std.path.file_name_in(flavor, base) ?? ""
+    if parent.len() > 0u64 && leaf.len() > 0u64 {
+        let sentinel = std.path.join_in(flavor, parent, ".${leaf}.lock")
+        let _ = try { std.sys.Fs.remove(sentinel)?; true } catch { std.sys.IoError { .. } => false }
+    }
+}
+
+priv fn m3v15_cfg(base: str) -> StateBackendConfig {
+    StateBackendConfig {
+        path: base.clone(),
+        max_entries: 32u64,
+        max_key_bytes: 32u64,
+        max_value_bytes: 128u64,
+        max_total_bytes: 4096u64,
+        journal_compact_records: 100u64,
+        journal_max_bytes: 4096u64,
+        journal_backups: 2u64,
+        journal_sync: true,
+    }
+}
+
+test "journal config validation bounds journal settings" {
+    assert StateBackendConfig.validate(StateBackendConfig.default()).is_ok()
+    assert StateBackendConfig.validate(StateBackendConfig { journal_compact_records: 0u64 }).is_err()
+    assert StateBackendConfig.validate(StateBackendConfig { journal_compact_records: STATE_JOURNAL_MAX_COMPACT_RECORDS + 1u64 }).is_err()
+    assert StateBackendConfig.validate(StateBackendConfig { journal_max_bytes: 255u64 }).is_err()
+    assert StateBackendConfig.validate(StateBackendConfig { journal_max_bytes: STATE_BACKEND_MAX_BYTES_LIMIT + 1u64 }).is_err()
+    assert StateBackendConfig.validate(StateBackendConfig { journal_backups: 0u64 }).is_err()
+    assert StateBackendConfig.validate(StateBackendConfig { journal_backups: STATE_JOURNAL_MAX_BACKUPS + 1u64 }).is_err()
+}
+
+test "journal persists checksummed records and recovers across restarts" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let base = m3v15_base("persist")
+        m3v15_cleanup(base)
+        let cfg = m3v15_cfg(base)
+        provide { StateBackend.Journal(cfg.clone()) } {
+            let .Ok(h) = StateBackend.hydrate(0u64) else { assert false; return }
+            assert h.entries == 0u64 && h.version == STATE_JOURNAL_VERSION && !h.recovered && !h.migrated
+            assert StateBackend.put("a", "1", 0u64, 0u64).is_ok()
+            assert StateBackend.put("b", "2", 0u64, 1000u64).is_ok()
+            assert StateBackend.increment("count", 0u64, 5u64, 0u64) == .Ok(5u64)
+            assert StateBackend.put_if_absent("claim", "yes", 0u64, 0u64) == .Ok(true)
+            assert StateBackend.put_if_absent("claim", "no", 0u64, 0u64) == .Ok(false)
+            let jpath = state_journal_path(base)
+            let jtext = std.sys.Fs.read_text(jpath)?
+            assert jtext.len() > 0u64 && jtext.contains("\"v\":2") && jtext.contains("\"op\":\"put\"")
+            assert !std.sys.Fs.exists(base)?
+            assert StateBackend.flush().is_ok()
+            assert std.sys.Fs.exists(base)?
+            let stext = std.sys.Fs.read_text(base)?
+            assert stext.contains("\"version\":2") && stext.contains("\"seq\":4")
+            assert std.sys.Fs.read_text(jpath)?.len() == 0u64
+        }
+        provide { StateBackend.Journal(cfg.clone()) } {
+            let .Ok(h) = StateBackend.hydrate(500u64) else { assert false; return }
+            assert h.entries == 4u64 && h.expired == 0u64 && h.version == STATE_JOURNAL_VERSION && !h.recovered
+            assert StateBackend.get("a", 500u64) == .Ok(.Some("1"))
+            assert StateBackend.get("b", 500u64) == .Ok(.Some("2"))
+            assert StateBackend.get("count", 500u64) == .Ok(.Some("5"))
+            assert StateBackend.get("claim", 500u64) == .Ok(.Some("yes"))
+            assert StateBackend.get("b", 1000u64) == .Ok(.None)
+            assert StateBackend.prune(1000u64) == .Ok(1u64)
+            assert StateBackend.len() == .Ok(3u64)
+        }
+        provide { StateBackend.Journal(cfg.clone()) } {
+            let .Ok(h) = StateBackend.hydrate(1000u64) else { assert false; return }
+            assert h.entries == 3u64 && h.expired == 0u64
+            assert StateBackend.take("a", 1000u64) == .Ok(.Some("1"))
+            assert StateBackend.remove("claim") == .Ok(true)
+            assert StateBackend.remove("missing") == .Ok(false)
+            assert StateBackend.clear().is_ok()
+            assert StateBackend.len() == .Ok(0u64)
+        }
+        provide { StateBackend.Journal(cfg) } {
+            let .Ok(h) = StateBackend.hydrate(2000u64) else { assert false; return }
+            assert h.entries == 0u64
+            assert StateBackend.get("count", 2000u64) == .Ok(.None)
+        }
+        m3v15_cleanup(base)
+    }
+}
+
+test "journal compacts periodically and retains backups" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let base = m3v15_base("compact")
+        m3v15_cleanup(base)
+        let cfg = StateBackendConfig {
+            path: base.clone(),
+            max_entries: 32u64,
+            max_key_bytes: 32u64,
+            max_value_bytes: 128u64,
+            max_total_bytes: 4096u64,
+            journal_compact_records: 2u64,
+            journal_max_bytes: 4096u64,
+            journal_backups: 2u64,
+            journal_sync: true,
+        }
+        provide { StateBackend.Journal(cfg.clone()) } {
+            let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+            assert StateBackend.put("a", "1", 0u64, 0u64).is_ok()
+            assert StateBackend.put("b", "2", 0u64, 0u64).is_ok()
+            assert StateBackend.put("c", "3", 0u64, 0u64).is_ok()
+            assert StateBackend.put("d", "4", 0u64, 0u64).is_ok()
+            assert StateBackend.put("e", "5", 0u64, 0u64).is_ok()
+            assert StateBackend.put("f", "6", 0u64, 0u64).is_ok()
+            assert StateBackend.put("g", "7", 0u64, 0u64).is_ok()
+            let b1 = state_backup_path(base, 1u64)
+            let b2 = state_backup_path(base, 2u64)
+            assert std.sys.Fs.exists(b1)? && std.sys.Fs.exists(b2)?
+            let t1 = std.sys.Fs.read_text(b1)?
+            let t2 = std.sys.Fs.read_text(b2)?
+            assert t1.contains("\"seq\":4") && t2.contains("\"seq\":2")
+            let stext = std.sys.Fs.read_text(base)?
+            assert stext.contains("\"seq\":6")
+            let mtext = std.sys.Fs.read_text(state_manifest_path(base))?
+            assert mtext.contains("\"snapshot_seq\":6")
+            let jtext = std.sys.Fs.read_text(state_journal_path(base))?
+            assert jtext.contains("\"seq\":7")
+        }
+        provide { StateBackend.Journal(cfg) } {
+            let .Ok(h) = StateBackend.hydrate(0u64) else { assert false; return }
+            assert h.entries == 7u64 && !h.recovered && h.journal_records == 1u64
+            assert StateBackend.get("g", 0u64) == .Ok(.Some("7"))
+        }
+        m3v15_cleanup(base)
+    }
+}
+
+test "journal recovers from interrupted compaction and truncated trailing record" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let base = m3v15_base("recover")
+        m3v15_cleanup(base)
+        let cfg = m3v15_cfg(base)
+        let saved_journal = ""
+        provide { StateBackend.Journal(cfg.clone()) } {
+            let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+            assert StateBackend.put("a", "1", 0u64, 0u64).is_ok()
+            assert StateBackend.put("b", "2", 0u64, 0u64).is_ok()
+            assert StateBackend.put("c", "3", 0u64, 0u64).is_ok()
+            assert StateBackend.put("d", "4", 0u64, 0u64).is_ok()
+            saved_journal = std.sys.Fs.read_text(state_journal_path(base))?
+            assert StateBackend.flush().is_ok()
+        }
+        let stale_and_new = saved_journal.clone()
+        stale_and_new.push(sb_journal_record_put(5u64, "e", "5", 0u64))
+        std.sys.Fs.write_atomic(state_journal_path(base), std.bytes.of_str(stale_and_new))?
+        provide { StateBackend.Journal(cfg.clone()) } {
+            let .Ok(h) = StateBackend.hydrate(0u64) else { assert false; return }
+            assert h.entries == 5u64 && h.recovered && h.journal_records == 5u64
+            assert StateBackend.get("e", 0u64) == .Ok(.Some("5"))
+            assert std.sys.Fs.read_text(state_journal_path(base))?.len() == 0u64
+            let stext = std.sys.Fs.read_text(base)?
+            assert stext.contains("\"seq\":5")
+        }
+        provide { StateBackend.Journal(cfg.clone()) } {
+            let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+            assert StateBackend.put("f", "6", 0u64, 0u64).is_ok()
+            assert StateBackend.put("g", "7", 0u64, 0u64).is_ok()
+        }
+        let jpath = state_journal_path(base)
+        let valid = std.sys.Fs.read_text(jpath)?
+        let partial = "deadbeef {\"v\":2,\"seq\":8"
+        let partial_len = partial.len()
+        let with_partial = valid.clone()
+        with_partial.push(partial)
+        std.sys.Fs.write_atomic(jpath, std.bytes.of_str(with_partial))?
+        provide { StateBackend.Journal(cfg.clone()) } {
+            let .Ok(h) = StateBackend.hydrate(0u64) else { assert false; return }
+            assert h.entries == 7u64 && h.recovered && h.truncated_bytes == partial_len
+            assert std.sys.Fs.read_text(jpath)? == valid
+            assert StateBackend.put("h", "8", 0u64, 0u64).is_ok()
+        }
+        let jtext = std.sys.Fs.read_text(jpath)?
+        let bad = "ffffffff "
+        bad.push(jtext[9u64..jtext.len()].clone())
+        std.sys.Fs.write_atomic(jpath, std.bytes.of_str(bad))?
+        provide { StateBackend.Journal(cfg.clone()) } {
+            let .Err(e) = StateBackend.hydrate(0u64) else { assert false; return }
+            assert e.kind == "corrupt"
+            assert StateBackend.put("x", "1", 0u64, 0u64).is_err()
+        }
+        m3v15_cleanup(base)
+    }
+}
+
+test "journal migrates v0.14.0 JSON and fails closed on incompatible formats" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let base = m3v15_base("migrate")
+        m3v15_cleanup(base)
+        let v1 = "{\"version\":1,\"entries\":[{\"key\":\"a\",\"value\":\"1\",\"expires_ms\":0},{\"key\":\"b\",\"value\":\"2\",\"expires_ms\":1000}]}"
+        std.sys.Fs.write_atomic(base, std.bytes.of_str(v1))?
+        let cfg = m3v15_cfg(base)
+        let valid_snapshot = ""
+        provide { StateBackend.Journal(cfg.clone()) } {
+            let .Ok(h) = StateBackend.hydrate(0u64) else { assert false; return }
+            assert h.migrated && h.recovered && h.entries == 2u64 && h.version == STATE_JOURNAL_VERSION
+            assert StateBackend.get("a", 0u64) == .Ok(.Some("1"))
+            assert StateBackend.get("b", 0u64) == .Ok(.Some("2"))
+            let backup = std.sys.Fs.read_text(state_backup_path(base, 1u64))?
+            assert backup == v1
+            let snap = std.sys.Fs.read_text(base)?
+            assert snap.contains("\"version\":2") && snap.contains("\"seq\":0")
+            valid_snapshot = snap.clone()
+            assert StateBackend.put("c", "3", 0u64, 0u64).is_ok()
+        }
+        provide { StateBackend.Journal(cfg.clone()) } {
+            let .Ok(h) = StateBackend.hydrate(0u64) else { assert false; return }
+            assert h.entries == 3u64 && !h.migrated
+            assert StateBackend.get("c", 0u64) == .Ok(.Some("3"))
+        }
+        std.sys.Fs.write_atomic(base, std.bytes.of_str(sb_frame("{\"version\":3,\"seq\":0,\"entries\":[]}")))? 
+        std.sys.Fs.write_atomic(state_journal_path(base), std.bytes.of_str(""))? 
+        provide { StateBackend.Journal(cfg.clone()) } {
+            let .Err(e) = StateBackend.hydrate(0u64) else { assert false; return }
+            assert e.kind == "incompatible_version"
+        }
+        std.sys.Fs.write_atomic(base, std.bytes.of_str(valid_snapshot))? 
+        std.sys.Fs.write_atomic(state_journal_path(base), std.bytes.of_str(sb_frame("{\"v\":3,\"seq\":1,\"op\":\"clear\"}")))? 
+        provide { StateBackend.Journal(cfg.clone()) } {
+            let .Err(e) = StateBackend.hydrate(0u64) else { assert false; return }
+            assert e.kind == "incompatible_version"
+        }
+        std.sys.Fs.write_atomic(base, std.bytes.of_str("00000000 {\"version\":2,\"seq\":0,\"entries\":[]}\n"))? 
+        std.sys.Fs.write_atomic(state_journal_path(base), std.bytes.of_str(""))? 
+        provide { StateBackend.Journal(cfg) } {
+            let .Err(e) = StateBackend.hydrate(0u64) else { assert false; return }
+            assert e.kind == "corrupt"
+        }
+        m3v15_cleanup(base)
+    }
+}
+
+test "journal enforces capacity bounds and failed writes leave memory unchanged" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let base = m3v15_base("bounds")
+        m3v15_cleanup(base)
+        let cfg = StateBackendConfig {
+            path: base.clone(),
+            max_entries: 2u64,
+            max_key_bytes: 4u64,
+            max_value_bytes: 8u64,
+            max_total_bytes: 512u64,
+            journal_compact_records: 100u64,
+            journal_max_bytes: 512u64,
+            journal_backups: 2u64,
+            journal_sync: true,
+        }
+        provide { StateBackend.Journal(cfg.clone()) } {
+            let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+            assert StateBackend.put("a", "1", 0u64, 0u64).is_ok()
+            assert StateBackend.put("b", "2", 0u64, 0u64).is_ok()
+            assert StateBackend.put("c", "3", 0u64, 0u64).is_err()
+            assert StateBackend.put("toolong", "1", 0u64, 0u64).is_err()
+            assert StateBackend.put("a", "123456789", 0u64, 0u64).is_err()
+            assert StateBackend.len() == .Ok(2u64)
+            let jtext = std.sys.Fs.read_text(state_journal_path(base))?
+            assert jtext.contains("\"a\"") && jtext.contains("\"b\"") && !jtext.contains("\"c\"")
+        }
+        let cfg2 = StateBackendConfig {
+            path: base.clone(),
+            max_entries: 32u64,
+            max_key_bytes: 32u64,
+            max_value_bytes: 128u64,
+            max_total_bytes: 4096u64,
+            journal_compact_records: 1000u64,
+            journal_max_bytes: 256u64,
+            journal_backups: 2u64,
+            journal_sync: true,
+        }
+        m3v15_cleanup(base)
+        provide { StateBackend.Journal(cfg2) } {
+            let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+            for i in 0..20u64 {
+                assert StateBackend.put("k${i}", "value-${i}", 0u64, 0u64).is_ok()
+            }
+            let jtext = std.sys.Fs.read_text(state_journal_path(base))?
+            assert jtext.len() <= 256u64
+            assert std.sys.Fs.exists(base)?
+            assert std.sys.Fs.exists(state_backup_path(base, 1u64))?
+        }
+        m3v15_cleanup(base)
+        provide { StateBackend.Journal(cfg.clone()) } {
+            let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+            let jpath = state_journal_path(base)
+            let _ = try { std.sys.Fs.remove(jpath)?; true } catch { std.sys.IoError { .. } => false }
+            std.sys.Fs.make_dir_all(jpath)?
+            assert StateBackend.put("a", "1", 0u64, 0u64).is_err()
+            assert StateBackend.len() == .Ok(0u64)
+            assert StateBackend.get("a", 0u64) == .Ok(.None)
+            std.sys.Fs.remove_tree(jpath)?
+        }
+        m3v15_cleanup(base)
+    }
+}
+
+test "journal serializes concurrent writes and respects advisory lock contention" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let base = m3v15_base("lock")
+        m3v15_cleanup(base)
+        let cfg = m3v15_cfg(base)
+        provide { StateBackend.Journal(cfg.clone()) } {
+            let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+            scope {
+                let t1 = fork { for i in 0..10u64 { let _ = StateBackend.increment("counter", 0u64, 1u64, 0u64) } }
+                let t2 = fork { for i in 0..10u64 { let _ = StateBackend.increment("counter", 0u64, 1u64, 0u64) } }
+                let t3 = fork { for i in 0..10u64 { let _ = StateBackend.increment("counter", 0u64, 1u64, 0u64) } }
+                let t4 = fork { for i in 0..10u64 { let _ = StateBackend.increment("counter", 0u64, 1u64, 0u64) } }
+                let _ = std.tasks.Task.join(move t1)
+                let _ = std.tasks.Task.join(move t2)
+                let _ = std.tasks.Task.join(move t3)
+                let _ = std.tasks.Task.join(move t4)
+            }
+            assert StateBackend.get("counter", 0u64) == .Ok(.Some("40"))
+            let guard_opt = std.sys.Fs.try_lock_path(base, .Exclusive)?
+            let .Some(guard) = guard_opt else { assert false; return }
+            let locked = StateBackend.put("blocked", "1", 0u64, 0u64)
+            match locked {
+                .Err(e) => assert e.kind == "locked",
+                .Ok(_) => assert false,
+            }
+            std.sys.Fs.Lock.release(move guard)
+            assert StateBackend.put("after", "1", 0u64, 0u64).is_ok()
+        }
+        let guard_opt = std.sys.Fs.try_lock_path(base, .Exclusive)?
+        let .Some(guard) = guard_opt else { assert false; return }
+        provide { StateBackend.Journal(cfg.clone()) } {
+            let .Err(e) = StateBackend.hydrate(0u64) else { assert false; return }
+            assert e.kind == "locked"
+        }
+        std.sys.Fs.Lock.release(move guard)
+        provide { StateBackend.Journal(cfg) } {
+            let .Ok(h) = StateBackend.hydrate(0u64) else { assert false; return }
+            assert h.entries == 2u64
+            assert StateBackend.get("counter", 0u64) == .Ok(.Some("40"))
+            assert StateBackend.get("after", 0u64) == .Ok(.Some("1"))
+        }
+        m3v15_cleanup(base)
+    }
+}
+
+test "journal recovers from retained backup when primary snapshot is missing" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let base = m3v15_base("backup")
+        m3v15_cleanup(base)
+        let cfg = m3v15_cfg(base)
+        provide { StateBackend.Journal(cfg.clone()) } {
+            let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+            assert StateBackend.put("a", "1", 0u64, 0u64).is_ok()
+            assert StateBackend.put("b", "2", 0u64, 0u64).is_ok()
+            assert StateBackend.flush().is_ok()
+            let snap = std.sys.Fs.read_text(base)?
+            std.sys.Fs.write_atomic(state_backup_path(base, 1u64), std.bytes.of_str(snap))?
+            assert StateBackend.put("c", "3", 0u64, 0u64).is_ok()
+            assert StateBackend.put("d", "4", 0u64, 0u64).is_ok()
+        }
+        std.sys.Fs.remove(base)?
+        provide { StateBackend.Journal(cfg.clone()) } {
+            let .Ok(h) = StateBackend.hydrate(0u64) else { assert false; return }
+            assert h.backup_used && h.recovered && h.entries == 4u64
+            assert StateBackend.get("a", 0u64) == .Ok(.Some("1"))
+            assert StateBackend.get("d", 0u64) == .Ok(.Some("4"))
+            assert std.sys.Fs.exists(base)?
+        }
+        m3v15_cleanup(base)
+    }
+}
+
+test "journal rejects stale writers after another instance writes or compacts" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let base = m3v15_base("stale")
+        m3v15_cleanup(base)
+        let cfg = m3v15_cfg(base)
+        provide { StateBackend.Journal(cfg.clone()) } {
+            let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+            assert StateBackend.put("a", "1", 0u64, 0u64).is_ok()
+            provide { StateBackend.Journal(cfg.clone()) } {
+                let .Ok(h) = StateBackend.hydrate(0u64) else { assert false; return }
+                assert h.entries == 1u64
+                assert StateBackend.put("b", "2", 0u64, 0u64).is_ok()
+            }
+            let stale = StateBackend.put("c", "3", 0u64, 0u64)
+            match stale {
+                .Err(e) => assert e.kind == "stale",
+                .Ok(_) => assert false,
+            }
+            let stale_flush = StateBackend.flush()
+            match stale_flush {
+                .Err(e) => assert e.kind == "stale",
+                .Ok(_) => assert false,
+            }
+            assert StateBackend.get("a", 0u64) == .Ok(.Some("1"))
+            assert StateBackend.get("b", 0u64) == .Ok(.None)
+        }
+        provide { StateBackend.Journal(cfg.clone()) } {
+            let .Ok(h) = StateBackend.hydrate(0u64) else { assert false; return }
+            assert h.entries == 2u64
+            assert StateBackend.get("a", 0u64) == .Ok(.Some("1"))
+            assert StateBackend.get("b", 0u64) == .Ok(.Some("2"))
+            assert StateBackend.get("c", 0u64) == .Ok(.None)
+        }
+        m3v15_cleanup(base)
+        let cfg2 = StateBackendConfig {
+            path: base.clone(),
+            max_entries: 32u64,
+            max_key_bytes: 32u64,
+            max_value_bytes: 128u64,
+            max_total_bytes: 4096u64,
+            journal_compact_records: 1u64,
+            journal_max_bytes: 4096u64,
+            journal_backups: 2u64,
+            journal_sync: true,
+        }
+        provide { StateBackend.Journal(cfg2.clone()) } {
+            let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+            assert StateBackend.put("a", "1", 0u64, 0u64).is_ok()
+            provide { StateBackend.Journal(cfg2.clone()) } {
+                let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+                assert StateBackend.put("b", "2", 0u64, 0u64).is_ok()
+            }
+            let stale = StateBackend.put("c", "3", 0u64, 0u64)
+            match stale {
+                .Err(e) => assert e.kind == "stale",
+                .Ok(_) => assert false,
+            }
+        }
+        provide { StateBackend.Journal(cfg2) } {
+            let .Ok(h) = StateBackend.hydrate(0u64) else { assert false; return }
+            assert h.entries == 2u64
+            assert StateBackend.get("b", 0u64) == .Ok(.Some("2"))
+        }
+        m3v15_cleanup(base)
+    }
+}
+
+test "journal backup recovery fails closed when backup does not cover latest snapshot" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let base = m3v15_base("backup-gap")
+        m3v15_cleanup(base)
+        let cfg = m3v15_cfg(base)
+        provide { StateBackend.Journal(cfg.clone()) } {
+            let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+            assert StateBackend.put("a", "1", 0u64, 0u64).is_ok()
+            assert StateBackend.put("b", "2", 0u64, 0u64).is_ok()
+            assert StateBackend.flush().is_ok()
+            assert StateBackend.put("c", "3", 0u64, 0u64).is_ok()
+            assert StateBackend.put("d", "4", 0u64, 0u64).is_ok()
+            assert StateBackend.flush().is_ok()
+        }
+        std.sys.Fs.remove(base)?
+        provide { StateBackend.Journal(cfg.clone()) } {
+            let .Err(e) = StateBackend.hydrate(0u64) else { assert false; return }
+            assert e.kind == "incomplete"
+            assert StateBackend.put("x", "1", 0u64, 0u64).is_err()
+        }
+        std.sys.Fs.remove(state_manifest_path(base))?
+        provide { StateBackend.Journal(cfg) } {
+            let .Err(e) = StateBackend.hydrate(0u64) else { assert false; return }
+            assert e.kind == "incomplete"
+        }
+        m3v15_cleanup(base)
+    }
+}
+
+test "journal atomic mode persists across restart without fsync" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let base = m3v15_base("atomic")
+        m3v15_cleanup(base)
+        let cfg = StateBackendConfig {
+            path: base.clone(),
+            max_entries: 16u64,
+            max_key_bytes: 32u64,
+            max_value_bytes: 128u64,
+            max_total_bytes: 4096u64,
+            journal_compact_records: 2u64,
+            journal_max_bytes: 4096u64,
+            journal_backups: 1u64,
+            journal_sync: false,
+        }
+        provide { StateBackend.Journal(cfg.clone()) } {
+            let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+            assert StateBackend.put("a", "1", 0u64, 0u64).is_ok()
+            assert StateBackend.put("b", "2", 0u64, 0u64).is_ok()
+            assert StateBackend.put("c", "3", 0u64, 0u64).is_ok()
+        }
+        provide { StateBackend.Journal(cfg) } {
+            let .Ok(h) = StateBackend.hydrate(0u64) else { assert false; return }
+            assert h.entries == 3u64
+            assert StateBackend.get("c", 0u64) == .Ok(.Some("3"))
+        }
+        m3v15_cleanup(base)
+    }
+}

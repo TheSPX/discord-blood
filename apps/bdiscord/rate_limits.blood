@@ -34,6 +34,14 @@ pub shareable service RateLimits {
     fn global_waiting(path: str, now: u64) -> bool;
     fn snapshot() -> RateLimitState;
     fn adopt(state: RateLimitState, now: u64);
+    /// Atomically reserve one request before sending HTTP. `deadline_ms == 0` means no deadline.
+    fn reserve(method: str, path: str, now: u64, deadline_ms: u64) -> RateReservation;
+    /// Complete a granted reservation with a confirmed reply. Never refunds capacity.
+    fn complete(reservation: RateReservation, reply: RestReply, now: u64);
+    /// Complete a granted reservation after an ambiguous transport failure. Never refunds capacity.
+    fn complete_ambiguous(reservation: RateReservation, now: u64);
+    /// Cancel a reservation only when no HTTP request was sent.
+    fn cancel(reservation: RateReservation, now: u64);
 }
 
 priv fn rl_wait_ms(state: std.sync.Shared<std.sync.Mutex<RateLimitState>>, method: str, path: str, now: u64) -> u64 {
@@ -75,6 +83,63 @@ priv fn rl_adopt(state: std.sync.Shared<std.sync.Mutex<RateLimitState>>, incomin
     })
 }
 
+priv fn rl_reserve(state: std.sync.Shared<std.sync.Mutex<RateLimitState>>, method: str, path: str, now: u64, deadline_ms: u64) -> RateReservation {
+    let category = rate_limit_category(path)
+    let out = std.sync.Shared.with_mutex<RateLimitState, RateReservation>(state, |mut s: RateLimitState| -> RateReservation {
+        if category == "interaction" { s.interactions.reserve(method, path, now, deadline_ms) }
+        else if category == "webhook" { s.webhooks.reserve(method, path, now, deadline_ms) }
+        else { s.bot.reserve(method, path, now, deadline_ms) }
+    })
+    out.category = category
+    out
+}
+
+priv fn rl_complete(state: std.sync.Shared<std.sync.Mutex<RateLimitState>>, reservation: RateReservation, reply: RestReply, now: u64) {
+    let category = reservation.category.clone()
+    std.sync.Shared.with_mutex<RateLimitState, ()>(state, |mut s: RateLimitState| {
+        if category == "interaction" { s.interactions.complete(reservation.clone(), reply.clone(), now) }
+        else if category == "webhook" { s.webhooks.complete(reservation.clone(), reply.clone(), now) }
+        else { s.bot.complete(reservation.clone(), reply.clone(), now) }
+    })
+}
+
+priv fn rl_complete_ambiguous(state: std.sync.Shared<std.sync.Mutex<RateLimitState>>, reservation: RateReservation, now: u64) {
+    let category = reservation.category.clone()
+    std.sync.Shared.with_mutex<RateLimitState, ()>(state, |mut s: RateLimitState| {
+        if category == "interaction" { s.interactions.complete_ambiguous(reservation.clone(), now) }
+        else if category == "webhook" { s.webhooks.complete_ambiguous(reservation.clone(), now) }
+        else { s.bot.complete_ambiguous(reservation.clone(), now) }
+    })
+}
+
+priv fn rl_cancel(state: std.sync.Shared<std.sync.Mutex<RateLimitState>>, reservation: RateReservation, now: u64) {
+    let category = reservation.category.clone()
+    std.sync.Shared.with_mutex<RateLimitState, ()>(state, |mut s: RateLimitState| {
+        if category == "interaction" { s.interactions.cancel(reservation.clone(), now) }
+        else if category == "webhook" { s.webhooks.cancel(reservation.clone(), now) }
+        else { s.bot.cancel(reservation.clone(), now) }
+    })
+}
+
+/// Deadline-aware reservation helper. Loops until granted or until the required wait cannot fit
+/// `deadline_ms` (0 means no deadline). Sleeps outside the rate-limit lock.
+pub fn rate_limit_acquire(method: str, path: str, deadline_ms: u64) -> RateReservation needs { RateLimits, std.sys.Clock } {
+    loop (tick: u64 = 0u64) {
+        let _ = tick
+        let now = std.sys.Clock.now() / 1_000_000u64
+        let r = RateLimits.reserve(method, path, now, deadline_ms)
+        if r.granted || r.expired { break r }
+        if r.wait_ms == 0u64 { break r }
+        if deadline_ms != 0u64 {
+            if now >= deadline_ms || r.wait_ms >= deadline_ms - now {
+                break RateReservation { granted: false, wait_ms: r.wait_ms, global: r.global, expired: true, deadline_ms: deadline_ms }
+            }
+        }
+        std.time.sleep(std.time.millis(r.wait_ms.to_i64()))
+        continue(0u64)
+    }
+}
+
 /// Default per-process layer. Use [[RateLimits.Shared]] to inject shared state across preflight,
 /// runtime and workers.
 pub layer RateLimits.Local: RateLimits {
@@ -85,6 +150,10 @@ pub layer RateLimits.Local: RateLimits {
     fn global_waiting(path: str, now: u64) -> bool { rl_global_waiting(state, path, now) }
     fn snapshot() -> RateLimitState { rl_snapshot(state) }
     fn adopt(incoming: RateLimitState, now: u64) { rl_adopt(state, incoming, now) }
+    fn reserve(method: str, path: str, now: u64, deadline_ms: u64) -> RateReservation { rl_reserve(state, method, path, now, deadline_ms) }
+    fn complete(reservation: RateReservation, reply: RestReply, now: u64) { rl_complete(state, reservation, reply, now) }
+    fn complete_ambiguous(reservation: RateReservation, now: u64) { rl_complete_ambiguous(state, reservation, now) }
+    fn cancel(reservation: RateReservation, now: u64) { rl_cancel(state, reservation, now) }
 }
 
 /// Injectable layer over caller-owned shared state.
@@ -94,14 +163,18 @@ pub layer RateLimits.Shared(move state: std.sync.Shared<std.sync.Mutex<RateLimit
     fn global_waiting(path: str, now: u64) -> bool { rl_global_waiting(state, path, now) }
     fn snapshot() -> RateLimitState { rl_snapshot(state) }
     fn adopt(incoming: RateLimitState, now: u64) { rl_adopt(state, incoming, now) }
+    fn reserve(method: str, path: str, now: u64, deadline_ms: u64) -> RateReservation { rl_reserve(state, method, path, now, deadline_ms) }
+    fn complete(reservation: RateReservation, reply: RestReply, now: u64) { rl_complete(state, reservation, reply, now) }
+    fn complete_ambiguous(reservation: RateReservation, now: u64) { rl_complete_ambiguous(state, reservation, now) }
+    fn cancel(reservation: RateReservation, now: u64) { rl_cancel(state, reservation, now) }
 }
 
 /// Identifier-free diagnostics: counts and global-wait flags only, never route keys, bucket
 /// hashes, tokens or payloads.
 pub fn RateLimitState.diagnostics_json(s: RateLimitState, now: u64) -> str {
     let out = std.text.with_capacity(256u64)
-    out.push("{\"bot\":{\"routes\":${live_entries(s.bot.routes, now)},\"deadlines\":${live_deadlines(s.bot.deadlines, now)},\"global\":${if s.bot.global_waiting(now) { "true" } else { "false" }}}")
-    out.push(",\"interactions\":{\"routes\":${live_entries(s.interactions.routes, now)},\"deadlines\":${live_deadlines(s.interactions.deadlines, now)},\"global\":${if s.interactions.global_waiting(now) { "true" } else { "false" }}}")
-    out.push(",\"webhooks\":{\"routes\":${live_entries(s.webhooks.routes, now)},\"deadlines\":${live_deadlines(s.webhooks.deadlines, now)},\"global\":${if s.webhooks.global_waiting(now) { "true" } else { "false" }}}}")
+    out.push("{\"bot\":{\"routes\":${live_entries(s.bot.routes, now)},\"deadlines\":${live_deadlines(s.bot.deadlines, now)},\"buckets\":${s.bot.buckets.len()},\"in_flight\":${s.bot.in_flight.len()},\"global\":${if s.bot.global_waiting(now) { "true" } else { "false" }}}")
+    out.push(",\"interactions\":{\"routes\":${live_entries(s.interactions.routes, now)},\"deadlines\":${live_deadlines(s.interactions.deadlines, now)},\"buckets\":${s.interactions.buckets.len()},\"in_flight\":${s.interactions.in_flight.len()},\"global\":${if s.interactions.global_waiting(now) { "true" } else { "false" }}}")
+    out.push(",\"webhooks\":{\"routes\":${live_entries(s.webhooks.routes, now)},\"deadlines\":${live_deadlines(s.webhooks.deadlines, now)},\"buckets\":${s.webhooks.buckets.len()},\"in_flight\":${s.webhooks.in_flight.len()},\"global\":${if s.webhooks.global_waiting(now) { "true" } else { "false" }}}}")
     out
 }

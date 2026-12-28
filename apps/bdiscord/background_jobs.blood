@@ -577,9 +577,13 @@ priv fn background_worker_loop(background_jobs: std.sync.Channel<BackgroundJobIn
     }
 }
 
-priv fn background_scheduler_loop(background_jobs: std.sync.Channel<BackgroundJobInvocation>, control: RunControl, stop: RunControl) needs { BackgroundScheduler, std.tasks.Tasks, std.sys.Clock } {
+priv fn background_scheduler_loop(background_jobs: std.sync.Channel<BackgroundJobInvocation>, control: RunControl, stop: RunControl, ready: std.sync.Channel<u64>) needs { BackgroundScheduler, std.tasks.Tasks, std.sys.Clock } {
     let now0 = std.sys.Clock.now() / 1_000_000u64
-    let _ = BackgroundScheduler.restore(now0)
+    if BackgroundScheduler.restore(now0) is .Err(_) {
+        let _ = ready.try_send(0u64)
+        return
+    }
+    let signaled = false
     while !control.is_stopping() && !stop.is_stopping() {
         let now_ms = std.sys.Clock.now() / 1_000_000u64
         let due = BackgroundScheduler.tick(now_ms)
@@ -588,6 +592,11 @@ priv fn background_scheduler_loop(background_jobs: std.sync.Channel<BackgroundJo
                 BackgroundScheduler.saturated()
             }
         }
+        if !signaled {
+            let _ = ready.try_send(1u64)
+            signaled = true
+        }
         let _ = try { std.tasks.sleep(std.time.millis(50))?; true } catch { std.tasks.Cancelled { .. } => false }
     }
+    if !signaled { let _ = ready.try_send(0u64) }
 }

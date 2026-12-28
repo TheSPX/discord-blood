@@ -1,6 +1,6 @@
 # Architecture
 
-Discord Blood is a Blood-native Discord SDK and bot CLI. The 0.13.1 hotfix keeps the 0.13.0 architecture and hardens authorization, input validation, logging and transport boundaries. The 0.13.2-preview toolchain compatibility release keeps the same architecture and updates the workspace lock to Blood 0.0.25. The 0.14.0-preview release adds the effectful runtime, durable `StateBackend`, effectful logging and background jobs while preserving the existing pure APIs.
+Discord Blood is a Blood-native Discord SDK and bot CLI. The 0.13.1 hotfix keeps the 0.13.0 architecture and hardens authorization, input validation, logging and transport boundaries. The 0.13.2-preview toolchain compatibility release keeps the same architecture and updates the workspace lock to Blood 0.0.25. The 0.14.0-preview release adds the effectful runtime, durable `StateBackend`, effectful logging and background jobs while preserving the existing pure APIs. The unpublished 0.15.0 M1 checkpoint adds acknowledgement latency/pool metrics and deadline-aware acknowledgement processing. The unpublished 0.15.0 M2 checkpoint adds atomic rate-limit reservations, bounded global pacing and opt-in multiple acknowledgement workers (default remains one). The unpublished 0.15.0 M3 checkpoint adds an opt-in append-only journal state backend with checksummed records, periodic snapshots, retained backups, recovery and advisory per-operation locking. The M3 follow-up rejects stale journal writers by revalidating snapshot sequence and journal size under the operation lock and records the latest snapshot sequence in a checksummed manifest. The unpublished 0.15.0 M4 checkpoint replaces whole-file log rewrites with bounded appends and adds an opt-in asynchronous file logger with a bounded queue and dedicated worker. The unpublished 0.15.0 M5 checkpoint adds single-process shard supervision, bounded restart policies, cooperative shutdown, presence updates with outbound Gateway pacing, shared in-process rate-limit coordination, shard-zero-only scheduled work, scheduler readiness failure handling and bounded async logging queue diagnostics. The 0.15.0-preview release (M6) adds application-permission parsing and checks separate from member permissions, broader credential-key redaction, owner-only POSIX permissions for private state/journal/log files, and the standalone bot's combined pooled transport, journal state, async logging and shared rate-limit composition.
 
 Gateway deliveries are routed through `Client.dispatch_at` with a `DispatchState` owned by `StreamState`. Interaction deduplication precedes dispatch. Slash/context routes evaluate permission, route checks, guards, middleware, cooldown and then the handler. Parameterized `ComponentRoute` handlers evaluate permission, route checks, module guards, module middleware, route guards, route middleware, ownership and then the handler. Autocomplete evaluates the parent slash command's permission, guards, checks and middleware before the autocomplete route. The callback and delivery workers remain separate bounded queues. The reminder and task schedulers run after heartbeat processing on an established connection and only attempt non-blocking admission to the message queue. Command list comparison and REST writes run outside the Gateway loop.
 
@@ -10,27 +10,36 @@ Gateway deliveries are routed through `Client.dispatch_at` with a `DispatchState
 | `events.blood` | Voice-state and presence event models |
 | `context.blood` | Typed `CommandContext`/`EventContext`, `CommandOptions`, `CommandError`, `Check`, `Middleware`, `ComponentRoute`, `DeferredPlan`, `RestAction` validation |
 | `state.blood` | Fixed-size lock-protected `StateStore` (32 entries, 32-byte keys, 128-byte values); cleared rows are zeroed |
+| `state_backend.blood` | Durable `StateBackend` service: in-memory, whole-file JSON and opt-in checksummed append-only journal with snapshots, backups, recovery and private file modes |
+| `file_security.blood` | Owner-only POSIX file permission helpers (`PRIVATE_FILE_MODE`, `secure_file_mode`, `secure_existing_file`); no-op on Windows |
 | `modules.blood` | `CommandModule`, module guards/middleware/failure handlers, route policy preservation, cooldowns, dispatch locking, component route matching |
 | `views.blood` | Owner-bound in-memory pagers held by `DispatchState` |
 | `forms.blood` | Modal schema and submission validation |
 | `listeners.blood` | Observers, typed event references and subscriptions |
 | `stream.blood` | Event ingestion, collectors, display-name cache, REST epoch bridge |
-| `gateway.blood` | Gateway WebSocket loop: identify/resume, heartbeat, reconnect decisions, built-in handlers, trusted resume URL validation |
+| `gateway.blood` | Gateway WebSocket loop: identify/resume, heartbeat, reconnect decisions, presence pacing, built-in handlers, trusted resume URL validation |
 | `session.blood` | Deterministic `GatewaySession` state machine and `RunReport` (including identifier-free `diagnostics_json`) |
+| `presence.blood` | Presence payload validation, `GatewayPacer` outbound pacing, runtime presence queue and `GatewayPresence` service |
+| `cluster.blood` | `StartGate`, `Discovery`, bounded shard discovery/retry helpers and `ShardSupervisorReport` diagnostics |
+| `supervisor.blood` | Single-process shard supervisor, `ShardClientFactory`, per-shard reports and aggregate diagnostics |
 | `transport.blood` | Injectable `GatewayTransport` service and `GatewayTransport.Live` (`http.WsConn`); mutex held only around connection slots; closed slots removed; structured redacted errors |
 | `workers.blood` | Bounded acknowledgement and delivery workers (channels) |
 | `delivery.blood` | Thread-safe delivery counters and unfinished-work accounting |
-| `worker_limits.blood` | Shared per-run rate books with no lock held across network calls |
+| `ack_metrics.blood` | Acknowledgement queue-wait/HTTP-duration metrics, optional HTTP pool metrics and credential-free diagnostics |
+| `worker_limits.blood` | Shared per-run rate books with atomic reservations and no lock held across network calls |
+| `rate_limits.blood` | Shared `RateLimits` service, book isolation and deadline-aware reservation helper |
 | `api.blood` | `Rest` facade, cache, rate book, registration, start helpers, multipart requests with optional audit reason |
 | `discord.blood` | REST transport, path validation, JSON helpers, payload builders, terminal sanitization, redacted `RestReply` Show |
 | `ratelimit.blood` | Rate-limit header parsing, fractional delays, jittered backoff |
 | `cache.blood` | Bounded TTL `Cache` |
-| `limits.blood` | Per-client `RateBook` and snapshot merge |
-| `logging.blood` | `LogLevel`, `LogRecord`, `Logger`, credential-key redaction, diagnostics |
+| `limits.blood` | Per-client `RateBook`, bucket/in-flight reservation accounting, global pacing and snapshot merge |
+| `logging.blood` | `LogLevel`, `LogRecord`, `Logger`, expanded credential-key redaction, diagnostics |
+| `log_layers.blood` | Effectful `Log.File`, `Log.Stdio` and opt-in `Log.AsyncFile` layers, rotation, drop counters, flush/shutdown barriers, private file modes |
+| `background_jobs.blood` | Bounded background scheduler, persistent scheduler layer and dedicated worker loop |
 | `tasks.blood` | Bounded declarative `TaskSpec` scheduler |
 | `schedule.blood` | Bounded in-memory reminders |
 | `lifecycle.blood` | Configuration validation, lifecycle hooks and cooperative `RunControl` |
-| `permissions.blood` | Permission bits, `has_permission`, `valid_id`, command permissions |
+| `permissions.blood` | Permission bits, `has_permission`, application/default permission parsing, `valid_id`, command permissions |
 | `purge.blood` | Snowflake age checks and single-vs-bulk purge planning |
 | `interactions.blood` | Bounded duplicate interaction tracking and acknowledgement acceptance |
 | `builders.blood` | `EmbedBuilder`, `RowBuilder`, `ModalBuilder`, `PanelBuilder`, `SlashBuilder`, `ContextMenuBuilder`, `MessageBuilder` |
@@ -72,11 +81,50 @@ The callback worker acknowledges the interaction before handing the job to the w
 
 The rate book uses the latest applicable deadline across the direct route, mapped bucket and global limit. `Rest.perform` observes every attempt, including a 429 that is later retried, so shared books do not miss cooldowns. An in-flight response can reveal a bucket after a route has already received a 429; keeping the direct deadline effective prevents an early retry.
 
+## Rate-limit reservations
+
+M2 makes rate-limit admission atomic before HTTP. Each `RateBook` holds bounded bucket state (`RATE_BUCKET_CAP` = 256), bounded in-flight reservations (`RATE_IN_FLIGHT_CAP` = 1024) and a per-book global pacing window (default 50 requests/second). `RateBook.reserve` runs under the book's lock, checks the legacy cooldown, global window and route bucket, decrements known remaining capacity and records an in-flight reservation with an id, bucket epoch and window start. HTTP is always sent outside the lock.
+
+`RateBook.complete` reconciles a confirmed reply with `min` and the bucket epoch, so out-of-order responses from an older window cannot restore consumed capacity. `complete_ambiguous` releases only the in-flight count and never refunds capacity because the request may have reached Discord. `cancel` is the only refund path and is used only when no request was sent. Unknown buckets are probed one at a time per route; a response reveals the bucket mapping and capacity. Bot, interaction-callback and webhook books stay isolated. `Rest.perform_shared`, `worker_http`, `HandlerRuntime.request_once` and `ack_http` use reservations; `rate_limit_acquire` waits outside the lock only while the required wait fits the caller's deadline. Multiple acknowledgement workers are opt-in through `RuntimeConfig.ack_workers` (default 1, range 1..=4).
+
+## Durable state journal
+
+M3 adds `StateBackend.Journal(config)` as an opt-in alternative to the whole-file rewrite backend. The base path holds a CRC32-framed version-2 snapshot (`{"version":2,"seq":N,"entries":[...]}`); mutations append CRC32-framed records (`put`, `remove`, `prune`, `clear`) to `<path>.journal`. Each record carries a monotonically increasing sequence number. When the journal reaches `journal_compact_records` or `journal_max_bytes`, the backend writes a new snapshot, rotates retained backups (`<path>.bak`, `<path>.bak.1`, ... up to `journal_backups`) and truncates the journal. A v0.14.0 version-1 JSON file at the base path is detected on hydrate, backed up and migrated to the version-2 snapshot format.
+
+Hydrate validates checksums, JSON shape, bounds and sequence continuity. A trailing incomplete record is treated as an interrupted unacknowledged append and truncated; stale records at or below the snapshot sequence are ignored and compaction is completed. A missing primary snapshot can be recovered from the newest valid retained backup plus the journal when the sequence is contiguous. Complete corrupt records, checksum mismatches, sequence gaps and incompatible versions fail closed and are never overwritten. `HydrationReport` reports `recovered`, `truncated_bytes`, `migrated`, `journal_records` and `backup_used`.
+
+Each hydrate or mutating operation takes an advisory exclusive lock through `std.sys.Fs.try_lock_path`; contention returns `StateError { kind: "locked" }`. The lock is held only for the operation, not across idle periods, and is advisory: it coordinates cooperating processes using the same backend and does not claim guarantees beyond Blood's filesystem locking. With `journal_sync = true` (default), journal appends and snapshot/backup writes flush with `SyncMode.Stable`; with `journal_sync = false`, writes use atomic rename/append without `fsync` and are not power-loss durable. Snapshot and backup replacement is atomic via rename; journal appends are serialized under the advisory lock and recovered from incomplete tails.
+
+## Non-blocking logging
+
+M4 changes synchronous `Log.File` from whole-file rewrite to bounded append: the layer tracks the active file size, validates an existing file once, rotates at `max_bytes` and appends each redacted JSON Lines record. `Log.File` remains synchronous and must not be used on Gateway or acknowledgement paths.
+
+`Log.AsyncFile(config)` is the opt-in non-blocking path. `emit` only enqueues a redacted line into a bounded queue under a short mutex; the dedicated `Log.async_file_worker` task performs file appends and rotation outside the mutex and publishes counters back under a short lock. Queue saturation, closed state, invalid config, oversized records and filesystem/rotation failures increment `dropped`; filesystem/config failures set `last_error`. `LogControl.queued()` and `LogControl.capacity()` expose the bounded queue length and configured capacity. `LogControl.flush()` waits until records enqueued before the call are processed, and `LogControl.shutdown()` stops accepting records, drains the queue and waits for the worker. Both are explicit barriers and must not be called from Gateway/acknowledgement paths. The background scheduler loop signals readiness after its first tick and the effectful run waits for that signal before entering the Gateway loop; a restore failure signals readiness failure and the run fails closed with `invalid` while joining all workers.
+
+## Sharding, presence and coordination boundaries
+
+M5 requirements were verified against the official Discord Gateway documentation: shard count comes from `GET /gateway/bot`; Discord assigns guilds with `(guild_id >> 22) % num_shards`; each shard supports up to 2500 guilds; `max_concurrency` defines IDENTIFY buckets; IDENTIFY is limited to 1000 calls per 24 hours globally (RESUME excluded); close codes 4004 and 4010-4014 are non-reconnectable while 4007/4008/4009 are reconnectable; Gateway sends are limited to 120 per connection per 60 seconds; presence updates are limited to 5 per 20 seconds; opcode 3 carries `since`, `activities`, `status` and `afk`, and bots may set activity `name`, `state`, `type` and `url`.
+
+M5 adds a single-process shard supervisor. All shards in one process share one `StartGate` (IDENTIFY concurrency buckets and session budget), one ambient `RateLimits` service, one ambient `BackgroundScheduler` and one cooperative `RunControl`. Each shard has independent `GatewaySession` state and its own `RunReport`; `ShardSupervisorReport` aggregates counters and keeps per-shard reports. Discovery validates `GET /gateway/bot` against a bounded shard count (1..=64), rejects explicit counts below Discord's recommendation and requires enough session starts for the resolved count. Retries refresh discovery through the generation-checked gate and are bounded by `max_restarts`; fatal closes and invalid configuration stop all shards cooperatively. RESUME consumes no IDENTIFY permit.
+
+Presence updates are validated opcode 3 payloads. `GatewayPacer` coalesces pending updates and enforces the 5-per-20-seconds presence window and the 120-per-60-seconds Gateway send window per connection. Heartbeats, IDENTIFY and RESUME are always sent immediately and are never delayed by presence pacing; presence sends use a deadline capped before the next heartbeat and failures are counted as dropped. Background scheduling and background workers run only on shard zero; reminders and scheduled tasks were already shard-zero-only, preventing duplicated scheduled jobs and repeated side effects inside one process.
+
+**Cross-process limitation:** none of this coordination crosses process boundaries. Separate processes have independent IDENTIFY gates, rate-limit books, presence pacing and scheduler state. There is no cross-process lock, leader election, shared IDENTIFY budget or exactly-once scheduled-job guarantee; persistent scheduler state may duplicate jobs across processes. Manual shard processes must coordinate IDENTIFY externally.
+
+## Application permissions and private storage
+
+M6 parses interaction `app_permissions` into `Event.app_permissions` separately from `member.permissions`. `Check.app_permission_all`/`Check.app_permission_any` and `Event.app_has_permission` evaluate the application's computed permissions in the interaction context; member permission checks remain independent. Missing, malformed, negative and overflowing bitfields fail closed as 0, and Administrator in `app_permissions` implies every application permission. `default_member_permissions` parses command-object defaults for callers that need them; an explicit `"0"` restriction is distinguished from an absent field by inspecting the JSON field directly.
+
+`LogRecord.redacted()` covers additional credential-like keys (`passphrase`, `certificate`, `private`, `mnemonic`, `recovery`, `verifier`, `assertion`, exact `pin`/`otp`/`totp`/`jwt`/`nonce`/`csrf`/`xsrf`/`seed`/`pkce`). Caller-provided `message` text remains unsanitized.
+
+Private storage files are tightened to POSIX `0600` through `file_security.blood`. `Log.File`/`Log.AsyncFile` apply the mode to the opened log descriptor; `StateBackend.File` and `StateBackend.Journal` apply it to created files and to existing state, journal, manifest and retained backup files on hydrate. A permission failure fails closed (`permission failed`) rather than continuing with a world-readable file. Windows has no POSIX mode bits, so the helpers are no-ops there. The standalone bot composes `http.Client.Reactor` + `HttpPoolMetrics.Reactor`, `StateBackend.Journal`, `Log.AsyncFile` (with a forked worker and shutdown/join) and `RateLimits.Shared` in its live path; the 64-shard bound, shard-zero-only scheduling and single-process coordination limits above still apply.
+
 ## Security boundaries
 
 - The bot token is read from the configured environment variable and is sent only in the `Authorization` header and Gateway IDENTIFY/RESUME frames over TLS. It is not written to files or logs by the SDK.
-- Interaction tokens stay in worker job paths in memory; `Delivery` is not printable and `RunReport` diagnostics contain counters only. `RestReply` Show redacts the response body and sanitizes the bucket.
-- `LogRecord.redacted()` redacts credential-like field keys; caller-provided `message` text is not automatically sanitized. Raw payload helpers (`Reply.followup_data`, `edit_original_data`, `DeferredPlan.edit_data`, `Rest.request`, etc.) are the caller's responsibility.
+- Interaction tokens stay in worker job paths in memory; `Delivery` is not printable and `RunReport` diagnostics contain counters only. `RestReply` Show redacts the response body and sanitizes the bucket. `AckLatencyMetrics` and `HttpPoolSnapshot` contain counters/buckets only, never interaction ids, tokens, paths or bodies.
+- `LogRecord.redacted()` redacts credential-like field keys, including the M6 additions; caller-provided `message` text is not automatically sanitized. Raw payload helpers (`Reply.followup_data`, `edit_original_data`, `DeferredPlan.edit_data`, `Rest.request`, etc.) are the caller's responsibility.
+- Private state, journal, manifest, backup and log files are tightened to owner-only POSIX permissions where supported; permission failures fail closed. Windows has no POSIX mode bits and the helpers are no-ops there.
 - `sanitize_terminal` strips C0/C1 controls, DEL, bidi controls, zero-width/format controls and line/paragraph separators, and normalizes invalid UTF-8 while preserving printable Unicode; CLI output sanitizes API-derived text and successful response bodies.
 - REST paths reject traversal, C0/C1 control characters and backslashes; webhook tokens reject path/query characters; `Rest.get_cached` does not cache `/webhooks/` or `/interactions/` paths; `GatewayTransport.Live` rejects non-Discord or non-`wss://` gateway URLs.
 - `StateStore` is fixed-size in-memory; collectors are capped at `MAX_COLLECTORS` (256); worker queues, caches, rate books, tasks and deferred plans are bounded.

@@ -19,18 +19,31 @@ priv layer RunLimits: WorkerLimits, RateLimits {
     fn global_waiting(path: str,now: u64) -> bool { rl_global_waiting(state, path, now) }
     fn snapshot() -> RateLimitState { rl_snapshot(state) }
     fn adopt(incoming: RateLimitState,now: u64) { rl_adopt(state, incoming, now) }
+    fn reserve(method: str,path: str,now: u64,deadline_ms: u64) -> RateReservation { rl_reserve(state, method, path, now, deadline_ms) }
+    fn complete(reservation: RateReservation,reply: RestReply,now: u64) { rl_complete(state, reservation, reply, now) }
+    fn complete_ambiguous(reservation: RateReservation,now: u64) { rl_complete_ambiguous(state, reservation, now) }
+    fn cancel(reservation: RateReservation,now: u64) { rl_cancel(state, reservation, now) }
 }
 
-/// Do not retry side effects or hold up the acknowledgement queue on a known limit.
+/// Do not retry side effects or hold up the acknowledgement queue on a known limit. A granted
+/// reservation is completed with the confirmed reply, or with the ambiguous path on transport
+/// failure; capacity is never refunded after a request may have been sent.
 priv fn worker_http(call: RestRequest) -> Result<RestReply,str> needs {http.Client,std.sys.Clock,RateLimits,DeliveryCount} {
-    let wait = RateLimits.wait(call.method,call.path,std.sys.Clock.now()/1_000_000)
-    if wait > 0 {
+    let now = std.sys.Clock.now()/1_000_000
+    let reservation = RateLimits.reserve(call.method, call.path, now, 0u64)
+    if !reservation.granted {
         DeliveryCount.rate_limited()
-        return .Ok(RestReply {status:429,retry_after_ms:wait})
+        return .Ok(RestReply {status:429, retry_after_ms:reservation.wait_ms, global:reservation.global})
     }
     let result = rest_call_nowait(call)
-    if result is .Ok(r) {
-        RateLimits.observe(call.method,call.path,r,std.sys.Clock.now()/1_000_000)
+    match result {
+        .Ok(r) => {
+            RateLimits.complete(reservation, r, std.sys.Clock.now()/1_000_000)
+            .Ok(r)
+        },
+        .Err(m) => {
+            RateLimits.complete_ambiguous(reservation, std.sys.Clock.now()/1_000_000)
+            .Err(m)
+        },
     }
-    result
 }

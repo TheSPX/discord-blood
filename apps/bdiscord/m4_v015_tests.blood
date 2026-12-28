@@ -1,0 +1,283 @@
+namespace bdiscord;
+
+priv fn m4v15_base(name: str) -> str needs { std.sys.Env } {
+    let dir = std.sys.temp_dir()
+    std.path.join_in(std.path.host_flavor(), dir, "bdiscord-m4-${name}.jsonl")
+}
+
+priv fn m4v15_cleanup(path: str) needs { std.sys.Fs } {
+    let paths: Vec<str> = [path.clone(), "${path}.1", "${path}.2", "${path}.3"]
+    for p in paths.view_of() {
+        let _ = try { std.sys.Fs.remove(p)?; true } catch { std.sys.IoError { .. } => false }
+    }
+}
+
+priv fn m4v15_cfg(path: str) -> LogFileConfig {
+    LogFileConfig {
+        path: path.clone(),
+        max_bytes: 65_536u64,
+        max_files: 3u64,
+        min_level: LogLevel.Info,
+        async_queue_capacity: 256u64,
+    }
+}
+
+test "sync file log appends without rewriting existing valid content" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let path = m4v15_base("sync-append")
+        m4v15_cleanup(path)
+        let first = "{\"level\":\"info\",\"target\":\"\",\"message\":\"first\",\"timestamp_ms\":0,\"fields\":{}}\n"
+        std.sys.Fs.write_atomic(path, std.bytes.of_str(first))?
+        let cfg = m4v15_cfg(path)
+        provide { Log.File(cfg), std.sys.Clock.Fixed } {
+            std.Log.info("second", [])
+            assert LogControl.flush()
+            assert LogControl.written() == 1u64 && LogControl.dropped() == 0u64
+            let text = std.sys.Fs.read_text(path)?
+            assert text.starts_with(first) && text.contains("\"message\":\"second\"")
+        }
+        m4v15_cleanup(path)
+    }
+}
+
+test "async file log enqueues without disk io and flushes redacted records" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let path = m4v15_base("async-basic")
+        m4v15_cleanup(path)
+        let cfg = m4v15_cfg(path)
+        provide { Log.AsyncFile(cfg), std.sys.Clock.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+            std.Log.info("before-worker", [std.log.Field.Str("token", "secret-async"), std.log.Field.Str("safe", "ok")])
+            assert !std.sys.Fs.exists(path)?
+            scope {
+                let state = LogAsyncRuntime.worker_state()
+                let worker = fork {
+                    let local = state.share()
+                    Log.async_file_worker(local)
+                }
+                defer {
+                    let _ = LogControl.shutdown()
+                    let _ = std.tasks.Task.join(move worker)
+                    std.sync.Shared.release_mutex<LogAsyncState>(move state)
+                }
+                assert LogControl.flush()
+                assert LogControl.written() == 1u64 && LogControl.dropped() == 0u64
+                let text = std.sys.Fs.read_text(path)?
+                assert text.contains("before-worker") && text.contains("[redacted]") && text.contains("\"safe\":\"ok\"")
+                assert !text.contains("secret-async")
+                let v = std.json.Value.parse(text.trim())?
+                assert v.is_object()
+                assert LogControl.shutdown()
+                assert LogControl.shutdown()
+            }
+        }
+        m4v15_cleanup(path)
+    }
+}
+
+test "async file log serializes concurrent writers" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let path = m4v15_base("async-concurrent")
+        m4v15_cleanup(path)
+        let cfg = LogFileConfig {
+            path: path.clone(),
+            max_bytes: 65_536u64,
+            max_files: 2u64,
+            min_level: LogLevel.Info,
+            async_queue_capacity: 512u64,
+        }
+        provide { Log.AsyncFile(cfg), std.sys.Clock.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+            scope {
+                let state = LogAsyncRuntime.worker_state()
+                let worker = fork {
+                    let local = state.share()
+                    Log.async_file_worker(local)
+                }
+                defer {
+                    let _ = LogControl.shutdown()
+                    let _ = std.tasks.Task.join(move worker)
+                    std.sync.Shared.release_mutex<LogAsyncState>(move state)
+                }
+                scope {
+                    let t1 = fork { for i in 0..20u64 { std.Log.info("w1-${i}", [std.log.Field.Str("worker", "1")]) } }
+                    let t2 = fork { for i in 0..20u64 { std.Log.info("w2-${i}", [std.log.Field.Str("worker", "2")]) } }
+                    let t3 = fork { for i in 0..20u64 { std.Log.info("w3-${i}", [std.log.Field.Str("worker", "3")]) } }
+                    let t4 = fork { for i in 0..20u64 { std.Log.info("w4-${i}", [std.log.Field.Str("worker", "4")]) } }
+                    let _ = std.tasks.Task.join(move t1)
+                    let _ = std.tasks.Task.join(move t2)
+                    let _ = std.tasks.Task.join(move t3)
+                    let _ = std.tasks.Task.join(move t4)
+                }
+                assert LogControl.flush()
+                assert LogControl.written() == 80u64 && LogControl.dropped() == 0u64
+                let text = std.sys.Fs.read_text(path)?
+                let count = 0u64
+                for line in text.split("\n") {
+                    if line.len() > 0u64 {
+                        let v = std.json.Value.parse(line)?
+                        assert v.is_object()
+                        count += 1u64
+                    }
+                }
+                assert count == 80u64
+                assert text.contains("w1-0") && text.contains("w4-19")
+            }
+        }
+        m4v15_cleanup(path)
+    }
+}
+
+test "async file log drops on saturation and drains on shutdown" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let path = m4v15_base("async-saturation")
+        m4v15_cleanup(path)
+        let cfg = LogFileConfig {
+            path: path.clone(),
+            max_bytes: 65_536u64,
+            max_files: 2u64,
+            min_level: LogLevel.Info,
+            async_queue_capacity: 2u64,
+        }
+        provide { Log.AsyncFile(cfg), std.sys.Clock.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+            for i in 0..5u64 { std.Log.info("queued-${i}", []) }
+            assert LogControl.dropped() == 3u64 && LogControl.written() == 0u64
+            scope {
+                let state = LogAsyncRuntime.worker_state()
+                let worker = fork {
+                    let local = state.share()
+                    Log.async_file_worker(local)
+                }
+                defer {
+                    let _ = LogControl.shutdown()
+                    let _ = std.tasks.Task.join(move worker)
+                    std.sync.Shared.release_mutex<LogAsyncState>(move state)
+                }
+                assert LogControl.shutdown()
+                assert LogControl.written() == 2u64 && LogControl.dropped() == 3u64
+                let text = std.sys.Fs.read_text(path)?
+                assert text.contains("queued-0") && text.contains("queued-1") && !text.contains("queued-2")
+                std.Log.info("after-shutdown", [])
+                assert LogControl.dropped() == 4u64 && LogControl.last_error() == "closed"
+            }
+        }
+        m4v15_cleanup(path)
+    }
+}
+
+test "async file log rotates and bounds retained files" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let path = m4v15_base("async-rotate")
+        m4v15_cleanup(path)
+        let cfg = LogFileConfig {
+            path: path.clone(),
+            max_bytes: 256u64,
+            max_files: 3u64,
+            min_level: LogLevel.Info,
+            async_queue_capacity: 256u64,
+        }
+        provide { Log.AsyncFile(cfg), std.sys.Clock.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+            scope {
+                let state = LogAsyncRuntime.worker_state()
+                let worker = fork {
+                    let local = state.share()
+                    Log.async_file_worker(local)
+                }
+                defer {
+                    let _ = LogControl.shutdown()
+                    let _ = std.tasks.Task.join(move worker)
+                    std.sync.Shared.release_mutex<LogAsyncState>(move state)
+                }
+                for i in 0..20u64 {
+                    let field_value = "${i}"
+                    std.Log.info("message-${i}-padding-padding-padding", [std.log.Field.Str("i", field_value)])
+                }
+                assert LogControl.flush()
+                assert LogControl.written() == 20u64 && LogControl.dropped() == 0u64
+                assert LogControl.rotated() > 0u64
+                assert std.sys.Fs.exists(path)?
+                assert std.sys.Fs.exists("${path}.1")?
+                assert std.sys.Fs.exists("${path}.2")?
+                assert !std.sys.Fs.exists("${path}.3")?
+                let active = std.sys.Fs.read_text(path)?
+                let backup1 = std.sys.Fs.read_text("${path}.1")?
+                let backup2 = std.sys.Fs.read_text("${path}.2")?
+                assert active.len() <= 256u64 && backup1.len() <= 256u64 && backup2.len() <= 256u64
+                for line in active.split("\n") {
+                    if line.len() > 0u64 { let v = std.json.Value.parse(line)?; assert v.is_object() }
+                }
+            }
+        }
+        m4v15_cleanup(path)
+    }
+}
+
+test "async file log reports filesystem failures and invalid config" {
+    let cfg = LogFileConfig {
+        path: "C:\\Users\\PC\\AppData\\Local\\Temp\\blood-0.15-m4-fail.jsonl",
+        max_bytes: 256u64,
+        max_files: 2u64,
+        min_level: LogLevel.Info,
+        async_queue_capacity: 8u64,
+    }
+    provide { Log.AsyncFile(cfg), std.sys.Fs.Empty, std.sys.Clock.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        std.Log.info("hello", [])
+        assert LogControl.dropped() == 0u64 && LogControl.written() == 0u64
+        scope {
+            let state = LogAsyncRuntime.worker_state()
+            let worker = fork {
+                let local = state.share()
+                Log.async_file_worker(local)
+            }
+            defer {
+                let _ = LogControl.shutdown()
+                let _ = std.tasks.Task.join(move worker)
+                std.sync.Shared.release_mutex<LogAsyncState>(move state)
+            }
+            assert !LogControl.flush()
+            assert LogControl.dropped() == 1u64 && LogControl.written() == 0u64
+            assert LogControl.failed() == 1u64 && LogControl.rejected() == 0u64
+            assert LogControl.enqueued() == 1u64
+            assert LogControl.attempted() == 1u64 && LogControl.filtered() == 0u64
+            assert LogControl.attempted() == LogControl.filtered() + LogControl.written() + LogControl.rejected() + LogControl.failed() + LogControl.queued() + LogControl.in_flight()
+            assert LogControl.queued() == 0u64 && LogControl.in_flight() == 0u64
+            assert LogControl.last_error() == "write failed"
+            assert !LogControl.shutdown()
+        }
+    }
+    let bad = LogFileConfig {
+        path: "",
+        max_bytes: 256u64,
+        max_files: 2u64,
+        min_level: LogLevel.Info,
+        async_queue_capacity: 8u64,
+    }
+    provide { Log.AsyncFile(bad), std.sys.Fs.Empty, std.sys.Clock.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+        scope {
+            let state = LogAsyncRuntime.worker_state()
+            let worker = fork {
+                let local = state.share()
+                Log.async_file_worker(local)
+            }
+            defer {
+                let _ = LogControl.shutdown()
+                let _ = std.tasks.Task.join(move worker)
+                std.sync.Shared.release_mutex<LogAsyncState>(move state)
+            }
+            std.Log.info("hello", [])
+            assert LogControl.dropped() == 1u64 && LogControl.written() == 0u64
+            assert LogControl.failed() == 0u64 && LogControl.rejected() == 1u64
+            assert LogControl.enqueued() == 0u64
+            assert LogControl.attempted() == 1u64 && LogControl.filtered() == 0u64
+            assert LogControl.attempted() == LogControl.filtered() + LogControl.written() + LogControl.rejected() + LogControl.failed() + LogControl.queued() + LogControl.in_flight()
+            assert LogControl.last_error() == "invalid config"
+            assert !LogControl.flush()
+            assert !LogControl.shutdown()
+        }
+    }
+}
+
+test "async log config validates queue capacity" {
+    assert LogFileConfig.validate(LogFileConfig { path: "x", async_queue_capacity: 0u64 }).is_err()
+    assert LogFileConfig.validate(LogFileConfig { path: "x", async_queue_capacity: LOG_ASYNC_QUEUE_LIMIT + 1u64 }).is_err()
+    assert LogFileConfig.validate(LogFileConfig { path: "x", async_queue_capacity: 1u64 }).is_ok()
+    assert LogFileConfig.validate(LogFileConfig { path: "x", async_queue_capacity: LOG_ASYNC_QUEUE_LIMIT }).is_ok()
+}

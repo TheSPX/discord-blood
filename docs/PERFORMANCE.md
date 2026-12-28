@@ -2,6 +2,60 @@
 
 This document records reproducible native Blood measurements for the SDK hot paths. It is a baseline, not a cross-machine comparison. Re-run on the same machine and compiler before comparing changes.
 
+## 0.15.0-preview M6 checkpoint (51 benchmarks preserved)
+
+Raw results: [`docs/performance-baseline-0.15.0-m6-candidate.json`](performance-baseline-0.15.0-m6-candidate.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler --samples 10 --min-ms 200 --json`.
+
+- All 51 M5 benchmarks are preserved; no benchmark was removed or renamed. M6 adds no new benchmark entries, so the suite remains 51.
+- Final M6 candidate medians versus the M5 candidate: median delta **+6.10%** (17 faster, 34 slower), with host variance and the added logging accounting work visible; allocations are unchanged on all 51 benchmarks. No performance improvement is claimed for M6.
+- M6 changes are on application-permission parsing/checks, credential-key redaction, private file permission helpers, async logging accounting and the standalone bot's composition; the existing benchmark paths were not rewritten. Focused live verification was completed for v0.15.0-preview; the live REST comparison measured a **29.7% median latency reduction** (v0.14.0 n=40 median 276.5 ms vs v0.15.0 n=40 median 194.5 ms), consistent with connection reuse. The sample is small and the 500 ms p95 target is not claimed achieved. See [LIVE-VERIFICATION-0.15.0.md](LIVE-VERIFICATION-0.15.0.md).
+
+## 0.15.0 M5 checkpoint (51 benchmarks preserved)
+
+Raw results: [`docs/performance-baseline-0.15.0-m5-candidate.json`](performance-baseline-0.15.0-m5-candidate.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler --samples 10 --min-ms 200 --json`.
+
+- All 51 M4 benchmarks are preserved; no benchmark was removed or renamed. M5 adds no new benchmark entries, so the suite remains 51.
+- M5 candidate medians versus the M4 candidate: median delta **+2.91%** (15 faster, 36 slower), with host variance visible; allocations are unchanged on all 51 benchmarks (the async logging benchmark shows only a floating-point rounding difference). No performance improvement is claimed for M5.
+- M5 changes are on shard supervision, presence pacing, scheduler gating/readiness and logging queue diagnostics; the existing benchmark paths were not rewritten. No authenticated live verification was performed in M5.
+
+## 0.15.0 M4 checkpoint (51 benchmarks; 49 preserved + 2 logging benchmarks)
+
+Raw results: [`docs/performance-baseline-0.15.0-m4-candidate.json`](performance-baseline-0.15.0-m4-candidate.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler --samples 10 --min-ms 200 --json`.
+
+- The 49-benchmark M3 suite is preserved. M4 adds `bench_log_file_append` and `bench_log_async_emit_append` to `bdiscord-bench-effect` (51 total). Both run on `std.sys.MemFs` with one redacted JSON Lines record per iteration; the async benchmark enqueues and synchronously drains the record to measure the queue plus append path. MemFs isolates logging overhead and does not model real disk latency.
+- M4 benchmark medians: `bench_log_file_append` **47,124 ns/iter** (p95 74,000; 17.01 allocs/iter; 1,724 heap bytes/iter); `bench_log_async_emit_append` **38,290 ns/iter** (p95 67,577; 17.01 allocs/iter; 1,743 heap bytes/iter).
+- Manual real-disk logging probe (Windows x86-64 temp directory, 2,000 records, 3 runs, medians): synchronous `Log.File` append **136,476 ns/record**; asynchronous `Log.AsyncFile` emit **3,609 ns/record** (non-blocking enqueue); asynchronous flush **134,494 ns/record** end-to-end; single-record async flush latency **1,554,700 ns** (~1.55 ms); 2,001 records written, 0 dropped. The async worker performs file I/O outside the queue mutex, so emit latency does not include disk I/O.
+- Preserved 49 benchmarks: median delta -0.36% (30 faster, 19 slower) with host variance visible. Allocations are unchanged on 47 preserved benchmarks; the two journal benchmarks (`bench_state_journal_put`, `bench_state_journal_put_durable`) increased allocations because the M3 follow-up revalidates snapshot sequence/journal size under the operation lock and writes the manifest on compaction. No authenticated live verification was performed in M4.
+
+## 0.15.0 M3 checkpoint (49 benchmarks; 46 preserved + 3 storage benchmarks)
+
+Raw results: [`docs/performance-baseline-0.15.0-m3-candidate.json`](performance-baseline-0.15.0-m3-candidate.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler --samples 10 --min-ms 200 --json`.
+
+- The 46-benchmark M2 suite is preserved. M3 adds `bench_state_file_put`, `bench_state_journal_put` and `bench_state_journal_put_durable` to `bdiscord-bench-effect` (49 total). The new benchmarks run on `std.sys.MemFs` with a 128-entry state and update one key per iteration; MemFs isolates storage-algorithm overhead and does not model real `fsync` latency.
+- M3 benchmark medians: `bench_state_file_put` **40,870 ns/iter** (p95 61,645; 83.00 allocs/iter; 5,672 heap bytes/iter); `bench_state_journal_put` **130,514 ns/iter** (p95 201,717; 46.26 allocs/iter; 3,762 heap bytes/iter); `bench_state_journal_put_durable` **118,913 ns/iter** (p95 206,023; 47.27 allocs/iter; 3,892 heap bytes/iter). On MemFs the journal path is slower than whole-file rewrite for this small state because each append takes an advisory lock and opens/closes the journal; no improvement is claimed for the MemFs benchmark.
+- Manual real-disk comparison (Windows x86-64 temp directory, 128-entry state, 200 updates, 3 runs, medians): `StateBackend.File` whole-file rewrite **787,747 ns/op**; `StateBackend.Journal` with `journal_sync = false` **305,573 ns/op**; `StateBackend.Journal` with `journal_sync = true` **3,966,997 ns/op**. The atomic journal avoids rewriting the whole snapshot; the durable journal pays the `SyncMode.Stable` flush cost per append. This is a single-host probe, not a cross-machine claim.
+- Preserved 46 benchmarks: allocations are unchanged; median delta +1.33% (22 faster, 24 slower) with host variance visible. No authenticated live verification was performed in M3.
+
+## 0.15.0 M2 checkpoint (46 benchmarks; 44 preserved + 2 reservation benchmarks)
+
+Raw results: [`docs/performance-baseline-0.15.0-m2-candidate.json`](performance-baseline-0.15.0-m2-candidate.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler --samples 10 --min-ms 200 --json`.
+
+- The 44-benchmark M1 suite is preserved as 35 original (`bdiscord-bench`), 6 effectful (`bdiscord-bench-effect`) and 3 scheduler (`bdiscord-bench-scheduler`) benchmarks. M2 adds `bench_rate_reserve_grant` and `bench_rate_reserve_wait` to `bdiscord-bench` (46 total).
+- New reservation benchmarks: `bench_rate_reserve_grant` median **296.25 ns/iter** (p95 333.59, 6 allocs, 408 heap bytes/iter); `bench_rate_reserve_wait` median **291.76 ns/iter** (p95 349.12, 6 allocs, 408 heap bytes/iter). Existing `bench_rate_observe` measured 101.59 ns (2 allocs) and `bench_rate_wait` 114.34 ns (2 allocs).
+- Allocations are unchanged on all 44 preserved benchmarks. Wall-clock comparison against the M1 candidate gave a median delta of +5.2% (6 faster, 38 slower), but repeated runs on this host showed >20% swings in both directions on unrelated benchmarks (for example `bench_audit_parse`, `bench_background_tick_idle` and `bench_background_tick_due`), so no CPU performance improvement is claimed. Peak RSS stayed around 4.4 MiB.
+- M2 changes the rate-limit admission path (`RateBook.reserve`/`complete`/`cancel`, `RateLimits` service ops, `Rest.perform_shared`, `worker_http`, `HandlerRuntime.request_once` and `ack_http`) and adds opt-in `RuntimeConfig.ack_workers` (default 1). No authenticated live verification was performed in M2; the published v0.14.0-preview measured bot-side p95 remains **941 ms** (18 interactions, 0 failed/expired) as the historical reference.
+
+## 0.15.0 M1 checkpoint (44 benchmarks; baseline before optimization and candidate)
+
+Raw results: [`docs/performance-baseline-0.15.0-m1-baseline.json`](performance-baseline-0.15.0-m1-baseline.json) and [`docs/performance-baseline-0.15.0-m1-candidate.json`](performance-baseline-0.15.0-m1-candidate.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler --samples 10 --min-ms 200 --json`.
+
+- The 44-benchmark suite is preserved as 35 original (`bdiscord-bench`), 6 effectful (`bdiscord-bench-effect`) and 3 scheduler (`bdiscord-bench-scheduler`) benchmarks. The effectful and scheduler benchmark sources were restored as separate workspace packages so the published 44-benchmark count is reproducible from source.
+- Baseline was recorded before M1 optimization. Candidate was recorded after M1 instrumentation and deadline-aware acknowledgement changes.
+- Candidate vs baseline: median delta **-4.2%** (host-load variance is visible; no CPU performance improvement is claimed), allocations unchanged for all 44 benchmarks.
+- M1 adds acknowledgement-path instrumentation only: queue wait from enqueue to acknowledgement-worker start, total HTTP request duration around the single callback attempt, and connection dials/reuses when the HTTP transport exposes them. The current `http.Client` service does not expose connect/TLS/header phase timings, so those phases are not reported. `ClientFetch` reports no pool counters; `HttpPoolMetrics.Reactor` reads `http.ClientReactorCtrl.dials()`/`reuses()`.
+- Pooled HTTP feasibility was verified with Blood 0.0.25 against a local HTTP/1.1 keep-alive server: two sequential `http.Client.get` calls returned `200/200` with `dials=1` and `reuses=1`. This is a feasibility check, not a live Discord latency result.
+- The 500 ms p95 target remains a measurement objective, not a guaranteed result. No authenticated live verification was performed in M1; the published v0.14.0-preview measured bot-side p95 remains **941 ms** (18 interactions, 0 failed/expired) as the historical reference.
+
 ## 0.14.0-preview (35 existing + 6 effectful + 3 scheduler benchmarks)
 
 Raw results: [`docs/performance-baseline-0.14.0-m7.json`](performance-baseline-0.14.0-m7.json), [`docs/performance-baseline-0.14.0-m7-effect.json`](performance-baseline-0.14.0-m7-effect.json), [`docs/performance-baseline-0.14.0-m7-scheduler.json`](performance-baseline-0.14.0-m7-scheduler.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench --samples 10 --min-ms 200 --json`.

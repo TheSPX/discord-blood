@@ -8,11 +8,14 @@ pub struct LogFileConfig {
     pub max_bytes: u64 = 262_144u64,
     pub max_files: u64 = 3u64,
     pub min_level: LogLevel = LogLevel.Info,
+    /// Bounded queue capacity for [[Log.AsyncFile]]; ignored by synchronous [[Log.File]].
+    pub async_queue_capacity: u64 = 1024u64,
 }
 
 pub const LOG_FILE_MIN_BYTES: u64 = 256u64;
 pub const LOG_FILE_MAX_BYTES_LIMIT: u64 = 67_108_864u64;
 pub const LOG_FILE_MAX_FILES_LIMIT: u64 = 32u64;
+pub const LOG_ASYNC_QUEUE_LIMIT: u64 = 65_536u64;
 
 pub fn LogFileConfig.new(path: str) -> LogFileConfig {
     LogFileConfig { path: path.clone() }
@@ -22,6 +25,7 @@ pub fn LogFileConfig.validate(c: LogFileConfig) -> Result<(), str> {
     if c.path.len() == 0u64 { return .Err("log path is empty") }
     if c.max_bytes < LOG_FILE_MIN_BYTES || c.max_bytes > LOG_FILE_MAX_BYTES_LIMIT { return .Err("log max_bytes out of range") }
     if c.max_files < 1u64 || c.max_files > LOG_FILE_MAX_FILES_LIMIT { return .Err("log max_files out of range") }
+    if c.async_queue_capacity == 0u64 || c.async_queue_capacity > LOG_ASYNC_QUEUE_LIMIT { return .Err("log async_queue_capacity out of range") }
     .Ok(())
 }
 
@@ -34,6 +38,26 @@ pub shareable service LogControl {
     fn dropped() -> u64;
     fn rotated() -> u64;
     fn last_error() -> str;
+    /// Stops an asynchronous logger, drains queued records and waits for its worker. Synchronous
+    /// layers have nothing to stop and return true.
+    fn shutdown() -> bool { true }
+    /// Records currently queued in an asynchronous logger (0 for synchronous layers).
+    fn queued() -> u64 { 0u64 }
+    /// Configured queue capacity for an asynchronous logger (0 for synchronous layers).
+    fn capacity() -> u64 { 0u64 }
+    /// Total records offered to the layer: `filtered() + emitted` records.
+    fn attempted() -> u64 { 0u64 }
+    /// Records rejected by the level filter before `emit`.
+    fn filtered() -> u64 { 0u64 }
+    /// Records accepted into an asynchronous queue.
+    fn enqueued() -> u64 { 0u64 }
+    /// Records dequeued and currently being processed by an asynchronous worker.
+    fn in_flight() -> u64 { 0u64 }
+    /// Records rejected before enqueue (invalid config, oversized record, closed logger or full
+    /// queue). `dropped() == rejected() + failed()`.
+    fn rejected() -> u64 { 0u64 }
+    /// Records that failed after being accepted (write/rotation failure); a subset of `dropped()`.
+    fn failed() -> u64 { 0u64 }
 }
 
 priv struct LogLayerState {
@@ -41,6 +65,11 @@ priv struct LogLayerState {
     pub dropped: u64 = 0u64,
     pub rotated: u64 = 0u64,
     pub last_error: str = "",
+    pub size: u64 = 0u64,
+    pub initialized: bool = false,
+    pub emitted: u64 = 0u64,
+    pub filtered: u64 = 0u64,
+    pub failed: u64 = 0u64,
 }
 
 priv fn std_level_to_log_level(level: std.log.Level) -> LogLevel {
@@ -129,6 +158,7 @@ priv fn log_rotate(config: LogFileConfig, mut st: LogLayerState) -> bool needs {
     if config.max_files <= 1u64 {
         if fs_exists(config.path) && !fs_remove(config.path) {
             st.dropped += 1u64
+            st.failed += 1u64
             st.last_error = "rotate failed"
             return false
         }
@@ -138,6 +168,7 @@ priv fn log_rotate(config: LogFileConfig, mut st: LogLayerState) -> bool needs {
     let oldest = "${config.path}.${config.max_files - 1u64}"
     if fs_exists(oldest) && !fs_remove(oldest) {
         st.dropped += 1u64
+        st.failed += 1u64
         st.last_error = "rotate failed"
         return false
     }
@@ -147,6 +178,7 @@ priv fn log_rotate(config: LogFileConfig, mut st: LogLayerState) -> bool needs {
         let to = "${config.path}.${i}"
         if fs_exists(from) && !fs_rename(from, to) {
             st.dropped += 1u64
+            st.failed += 1u64
             st.last_error = "rotate failed"
             return false
         }
@@ -154,6 +186,7 @@ priv fn log_rotate(config: LogFileConfig, mut st: LogLayerState) -> bool needs {
     }
     if fs_exists(config.path) && !fs_rename(config.path, "${config.path}.1") {
         st.dropped += 1u64
+        st.failed += 1u64
         st.last_error = "rotate failed"
         return false
     }
@@ -161,53 +194,74 @@ priv fn log_rotate(config: LogFileConfig, mut st: LogLayerState) -> bool needs {
     true
 }
 
-priv fn log_file_write(config: LogFileConfig, line: str, mut st: LogLayerState) needs { std.sys.Fs } {
+priv fn log_file_append(config: LogFileConfig, line: str, mut st: LogLayerState) needs { std.sys.Fs } {
     if LogFileConfig.validate(config) is .Err(_) {
         st.dropped += 1u64
+        st.failed += 1u64
         st.last_error = "invalid config"
         return
     }
     if line.len() > config.max_bytes {
         st.dropped += 1u64
+        st.failed += 1u64
         st.last_error = "record too large"
         return
     }
-    let existing = ""
-    if fs_exists(config.path) {
-        let read: Result<str, str> = try {
-            .Ok(std.sys.Fs.read_text(config.path)?)
-        } catch {
-            std.sys.IoError { .. } => .Err("read failed"),
-            std.Malformed { .. } => .Err("malformed existing log"),
+    if !st.initialized {
+        if fs_exists(config.path) {
+            let read: Result<str, str> = try {
+                .Ok(std.sys.Fs.read_text(config.path)?)
+            } catch {
+                std.sys.IoError { .. } => .Err("read failed"),
+                std.Malformed { .. } => .Err("malformed existing log"),
+            }
+            match read {
+                .Ok(text) => st.size = text.len(),
+                .Err(code) => {
+                    st.dropped += 1u64
+                    st.failed += 1u64
+                    st.last_error = code
+                    return
+                },
+            }
+        } else {
+            st.size = 0u64
         }
-        match read {
-            .Ok(text) => existing = text,
-            .Err(code) => {
-                st.dropped += 1u64
-                st.last_error = code
-                return
-            },
-        }
+        st.initialized = true
     }
-    if existing.len() + line.len() > config.max_bytes {
-        if existing.len() > 0u64 && !log_rotate(config, mut st) { return }
-        let wrote = try { std.sys.Fs.write_atomic(config.path, std.bytes.of_str(line))?; true } catch { std.sys.IoError { .. } => false }
-        if !wrote {
-            st.dropped += 1u64
-            st.last_error = "write failed"
-            return
-        }
-        st.written += 1u64
-        st.last_error = ""
-        return
+    if st.size + line.len() > config.max_bytes {
+        if st.size > 0u64 && !log_rotate(config, mut st) { return }
+        st.size = 0u64
     }
-    let body = "${existing}${line}"
-    let wrote = try { std.sys.Fs.write_atomic(config.path, std.bytes.of_str(body))?; true } catch { std.sys.IoError { .. } => false }
-    if !wrote {
+    let opened: Result<std.os.Fd, bool> = try {
+        .Ok(std.sys.Fs.open(config.path, .Append)?)
+    } catch {
+        std.sys.IoError { .. } => .Err(false),
+    }
+    let .Ok(fd) = opened else {
         st.dropped += 1u64
+        st.failed += 1u64
         st.last_error = "write failed"
         return
     }
+    if !secure_file_mode(fd) {
+        std.sys.Fs.close_quiet(move fd)
+        st.dropped += 1u64
+        st.failed += 1u64
+        st.last_error = "permission failed"
+        return
+    }
+    let wrote = try { std.sys.Fs.write_all(fd, std.bytes.of_str(line))?; true } catch { std.sys.IoError { .. } => false }
+    if !wrote {
+        let _ = try { std.sys.Fs.truncate(fd, st.size)?; true } catch { std.sys.IoError { .. } => false }
+        std.sys.Fs.close_quiet(move fd)
+        st.dropped += 1u64
+        st.failed += 1u64
+        st.last_error = "write failed"
+        return
+    }
+    std.sys.Fs.close_quiet(move fd)
+    st.size += line.len()
     st.written += 1u64
     st.last_error = ""
 }
@@ -225,14 +279,19 @@ pub layer Log.File(config: LogFileConfig): std.Log, LogControl needs { std.sys.F
 
     fn enabled(level: std.log.Level, target: str) -> bool {
         let _ = target
-        LogLevel.allows(config.min_level, std_level_to_log_level(level))
+        let allowed = LogLevel.allows(config.min_level, std_level_to_log_level(level))
+        if !allowed {
+            std.sync.Shared.with_mutex<LogLayerState, ()>(state, |mut st: LogLayerState| { st.filtered += 1u64 })
+        }
+        allowed
     }
     fn emit(level: std.log.Level, target: str, ctx: Option<std.log.SpanContext>, msg: str, fields: [std.log.Field]) {
         let _ = ctx
         let record = record_from_std(level, target, msg, fields, std.sys.Clock.now() / 1_000_000u64)
         let line = "${record.redacted().json()}\n"
         std.sync.Shared.with_mutex<LogLayerState, ()>(state, |mut st: LogLayerState| {
-            log_file_write(config, line.clone(), mut st)
+            st.emitted += 1u64
+            log_file_append(config, line, mut st)
         })
     }
     fn begin_span(level: std.log.Level, target: str, parent: Option<std.log.SpanContext>, name: str, fields: [std.log.Field]) -> Option<std.log.SpanOpen> {
@@ -263,6 +322,283 @@ pub layer Log.File(config: LogFileConfig): std.Log, LogControl needs { std.sys.F
     fn last_error() -> str {
         std.sync.Shared.with_mutex<LogLayerState, str>(state, |mut st: LogLayerState| -> str { st.last_error.clone() })
     }
+    fn attempted() -> u64 {
+        std.sync.Shared.with_mutex<LogLayerState, u64>(state, |mut st: LogLayerState| -> u64 { st.filtered + st.emitted })
+    }
+    fn filtered() -> u64 {
+        std.sync.Shared.with_mutex<LogLayerState, u64>(state, |mut st: LogLayerState| -> u64 { st.filtered })
+    }
+    fn failed() -> u64 {
+        std.sync.Shared.with_mutex<LogLayerState, u64>(state, |mut st: LogLayerState| -> u64 { st.failed })
+    }
+}
+
+/// Shared state for [[Log.AsyncFile]] and its dedicated worker. The worker performs file I/O
+/// outside this mutex and publishes counters back under a short lock, so `emit` never waits on
+/// disk I/O.
+pub struct LogAsyncState {
+    priv config: LogFileConfig = LogFileConfig {},
+    priv items: std.VecDeque<str> = std.VecDeque.new<str>(),
+    priv capacity: u64 = 0u64,
+    priv closed: bool = false,
+    priv done: bool = false,
+    priv enqueued_seq: u64 = 0u64,
+    priv processed_seq: u64 = 0u64,
+    priv emitted: u64 = 0u64,
+    priv filtered: u64 = 0u64,
+    priv enqueued: u64 = 0u64,
+    priv in_flight: u64 = 0u64,
+    priv written: u64 = 0u64,
+    priv dropped: u64 = 0u64,
+    priv rejected: u64 = 0u64,
+    priv failed: u64 = 0u64,
+    priv rotated: u64 = 0u64,
+    priv last_error: str = "",
+    priv size: u64 = 0u64,
+    priv initialized: bool = false,
+}
+
+priv fn log_async_state_new(config: LogFileConfig) -> std.sync.Shared<std.sync.Mutex<LogAsyncState>> {
+    let cap = if config.async_queue_capacity == 0u64 || config.async_queue_capacity > LOG_ASYNC_QUEUE_LIMIT { 1u64 } else { config.async_queue_capacity }
+    std.sync.Shared.new_mutex<LogAsyncState>(LogAsyncState { config: config.clone(), capacity: cap })
+}
+
+/// Worker-side handle for [[Log.AsyncFile]]. The layer exposes this through [[LogAsyncRuntime]];
+/// fork [[Log.async_file_worker]] with it inside the same scope as the provided layer.
+pub shareable service LogAsyncRuntime {
+    fn worker_state() -> std.sync.Shared<std.sync.Mutex<LogAsyncState>>;
+}
+
+priv fn log_async_metrics_snapshot(s: LogAsyncState) -> LogLayerState {
+    LogLayerState {
+        written: s.written,
+        dropped: s.dropped,
+        rotated: s.rotated,
+        last_error: s.last_error.clone(),
+        size: s.size,
+        initialized: s.initialized,
+        failed: s.failed,
+    }
+}
+
+/// Merges only the deltas produced by one `log_file_append` call into the shared async state.
+/// Concurrent `emit` drops and errors are preserved instead of being overwritten by the worker's
+/// stale local snapshot.
+priv fn log_async_commit(mut s: LogAsyncState, metrics: LogLayerState, before_written: u64, before_dropped: u64, before_failed: u64, before_rotated: u64, before_last_error: str) {
+    s.written += metrics.written - before_written
+    s.dropped += metrics.dropped - before_dropped
+    s.failed += metrics.failed - before_failed
+    s.rotated += metrics.rotated - before_rotated
+    s.size = metrics.size
+    s.initialized = metrics.initialized
+    if metrics.last_error != before_last_error {
+        if metrics.last_error.len() > 0u64 {
+            s.last_error = metrics.last_error.clone()
+        } else if s.last_error == before_last_error {
+            s.last_error = ""
+        }
+    }
+    if s.in_flight > 0u64 { s.in_flight -= 1u64 }
+    s.processed_seq += 1u64
+}
+
+/// Synchronously drains queued records from an async logger state. Intended for tests and
+/// benchmarks; the normal runtime uses [[Log.async_file_worker]].
+pub fn Log.async_file_drain(move state: std.sync.Shared<std.sync.Mutex<LogAsyncState>>) -> u64 needs { std.sys.Fs } {
+    let config = std.sync.Shared.with_mutex<LogAsyncState, LogFileConfig>(state, |mut s: LogAsyncState| -> LogFileConfig { s.config.clone() })
+    let metrics = std.sync.Shared.with_mutex<LogAsyncState, LogLayerState>(state, |mut s: LogAsyncState| -> LogLayerState { log_async_metrics_snapshot(s) })
+    let count: u64 = 0u64
+    while true {
+        let line = std.sync.Shared.with_mutex<LogAsyncState, Option<str>>(state, |mut s: LogAsyncState| -> Option<str> {
+            if s.items.len() > 0u64 {
+                s.in_flight += 1u64
+                s.items.pop_front()
+            } else {
+                .None
+            }
+        })
+        match line {
+            .Some(l) => {
+                let before_written = metrics.written
+                let before_dropped = metrics.dropped
+                let before_failed = metrics.failed
+                let before_rotated = metrics.rotated
+                let before_last_error = metrics.last_error.clone()
+                log_file_append(config, l, mut metrics)
+                std.sync.Shared.with_mutex<LogAsyncState, ()>(state, |mut s: LogAsyncState| {
+                    log_async_commit(mut s, metrics, before_written, before_dropped, before_failed, before_rotated, before_last_error)
+                })
+                count += 1u64
+            },
+            .None => break,
+        }
+    }
+    std.sync.Shared.release_mutex<LogAsyncState>(move state)
+    count
+}
+
+/// Dedicated worker loop for [[Log.AsyncFile]]. Consumes the worker handle and releases it on
+/// exit. It drains queued records before exiting after [[LogControl.shutdown]]. File I/O runs
+/// outside the shared mutex so `emit` never waits on disk I/O.
+pub fn Log.async_file_worker(move state: std.sync.Shared<std.sync.Mutex<LogAsyncState>>) needs { std.sys.Fs, std.sys.Clock } {
+    let config = std.sync.Shared.with_mutex<LogAsyncState, LogFileConfig>(state, |mut s: LogAsyncState| -> LogFileConfig { s.config.clone() })
+    let metrics = std.sync.Shared.with_mutex<LogAsyncState, LogLayerState>(state, |mut s: LogAsyncState| -> LogLayerState { log_async_metrics_snapshot(s) })
+    while true {
+        let line = std.sync.Shared.with_mutex<LogAsyncState, Option<str>>(state, |mut s: LogAsyncState| -> Option<str> {
+            if s.items.len() > 0u64 {
+                s.in_flight += 1u64
+                s.items.pop_front()
+            } else {
+                .None
+            }
+        })
+        match line {
+            .Some(l) => {
+                let before_written = metrics.written
+                let before_dropped = metrics.dropped
+                let before_failed = metrics.failed
+                let before_rotated = metrics.rotated
+                let before_last_error = metrics.last_error.clone()
+                log_file_append(config, l, mut metrics)
+                std.sync.Shared.with_mutex<LogAsyncState, ()>(state, |mut s: LogAsyncState| {
+                    log_async_commit(mut s, metrics, before_written, before_dropped, before_failed, before_rotated, before_last_error)
+                })
+            },
+            .None => {
+                let closed = std.sync.Shared.with_mutex<LogAsyncState, bool>(state, |mut s: LogAsyncState| -> bool { s.closed })
+                if closed { break }
+                std.time.sleep(std.time.millis(1))
+            },
+        }
+    }
+    std.sync.Shared.with_mutex<LogAsyncState, ()>(state, |mut s: LogAsyncState| { s.done = true })
+    std.sync.Shared.release_mutex<LogAsyncState>(move state)
+}
+
+/// Opt-in asynchronous JSON Lines file logger. `emit` only enqueues into a bounded queue and never
+/// performs disk I/O; a dedicated worker task performs bounded appends and rotation. Provide this
+/// layer, obtain the worker handle with `LogAsyncRuntime.worker_state()`, fork
+/// [[Log.async_file_worker]] in the same scope, and call `LogControl.shutdown()` before joining the
+/// worker. `flush()` is a synchronous barrier for records enqueued before the call.
+pub layer Log.AsyncFile(config: LogFileConfig): std.Log, LogControl, LogAsyncRuntime needs { std.sys.Fs, std.sys.Clock } {
+    let state: std.sync.Shared<std.sync.Mutex<LogAsyncState>> = log_async_state_new(config)
+
+    fn enabled(level: std.log.Level, target: str) -> bool {
+        let _ = target
+        let allowed = LogLevel.allows(config.min_level, std_level_to_log_level(level))
+        if !allowed {
+            std.sync.Shared.with_mutex<LogAsyncState, ()>(state, |mut s: LogAsyncState| { s.filtered += 1u64 })
+        }
+        allowed
+    }
+    fn emit(level: std.log.Level, target: str, ctx: Option<std.log.SpanContext>, msg: str, fields: [std.log.Field]) {
+        let _ = ctx
+        let record = record_from_std(level, target, msg, fields, std.sys.Clock.now() / 1_000_000u64)
+        let line = "${record.redacted().json()}\n"
+        std.sync.Shared.with_mutex<LogAsyncState, ()>(state, |mut s: LogAsyncState| {
+            s.emitted += 1u64
+            if LogFileConfig.validate(s.config) is .Err(_) {
+                s.dropped += 1u64
+                s.rejected += 1u64
+                s.last_error = "invalid config"
+                return
+            }
+            if line.len() > s.config.max_bytes {
+                s.dropped += 1u64
+                s.rejected += 1u64
+                s.last_error = "record too large"
+                return
+            }
+            if s.closed {
+                s.dropped += 1u64
+                s.rejected += 1u64
+                s.last_error = "closed"
+                return
+            }
+            if s.items.len() >= s.capacity {
+                s.dropped += 1u64
+                s.rejected += 1u64
+                return
+            }
+            s.items.push_back(line)
+            s.enqueued += 1u64
+            s.enqueued_seq += 1u64
+        })
+    }
+    fn begin_span(level: std.log.Level, target: str, parent: Option<std.log.SpanContext>, name: str, fields: [std.log.Field]) -> Option<std.log.SpanOpen> {
+        let _ = level
+        let _ = target
+        let _ = parent
+        let _ = name
+        let _ = fields
+        .None
+    }
+    fn end_span(move open: std.log.SpanOpen, status: std.log.SpanStatus, fields: [std.log.Field]) {
+        let _ = std.log.SpanOpen.into_parts(move open)
+        let _ = status
+        let _ = fields
+    }
+    fn flush() -> bool {
+        let target = std.sync.Shared.with_mutex<LogAsyncState, u64>(state, |mut s: LogAsyncState| -> u64 { s.enqueued_seq })
+        let waited: u64 = 0u64
+        while waited < 5000u64 {
+            let done = std.sync.Shared.with_mutex<LogAsyncState, bool>(state, |mut s: LogAsyncState| -> bool { s.processed_seq >= target || s.done })
+            if done { break }
+            std.time.sleep(std.time.millis(1))
+            waited += 1u64
+        }
+        std.sync.Shared.with_mutex<LogAsyncState, bool>(state, |mut s: LogAsyncState| -> bool {
+            s.processed_seq >= target && s.last_error.len() == 0u64
+        })
+    }
+    fn written() -> u64 {
+        std.sync.Shared.with_mutex<LogAsyncState, u64>(state, |mut s: LogAsyncState| -> u64 { s.written })
+    }
+    fn dropped() -> u64 {
+        std.sync.Shared.with_mutex<LogAsyncState, u64>(state, |mut s: LogAsyncState| -> u64 { s.dropped })
+    }
+    fn rotated() -> u64 {
+        std.sync.Shared.with_mutex<LogAsyncState, u64>(state, |mut s: LogAsyncState| -> u64 { s.rotated })
+    }
+    fn last_error() -> str {
+        std.sync.Shared.with_mutex<LogAsyncState, str>(state, |mut s: LogAsyncState| -> str { s.last_error.clone() })
+    }
+    fn shutdown() -> bool {
+        std.sync.Shared.with_mutex<LogAsyncState, ()>(state, |mut s: LogAsyncState| { s.closed = true })
+        let waited: u64 = 0u64
+        while waited < 5000u64 {
+            let done = std.sync.Shared.with_mutex<LogAsyncState, bool>(state, |mut s: LogAsyncState| -> bool { s.done })
+            if done { break }
+            std.time.sleep(std.time.millis(1))
+            waited += 1u64
+        }
+        std.sync.Shared.with_mutex<LogAsyncState, bool>(state, |mut s: LogAsyncState| -> bool { s.done && s.last_error.len() == 0u64 })
+    }
+    fn queued() -> u64 {
+        std.sync.Shared.with_mutex<LogAsyncState, u64>(state, |mut s: LogAsyncState| -> u64 { s.items.len() })
+    }
+    fn capacity() -> u64 {
+        std.sync.Shared.with_mutex<LogAsyncState, u64>(state, |mut s: LogAsyncState| -> u64 { s.capacity })
+    }
+    fn attempted() -> u64 {
+        std.sync.Shared.with_mutex<LogAsyncState, u64>(state, |mut s: LogAsyncState| -> u64 { s.filtered + s.emitted })
+    }
+    fn filtered() -> u64 {
+        std.sync.Shared.with_mutex<LogAsyncState, u64>(state, |mut s: LogAsyncState| -> u64 { s.filtered })
+    }
+    fn enqueued() -> u64 {
+        std.sync.Shared.with_mutex<LogAsyncState, u64>(state, |mut s: LogAsyncState| -> u64 { s.enqueued })
+    }
+    fn in_flight() -> u64 {
+        std.sync.Shared.with_mutex<LogAsyncState, u64>(state, |mut s: LogAsyncState| -> u64 { s.in_flight })
+    }
+    fn rejected() -> u64 {
+        std.sync.Shared.with_mutex<LogAsyncState, u64>(state, |mut s: LogAsyncState| -> u64 { s.rejected })
+    }
+    fn failed() -> u64 {
+        std.sync.Shared.with_mutex<LogAsyncState, u64>(state, |mut s: LogAsyncState| -> u64 { s.failed })
+    }
+    fn worker_state() -> std.sync.Shared<std.sync.Mutex<LogAsyncState>> { state.share() }
 }
 
 /// JSON Lines stderr layer. Writes are synchronous; a failed write increments `dropped` and
@@ -272,7 +608,11 @@ pub layer Log.Stdio(min_level: LogLevel): std.Log, LogControl needs { std.sys.St
 
     fn enabled(level: std.log.Level, target: str) -> bool {
         let _ = target
-        LogLevel.allows(min_level, std_level_to_log_level(level))
+        let allowed = LogLevel.allows(min_level, std_level_to_log_level(level))
+        if !allowed {
+            std.sync.Shared.with_mutex<LogLayerState, ()>(state, |mut st: LogLayerState| { st.filtered += 1u64 })
+        }
+        allowed
     }
     fn emit(level: std.log.Level, target: str, ctx: Option<std.log.SpanContext>, msg: str, fields: [std.log.Field]) {
         let _ = ctx
@@ -280,11 +620,13 @@ pub layer Log.Stdio(min_level: LogLevel): std.Log, LogControl needs { std.sys.St
         let line = "${record.redacted().json()}\n"
         let ok = try { std.sys.Stdio.write_err_bytes_no_sigpipe(std.bytes.of_str(line))?; true } catch { std.sys.IoError { .. } => false }
         std.sync.Shared.with_mutex<LogLayerState, ()>(state, |mut st: LogLayerState| {
+            st.emitted += 1u64
             if ok {
                 st.written += 1u64
                 st.last_error = ""
             } else {
                 st.dropped += 1u64
+                st.failed += 1u64
                 st.last_error = "stdio write failed"
             }
         })
@@ -316,5 +658,14 @@ pub layer Log.Stdio(min_level: LogLevel): std.Log, LogControl needs { std.sys.St
     }
     fn last_error() -> str {
         std.sync.Shared.with_mutex<LogLayerState, str>(state, |mut st: LogLayerState| -> str { st.last_error.clone() })
+    }
+    fn attempted() -> u64 {
+        std.sync.Shared.with_mutex<LogLayerState, u64>(state, |mut st: LogLayerState| -> u64 { st.filtered + st.emitted })
+    }
+    fn filtered() -> u64 {
+        std.sync.Shared.with_mutex<LogLayerState, u64>(state, |mut st: LogLayerState| -> u64 { st.filtered })
+    }
+    fn failed() -> u64 {
+        std.sync.Shared.with_mutex<LogLayerState, u64>(state, |mut st: LogLayerState| -> u64 { st.failed })
     }
 }

@@ -13,6 +13,8 @@ pub struct RuntimeConfig {
     pub log_level: LogLevel = LogLevel.Info,
     pub effect_queue_capacity: u64 = 64u64,
     pub effect_workers: u64 = 2u64,
+    /// Acknowledgement workers. Default 1; higher values are opt-in after M2 reservations.
+    pub ack_workers: u64 = 1u64,
     pub effect_timeout_ms: u64 = 5_000u64,
     pub autocomplete_timeout_ms: u64 = 2_500u64,
     pub background_queue_capacity: u64 = 16u64,
@@ -29,6 +31,7 @@ pub fn RuntimeConfig.validate(c: RuntimeConfig) -> Result<(), str> {
     if c.guild_id.len() > 0u64 && !valid_id(c.guild_id) { return .Err("invalid guild id") }
     if c.effect_queue_capacity == 0u64 || c.effect_queue_capacity > 1_024u64 { return .Err("effect_queue_capacity out of range") }
     if c.effect_workers == 0u64 || c.effect_workers > 4u64 { return .Err("effect_workers out of range") }
+    if c.ack_workers == 0u64 || c.ack_workers > 4u64 { return .Err("ack_workers out of range") }
     if c.effect_timeout_ms < 100u64 || c.effect_timeout_ms > 60_000u64 { return .Err("effect_timeout_ms out of range") }
     if c.autocomplete_timeout_ms < 100u64 || c.autocomplete_timeout_ms > 3_000u64 { return .Err("autocomplete_timeout_ms out of range") }
     if c.background_queue_capacity == 0u64 || c.background_queue_capacity > 256u64 { return .Err("background_queue_capacity out of range") }
@@ -169,18 +172,21 @@ priv struct EffectRestCall {
 
 priv fn request_once(token: str, call: EffectRestCall) -> RestResult needs { http.Client, std.sys.Clock, RateLimits } {
     let now = std.sys.Clock.now() / 1_000_000u64
-    let wait = RateLimits.wait(call.method, call.path, now)
-    if wait > 0u64 {
-        return RestResult { outcome: RestOutcome.NotSent, status: 429u16, retry_after_ms: wait, global: RateLimits.global_waiting(call.path, now), error: "rate_limited" }
+    let reservation = RateLimits.reserve(call.method, call.path, now, 0u64)
+    if !reservation.granted {
+        return RestResult { outcome: RestOutcome.NotSent, status: 429u16, retry_after_ms: reservation.wait_ms, global: reservation.global, error: "rate_limited" }
     }
     let request = RestRequest { token: token.clone(), method: call.method.clone(), path: call.path.clone(), body: call.body.clone(), reason: call.reason.clone() }
     match rest_attempt(request) {
         .Ok(reply) => {
-            RateLimits.observe(call.method, call.path, reply, now)
+            RateLimits.complete(reservation, reply, std.sys.Clock.now() / 1_000_000u64)
             let outcome = if reply.status >= 200u16 && reply.status < 300u16 { RestOutcome.ConfirmedSuccess } else { RestOutcome.ConfirmedFailure }
             RestResult { outcome: outcome, status: reply.status, body: reply.body.clone(), retry_after_ms: reply.retry_after_ms, global: reply.global, error: "" }
         },
-        .Err(_) => RestResult { outcome: RestOutcome.Ambiguous, status: 0u16, error: "transport" },
+        .Err(_) => {
+            RateLimits.complete_ambiguous(reservation, std.sys.Clock.now() / 1_000_000u64)
+            RestResult { outcome: RestOutcome.Ambiguous, status: 0u16, error: "transport" }
+        },
     }
 }
 
@@ -257,6 +263,7 @@ priv shareable service EffectCount {
 
 priv shareable service EffectAckGate {
     fn reset(id: str);
+    fn claim(id: str) -> bool;
     fn mark(id: str, status: u64);
     fn status(id: str) -> u64;
     fn clear(id: str);
@@ -285,6 +292,14 @@ priv layer RunEffect: EffectCount, EffectAckGate {
     fn unfinished_snapshot() -> u64 { std.sync.Shared.with_mutex<u64, u64>(unfinished, |mut v: u64| -> u64 { v }) }
     fn reset(id: str) {
         std.sync.Shared.with_mutex<Map<str, u64>, ()>(ack_state, |mut m: Map<str, u64>| { m.insert(id.clone(), 0u64) })
+    }
+    fn claim(id: str) -> bool {
+        std.sync.Shared.with_mutex<Map<str, u64>, bool>(ack_state, |mut m: Map<str, u64>| -> bool {
+            match m.lookup(id) {
+                .Some(0u64) => { m.insert(id.clone(), 3u64); true },
+                _ => false,
+            }
+        })
     }
     fn mark(id: str, status: u64) {
         std.sync.Shared.with_mutex<Map<str, u64>, ()>(ack_state, |mut m: Map<str, u64>| {
@@ -408,6 +423,14 @@ priv fn effect_ack_delivery(job: EffectJob, kind: u64) -> Delivery {
     }
 }
 
+/// Stamps an acknowledgement delivery with its enqueue time when the caller has not already
+/// recorded the earlier interaction-receipt time.
+priv fn ack_enqueue(task: Delivery) -> Delivery needs { std.sys.Clock } {
+    let out = task.clone()
+    if out.enqueued_ns == 0u64 { out.enqueued_ns = std.sys.Clock.now() }
+    out
+}
+
 priv fn effect_autocomplete_empty_delivery(job: EffectJob) -> Delivery {
     Delivery {
         path: job.delivery.path.clone(),
@@ -513,7 +536,8 @@ priv fn enqueue_effectful(bot: Client, token: str, t: str, d: std.json.Value, ap
         effect_denial_counter(prepared.reason)
         if prepared.reply is .Some(r) {
             if effect_delivery_for_reply(e, r, app, secret, now) is .Some(task) {
-                if urgent.try_send(task).is_err() { DeliveryCount.queue_saturated() }
+                task.enqueued_ns = now
+                if urgent.try_send(ack_enqueue(task)).is_err() { DeliveryCount.queue_saturated() }
             }
         }
         return
@@ -544,7 +568,7 @@ priv fn enqueue_effectful(bot: Client, token: str, t: str, d: std.json.Value, ap
             EffectCount.queue_saturated()
             DeliveryCount.queue_saturated()
             effect_release_cooldown(effect_state, job.cooldown_key)
-            if urgent.try_send(effect_autocomplete_empty_delivery(job)).is_err() { DeliveryCount.queue_saturated() }
+            if urgent.try_send(ack_enqueue(effect_autocomplete_empty_delivery(job))).is_err() { DeliveryCount.queue_saturated() }
             EffectCount.ack_immediate()
             return
         }
@@ -557,7 +581,8 @@ priv fn enqueue_effectful(bot: Client, token: str, t: str, d: std.json.Value, ap
             DeliveryCount.queue_saturated()
             effect_release_cooldown(effect_state, job.cooldown_key)
             if effect_delivery_for_reply(e, ephemeral("Busy. Try again shortly."), app, secret, now) is .Some(task) {
-                if urgent.try_send(task).is_err() { DeliveryCount.queue_saturated() }
+                task.enqueued_ns = now
+                if urgent.try_send(ack_enqueue(task)).is_err() { DeliveryCount.queue_saturated() }
             }
             EffectCount.ack_immediate()
             return
@@ -568,7 +593,8 @@ priv fn enqueue_effectful(bot: Client, token: str, t: str, d: std.json.Value, ap
     if !valid_id(app) {
         effect_release_cooldown(effect_state, job.cooldown_key)
         if effect_delivery_for_reply(e, ephemeral("Configuration error."), app, secret, now) is .Some(task) {
-            if urgent.try_send(task).is_err() { DeliveryCount.queue_saturated() }
+            task.enqueued_ns = now
+            if urgent.try_send(ack_enqueue(task)).is_err() { DeliveryCount.queue_saturated() }
         }
         return
     }
@@ -576,6 +602,7 @@ priv fn enqueue_effectful(bot: Client, token: str, t: str, d: std.json.Value, ap
     EffectAckGate.reset(e.id)
     let ack = effect_ack_delivery(job, ack_kind)
     ack.effect_id = e.id.clone()
+    ack.enqueued_ns = now
     if urgent.try_send(ack).is_err() {
         DeliveryCount.queue_saturated()
         EffectCount.queue_saturated()
@@ -639,14 +666,23 @@ priv fn call_app_handler(job: EffectJob, token: std.tasks.CancelToken) -> Result
     AppHandlers.event(ctx)
 }
 
-priv fn respond_effectful(token: str, job: Delivery, jobs: std.sync.Channel<Delivery>) needs { RateLimits, DeliveryCount, EffectAckGate, http.Client, std.sys.Clock, std.sys.Stdio } {
-    if std.sys.Clock.now() >= job.expires {
+priv fn respond_effectful(token: str, job: Delivery, jobs: std.sync.Channel<Delivery>) needs { RateLimits, DeliveryCount, EffectAckGate, http.Client, std.sys.Clock, std.sys.Stdio, AckMetricsCount, HttpPoolMetrics } {
+    let started = std.sys.Clock.now()
+    if job.enqueued_ns > 0u64 && started >= job.enqueued_ns {
+        AckMetricsCount.queue_wait(started - job.enqueued_ns)
+    }
+    AckMetricsCount.ack_attempt()
+    if job.effect_id.len() > 0u64 && !EffectAckGate.claim(job.effect_id) {
+        return
+    }
+    let result = ack_http(token, job)
+    if result.outcome is .Expired {
         DeliveryCount.expired_job()
         if job.effect_id.len() > 0u64 { EffectAckGate.mark(job.effect_id, 2u64) }
         std.sys.Stdio.eprintln("interaction expired in queue")
         return
     }
-    if !accepted(post_json(token, job.path, job.body)) {
+    if result.outcome is .Rejected || result.outcome is .Ambiguous {
         DeliveryCount.acknowledgement_failed()
         if job.effect_id.len() > 0u64 { EffectAckGate.mark(job.effect_id, 2u64) }
         std.sys.Stdio.eprintln("interaction acknowledgement failed")
@@ -674,11 +710,22 @@ priv fn respond_effectful(token: str, job: Delivery, jobs: std.sync.Channel<Deli
     }
 }
 
-priv fn callbacks_effectful(token: str, urgent: std.sync.Channel<Delivery>, jobs: std.sync.Channel<Delivery>) needs { RateLimits, DeliveryCount, EffectAckGate, http.Client, std.sys.Clock, std.sys.Stdio } {
+priv fn callbacks_effectful(token: str, urgent: std.sync.Channel<Delivery>, jobs: std.sync.Channel<Delivery>) needs { RateLimits, DeliveryCount, EffectAckGate, http.Client, std.sys.Clock, std.sys.Stdio, AckMetricsCount, HttpPoolMetrics } {
     while true {
         let job = try { urgent.recv()? } catch { std.sync.ChannelClosed {} => break }
         respond_effectful(token, job, jobs)
     }
+}
+
+/// One acknowledgement worker consuming a shared receiver. Used when `RuntimeConfig.ack_workers`
+/// is greater than one; reservations in `RateLimits` prevent workers from consuming the same
+/// remaining bucket capacity.
+priv fn callbacks_effectful_receiver(token: str, move rx: std.sync.Receiver<Delivery>, jobs: std.sync.Channel<Delivery>) needs { RateLimits, DeliveryCount, EffectAckGate, http.Client, std.sys.Clock, std.sys.Stdio, AckMetricsCount, HttpPoolMetrics } {
+    while true {
+        let job = try { rx.recv()? } catch { std.sync.ChannelClosed {} => break }
+        respond_effectful(token, job, jobs)
+    }
+    rx.release()
 }
 
 priv fn wait_effect_ack(id: str, control: RunControl) -> u64 needs { EffectAckGate, std.tasks.Tasks } {
@@ -694,16 +741,16 @@ priv fn wait_effect_ack(id: str, control: RunControl) -> u64 needs { EffectAckGa
     4u64
 }
 
-priv fn effect_send_result(job: EffectJob, result: Result<Reply, CommandError>, jobs: std.sync.Channel<Delivery>, urgent: std.sync.Channel<Delivery>, effect_state: std.sync.Shared<std.sync.Mutex<DispatchState>>, unsafe: bool) needs { EffectCount, DeliveryCount } {
+priv fn effect_send_result(job: EffectJob, result: Result<Reply, CommandError>, jobs: std.sync.Channel<Delivery>, urgent: std.sync.Channel<Delivery>, effect_state: std.sync.Shared<std.sync.Mutex<DispatchState>>, unsafe: bool) needs { EffectCount, DeliveryCount, std.sys.Clock } {
     if job.route_kind == "autocomplete" {
         match result {
             .Ok(r) => {
-                if urgent.try_send(effect_autocomplete_reply_delivery(job, r)).is_err() { DeliveryCount.queue_saturated() }
+                if urgent.try_send(ack_enqueue(effect_autocomplete_reply_delivery(job, r))).is_err() { DeliveryCount.queue_saturated() }
                 EffectCount.ack_immediate()
                 EffectCount.job_completed()
             },
             .Err(_) => {
-                if urgent.try_send(effect_autocomplete_empty_delivery(job)).is_err() { DeliveryCount.queue_saturated() }
+                if urgent.try_send(ack_enqueue(effect_autocomplete_empty_delivery(job))).is_err() { DeliveryCount.queue_saturated() }
                 EffectCount.ack_immediate()
                 EffectCount.job_failed()
             },
@@ -714,13 +761,13 @@ priv fn effect_send_result(job: EffectJob, result: Result<Reply, CommandError>, 
         match result {
             .Ok(r) => {
                 if effect_immediate_reply_delivery(job, r) is .Some(task) {
-                    if urgent.try_send(task).is_err() { DeliveryCount.queue_saturated() }
+                    if urgent.try_send(ack_enqueue(task)).is_err() { DeliveryCount.queue_saturated() }
                     EffectCount.ack_immediate()
                     EffectCount.job_completed()
                 } else {
                     if !unsafe { effect_release_cooldown(effect_state, job.cooldown_key) }
                     if effect_immediate_failure_delivery(job, "Command unavailable.") is .Some(task) {
-                        if urgent.try_send(task).is_err() { DeliveryCount.queue_saturated() }
+                        if urgent.try_send(ack_enqueue(task)).is_err() { DeliveryCount.queue_saturated() }
                     }
                     EffectCount.ack_immediate()
                     EffectCount.job_failed()
@@ -730,7 +777,7 @@ priv fn effect_send_result(job: EffectJob, result: Result<Reply, CommandError>, 
                 if !unsafe { effect_release_cooldown(effect_state, job.cooldown_key) }
                 let safe = default_failure(err.to_failure(job.event.name))
                 if effect_immediate_failure_delivery(job, safe) is .Some(task) {
-                    if urgent.try_send(task).is_err() { DeliveryCount.queue_saturated() }
+                    if urgent.try_send(ack_enqueue(task)).is_err() { DeliveryCount.queue_saturated() }
                 }
                 EffectCount.ack_immediate()
                 EffectCount.job_failed()
@@ -856,11 +903,11 @@ priv fn process_effect_job(job: EffectJob, jobs: std.sync.Channel<Delivery>, urg
         if job.route_kind == "event" { return }
         if !unsafe { effect_release_cooldown(effect_state, job.cooldown_key) }
         if job.route_kind == "autocomplete" {
-            if urgent.try_send(effect_autocomplete_empty_delivery(job)).is_err() { DeliveryCount.queue_saturated() }
+            if urgent.try_send(ack_enqueue(effect_autocomplete_empty_delivery(job))).is_err() { DeliveryCount.queue_saturated() }
             EffectCount.ack_immediate()
         } else if job.ack is .Immediate {
             if effect_immediate_failure_delivery(job, "Request timed out. Check the result before retrying.") is .Some(task) {
-                if urgent.try_send(task).is_err() { DeliveryCount.queue_saturated() }
+                if urgent.try_send(ack_enqueue(task)).is_err() { DeliveryCount.queue_saturated() }
             }
             EffectCount.ack_immediate()
         } else {
@@ -873,11 +920,11 @@ priv fn process_effect_job(job: EffectJob, jobs: std.sync.Channel<Delivery>, urg
         if job.route_kind == "event" { return }
         if !unsafe { effect_release_cooldown(effect_state, job.cooldown_key) }
         if job.route_kind == "autocomplete" {
-            if urgent.try_send(effect_autocomplete_empty_delivery(job)).is_err() { DeliveryCount.queue_saturated() }
+            if urgent.try_send(ack_enqueue(effect_autocomplete_empty_delivery(job))).is_err() { DeliveryCount.queue_saturated() }
             EffectCount.ack_immediate()
         } else if job.ack is .Immediate {
             if effect_immediate_failure_delivery(job, "Request cancelled.") is .Some(task) {
-                if urgent.try_send(task).is_err() { DeliveryCount.queue_saturated() }
+                if urgent.try_send(ack_enqueue(task)).is_err() { DeliveryCount.queue_saturated() }
             }
             EffectCount.ack_immediate()
         }
@@ -896,11 +943,11 @@ priv fn process_effect_job(job: EffectJob, jobs: std.sync.Channel<Delivery>, urg
             EffectCount.job_failed()
             if !unsafe { effect_release_cooldown(effect_state, job.cooldown_key) }
             if job.route_kind == "autocomplete" {
-                if urgent.try_send(effect_autocomplete_empty_delivery(job)).is_err() { DeliveryCount.queue_saturated() }
+                if urgent.try_send(ack_enqueue(effect_autocomplete_empty_delivery(job))).is_err() { DeliveryCount.queue_saturated() }
                 EffectCount.ack_immediate()
             } else if job.ack is .Immediate {
                 if effect_immediate_failure_delivery(job, "Command unavailable.") is .Some(task) {
-                    if urgent.try_send(task).is_err() { DeliveryCount.queue_saturated() }
+                    if urgent.try_send(ack_enqueue(task)).is_err() { DeliveryCount.queue_saturated() }
                 }
                 EffectCount.ack_immediate()
             } else {

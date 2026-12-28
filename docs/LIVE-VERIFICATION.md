@@ -1,5 +1,7 @@
 # Live verification checklist - Gateway stability and guided interactions
 
+> **v0.15.0-preview:** focused live verification completed on Windows x86-64 with Blood 0.0.25; see [LIVE-VERIFICATION-0.15.0.md](LIVE-VERIFICATION-0.15.0.md) for the controlled v0.14.0/v0.15.0 comparison, sample sizes, limitations and cleanup. The measured live REST median latency reduction was 29.7% (v0.14.0 median 276.5 ms vs v0.15.0 median 194.5 ms, n=40 each); the 500 ms p95 target is not claimed achieved. The v0.14.0-preview record below remains historical.
+
 ## v0.14.0-preview final guided live verification (recorded results)
 
 **Status: COMPLETED on Windows x86-64 with Blood 0.0.25.** The final 10-15 minute guided session used the dedicated test application and the previously authorized test category. The standalone `blood-guild-bot` repository remains private and separate from the SDK repository. No production credentials, roles, permissions, existing channels or existing commands were modified.

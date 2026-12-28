@@ -62,15 +62,12 @@ pub fn Rest.request_multipart_reason_shared(mut api: Rest, method: str, path: st
 
 priv fn Rest.perform_shared(mut api: Rest,method: str,path: str,body: str,multipart: Vec<u8>,reason: Option<str>) -> Result<RestReply,str> needs { http.Client,std.sys.Clock,RateLimits } {
     if api.token.len() == 0 && !webhook_token_path(path) { return .Err("missing bot token") }
-    let now = std.sys.Clock.now() / 1_000_000
-    let shared_wait = RateLimits.wait(method,path,now)
-    let local_wait = api.limits.wait_ms(method,path,now)
-    let wait = if shared_wait > local_wait { shared_wait } else { local_wait }
-    if wait > MAX_RATE_WAIT_MS {
-        let global = api.limits.global_waiting(now) || RateLimits.global_waiting(path,now)
-        return .Ok(RestReply {status:429,retry_after_ms:wait,global:global})
+    let local_now = std.sys.Clock.now() / 1_000_000
+    let local_wait = api.limits.wait_ms(method,path,local_now)
+    if local_wait > MAX_RATE_WAIT_MS {
+        return .Ok(RestReply {status:429,retry_after_ms:local_wait,global:api.limits.global_waiting(local_now)})
     }
-    if wait > 0 { std.time.sleep(std.time.millis(wait.to_i64())) }
+    if local_wait > 0 { std.time.sleep(std.time.millis(local_wait.to_i64())) }
     if method != "GET" && method != "HEAD" { api.clear_cache() }
     let reason_text = match reason {
         .Some(v) => v.clone(),
@@ -78,11 +75,17 @@ priv fn Rest.perform_shared(mut api: Rest,method: str,path: str,body: str,multip
     }
     let attempt: u64 = 0u64
     while attempt <= MAX_RATE_RETRIES {
+        let deadline = std.sys.Clock.now() / 1_000_000 + MAX_RATE_WAIT_MS
+        let reservation = rate_limit_acquire(method, path, deadline)
+        if !reservation.granted {
+            let global = reservation.global || api.limits.global_waiting(std.sys.Clock.now() / 1_000_000)
+            return .Ok(RestReply {status:429,retry_after_ms:reservation.wait_ms,global:global})
+        }
         let response = rest_attempt(RestRequest { method: method.clone(), path: path.clone(), token: api.token.clone(), body: body.clone(), multipart: multipart.clone(), reason: reason_text.clone() })
         match response {
             .Ok(reply) => {
                 let observed = std.sys.Clock.now() / 1_000_000
-                RateLimits.observe(method,path,reply,observed)
+                RateLimits.complete(reservation, reply, observed)
                 api.limits.observe(method,path,reply,observed)
                 if reply.status != 429u16 || attempt >= MAX_RATE_RETRIES { return .Ok(reply) }
                 let wait_ms = rate_limit_wait_ms(reply)
@@ -90,7 +93,10 @@ priv fn Rest.perform_shared(mut api: Rest,method: str,path: str,body: str,multip
                 if wait_ms > 0u64 { std.time.sleep(std.time.millis(wait_ms.to_i64())) }
                 attempt += 1u64
             },
-            .Err(m) => return .Err(m),
+            .Err(m) => {
+                RateLimits.complete_ambiguous(reservation, std.sys.Clock.now() / 1_000_000)
+                return .Err(m)
+            },
         }
     }
     .Err("rate limited")

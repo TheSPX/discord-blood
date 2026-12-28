@@ -35,6 +35,7 @@ priv layer M5App: AppHandlers needs { HandlerRuntime, StateBackend, std.Log, std
             return .Ok(reply("rest:${m5_outcome_name(res.outcome)}"))
         }
         if ctx.command == "slow" {
+            HandlerRuntime.log(LogLevel.Info, "m5", "slow", [("safe", "ok")])
             let slept = try { std.tasks.sleep(std.time.millis(300))?; true } catch { std.tasks.Cancelled { .. } => false }
             if !slept || HandlerRuntime.is_cancelled(ctx.cancel) { return .Err(CommandError.cancelled()) }
             let res = HandlerRuntime.request("POST", "/channels/${ctx.event.channel}/messages", "{\"content\":\"slow\"}")
@@ -587,6 +588,72 @@ test "effectful cooperative stop cancels active work and reports unfinished jobs
         assert report.effect.jobs_cancelled >= 1u64
         assert report.unfinished_effect_jobs >= 1u64
         assert report.unfinished_effect_jobs + report.effect.jobs_cancelled == 5u64
+    }
+}
+
+test "effectful cooperative stop flushes async logs and reports unfinished work" {
+    let log_path = "C:\\Users\\PC\\AppData\\Local\\Temp\\blood-0.15-m5-coop-log.jsonl"
+    provide { std.sys.SystemFs } {
+        let _ = try { std.sys.Fs.remove(log_path)?; true } catch { std.sys.IoError { .. } => false }
+    }
+    let steps: Vec<ScriptStep> = [script_hello_interval(2000u64), script_ready()]
+    let seq = 2u64
+    for i in 1..6u64 {
+        steps.push(ScriptStep.Text { text: "{\"op\":0,\"s\":${seq},\"t\":\"INTERACTION_CREATE\",\"d\":${m5_slash_json("${i}", "slow", "${i}", 0u64)}}" })
+        seq += 1u64
+    }
+    for i in 0..80u64 { steps.push(ScriptStep.Delay { ms: 50u64 }) }
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    let state_cfg = StateBackendConfig { max_entries: 32u64, max_key_bytes: 32u64, max_value_bytes: 256u64, max_total_bytes: 4096u64 }
+    let log_cfg = LogFileConfig { path: log_path.clone(), max_bytes: 65_536u64, max_files: 2u64, min_level: LogLevel.Info, async_queue_capacity: 8u64 }
+    provide { std.sim.SimClockStore, std.sys.Clock.Live, ScriptedGateway(move steps, 0u64), RateLimits.Local, http.Client.Stub(move cfg), http.LiteralLookup, std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Fixed, std.sys.TlsRoots.Empty, std.tasks.Tasks = std.tasks.PoolTasks, M5App, HandlerRuntime.Live("fixture", m5_config(1u64, 8u64, 60_000u64, 2_500u64)), StateBackend.Memory(state_cfg), Log.AsyncFile(log_cfg), std.sys.SystemFs } {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/1/tok/callback", 204, "")
+        http.ClientStubCtrl.on_post("/api/v10/interactions/2/tok/callback", 204, "")
+        http.ClientStubCtrl.on_post("/api/v10/interactions/3/tok/callback", 204, "")
+        http.ClientStubCtrl.on_post("/api/v10/interactions/4/tok/callback", 204, "")
+        http.ClientStubCtrl.on_post("/api/v10/interactions/5/tok/callback", 204, "")
+        http.ClientStubCtrl.on_patch("/api/v10/webhooks/9/tok/messages/@original", 200, "{}")
+        let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+        let bot = m5_bot()
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let control = RunControl.new()
+        let report = scope {
+            let log_state = LogAsyncRuntime.worker_state()
+            let log_worker = fork {
+                let local = log_state.share()
+                Log.async_file_worker(local)
+            }
+            let stopper = fork {
+                let wait_ch = std.sync.Channel.new<u64>(1)
+                let _ = wait_ch.recv_timeout(150_000_000u64)
+                wait_ch.close()
+                let _ = std.sync.Channel.into_vec(move wait_ch)
+                control.stop()
+            }
+            let result = bot.run_report_controlled_effectful_with_transport("fixture", 5u64, gate, control)
+            let _ = std.tasks.Task.join(move stopper)
+            assert LogControl.shutdown()
+            let _ = std.tasks.Task.join(move log_worker)
+            std.sync.Shared.release_mutex<LogAsyncState>(move log_state)
+            result
+        }
+        let _ = std.sync.Channel.into_vec(move gate)
+        assert report.completion == RUN_STOPPED
+        assert report.effect.jobs_enqueued == 5u64
+        assert report.effect.jobs_cancelled >= 1u64
+        assert report.unfinished_effect_jobs >= 1u64
+        assert report.unfinished_effect_jobs + report.effect.jobs_cancelled == 5u64
+        assert LogControl.queued() == 0u64 && LogControl.in_flight() == 0u64
+        assert LogControl.dropped() == LogControl.rejected() + LogControl.failed()
+        assert LogControl.attempted() == LogControl.filtered() + LogControl.written() + LogControl.rejected() + LogControl.failed() + LogControl.queued() + LogControl.in_flight()
+        assert LogControl.enqueued() == LogControl.written() + LogControl.failed() + LogControl.queued() + LogControl.in_flight()
+        let text = std.sys.Fs.read_text(log_path)?
+        assert text.contains("slow") && text.contains("\"safe\"") && text.contains("\"ok\"")
+    }
+    provide { std.sys.SystemFs } {
+        let _ = try { std.sys.Fs.remove(log_path)?; true } catch { std.sys.IoError { .. } => false }
     }
 }
 

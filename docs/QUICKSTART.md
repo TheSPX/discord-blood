@@ -1,6 +1,6 @@
-# Quickstart (v0.14.0-preview)
+# Quickstart (v0.15.0-preview)
 
-This guide shows the smallest useful Discord Blood bot and the main 0.14 developer-experience features. Install the package first with [INSTALL.md](INSTALL.md). Blood 0.0.25 is required.
+This guide shows the smallest useful Discord Blood bot and the main 0.14/0.15 developer-experience features. Install the package first with [INSTALL.md](INSTALL.md). Blood 0.0.25 is required. `v0.15.0-preview` is the current published pre-release; `v0.14.0-preview` is the previous published pre-release.
 
 ## 1. Minimal bot
 
@@ -140,7 +140,7 @@ let record = bdiscord.LogRecord {
 std.sys.Stdio.eprintln(record.redacted().json())
 ```
 
-`LogRecord.redacted()` replaces values for credential-like field keys (`token`, `secret`, `authorization`, `password`, `passwd`, `pwd`, `cookie`, `url`, `credential`, `key`, `session`, `bearer`, `signature`, `webhook`, `oauth`, `auth` exact/underscore forms, `authentication`). **Caller-provided message text is not automatically sanitized**; keep secrets out of `message`. `Client.log` uses the configured `log_level` and sink; default is `Off`. `Client.describe()` and `Client.diagnostics()` are identifier-free static summaries; live run counters are in `RunReport.diagnostics_json`.
+`LogRecord.redacted()` replaces values for credential-like field keys (`token`, `secret`, `authorization`, `password`, `passwd`, `pwd`, `cookie`, `url`, `credential`, `key`, `session`, `bearer`, `signature`, `webhook`, `oauth`, `auth` exact/underscore forms, `authentication`, plus `passphrase`, `certificate`, `private`, `mnemonic`, `recovery`, `verifier`, `assertion`, exact `pin`, `otp`, `totp`, `jwt`, `nonce`, `csrf`, `xsrf`, `seed`, `pkce`). **Caller-provided message text is not automatically sanitized**; keep secrets out of `message`. `Client.log` uses the configured `log_level` and sink; default is `Off`. `Client.describe()` and `Client.diagnostics()` are identifier-free static summaries; live run counters are in `RunReport.diagnostics_json`.
 
 ## 8. Graceful stop
 
@@ -150,6 +150,50 @@ let report = bot.run_controlled(token, 86_400u64, control)
 ```
 
 `RunControl.stop()` is cooperative: the Gateway loop exits between socket operations, urgent acknowledgements drain, and the delivery worker stops after its current job. Remaining jobs are reported in `RunReport.unfinished_jobs`; `shutdown_grace_ms` is validated but is not a hard preemption deadline.
+
+## 9. Application permissions
+
+Interaction `app_permissions` is parsed separately from the invoking member's `permissions`:
+
+```blood
+let app_can_send = e.app_has_permission(bdiscord.PERM_SEND_MESSAGES)
+let policy = bdiscord.CommandPolicy {
+    checks: [bdiscord.Check.app_permission_all(bdiscord.PERM_SEND_MESSAGES)],
+}
+```
+
+`Check.app_permission_all(mask)` requires every bit; `Check.app_permission_any(mask)` requires at least one. Missing, malformed, negative and overflowing bitfields fail closed as 0; Administrator in `app_permissions` implies every application permission. `parse_permission_bits`, `app_permissions`, `default_member_permissions` and `has_app_permission` are available for direct parsing. Member permission checks (`Check.permission_all`/`permission_any`) remain independent.
+
+## 10. Pooled transport, journal state, async logging and shared rate limits
+
+For lower interaction latency and durable runtime state, compose the M1-M6 services in the live path:
+
+```blood
+let rate_state = bdiscord.RateLimitState.shared()
+provide {
+    http.Client.Reactor(http.ClientReactorConfig.default()),
+    bdiscord.HttpPoolMetrics.Reactor,
+    bdiscord.RateLimits.Shared(rate_state),
+    bdiscord.StateBackend.Journal(state_cfg),
+    bdiscord.Log.AsyncFile(log_cfg),
+    bdiscord.GatewayTransport.Live,
+    bdiscord.BackgroundScheduler.Persistent,
+    bdiscord.HandlerRuntime.Live(token, runtime_cfg),
+    BotRuntime,
+} {
+    // Fork bdiscord.Log.async_file_worker(LogAsyncRuntime.worker_state().share())
+    // inside a scope, call StateBackend.hydrate(now_ms), then run the effectful
+    // entry point with pool metrics. Call LogControl.shutdown() and join the
+    // worker on exit.
+}
+```
+
+- **Pooled transport:** `http.Client.Reactor` + `HttpPoolMetrics.Reactor` records connection dials/reuses; `Client.run_report_controlled_effectful_with_pool_metrics` exposes the counters in `RunReport.ack_latency`.
+- **Journal state:** `StateBackend.Journal` stores a checksummed snapshot, appends checksummed records, compacts periodically, rotates backups and migrates v0.14.0 JSON on hydrate. Call `StateBackend.hydrate(now_ms)` explicitly before use.
+- **Async logging:** `Log.AsyncFile` enqueues redacted records without disk I/O; fork `Log.async_file_worker` in the same scope and call `LogControl.shutdown()` before joining it. `flush()`/`shutdown()` are explicit barriers and must not be called from Gateway/acknowledgement paths.
+- **Shared rate limits:** provide `RateLimits.Shared(state)` to coordinate preflight REST and runtime workers in one process.
+- **Private storage files:** on POSIX, state/journal/manifest/backup/log files are tightened to `0600`; permission failures fail closed. Windows has no POSIX mode bits and the helpers are no-ops there.
+- **Sharding boundaries:** the supervisor accepts at most 64 shards; background scheduling and background workers run only on shard zero; all coordination is single-process only (no cross-process IDENTIFY budget, rate-limit book, presence pacing, scheduler leadership or exactly-once scheduled jobs).
 
 ## Limits to know
 
@@ -161,4 +205,5 @@ let report = bot.run_controlled(token, 86_400u64, control)
 - `DispatchState` uses a bounded try-lock; contended dispatch returns `Busy. Try again shortly.` instead of deadlocking. Slow handlers should use `Reply.defer_plan`.
 - No arbitrary background callbacks or forced task termination.
 - No voice/DAVE, OAuth2 command permissions, HTTP interaction signature verification, or TLS/crypto audit.
+- v0.15.0-preview is published after offline and focused live verification; the measured live REST median latency reduction was 29.7% (v0.14.0 median 276.5 ms vs v0.15.0 median 194.5 ms, n=40 each), while the 500 ms p95 target is not claimed achieved. Linux offline verification was not possible in this environment and live Linux networking remains unverified.
 - Live verification is a separate, explicitly authorized step; see [LIVE-VERIFICATION.md](LIVE-VERIFICATION.md).

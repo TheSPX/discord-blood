@@ -44,7 +44,7 @@ pub struct LogRecord {
 
 priv fn secret_key(key: str) -> bool {
     let k = std.text.lower(key)
-    k.contains("token") || k.contains("secret") || k.contains("authorization") || k.contains("password") || k.contains("passwd") || k.contains("pwd") || k.contains("cookie") || k.contains("url") || k.contains("credential") || k.contains("key") || k.contains("session") || k.contains("bearer") || k.contains("signature") || k.contains("webhook") || k.contains("oauth") || k == "auth" || k.contains("auth_") || k.contains("_auth") || k.contains("authentication")
+    k.contains("token") || k.contains("secret") || k.contains("authorization") || k.contains("password") || k.contains("passwd") || k.contains("pwd") || k.contains("cookie") || k.contains("url") || k.contains("credential") || k.contains("key") || k.contains("session") || k.contains("bearer") || k.contains("signature") || k.contains("webhook") || k.contains("oauth") || k == "auth" || k.contains("auth_") || k.contains("_auth") || k.contains("authentication") || k.contains("passphrase") || k.contains("certificate") || k.contains("private") || k.contains("mnemonic") || k.contains("recovery") || k.contains("verifier") || k.contains("assertion") || k == "pin" || k == "otp" || k == "totp" || k == "jwt" || k == "nonce" || k == "csrf" || k == "xsrf" || k == "seed" || k == "pkce"
 }
 
 pub fn LogRecord.redacted(r: LogRecord) -> LogRecord {

@@ -1,0 +1,243 @@
+namespace bdiscord;
+
+priv fn m6v15_interaction_json(app_permissions: str, member_permissions: str) -> str {
+    "{\"id\":\"1\",\"type\":2,\"data\":{\"name\":\"ping\"},\"token\":\"tok\",\"guild_id\":\"7\",\"channel_id\":\"4\",\"app_permissions\":\"${app_permissions}\",\"member\":{\"user\":{\"id\":\"5\"},\"permissions\":\"${member_permissions}\"}}"
+}
+
+test "m6v15 application permissions parse and check separately from member permissions" {
+    let .Ok(d) = decode_json(m6v15_interaction_json("2048", "8192")) else { assert false; return }
+    let .Some(e) = event_from("INTERACTION_CREATE", d, "!") else { assert false; return }
+    assert e.permissions == 8_192u64 && e.app_permissions == 2_048u64
+    assert e.app_has_permission(PERM_SEND_MESSAGES)
+    assert !e.app_has_permission(PERM_MANAGE_MESSAGES)
+    assert has_app_permission(e.app_permissions, PERM_SEND_MESSAGES)
+    assert Check.app_permission_all(PERM_SEND_MESSAGES).evaluate(e)
+    assert !Check.app_permission_all(PERM_SEND_MESSAGES | PERM_MANAGE_MESSAGES).evaluate(e)
+    assert Check.app_permission_any(PERM_MANAGE_MESSAGES | PERM_SEND_MESSAGES).evaluate(e)
+    assert !Check.app_permission_any(PERM_MANAGE_MESSAGES).evaluate(e)
+    // Member permission checks remain independent of app permissions.
+    assert Check.permission_all(PERM_MANAGE_MESSAGES).evaluate(e)
+    assert !Check.permission_all(PERM_SEND_MESSAGES).evaluate(e)
+    // Administrator in app_permissions implies every app permission.
+    let .Ok(admin) = decode_json(m6v15_interaction_json("8", "0")) else { assert false; return }
+    let .Some(ae) = event_from("INTERACTION_CREATE", admin, "!") else { assert false; return }
+    assert ae.app_has_permission(PERM_MANAGE_GUILD)
+    assert Check.app_permission_all(PERM_MANAGE_GUILD | PERM_BAN_MEMBERS).evaluate(ae)
+    assert Check.app_permission_any(PERM_MANAGE_GUILD).evaluate(ae)
+    // Missing, malformed and overflowing fields fail closed.
+    let .Ok(missing) = decode_json(r#"{"id":"1","type":2,"data":{"name":"ping"},"token":"tok","guild_id":"7","channel_id":"4","member":{"user":{"id":"5"},"permissions":"8192"}}"#) else { assert false; return }
+    let .Some(me) = event_from("INTERACTION_CREATE", missing, "!") else { assert false; return }
+    assert me.app_permissions == 0u64 && !me.app_has_permission(PERM_SEND_MESSAGES)
+    let .Ok(bad) = decode_json(m6v15_interaction_json("8x", "8192")) else { assert false; return }
+    let .Some(be) = event_from("INTERACTION_CREATE", bad, "!") else { assert false; return }
+    assert be.app_permissions == 0u64
+    let .Ok(overflow) = decode_json(m6v15_interaction_json("999999999999999999999999", "8192")) else { assert false; return }
+    let .Some(oe) = event_from("INTERACTION_CREATE", overflow, "!") else { assert false; return }
+    assert oe.app_permissions == 0u64
+    assert parse_permission_bits("8192") == 8_192u64
+    assert parse_permission_bits("") == 0u64 && parse_permission_bits("-1") == 0u64 && parse_permission_bits("12x") == 0u64
+    let .Ok(cmd) = decode_json(r#"{"name":"purge","default_member_permissions":"8192"}"#) else { assert false; return }
+    assert default_member_permissions(cmd) == 8_192u64
+    let .Ok(null_cmd) = decode_json(r#"{"name":"ping","default_member_permissions":null}"#) else { assert false; return }
+    assert default_member_permissions(null_cmd) == 0u64
+    let .Ok(bad_cmd) = decode_json(r#"{"name":"ping","default_member_permissions":"bad"}"#) else { assert false; return }
+    assert default_member_permissions(bad_cmd) == 0u64
+}
+
+test "m6v15 redaction covers additional credential and secret field keys" {
+    let r = LogRecord { fields: [
+        ("passphrase", "secret-passphrase"),
+        ("certificate", "secret-certificate"),
+        ("private_note", "secret-private"),
+        ("mnemonic", "secret-mnemonic"),
+        ("recovery_code", "secret-recovery"),
+        ("code_verifier", "secret-verifier"),
+        ("client_assertion", "secret-assertion"),
+        ("pin", "secret-pin"),
+        ("otp", "secret-otp"),
+        ("totp", "secret-totp"),
+        ("jwt", "secret-jwt"),
+        ("nonce", "secret-nonce"),
+        ("csrf", "secret-csrf"),
+        ("xsrf", "secret-xsrf"),
+        ("seed", "secret-seed"),
+        ("pkce", "secret-pkce"),
+        ("ping", "safe-ping"),
+        ("author", "safe-author"),
+        ("safe", "ok"),
+    ] }
+    let safe = r.redacted()
+    for i in 0..16u64 { assert safe.fields[i].1 == "[redacted]" }
+    assert safe.fields[16].1 == "safe-ping" && safe.fields[17].1 == "safe-author" && safe.fields[18].1 == "ok"
+}
+
+priv fn m6v15_temp(name: str) -> str needs { std.sys.Env } {
+    let dir = std.sys.temp_dir()
+    std.path.join_in(std.path.host_flavor(), dir, "bdiscord-m6-${name}.json")
+}
+
+test "m6v15 pooled reactor reuses one local keep-alive connection" {
+    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Random.Live, std.sys.TlsRoots.Empty, http.LiteralLookup, std.tasks.Tasks = std.tasks.PoolTasks, http.Client.Reactor(http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)), HttpPoolMetrics.Reactor } {
+        let port_ch = std.sync.Channel.new<u16>(1)
+        defer { let _ = std.sync.Channel.into_vec(move port_ch) }
+        let server_ok_flag = std.sync.Atomic.new<bool>(false)
+        let ok = scope {
+            let server = fork {
+                let ok = try {
+                    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0u16), std.sys.ListenOptions {})?
+                    defer std.sys.Net.close_quiet(move listener)
+                    let port = std.sys.Net.local_port(listener)?
+                    let _ = port_ch.try_send(port)
+                    let conn = std.sys.Net.accept(listener)?
+                    defer std.sys.Net.close_quiet(move conn)
+                    for i in 0..2u64 {
+                        let buf = std.bytes.Bytes.new()
+                        let header_done = false
+                        while !header_done {
+                            let n = std.sys.Net.recv_upto(conn, mut buf, 4096u64)?
+                            if n == 0u64 { break }
+                            if std.bytes.rfind(buf.view_of(), b"\r\n\r\n") is .Some(_) { header_done = true }
+                        }
+                        let response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\n{}"
+                        std.sys.Net.send(conn, std.bytes.of_str(response))?
+                    }
+                    true
+                } catch {
+                    std.sys.IoError { .. } => false,
+                }
+                server_ok_flag.store(ok, std.sync.Ordering.Release)
+                ok
+            }
+            defer { let _ = std.tasks.Task.join(move server) }
+            let port = port_ch.recv()?
+            let url = "http://127.0.0.1:${port}/probe"
+            let r1 = http.Client.get(url)?
+            let r2 = http.Client.get(url)?
+            assert r1.status == 200u16 && r2.status == 200u16
+            let snap = HttpPoolMetrics.snapshot()
+            assert snap.available && snap.dials == 1u64 && snap.reuses == 1u64
+            true
+        }
+        assert ok
+        assert server_ok_flag.load(std.sync.Ordering.Acquire)
+    }
+}
+
+test "m6v15 private storage files use owner-only permissions where supported" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let path = m6v15_temp("mode")
+        let _ = try { std.sys.Fs.remove(path)?; true } catch { std.sys.IoError { .. } => false }
+        std.sys.Fs.write_atomic(path, std.bytes.of_str("{}"))?
+        assert secure_existing_file(path)
+        if private_file_mode_supported() {
+            let st = std.sys.Fs.stat(path)?
+            assert (st.mode & 0o777u16) == PRIVATE_FILE_MODE.to_u16()
+        }
+        let _ = try { std.sys.Fs.remove(path)?; true } catch { std.sys.IoError { .. } => false }
+    }
+}
+
+test "m6v15 async log accounting preserves concurrent drops and all attempted records" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let path = m6v15_temp("async-accounting")
+        let _ = try { std.sys.Fs.remove(path)?; true } catch { std.sys.IoError { .. } => false }
+        let cfg = LogFileConfig {
+            path: path.clone(),
+            max_bytes: 262_144u64,
+            max_files: 2u64,
+            min_level: LogLevel.Info,
+            async_queue_capacity: 2u64,
+        }
+        provide { Log.AsyncFile(cfg), std.sys.Clock.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+            std.Log.debug("filtered", [])
+            assert LogControl.filtered() == 1u64 && LogControl.attempted() == 1u64
+            assert LogControl.written() == 0u64 && LogControl.dropped() == 0u64
+            scope {
+                let state = LogAsyncRuntime.worker_state()
+                let worker = fork {
+                    let local = state.share()
+                    Log.async_file_worker(local)
+                }
+                defer {
+                    let _ = LogControl.shutdown()
+                    let _ = std.tasks.Task.join(move worker)
+                    std.sync.Shared.release_mutex<LogAsyncState>(move state)
+                }
+                std.Log.info("warmup", [])
+                assert LogControl.flush()
+                assert LogControl.written() == 1u64
+                for i in 0..1000u64 {
+                    std.Log.info("burst", [std.log.Field.Str("i", "x")])
+                }
+                assert LogControl.shutdown()
+                let attempted = LogControl.attempted()
+                let filtered = LogControl.filtered()
+                let enqueued = LogControl.enqueued()
+                let written = LogControl.written()
+                let dropped = LogControl.dropped()
+                let rejected = LogControl.rejected()
+                let failed = LogControl.failed()
+                let queued = LogControl.queued()
+                let in_flight = LogControl.in_flight()
+                assert attempted == 1_002u64
+                assert filtered == 1u64
+                assert enqueued == written + failed + queued + in_flight
+                assert attempted == filtered + written + rejected + failed + queued + in_flight
+                assert dropped == rejected + failed
+                assert dropped > 0u64
+                assert rejected > 0u64
+                assert failed == 0u64
+                assert queued == 0u64 && in_flight == 0u64
+                let text = std.sys.Fs.read_text(path)?
+                assert text.contains("warmup") && text.contains("burst")
+            }
+        }
+        let _ = try { std.sys.Fs.remove(path)?; true } catch { std.sys.IoError { .. } => false }
+    }
+}
+
+test "m6v15 journal and log files are created with private permissions where supported" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let base = m6v15_temp("journal-mode")
+        let log_path = m6v15_temp("log-mode")
+        let paths: Vec<str> = [base.clone(), state_journal_path(base), state_manifest_path(base), state_backup_path(base, 1u64), log_path.clone()]
+        for p in paths.view_of() {
+            let _ = try { std.sys.Fs.remove(p)?; true } catch { std.sys.IoError { .. } => false }
+        }
+        let cfg = StateBackendConfig {
+            path: base.clone(),
+            max_entries: 16u64,
+            max_key_bytes: 32u64,
+            max_value_bytes: 128u64,
+            max_total_bytes: 4096u64,
+            journal_compact_records: 2u64,
+            journal_max_bytes: 4096u64,
+            journal_backups: 1u64,
+            journal_sync: false,
+        }
+        provide { StateBackend.Journal(cfg) } {
+            let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+            assert StateBackend.put("a", "1", 0u64, 0u64).is_ok()
+            assert StateBackend.put("b", "2", 0u64, 0u64).is_ok()
+            assert StateBackend.put("c", "3", 0u64, 0u64).is_ok()
+        }
+        let log_cfg = LogFileConfig { path: log_path.clone(), max_bytes: 4096u64, max_files: 2u64, min_level: LogLevel.Info }
+        provide { Log.File(log_cfg), std.sys.Clock.Fixed } {
+            std.Log.info("private-log", [])
+            assert LogControl.flush()
+        }
+        if private_file_mode_supported() {
+            let st1 = std.sys.Fs.stat(base)?
+            assert (st1.mode & 0o777u16) == PRIVATE_FILE_MODE.to_u16()
+            let st2 = std.sys.Fs.stat(state_journal_path(base))?
+            assert (st2.mode & 0o777u16) == PRIVATE_FILE_MODE.to_u16()
+            let st3 = std.sys.Fs.stat(state_manifest_path(base))?
+            assert (st3.mode & 0o777u16) == PRIVATE_FILE_MODE.to_u16()
+            let st4 = std.sys.Fs.stat(log_path)?
+            assert (st4.mode & 0o777u16) == PRIVATE_FILE_MODE.to_u16()
+        }
+        for p in paths.view_of() {
+            let _ = try { std.sys.Fs.remove(p)?; true } catch { std.sys.IoError { .. } => false }
+        }
+    }
+}
