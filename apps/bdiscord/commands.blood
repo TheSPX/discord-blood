@@ -551,6 +551,12 @@ priv fn command_valid_file_type(value: str) -> bool {
     n >= 2u64 && n <= 16u64
 }
 
+priv fn command_integral_text(text: str) -> bool {
+    if text.len() == 0u64 { return false }
+    if text.contains(".") || text.contains("e") || text.contains("E") { return false }
+    true
+}
+
 priv fn command_valid_choice(choice: ApplicationCommandChoice, kind: u64) -> bool {
     if std.text.char_count(choice.name) == 0u64 || std.text.char_count(choice.name) > 100u64 { return false }
     if !command_valid_localizations(choice.name_localizations, 100u64) { return false }
@@ -558,6 +564,7 @@ priv fn command_valid_choice(choice: ApplicationCommandChoice, kind: u64) -> boo
         let n = std.text.char_count(choice.value)
         return n > 0u64 && n <= 100u64
     }
+    if kind == COMMAND_OPTION_INTEGER && !command_integral_text(choice.value) { return false }
     let .Some(v) = command_parse_f64_text(choice.value) else { return false }
     if kind == COMMAND_OPTION_INTEGER {
         return v >= -9_007_199_254_740_991.0 && v <= 9_007_199_254_740_991.0
@@ -590,8 +597,8 @@ priv fn command_valid_option(opt: ApplicationCommandOption, depth: u64) -> Resul
         } else if opt.kind == COMMAND_OPTION_INTEGER || opt.kind == COMMAND_OPTION_NUMBER {
             if opt.min_length is .Some(_) || opt.max_length is .Some(_) { return .Err("numeric option cannot use length bounds") }
             if opt.channel_types.len() > 0u64 || opt.file_types.len() > 0u64 { return .Err("numeric option cannot use channel or file filters") }
-            if opt.min_value is .Some(v) { if !valid_number(v) { return .Err("min_value out of range") } }
-            if opt.max_value is .Some(v) { if !valid_number(v) { return .Err("max_value out of range") } }
+            if opt.min_value is .Some(v) { if !valid_number(v) || (opt.kind == COMMAND_OPTION_INTEGER && !command_integral_text(f64_text(v))) { return .Err("min_value out of range") } }
+            if opt.max_value is .Some(v) { if !valid_number(v) || (opt.kind == COMMAND_OPTION_INTEGER && !command_integral_text(f64_text(v))) { return .Err("max_value out of range") } }
             if opt.min_value is .Some(lo) && opt.max_value is .Some(hi) { if lo > hi { return .Err("min_value exceeds max_value") } }
         } else {
             if opt.autocomplete || opt.choices.len() > 0u64 || opt.min_value is .Some(_) || opt.max_value is .Some(_) || opt.min_length is .Some(_) || opt.max_length is .Some(_) {
