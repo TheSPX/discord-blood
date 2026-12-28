@@ -2,6 +2,17 @@
 
 This document records reproducible native Blood measurements for the SDK hot paths. It is a baseline, not a cross-machine comparison. Re-run on the same machine and compiler before comparing changes.
 
+## 0.15.0 M1 checkpoint (44 benchmarks; baseline before optimization and candidate)
+
+Raw results: [`docs/performance-baseline-0.15.0-m1-baseline.json`](performance-baseline-0.15.0-m1-baseline.json) and [`docs/performance-baseline-0.15.0-m1-candidate.json`](performance-baseline-0.15.0-m1-candidate.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler --samples 10 --min-ms 200 --json`.
+
+- The 44-benchmark suite is preserved as 35 original (`bdiscord-bench`), 6 effectful (`bdiscord-bench-effect`) and 3 scheduler (`bdiscord-bench-scheduler`) benchmarks. The effectful and scheduler benchmark sources were restored as separate workspace packages so the published 44-benchmark count is reproducible from source.
+- Baseline was recorded before M1 optimization. Candidate was recorded after M1 instrumentation and deadline-aware acknowledgement changes.
+- Candidate vs baseline: median delta **-4.2%** (host-load variance is visible; no CPU performance improvement is claimed), allocations unchanged for all 44 benchmarks.
+- M1 adds acknowledgement-path instrumentation only: queue wait from enqueue to acknowledgement-worker start, total HTTP request duration around the single callback attempt, and connection dials/reuses when the HTTP transport exposes them. The current `http.Client` service does not expose connect/TLS/header phase timings, so those phases are not reported. `ClientFetch` reports no pool counters; `HttpPoolMetrics.Reactor` reads `http.ClientReactorCtrl.dials()`/`reuses()`.
+- Pooled HTTP feasibility was verified with Blood 0.0.25 against a local HTTP/1.1 keep-alive server: two sequential `http.Client.get` calls returned `200/200` with `dials=1` and `reuses=1`. This is a feasibility check, not a live Discord latency result.
+- The 500 ms p95 target remains a measurement objective, not a guaranteed result. No authenticated live verification was performed in M1; the published v0.14.0-preview measured bot-side p95 remains **941 ms** (18 interactions, 0 failed/expired) as the historical reference.
+
 ## 0.14.0-preview (35 existing + 6 effectful + 3 scheduler benchmarks)
 
 Raw results: [`docs/performance-baseline-0.14.0-m7.json`](performance-baseline-0.14.0-m7.json), [`docs/performance-baseline-0.14.0-m7-effect.json`](performance-baseline-0.14.0-m7-effect.json), [`docs/performance-baseline-0.14.0-m7-scheduler.json`](performance-baseline-0.14.0-m7-scheduler.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench --samples 10 --min-ms 200 --json`.

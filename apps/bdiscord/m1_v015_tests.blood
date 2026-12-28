@@ -1,0 +1,223 @@
+namespace bdiscord;
+
+priv fn m1_button(e: Event) -> Reply { let _ = e; reply("ok") }
+
+priv layer M1App: AppHandlers needs { HandlerRuntime, StateBackend, std.Log, std.tasks.Tasks } {
+    fn slash(ctx: CommandContext) -> Result<Reply, CommandError> {
+        let _ = ctx
+        .Ok(reply("ok"))
+    }
+}
+
+priv fn m1_config() -> RuntimeConfig {
+    RuntimeConfig {
+        application_id: "9",
+        guild_id: "7",
+        effect_queue_capacity: 8u64,
+        effect_workers: 1u64,
+        effect_timeout_ms: 60_000u64,
+        autocomplete_timeout_ms: 2_500u64,
+    }
+}
+
+priv fn m1_state_cfg() -> StateBackendConfig {
+    StateBackendConfig { max_entries: 32u64, max_key_bytes: 64u64, max_value_bytes: 512u64, max_total_bytes: 8192u64 }
+}
+
+test "ack latency metrics record queue wait and http buckets" {
+    provide { RunAckMetrics } {
+        AckMetricsCount.queue_wait(5_000_000u64)
+        AckMetricsCount.queue_wait(600_000_000u64)
+        let before = HttpPoolSnapshot { available: true, dials: 1u64, reuses: 0u64, idle: 0u64, active: 1u64 }
+        let after = HttpPoolSnapshot { available: true, dials: 1u64, reuses: 1u64, idle: 1u64, active: 0u64 }
+        AckMetricsCount.http_request(120_000_000u64, before, after)
+        let m = AckMetricsCount.snapshot()
+        assert m.queue_wait_samples == 2u64 && m.queue_wait_le_10ms == 1u64 && m.queue_wait_le_1000ms == 1u64
+        assert m.http_samples == 1u64 && m.http_le_250ms == 1u64
+        assert m.http_pool_available && m.http_pool_reuses == 1u64 && m.http_pool_dials == 0u64
+        let json = m.json()
+        assert json.contains("\"http_pool\"") && !json.contains("token") && !json.contains("/interactions")
+    }
+}
+
+test "acknowledgement waits for a known rate limit that fits and sends once" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { RunLimits, RunDelivery, RunEffect, RunAckMetrics, HttpPoolMetrics.Noop, http.Client.Stub(move cfg), std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/1/tok/callback", 204, "")
+        let now_ms = std.sys.Clock.now() / 1_000_000u64
+        RateLimits.observe("POST", "/interactions/1/tok/callback", RestReply { status: 429u16, retry_after_ms: 50u64 }, now_ms)
+        EffectAckGate.reset("1")
+        let jobs = std.sync.Channel.new<Delivery>(4)
+        let now = std.sys.Clock.now()
+        let job = Delivery {
+            path: "/interactions/1/tok/callback",
+            body: "{\"type\":5}",
+            expires: now + 2_800_000_000u64,
+            effect_id: "1",
+            enqueued_ns: now,
+        }
+        respond_effectful("stub", job, jobs)
+        let m = DeliveryCount.snapshot()
+        assert http.ClientStubCtrl.request_count() == 1u64
+        assert m.acknowledgements_succeeded == 1u64 && m.expired_jobs == 0u64
+        let a = AckMetricsCount.snapshot()
+        assert a.ack_attempts == 1u64 && a.queue_wait_samples == 1u64 && a.http_samples == 1u64
+        assert !a.http_pool_available
+        let _ = std.sync.Channel.into_vec(move jobs)
+    }
+}
+
+test "acknowledgement expires without sending when known wait exceeds deadline" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { RunLimits, RunDelivery, RunEffect, RunAckMetrics, HttpPoolMetrics.Noop, http.Client.Stub(move cfg), std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/1/tok/callback", 204, "")
+        let now_ms = std.sys.Clock.now() / 1_000_000u64
+        RateLimits.observe("POST", "/interactions/1/tok/callback", RestReply { status: 429u16, retry_after_ms: 5000u64 }, now_ms)
+        EffectAckGate.reset("1")
+        let jobs = std.sync.Channel.new<Delivery>(4)
+        let now = std.sys.Clock.now()
+        let job = Delivery {
+            path: "/interactions/1/tok/callback",
+            body: "{\"type\":5}",
+            expires: now + 100_000_000u64,
+            effect_id: "1",
+            enqueued_ns: now,
+        }
+        respond_effectful("stub", job, jobs)
+        let m = DeliveryCount.snapshot()
+        assert http.ClientStubCtrl.request_count() == 0u64
+        assert m.expired_jobs == 1u64 && m.acknowledgements_failed == 0u64
+        let a = AckMetricsCount.snapshot()
+        assert a.ack_attempts == 1u64 && a.http_samples == 0u64
+        let _ = std.sync.Channel.into_vec(move jobs)
+    }
+}
+
+test "expired acknowledgement is cancelled without HTTP" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { RunLimits, RunDelivery, RunEffect, RunAckMetrics, HttpPoolMetrics.Noop, http.Client.Stub(move cfg), std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/1/tok/callback", 204, "")
+        EffectAckGate.reset("1")
+        let jobs = std.sync.Channel.new<Delivery>(4)
+        let now = std.sys.Clock.now()
+        let job = Delivery {
+            path: "/interactions/1/tok/callback",
+            body: "{\"type\":5}",
+            expires: now - 1u64,
+            effect_id: "1",
+            enqueued_ns: now,
+        }
+        respond_effectful("stub", job, jobs)
+        let m = DeliveryCount.snapshot()
+        assert http.ClientStubCtrl.request_count() == 0u64 && m.expired_jobs == 1u64
+        let _ = std.sync.Channel.into_vec(move jobs)
+    }
+}
+
+test "ambiguous acknowledgement is not retried and duplicate claim is suppressed" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { RunLimits, RunDelivery, RunEffect, RunAckMetrics, HttpPoolMetrics.Noop, http.Client.Stub(move cfg), std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        http.ClientStubCtrl.on_error(http.Method.Post, http.StubMatch.Exact { path: "/api/v10/interactions/1/tok/callback" }, http.RequestError.Transport { detail: "boom" })
+        EffectAckGate.reset("1")
+        let jobs = std.sync.Channel.new<Delivery>(4)
+        let now = std.sys.Clock.now()
+        let job = Delivery {
+            path: "/interactions/1/tok/callback",
+            body: "{\"type\":5}",
+            expires: now + 2_800_000_000u64,
+            effect_id: "1",
+            enqueued_ns: now,
+        }
+        respond_effectful("stub", job, jobs)
+        respond_effectful("stub", job, jobs)
+        let m = DeliveryCount.snapshot()
+        assert http.ClientStubCtrl.request_count() == 1u64
+        assert m.acknowledgements_failed == 1u64 && m.acknowledgements_succeeded == 0u64
+        let _ = std.sync.Channel.into_vec(move jobs)
+    }
+}
+
+test "ack queue saturation is counted" {
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    provide { RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Clock.Fixed, std.sys.Env.Fixed(move env), std.sys.Stdio.Capture } {
+        let bot = Client {}
+        bot.on("button", "press", m1_button)
+        let urgent = std.sync.Channel.new<Delivery>(1)
+        let jobs = std.sync.Channel.new<Delivery>(1)
+        let seen = InteractionSeen {}
+        let stream = StreamState {}
+        let .Ok(d1) = decode_json("{\"id\":\"1\",\"type\":3,\"data\":{\"custom_id\":\"press\",\"component_type\":2},\"token\":\"tok1\",\"guild_id\":\"7\",\"channel_id\":\"4\",\"member\":{\"user\":{\"id\":\"5\"}}}") else { assert false; return }
+        let .Ok(d2) = decode_json("{\"id\":\"2\",\"type\":3,\"data\":{\"custom_id\":\"press\",\"component_type\":2},\"token\":\"tok2\",\"guild_id\":\"7\",\"channel_id\":\"4\",\"member\":{\"user\":{\"id\":\"5\"}}}") else { assert false; return }
+        enqueue(bot, "fixture", "INTERACTION_CREATE", d1, "9", urgent, jobs, mut seen, mut stream)
+        enqueue(bot, "fixture", "INTERACTION_CREATE", d2, "9", urgent, jobs, mut seen, mut stream)
+        let pending = std.sync.Channel.into_vec(move urgent)
+        let m = DeliveryCount.snapshot()
+        assert pending.len() == 1u64 && m.queue_saturated == 1u64
+        let _ = std.sync.Channel.into_vec(move jobs)
+    }
+}
+
+test "pooled reactor exposes dials and reports connection failure" {
+    provide {
+        std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Random.Live,
+        std.sys.TlsRoots.Empty, http.LiteralLookup, std.tasks.Tasks = std.tasks.PoolTasks,
+        http.Client.Reactor(http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)),
+        HttpPoolMetrics.Reactor,
+    } {
+        let failed = try { let _ = http.Client.get("http://127.0.0.1:1/")?; false } catch { http.ClientError.Request { .. } | http.ClientError.Response { .. } => true }
+        assert failed
+        let snap = HttpPoolMetrics.snapshot()
+        assert snap.available && snap.dials >= 1u64 && snap.reuses == 0u64
+    }
+}
+
+test "shutdown drains queued acknowledgements" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { RunLimits, RunDelivery, RunAckMetrics, HttpPoolMetrics.Noop, http.Client.Stub(move cfg), std.sys.Clock.Live, std.sys.Stdio.Capture } {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/1/tok/callback", 204, "")
+        http.ClientStubCtrl.on_post("/api/v10/interactions/2/tok/callback", 204, "")
+        let urgent = std.sync.Channel.new<Delivery>(4)
+        let jobs = std.sync.Channel.new<Delivery>(4)
+        let now = std.sys.Clock.now()
+        assert urgent.try_send(Delivery { path: "/interactions/1/tok/callback", body: "{\"type\":5}", expires: now + 2_800_000_000u64, enqueued_ns: now }).is_ok()
+        assert urgent.try_send(Delivery { path: "/interactions/2/tok/callback", body: "{\"type\":5}", expires: now + 2_800_000_000u64, enqueued_ns: now }).is_ok()
+        urgent.close()
+        callbacks_measured("stub", urgent, jobs)
+        let m = DeliveryCount.snapshot()
+        assert m.acknowledgements_succeeded == 2u64 && m.acknowledgements_failed == 0u64
+        let _ = std.sync.Channel.into_vec(move urgent)
+        let _ = std.sync.Channel.into_vec(move jobs)
+    }
+}
+
+test "ack diagnostics contain no credentials or paths" {
+    let m = AckLatencyMetrics { ack_attempts: 1u64, http_samples: 1u64, http_pool_available: true, http_pool_dials: 1u64 }
+    let json = m.json()
+    assert json.contains("ack_attempts") && !json.contains("token") && !json.contains("/interactions") && !json.contains("secret")
+    let report = RunReport { ack_latency: m }
+    let diag = report.diagnostics_json()
+    assert diag.contains("ack_latency") && !diag.contains("token") && !diag.contains("/interactions")
+}
+test "effectful run records ack latency and keeps the default no-op pool" {
+    let steps: Vec<ScriptStep> = [script_hello_interval(2000u64), script_ready()]
+    steps.push(ScriptStep.Text { text: "{\"op\":0,\"s\":2,\"t\":\"INTERACTION_CREATE\",\"d\":{\"id\":\"1\",\"type\":2,\"data\":{\"name\":\"ping\"},\"token\":\"tok\",\"guild_id\":\"7\",\"channel_id\":\"4\",\"member\":{\"user\":{\"id\":\"5\"},\"permissions\":\"0\"}}}" })
+    for i in 0..12u64 { steps.push(ScriptStep.Timeout) }
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    provide { std.sim.SimClockStore, std.sim.SimClock, ScriptedGateway(move steps, 100_000_000u64), RateLimits.Local, http.Client.Stub(move cfg), http.LiteralLookup, std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Fixed, std.sys.TlsRoots.Empty, std.tasks.Tasks = std.tasks.PoolTasks, M1App, HandlerRuntime.Live("fixture", m1_config()), StateBackend.Memory(m1_state_cfg()), std.Log.Null } {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/1/tok/callback", 204, "")
+        let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+        let bot = Client {}
+        bot.command("ping", "Ping", m1_button)
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let control = RunControl.new()
+        let report = bot.run_report_controlled_effectful_with_transport("fixture", 1u64, gate, control)
+        let _ = std.sync.Channel.into_vec(move gate)
+        assert report.ok && report.effect.ack_deferred == 1u64
+        assert report.ack_latency.ack_attempts == 1u64 && report.ack_latency.http_samples == 1u64
+        assert report.ack_latency.queue_wait_samples == 1u64 && !report.ack_latency.http_pool_available
+        assert report.diagnostics_json().contains("ack_latency")
+    }
+}

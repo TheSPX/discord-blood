@@ -8,6 +8,8 @@
 
 **v0.14.0-preview baseline:** `v0.13.2-preview`, merge commit `5042f3ab89472f602a59afd3ee17e411ca043aed`, 507 native tests. The 0.14.0-preview release keeps all 507 baseline tests and adds 71 additive tests (578 total) for safe command sync, shared rate limits, effectful logging, durable state, effectful handlers, background jobs and effectful event routing. Public API changes are additive; existing pure handler APIs, `StateStore`, `Rest`, `ClientConfig` and `Client` calls remain source-compatible. Focused offline and guided live verification completed on Windows x86-64; Linux and GitHub Actions remain unverified because the existing billing restriction is unresolved.
 
+**v0.15.0 M1 development baseline:** `v0.14.0-preview`, merge commit `ba37bc33a4597d2615dd7c487fec47016a179157`, 578 native tests and 44 benchmarks. M1 keeps all 578 baseline tests and adds 10 additive tests (588 total) for acknowledgement latency/pool metrics, deadline-aware acknowledgement processing, ambiguous-callback non-retry, duplicate-claim suppression, saturation, shutdown and credential-free diagnostics. Public API changes are additive (`AckLatencyMetrics`, `HttpPoolMetrics`, `RunReport.ack_latency`, `Delivery.enqueued_ns`, `Client.run_report_controlled_effectful_with_pool_metrics`); existing `ClientFetch` consumers keep the no-op pool metrics and remain source-compatible. M1 is an unpublished offline checkpoint; no M2 work, authenticated live testing or publication was performed.
+
 ## Rules for v0.13.0
 
 1. **Additive public API only.** Do not remove or rename existing public functions, structs, fields, constants or enum variants.

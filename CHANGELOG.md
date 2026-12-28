@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.15.0 M1 (unpublished offline checkpoint)
+
+- **Acknowledgement latency and pool metrics:** added `AckLatencyMetrics`, `RunReport.ack_latency`, `RunReport.diagnostics_json()` `ack_latency`, `HttpPoolSnapshot`, `HttpPoolMetrics` (`Noop` default and `Reactor` layer), and additive `Client.run_report_controlled_effectful_with_pool_metrics`. Queue wait is measured from enqueue to acknowledgement-worker start; HTTP duration is the total single callback attempt; connection reuse is reported only when the HTTP transport exposes it. Connect/TLS/header phase timings are not exposed by the current `http.Client` service and are not reported.
+- **Deadline-aware acknowledgements:** acknowledgement callbacks wait for a known rate-limit cooldown only when it fits the remaining interaction deadline, cap the single HTTP attempt timeout to the remaining budget, never retry ambiguous transport failures or rejected callbacks, and use an acknowledgement claim gate to suppress duplicate deferred acknowledgements. One acknowledgement worker remains the default; higher concurrency is not enabled pending M2 atomic rate-limit reservations.
+- **Compatibility:** existing `ClientFetch` consumers keep the no-op pool metrics and remain source-compatible; existing effectful entry points are unchanged. `Delivery.enqueued_ns` is additive with a default.
+- **Verification:** `blood check` ok; `blood lint` 0 findings; **588/588** native SDK tests (578 v0.14.0 baseline preserved + 10 additive M1 tests); 44 benchmarks preserved (35 original + 6 effectful + 3 scheduler) with baseline and candidate raw JSON; standalone bot 63/63 preserved; pooled HTTP feasibility verified with Blood 0.0.25 (`dials=1`, `reuses=1` against a local HTTP/1.1 keep-alive server). No M2 work, authenticated live testing or publication was performed.
+- **Status:** unpublished offline checkpoint on `develop/0.15.0`; the 500 ms p95 target remains a measurement objective, not a guaranteed result.
+
 ## 0.14.0-preview - Effectful Runtime, Durable State and Background Jobs
 
 - **M1-M6:** see the milestone entries below for safe command sync/typed context menus, shared rate limits, effectful logging, durable `StateBackend`, effectful `AppHandlers`/`HandlerRuntime`, and `BackgroundScheduler`/background jobs.

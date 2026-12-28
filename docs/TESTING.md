@@ -1,5 +1,25 @@
 # Testing
 
+## 0.15.0 M1 offline checkpoint (Windows x86-64, Blood 0.0.25)
+
+Branch `develop/0.15.0` from published `v0.14.0-preview` (`ba37bc3`). M1 is an offline checkpoint; no M2 work, authenticated live testing or publication was performed.
+
+| Check | Result |
+| --- | --- |
+| `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler` | `ok: check` |
+| `blood lint ...` (same packages) | `ok: 0 lint findings` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=588 executed=588 passed=588 failed=0 skipped=0 refused=0` (578 v0.14.0 baseline tests preserved + 10 additive M1 tests) |
+| Benchmarks | 44 preserved: 35 original + 6 effectful + 3 scheduler; baseline and candidate raw JSON in `docs/performance-baseline-0.15.0-m1-*.json` |
+| Pooled HTTP feasibility | Blood 0.0.25 `http.Client.Reactor` against a local HTTP/1.1 keep-alive server: two sequential GETs returned `200/200`, `dials=1`, `reuses=1` |
+| Standalone `blood-guild-bot` | `blood check` ok; `blood lint` 0 findings; `63/63` native tests preserved (separate private repository) |
+| Live verification | Not performed for M1; the v0.14.0-preview guided live record remains historical |
+
+**M1 scope delivered:** additive acknowledgement latency metrics (`AckLatencyMetrics`, `RunReport.ack_latency`, `RunReport.diagnostics_json()` `ack_latency` object); optional `HttpPoolMetrics` service with `Noop` and `Reactor` layers; additive `Client.run_report_controlled_effectful_with_pool_metrics` entry point; deadline-aware acknowledgement processing with a single HTTP attempt, known rate-limit waits only when they fit the remaining deadline, timeout capped to the remaining budget, no retry of ambiguous callbacks, and an acknowledgement claim gate for deferred interactions; one acknowledgement worker remains the default.
+
+**M1 tests cover:** queue-wait and HTTP-duration buckets; known rate-limit wait that fits; known wait that exceeds the deadline (no HTTP); expired acknowledgement cancellation (no HTTP); ambiguous callback not retried; duplicate deferred acknowledgement claim suppressed; acknowledgement queue saturation; pooled reactor connection failure and dial counter; shutdown draining queued acknowledgements; credential-free diagnostics; effectful run integration with default no-op pool metrics.
+
+**M1 limitations:** no live Discord latency measurement; the 500 ms p95 target is an objective, not a guarantee; connect/TLS/header phase timings are not exposed by the current `http.Client` service and are not reported; `ClientFetch` consumers keep the no-op pool metrics and remain compatible; higher acknowledgement concurrency is not enabled pending M2 atomic rate-limit reservations.
+
 ## 0.14.0-preview release (Windows x86-64, Blood 0.0.25)
 
 Branch `develop/0.14.0`; M7 release on top of the M6 checkpoint. Published as the `v0.14.0-preview` GitHub pre-release. Focused offline and guided live verification completed on Windows x86-64; Linux and GitHub Actions remain unverified because the existing GitHub Actions billing restriction is unresolved.

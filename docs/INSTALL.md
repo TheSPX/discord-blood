@@ -59,6 +59,7 @@ Notes:
 - No `ffi: Ffi {}` and no `allow_ffi` are needed in the consumer. The library package has no `entry` and no `ffi`; the CLI entry point lives in the separate `apps/bdiscord-cli` package.
 - The `caps` on the `bdiscord` dependency cover the services the SDK uses. The `grants` cover the official `http` package and its transitive `schedule`, `tls` and `tls.io` packages.
 - The exact `Grant` lines are always the ones printed by `blood pkg add --dry-run` for the selected tag.
+- `http.ClientFetch` remains supported and is used by the minimal example. For lower interaction latency, provide `http.Client.Live` or `http.Client.Reactor` instead; `HttpPoolMetrics.Reactor` can record connection dials/reuses when paired with `http.Client.Reactor`. The 500 ms p95 target is a measurement objective, not a guarantee.
 
 Pin the resolved commit and content hashes:
 

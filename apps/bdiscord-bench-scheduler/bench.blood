@@ -1,0 +1,40 @@
+namespace m6_bench;
+
+pub fn bench_background_tick_idle(mut b: std.perf.Bencher) -> u64 {
+    provide { bdiscord.BackgroundScheduler.Local } {
+        for i in 0..32u64 { let _ = bdiscord.BackgroundScheduler.add(bdiscord.BackgroundJobSpec.new("job${i}", 1000u64)) }
+        let _ = bdiscord.BackgroundScheduler.tick(0u64)
+        let acc: u64 = 0u64
+        while b.step() {
+            let due = bdiscord.BackgroundScheduler.tick(0u64)
+            acc = acc.wrapping_add(due.len())
+        }
+        acc
+    }
+}
+
+pub fn bench_background_tick_due(mut b: std.perf.Bencher) -> u64 {
+    provide { bdiscord.BackgroundScheduler.Local } {
+        for i in 0..32u64 { let _ = bdiscord.BackgroundScheduler.add(bdiscord.BackgroundJobSpec.new("job${i}", 1000u64)) }
+        let now: u64 = 0u64
+        let acc: u64 = 0u64
+        while b.step() {
+            now += 1000u64
+            let due = bdiscord.BackgroundScheduler.tick(now)
+            acc = acc.wrapping_add(due.len())
+        }
+        acc
+    }
+}
+
+pub fn bench_background_add_cancel(mut b: std.perf.Bencher) -> u64 {
+    provide { bdiscord.BackgroundScheduler.Local } {
+        let acc: u64 = 0u64
+        while b.step() {
+            if bdiscord.BackgroundScheduler.add(bdiscord.BackgroundJobSpec.new("job", 1000u64)) is .Ok(_) {
+                if bdiscord.BackgroundScheduler.cancel("job") { acc = acc.wrapping_add(1u64) }
+            }
+        }
+        acc
+    }
+}

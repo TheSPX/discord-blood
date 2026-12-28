@@ -139,6 +139,15 @@ priv fn valid_rest_path(path: str) -> bool {
 /// One HTTP attempt: authorized request, [[rest_timeout]], reply read as text with its
 /// rate-limit headers. Never sleeps and never retries.
 priv fn rest_attempt(call: RestRequest) -> Result<RestReply, str> needs { http.Client } {
+    let timeout: http.ClientTimeout = if call.path.starts_with("/interactions/") {
+        http.ClientTimeout { connect_ms: 1200, headers_ms: 2000, total_ms: 2400, idle_ms: 1500 }
+    } else { rest_timeout() }
+    rest_attempt_with_timeout(call, timeout)
+}
+
+/// One HTTP attempt with an explicit timeout. Used by the acknowledgement path so a queued
+/// callback cannot outlive its interaction deadline. Never sleeps and never retries.
+priv fn rest_attempt_with_timeout(call: RestRequest, timeout: http.ClientTimeout) -> Result<RestReply, str> needs { http.Client } {
     if !valid_rest_path(call.path) { return .Err("invalid REST path") }
     if call.method != "GET" && call.method != "POST" && call.method != "PATCH" && call.method != "DELETE" && call.method != "PUT" { return .Err("unsupported HTTP method") }
     let url: str = api_url(call.path)
@@ -169,9 +178,7 @@ priv fn rest_attempt(call: RestRequest) -> Result<RestReply, str> needs { http.C
             _ => return .Err("bad authorization header"),
         }
     }
-    let timed: http.ClientRequest = signed.with_timeout(if call.path.starts_with("/interactions/") {
-        http.ClientTimeout { connect_ms: 1200, headers_ms: 2000, total_ms: 2400, idle_ms: 1500 }
-    } else { rest_timeout() })
+    let timed: http.ClientRequest = signed.with_timeout(timeout)
     let req: http.ClientRequest = if call.multipart.len() > 0 {
         let headed = try { timed.with_header("Content-Type","multipart/form-data; boundary=${UPLOAD_BOUNDARY}")? } catch { _ => return .Err("invalid upload header") }
         let bytes = call.multipart.clone()

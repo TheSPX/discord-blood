@@ -1,6 +1,6 @@
 # Architecture
 
-Discord Blood is a Blood-native Discord SDK and bot CLI. The 0.13.1 hotfix keeps the 0.13.0 architecture and hardens authorization, input validation, logging and transport boundaries. The 0.13.2-preview toolchain compatibility release keeps the same architecture and updates the workspace lock to Blood 0.0.25.
+Discord Blood is a Blood-native Discord SDK and bot CLI. The 0.13.1 hotfix keeps the 0.13.0 architecture and hardens authorization, input validation, logging and transport boundaries. The 0.13.2-preview toolchain compatibility release keeps the same architecture and updates the workspace lock to Blood 0.0.25. The 0.14.0-preview release adds effectful runtime, durable state and background jobs. The unpublished 0.15.0 M1 checkpoint adds acknowledgement latency/pool metrics and deadline-aware acknowledgement processing without changing the default one-worker acknowledgement model.
 
 Gateway deliveries are routed through `Client.dispatch_at` with a `DispatchState` owned by `StreamState`. Interaction deduplication precedes dispatch. Slash/context routes evaluate permission, route checks, guards, middleware, cooldown and then the handler. Parameterized `ComponentRoute` handlers evaluate permission, route checks, module guards, module middleware, route guards, route middleware, ownership and then the handler. Autocomplete evaluates the parent slash command's permission, guards, checks and middleware before the autocomplete route. The callback and delivery workers remain separate bounded queues. The reminder and task schedulers run after heartbeat processing on an established connection and only attempt non-blocking admission to the message queue. Command list comparison and REST writes run outside the Gateway loop.
 
@@ -20,6 +20,7 @@ Gateway deliveries are routed through `Client.dispatch_at` with a `DispatchState
 | `transport.blood` | Injectable `GatewayTransport` service and `GatewayTransport.Live` (`http.WsConn`); mutex held only around connection slots; closed slots removed; structured redacted errors |
 | `workers.blood` | Bounded acknowledgement and delivery workers (channels) |
 | `delivery.blood` | Thread-safe delivery counters and unfinished-work accounting |
+| `ack_metrics.blood` | Acknowledgement queue-wait/HTTP-duration metrics, optional HTTP pool metrics and credential-free diagnostics |
 | `worker_limits.blood` | Shared per-run rate books with no lock held across network calls |
 | `api.blood` | `Rest` facade, cache, rate book, registration, start helpers, multipart requests with optional audit reason |
 | `discord.blood` | REST transport, path validation, JSON helpers, payload builders, terminal sanitization, redacted `RestReply` Show |
@@ -75,7 +76,7 @@ The rate book uses the latest applicable deadline across the direct route, mappe
 ## Security boundaries
 
 - The bot token is read from the configured environment variable and is sent only in the `Authorization` header and Gateway IDENTIFY/RESUME frames over TLS. It is not written to files or logs by the SDK.
-- Interaction tokens stay in worker job paths in memory; `Delivery` is not printable and `RunReport` diagnostics contain counters only. `RestReply` Show redacts the response body and sanitizes the bucket.
+- Interaction tokens stay in worker job paths in memory; `Delivery` is not printable and `RunReport` diagnostics contain counters only. `RestReply` Show redacts the response body and sanitizes the bucket. `AckLatencyMetrics` and `HttpPoolSnapshot` contain counters/buckets only, never interaction ids, tokens, paths or bodies.
 - `LogRecord.redacted()` redacts credential-like field keys; caller-provided `message` text is not automatically sanitized. Raw payload helpers (`Reply.followup_data`, `edit_original_data`, `DeferredPlan.edit_data`, `Rest.request`, etc.) are the caller's responsibility.
 - `sanitize_terminal` strips C0/C1 controls, DEL, bidi controls, zero-width/format controls and line/paragraph separators, and normalizes invalid UTF-8 while preserving printable Unicode; CLI output sanitizes API-derived text and successful response bodies.
 - REST paths reject traversal, C0/C1 control characters and backslashes; webhook tokens reject path/query characters; `Rest.get_cached` does not cache `/webhooks/` or `/interactions/` paths; `GatewayTransport.Live` rejects non-Discord or non-`wss://` gateway URLs.

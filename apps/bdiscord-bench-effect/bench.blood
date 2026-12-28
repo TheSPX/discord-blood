@@ -1,0 +1,75 @@
+namespace effect_bench;
+
+priv fn bench_reply(e: bdiscord.Event) -> bdiscord.Reply { let _ = e; bdiscord.reply("ok") }
+
+pub fn bench_effect_prepare_allow(mut b: std.perf.Bencher) -> u64 {
+    let bot = bdiscord.Client {}
+    bot.command("ping", "Ping", bench_reply)
+    let e = bdiscord.Event { kind: "slash", name: "ping", user_id: "2", guild: "7" }
+    let state = bdiscord.DispatchState.new()
+    let acc: u64 = 0u64
+    while b.step() {
+        let p = bdiscord.prepare_effectful(bot, mut state, e, 0u64)
+        if p.allowed { acc = acc.wrapping_add(1u64) }
+    }
+    acc
+}
+
+pub fn bench_effect_prepare_deny(mut b: std.perf.Bencher) -> u64 {
+    let bot = bdiscord.Client {}
+    bot.on_command("admin", "Admin", "", 8192u64, bench_reply)
+    let e = bdiscord.Event { kind: "slash", name: "admin", user_id: "2", guild: "7", permissions: 0u64 }
+    let state = bdiscord.DispatchState.new()
+    let acc: u64 = 0u64
+    while b.step() {
+        let p = bdiscord.prepare_effectful(bot, mut state, e, 0u64)
+        if !p.allowed { acc = acc.wrapping_add(1u64) }
+    }
+    acc
+}
+
+pub fn bench_effect_ack_strategy(mut b: std.perf.Bencher) -> u64 {
+    let e = bdiscord.Event { kind: "button", name: "press", source_message: "99" }
+    let acc: u64 = 0u64
+    while b.step() {
+        let s = bdiscord.effect_ack_strategy(e)
+        if s is .DeferUpdate { acc = acc.wrapping_add(1u64) }
+    }
+    acc
+}
+
+pub fn bench_rest_result_show(mut b: std.perf.Bencher) -> u64 {
+    let r = bdiscord.RestResult { outcome: bdiscord.RestOutcome.ConfirmedSuccess, status: 200u16, body: "secret-body" }
+    let acc: u64 = 0u64
+    while b.step() {
+        let s: str = ""
+        std.Show.show(r, mut s)
+        acc = acc.wrapping_add(s.len())
+    }
+    acc
+}
+
+pub fn bench_state_backend_memory_get(mut b: std.perf.Bencher) -> u64 {
+    let cfg = bdiscord.StateBackendConfig { max_entries: 32u64, max_key_bytes: 32u64, max_value_bytes: 128u64, max_total_bytes: 4096u64 }
+    provide { bdiscord.StateBackend.Memory(cfg) } {
+        let .Ok(_) = bdiscord.StateBackend.hydrate(0u64) else { return 0u64 }
+        let .Ok(_) = bdiscord.StateBackend.put("key", "value", 0u64, 0u64) else { return 0u64 }
+        let acc: u64 = 0u64
+        while b.step() {
+            if bdiscord.StateBackend.get("key", 0u64) is .Ok(.Some(v)) { acc = acc.wrapping_add(v.len()) }
+        }
+        acc
+    }
+}
+
+pub fn bench_state_backend_memory_put(mut b: std.perf.Bencher) -> u64 {
+    let cfg = bdiscord.StateBackendConfig { max_entries: 32u64, max_key_bytes: 32u64, max_value_bytes: 128u64, max_total_bytes: 4096u64 }
+    provide { bdiscord.StateBackend.Memory(cfg) } {
+        let .Ok(_) = bdiscord.StateBackend.hydrate(0u64) else { return 0u64 }
+        let acc: u64 = 0u64
+        while b.step() {
+            if bdiscord.StateBackend.put("key", "value", 0u64, 0u64) is .Ok(_) { acc = acc.wrapping_add(1u64) }
+        }
+        acc
+    }
+}

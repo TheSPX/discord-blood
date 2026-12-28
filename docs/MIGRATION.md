@@ -1,5 +1,15 @@
 # Migration guide
 
+## Migrating to 0.15.0 M1 (development checkpoint)
+
+0.15.0 M1 is additive for 0.14.0-preview applications. Existing `ClientFetch` consumers, pure handlers, `Rest`, `ClientConfig`, `StateBackend` and effectful entry points keep working; new public struct fields have defaults. Blood 0.0.25 is required. **Status:** unpublished offline checkpoint on `develop/0.15.0`; no M2 work, authenticated live testing or publication was performed.
+
+- **Acknowledgement metrics:** `AckLatencyMetrics`, `AckLatencyMetrics.json()`, `RunReport.ack_latency`, and the `ack_latency` object in `RunReport.diagnostics_json()`. Queue wait is measured from enqueue to acknowledgement-worker start; HTTP duration is the total single callback attempt; connection reuse is reported only when the HTTP transport exposes it.
+- **Optional pool metrics:** `HttpPoolSnapshot`, `HttpPoolMetrics` with `HttpPoolMetrics.Noop` and `HttpPoolMetrics.Reactor`. Existing entry points use the no-op layer; `ClientFetch` consumers remain compatible. Provide `HttpPoolMetrics.Reactor` alongside `http.Client.Reactor` and use `Client.run_report_controlled_effectful_with_pool_metrics` to record dials/reuses.
+- **Deadline-aware acknowledgements:** known rate-limit waits are honored only when they fit the remaining interaction deadline; the single HTTP attempt timeout is capped to the remaining budget; ambiguous transport failures and rejected callbacks are not retried; deferred acknowledgements use a claim gate to suppress duplicates. One acknowledgement worker remains the default.
+- **Tests/benchmarks:** all 578 v0.14.0 baseline tests remain present; 10 additive M1 tests bring the suite to 588. The 44 benchmarks (35 original + 6 effectful + 3 scheduler) are preserved as source packages. The standalone bot keeps 63 tests.
+- **Not included:** no M2 atomic rate-limit reservations, no higher acknowledgement concurrency by default, no live verification, no publication.
+
 ## Migrating to 0.14.0 (preview)
 
 0.14.0-preview is additive for 0.13.2 applications. Existing pure handler APIs, `StateStore`, `Rest`, `ClientConfig` and `Client` calls keep working; new public struct fields have defaults. Blood 0.0.25 is required. **Status:** published as the `v0.14.0-preview` GitHub pre-release; focused offline and guided live verification completed on Windows x86-64. Linux and GitHub Actions remain unverified because the existing billing restriction is unresolved.

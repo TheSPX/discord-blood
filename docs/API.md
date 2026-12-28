@@ -1,6 +1,18 @@
-# API reference (v0.14.0-preview)
+# API reference (v0.14.0-preview plus v0.15.0 M1 development)
 
-> **Packaging note:** the SDK is the `bdiscord` library package in `apps/bdiscord`; the `bdiscord` executable is built from the separate `apps/bdiscord-cli` package. Independent projects install the library with `blood pkg add github:ayoubboto/discord-blood@v0.14.0-preview --path apps/bdiscord`; see [Installation](INSTALL.md). The public `bdiscord` namespace and API are additive from 0.12.1. Blood 0.0.25 is required. See [QUICKSTART.md](QUICKSTART.md) for runnable examples. **Status:** v0.14.0-preview is published as a GitHub pre-release; focused offline and guided live verification completed on Windows x86-64. Linux and GitHub Actions remain unverified because the existing billing restriction is unresolved.
+> **Packaging note:** the SDK is the `bdiscord` library package in `apps/bdiscord`; the `bdiscord` executable is built from the separate `apps/bdiscord-cli` package. Independent projects install the library with `blood pkg add github:ayoubboto/discord-blood@v0.14.0-preview --path apps/bdiscord`; see [Installation](INSTALL.md). The public `bdiscord` namespace and API are additive from 0.12.1. Blood 0.0.25 is required. See [QUICKSTART.md](QUICKSTART.md) for runnable examples. **Status:** v0.14.0-preview is published as a GitHub pre-release; v0.15.0 M1 is an unpublished offline checkpoint on `develop/0.15.0`. Focused offline and guided live verification completed for v0.14.0-preview on Windows x86-64. Linux and GitHub Actions remain unverified because the existing billing restriction is unresolved.
+
+## 0.15.0 M1 additions
+
+All additions are additive; existing public APIs and the 578 v0.14.0 baseline tests are preserved.
+
+- **Acknowledgement latency metrics:** `AckLatencyMetrics` (`ack_attempts`, queue-wait and HTTP-duration sample counts, totals, maxima and fixed buckets, plus optional HTTP pool counters), `AckLatencyMetrics.json()`, and `RunReport.ack_latency`. `RunReport.diagnostics_json()` adds an `ack_latency` object; existing keys are unchanged.
+- **Optional HTTP pool metrics:** `HttpPoolSnapshot`, `HttpPoolMetrics` service with `HttpPoolMetrics.Noop` (default for existing entry points and `ClientFetch` consumers) and `HttpPoolMetrics.Reactor` (reads `http.ClientReactorCtrl.dials()`, `reuses()`, `idle_count()` and `active_count()`). Provide `HttpPoolMetrics.Reactor` alongside `http.Client.Reactor` to record connection reuse.
+- **Pooled-metrics run entry point:** `Client.run_report_controlled_effectful_with_pool_metrics` accepts caller-provided `RateLimits`, `GatewayTransport`, `BackgroundScheduler` and `HttpPoolMetrics`. Existing effectful entry points keep the no-op pool metrics and remain source-compatible.
+- **Deadline-aware acknowledgement processing:** acknowledgement callbacks wait for a known rate-limit cooldown only when it fits the remaining interaction deadline, cap the single HTTP attempt timeout to the remaining budget, never retry an ambiguous transport failure or a rejected callback, and use an acknowledgement claim gate to suppress duplicate deferred acknowledgements. One acknowledgement worker remains the default; higher concurrency is not enabled pending M2 atomic rate-limit reservations.
+- **Delivery timing field:** `Delivery.enqueued_ns` (default `0`) records the monotonic enqueue time used for queue-wait metrics.
+- **Instrumentation scope:** queue wait is measured from enqueue to acknowledgement-worker start; HTTP duration is the total single callback attempt; connection reuse is reported only when the HTTP transport exposes it. Connect/TLS/header phase timings are not exposed by the current `http.Client` service and are not reported.
+- **M1 limitations:** no authenticated live verification; the 500 ms p95 target is a measurement objective, not a guaranteed result; `ClientFetch` consumers keep the no-op pool metrics; no M2 work.
 
 ## 0.14.0 additions
 
