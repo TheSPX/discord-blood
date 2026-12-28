@@ -1,11 +1,12 @@
 # Discord Blood Roadmap
 
-> **Current status:** `v0.13.2-preview` is the current published Blood 0.0.25 toolchain compatibility pre-release on top of `v0.13.1-preview`. No v0.14.0 work has started.
+> **Current status:** `v0.14.0-preview` is the current published pre-release, adding safe command sync, shared rate limits, effectful logging, durable state, effectful handlers, background jobs and effectful event routing. No v0.15.0 work is included in this documentation correction.
 
 ## Current release line
 
 | Version | Focus | Status |
 | --- | --- | --- |
+| `v0.14.0-preview` | Effectful runtime, durable state and background jobs | Published pre-release |
 | `v0.13.2-preview` | Blood 0.0.25 toolchain compatibility | Published pre-release |
 | `v0.13.1-preview` | Security and repository quality hotfix | Published pre-release |
 | `v0.13.0-preview` | Developer experience and reliability | Published pre-release |
@@ -16,8 +17,8 @@
 
 ## What is next
 
-No v0.14.0 work is planned or started. The 0.13.2-preview release focuses only on Blood 0.0.25 toolchain compatibility, dependency lock updates, verification and performance baseline recording. Focused live verification passed for 0.13.2-preview (5-minute Gateway stability, controlled RESUME and representative slash/button/select/modal interactions); the 0.13.1-preview live verification record remains in [LIVE-VERIFICATION.md](LIVE-VERIFICATION.md).
+No v0.15.0 work is included in this documentation correction. The 0.14.0-preview release adds the effectful runtime, durable `StateBackend`, effectful logging, background jobs and effectful event routing while preserving the 507 v0.13.2 baseline tests and adding 71 tests (578 total). Focused offline and guided live verification completed on Windows x86-64 with Blood 0.0.25; Linux and GitHub Actions remain unverified because the existing GitHub Actions billing restriction is unresolved. The 0.13.2-preview and 0.13.1-preview live verification records remain in [LIVE-VERIFICATION.md](LIVE-VERIFICATION.md).
 
 ## Historical records
 
-The full v0.10 roadmap proposal, competitive comparison, milestone progress records and older verification reports are preserved in [docs/history/](history/README.md). Current release notes and verification results are in [CHANGELOG.md](../CHANGELOG.md), [TESTING.md](TESTING.md), [PERFORMANCE.md](PERFORMANCE.md), the [0.13.2-preview release notes](release-notes-0.13.2-preview.md) and the [0.13.1-preview release notes](release-notes-0.13.1-preview.md).
+The full v0.10 roadmap proposal, competitive comparison, milestone progress records and older verification reports are preserved in [docs/history/](history/README.md). Current release notes and verification results are in [CHANGELOG.md](../CHANGELOG.md), [TESTING.md](TESTING.md), [PERFORMANCE.md](PERFORMANCE.md), the [0.14.0-preview release notes](release-notes-0.14.0-preview.md), the [0.13.2-preview release notes](release-notes-0.13.2-preview.md) and the [0.13.1-preview release notes](release-notes-0.13.1-preview.md).

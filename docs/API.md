@@ -174,7 +174,7 @@ All additions are additive; existing 0.12.1 calls keep working. New public struc
 | `Client.on_log`, `Client.log` | Client sink and level-filtered logging. |
 | `Client.describe`, `Diagnostics`, `Diagnostics.json`, `Client.diagnostics` | Identifier-free static summaries; live run counters remain in `RunReport.diagnostics_json`. |
 
-### Known 0.13 limitations
+### Known limitations
 
 - Function pointers are not `Shareable`/`Portable` in Blood 0.0.25: no arbitrary background callbacks and no function-pointer deferred callbacks. Use `TaskSpec` and `DeferredPlan`.
 - Cancellation is cooperative; forced termination is not supported.
@@ -832,7 +832,7 @@ Known limitations:
   data on `StreamState.sweep` but keep their entry.
 - `pkg/tls` is unaudited.
 - The WebSocket close handshake is unverified: `http.WsConn.close` returns no status, so a graceful run records only that a 1000 close frame was requested.
-- The current suite passes **507/507** native tests on Windows x86-64 (492 v0.13.0-preview baseline tests preserved + 15 security regression tests). Discord text limits count Unicode characters; explicit byte budgets (`TextForm`/`Event.required_text` input, upload filenames, URLs and truncation) remain bytes.
+- The current suite passes **578/578** native tests on Windows x86-64 (507 v0.13.2 baseline tests preserved + 71 additive 0.14.0 tests). Discord text limits count Unicode characters; explicit byte budgets (`TextForm`/`Event.required_text` input, upload filenames, URLs and truncation) remain bytes.
 
 ## Historical verification records
 

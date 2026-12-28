@@ -1,6 +1,6 @@
 # Quickstart (v0.14.0-preview)
 
-This guide shows the smallest useful Discord Blood bot and the main 0.13 developer-experience features. Install the package first with [INSTALL.md](INSTALL.md). Blood 0.0.25 is required.
+This guide shows the smallest useful Discord Blood bot and the main 0.14 developer-experience features. Install the package first with [INSTALL.md](INSTALL.md). Blood 0.0.25 is required.
 
 ## 1. Minimal bot
 

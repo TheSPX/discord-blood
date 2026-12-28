@@ -51,7 +51,7 @@ Discord Blood is a Blood-native SDK for building Discord bots and tools. It prov
 | **Guild management** | Channels, threads, forums, roles, members, permissions, overwrites, invites, scheduled events, audit logs, AutoModeration, guild settings, entitlements and subscriptions. |
 | **Runtime** | Bounded worker queues, in-memory `StateStore`, declarative scheduled tasks, structured logging with credential-key redaction, diagnostics and cooperative stop. |
 | **Safety & limits** | Redacted `RestReply` Show output with sanitized bucket, terminal sanitization, REST path and webhook-token validation, bounded caches/collectors and zeroed cleared state rows. |
-| **Tooling** | `bdiscord` CLI, offline showcase demos, native benchmarks and 507 deterministic Blood-native tests. |
+| **Tooling** | `bdiscord` CLI, offline showcase demos, native benchmarks and 578 deterministic Blood-native tests. |
 
 ## Requirements
 
