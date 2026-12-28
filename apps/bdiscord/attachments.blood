@@ -141,21 +141,65 @@ pub fn build_multipart(payload: str, files: Vec<FileUpload>) -> Result<Vec<u8>, 
     .Ok(buf.into_vec())
 }
 
-pub fn Rest.send_message(mut api: Rest, channel: str, message: MessageBuilder) -> Result<RestReply, str> needs { http.Client, std.sys.Clock } {
-    if !valid_id(channel) { return .Err("invalid channel") }
-    if message.kept_attachments.len() > 0u64 { return .Err("kept attachments require editing an existing message") }
+priv struct MessageRequestParts {
+    pub payload: str = "",
+    pub multipart: Vec<u8> = [],
+    pub has_multipart: bool = false,
+}
+
+priv fn message_request_parts(message: MessageBuilder) -> Result<MessageRequestParts, str> {
     let payload = match message.build() {
         .Ok(v) => v,
         .Err(e) => return .Err(e),
     }
-    if message.files.len() == 0u64 {
-        return api.request("POST", "/channels/${channel}/messages", payload)
+    let parts = MessageRequestParts {}
+    if message.files.len() > 0u64 {
+        let multipart = match build_multipart(payload, message.files) {
+            .Ok(v) => v,
+            .Err(e) => return .Err(e),
+        }
+        parts.multipart = multipart
+        parts.has_multipart = true
+    } else {
+        parts.payload = payload
     }
-    let multipart = match build_multipart(payload, message.files) {
-        .Ok(v) => v,
+    .Ok(parts)
+}
+
+pub fn Rest.send_message(mut api: Rest, channel: str, message: MessageBuilder) -> Result<RestReply, str> needs { http.Client, std.sys.Clock } {
+    if !valid_id(channel) { return .Err("invalid channel") }
+    if message.kept_attachments.len() > 0u64 { return .Err("kept attachments require editing an existing message") }
+    let parts = match message_request_parts(message) {
+        .Ok(p) => p,
         .Err(e) => return .Err(e),
     }
-    api.request_multipart("POST", "/channels/${channel}/messages", "", multipart)
+    if parts.has_multipart { return api.request_multipart("POST", "/channels/${channel}/messages", "", parts.multipart) }
+    api.request("POST", "/channels/${channel}/messages", parts.payload)
+}
+
+/// Typed `POST /channels/{channel.id}/messages` returning the created message.
+pub fn Rest.send_message_typed(mut api: Rest, channel: str, message: MessageBuilder) -> Result<Message, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(channel) || message.kept_attachments.len() > 0u64 { return .Err(ApiError { kind: "validation" }) }
+    let parts = match message_request_parts(message) {
+        .Ok(p) => p,
+        .Err(_) => return .Err(ApiError { kind: "validation" }),
+    }
+    let r = if parts.has_multipart {
+        match api.checked_multipart("POST", "/channels/${channel}/messages", "", parts.multipart) {
+            .Ok(r) => r,
+            .Err(e) => return .Err(e),
+        }
+    } else {
+        match api.checked("POST", "/channels/${channel}/messages", parts.payload) {
+            .Ok(r) => r,
+            .Err(e) => return .Err(e),
+        }
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    match Message.parse(v) {
+        .Some(m) => .Ok(m),
+        .None => .Err(ApiError { kind: "parse" }),
+    }
 }
 
 /// An existing attachment to keep when editing a message. Discord removes any
@@ -169,19 +213,39 @@ pub struct KeptAttachment {
 
 pub fn Rest.edit_message(mut api: Rest, channel: str, message_id: str, message: MessageBuilder) -> Result<RestReply, str> needs { http.Client, std.sys.Clock } {
     if !valid_id(channel) || !valid_id(message_id) { return .Err("invalid message target") }
-    let payload = match message.build() {
-        .Ok(v) => v,
+    let parts = match message_request_parts(message) {
+        .Ok(p) => p,
         .Err(e) => return .Err(e),
     }
     let path = "/channels/${channel}/messages/${message_id}"
-    if message.files.len() == 0u64 {
-        return api.request("PATCH", path, payload)
+    if parts.has_multipart { return api.request_multipart("PATCH", path, "", parts.multipart) }
+    api.request("PATCH", path, parts.payload)
+}
+
+/// Typed `PATCH /channels/{channel.id}/messages/{message.id}` returning the edited message.
+pub fn Rest.edit_message_typed(mut api: Rest, channel: str, message_id: str, message: MessageBuilder) -> Result<Message, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(channel) || !valid_id(message_id) { return .Err(ApiError { kind: "validation" }) }
+    let parts = match message_request_parts(message) {
+        .Ok(p) => p,
+        .Err(_) => return .Err(ApiError { kind: "validation" }),
     }
-    let multipart = match build_multipart(payload, message.files) {
-        .Ok(v) => v,
-        .Err(e) => return .Err(e),
+    let path = "/channels/${channel}/messages/${message_id}"
+    let r = if parts.has_multipart {
+        match api.checked_multipart("PATCH", path, "", parts.multipart) {
+            .Ok(r) => r,
+            .Err(e) => return .Err(e),
+        }
+    } else {
+        match api.checked("PATCH", path, parts.payload) {
+            .Ok(r) => r,
+            .Err(e) => return .Err(e),
+        }
     }
-    api.request_multipart("PATCH", path, "", multipart)
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    match Message.parse(v) {
+        .Some(m) => .Ok(m),
+        .None => .Err(ApiError { kind: "parse" }),
+    }
 }
 
 pub fn Message.edit_builder(mut m: Message, mut api: Rest, message: MessageBuilder) -> Result<RestReply, str> needs { http.Client, std.sys.Clock } {

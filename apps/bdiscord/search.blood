@@ -1,0 +1,223 @@
+/// Guild message search and search result models.
+namespace bdiscord;
+
+/// Filters for `GET /guilds/{guild.id}/messages/search`. Array filters are comma-separated in
+/// the query string; limits follow the official Discord search endpoint.
+@derive(std.Eq, std.Show)
+pub struct GuildSearchOptions {
+    pub content: str = "",
+    pub channel_ids: Vec<str> = [],
+    pub author_ids: Vec<str> = [],
+    pub author_types: Vec<str> = [],
+    pub mentions: Vec<str> = [],
+    pub mention_role_ids: Vec<str> = [],
+    pub mention_everyone: Option<bool> = .None,
+    pub replied_to_user_ids: Vec<str> = [],
+    pub replied_to_message_ids: Vec<str> = [],
+    pub pinned: Option<bool> = .None,
+    pub has: Vec<str> = [],
+    pub embed_types: Vec<str> = [],
+    pub embed_providers: Vec<str> = [],
+    pub link_hostnames: Vec<str> = [],
+    pub attachment_filenames: Vec<str> = [],
+    pub attachment_extensions: Vec<str> = [],
+    pub limit: u64 = 25u64,
+    pub offset: u64 = 0u64,
+    pub max_id: str = "",
+    pub min_id: str = "",
+    pub slop: u64 = 2u64,
+    pub sort_by: str = "",
+    pub sort_order: str = "",
+    pub include_nsfw: Option<bool> = .None,
+}
+
+pub fn GuildSearchOptions.new() -> GuildSearchOptions { GuildSearchOptions {} }
+
+/// Result of `GET /guilds/{guild.id}/messages/search`. `messages` is Discord's nested array of
+/// message results; surrounding context is no longer returned by Discord.
+pub struct GuildSearchResult {
+    pub doing_deep_historical_index: bool = false,
+    pub documents_indexed: u64 = 0u64,
+    pub total_results: u64 = 0u64,
+    pub messages: Vec<Vec<Message>> = [],
+    pub threads: Vec<Thread> = [],
+    pub members: Vec<ThreadMember> = [],
+}
+
+impl std.Show for GuildSearchResult {
+    fn show(x: GuildSearchResult, mut s: str) {
+        s.push("GuildSearchResult { total_results: ${x.total_results}, messages: ${x.messages.len()}, threads: ${x.threads.len()}, members: ${x.members.len()}, doing_deep_historical_index: ${if x.doing_deep_historical_index { "true" } else { "false" }} }")
+    }
+}
+
+pub fn GuildSearchResult.parse(d: std.json.Value) -> Option<GuildSearchResult> {
+    if !(d is .Object) { return .None }
+    let .Some(messages_v) = json_field(d, "messages") else { return .None }
+    let .List { items } = messages_v else { return .None }
+    let messages: Vec<Vec<Message>> = []
+    for i in 0..items.len() {
+        let group = items.get(i).clone()
+        let .List { items: group_items } = group else { return .None }
+        let parsed: Vec<Message> = []
+        for j in 0..group_items.len() {
+            let .Some(m) = Message.parse(group_items.get(j).clone()) else { return .None }
+            parsed.push(m)
+        }
+        messages.push(parsed)
+    }
+    let threads: Vec<Thread> = []
+    if json_field(d, "threads") is .Some(list) {
+        let .List { items: thread_items } = list else { return .None }
+        for i in 0..thread_items.len() {
+            let .Some(t) = Thread.parse(thread_items.get(i).clone()) else { return .None }
+            threads.push(t)
+        }
+    }
+    let members: Vec<ThreadMember> = []
+    if json_field(d, "members") is .Some(list) {
+        let .List { items: member_items } = list else { return .None }
+        for i in 0..member_items.len() {
+            let .Some(m) = ThreadMember.parse(member_items.get(i).clone()) else { return .None }
+            members.push(m)
+        }
+    }
+    .Some(GuildSearchResult {
+        doing_deep_historical_index: json_bool(d, "doing_deep_historical_index"),
+        documents_indexed: strict_decimal(json_number(d, "documents_indexed")),
+        total_results: strict_decimal(json_number(d, "total_results")),
+        messages: messages,
+        threads: threads,
+        members: members,
+    })
+}
+
+priv fn search_valid_id_list(values: Vec<str>, max: u64) -> bool {
+    if values.len() > max { return false }
+    for i in 0..values.len() {
+        if !valid_id(values[i]) { return false }
+        for j in 0..i { if values[i] == values[j] { return false } }
+    }
+    true
+}
+
+priv fn search_valid_text_list(values: Vec<str>, max: u64, max_chars: u64) -> bool {
+    if values.len() > max { return false }
+    for i in 0..values.len() {
+        if values[i].len() == 0u64 || std.text.char_count(values[i]) > max_chars { return false }
+    }
+    true
+}
+
+priv fn search_valid_author_type(value: str) -> bool {
+    let v = if value.starts_with("-") { value[1u64..value.len()].clone() } else { value.clone() }
+    v == "user" || v == "bot" || v == "webhook"
+}
+
+priv fn search_valid_has(value: str) -> bool {
+    let v = if value.starts_with("-") { value[1u64..value.len()].clone() } else { value.clone() }
+    v == "image" || v == "sound" || v == "video" || v == "file" || v == "sticker" || v == "embed" || v == "link" || v == "poll" || v == "snapshot"
+}
+
+priv fn search_valid_embed_type(value: str) -> bool {
+    let v = if value.starts_with("-") { value[1u64..value.len()].clone() } else { value.clone() }
+    v == "image" || v == "video" || v == "gif" || v == "sound" || v == "article"
+}
+
+priv fn search_append_bool(mut path: str, key: str, value: bool) {
+    path.push("&${key}=${if value { "true" } else { "false" }}")
+}
+
+priv fn search_append_text(mut path: str, key: str, value: str) {
+    path.push("&${key}=${percent_encode(value)}")
+}
+
+priv fn search_append_values(mut path: str, key: str, values: Vec<str>) {
+    if values.len() == 0u64 { return }
+    path.push("&${key}=")
+    for i in 0..values.len() {
+        if i > 0u64 { path.push(",") }
+        path.push(percent_encode(values[i]))
+    }
+}
+
+priv fn search_validate(options: GuildSearchOptions) -> bool {
+    if options.limit == 0u64 || options.limit > 25u64 { return false }
+    if options.offset > 9975u64 || options.slop > 100u64 { return false }
+    if std.text.char_count(options.content) > 1024u64 { return false }
+    if options.max_id.len() > 0u64 && !valid_id(options.max_id) { return false }
+    if options.min_id.len() > 0u64 && !valid_id(options.min_id) { return false }
+    if !search_valid_id_list(options.channel_ids, 500u64) { return false }
+    if !search_valid_id_list(options.author_ids, 100u64) { return false }
+    if !search_valid_id_list(options.mentions, 100u64) { return false }
+    if !search_valid_id_list(options.mention_role_ids, 100u64) { return false }
+    if !search_valid_id_list(options.replied_to_user_ids, 100u64) { return false }
+    if !search_valid_id_list(options.replied_to_message_ids, 100u64) { return false }
+    if options.author_types.len() > 3u64 { return false }
+    for i in 0..options.author_types.len() { if !search_valid_author_type(options.author_types[i]) { return false } }
+    if options.has.len() > 9u64 { return false }
+    for i in 0..options.has.len() { if !search_valid_has(options.has[i]) { return false } }
+    if options.embed_types.len() > 5u64 { return false }
+    for i in 0..options.embed_types.len() { if !search_valid_embed_type(options.embed_types[i]) { return false } }
+    if !search_valid_text_list(options.embed_providers, 100u64, 256u64) { return false }
+    if !search_valid_text_list(options.link_hostnames, 100u64, 256u64) { return false }
+    if !search_valid_text_list(options.attachment_filenames, 100u64, 1024u64) { return false }
+    if !search_valid_text_list(options.attachment_extensions, 100u64, 256u64) { return false }
+    if options.sort_by.len() > 0u64 && options.sort_by != "timestamp" && options.sort_by != "relevance" { return false }
+    if options.sort_order.len() > 0u64 && options.sort_order != "asc" && options.sort_order != "desc" { return false }
+    true
+}
+
+priv fn search_path(guild: str, options: GuildSearchOptions) -> str {
+    let path = std.text.with_capacity(256u64 + options.content.len() + options.channel_ids.len() * 24u64)
+    path.push("/guilds/${guild}/messages/search?limit=${options.limit}")
+    if options.offset > 0u64 { path.push("&offset=${options.offset}") }
+    if options.slop != 2u64 { path.push("&slop=${options.slop}") }
+    if options.content.len() > 0u64 { search_append_text(mut path, "content", options.content) }
+    search_append_values(mut path, "channel_id", options.channel_ids)
+    search_append_values(mut path, "author_id", options.author_ids)
+    search_append_values(mut path, "author_type", options.author_types)
+    search_append_values(mut path, "mentions", options.mentions)
+    search_append_values(mut path, "mentions_role_id", options.mention_role_ids)
+    if options.mention_everyone is .Some(v) { search_append_bool(mut path, "mention_everyone", v) }
+    search_append_values(mut path, "replied_to_user_id", options.replied_to_user_ids)
+    search_append_values(mut path, "replied_to_message_id", options.replied_to_message_ids)
+    if options.pinned is .Some(v) { search_append_bool(mut path, "pinned", v) }
+    search_append_values(mut path, "has", options.has)
+    search_append_values(mut path, "embed_type", options.embed_types)
+    search_append_values(mut path, "embed_provider", options.embed_providers)
+    search_append_values(mut path, "link_hostname", options.link_hostnames)
+    search_append_values(mut path, "attachment_filename", options.attachment_filenames)
+    search_append_values(mut path, "attachment_extension", options.attachment_extensions)
+    if options.max_id.len() > 0u64 { path.push("&max_id=${options.max_id}") }
+    if options.min_id.len() > 0u64 { path.push("&min_id=${options.min_id}") }
+    if options.sort_by.len() > 0u64 { search_append_text(mut path, "sort_by", options.sort_by) }
+    if options.sort_order.len() > 0u64 { search_append_text(mut path, "sort_order", options.sort_order) }
+    if options.include_nsfw is .Some(v) { search_append_bool(mut path, "include_nsfw", v) }
+    path
+}
+
+/// GET `/guilds/{guild.id}/messages/search`. Requires `READ_MESSAGE_HISTORY`; message content
+/// search is restricted by the `MESSAGE_CONTENT` privileged intent. A 202 indexing response is
+/// returned as `ApiError { kind: "indexing", status: 202 }` with `retry_ms` from `retry_after`.
+pub fn Rest.search_guild_messages(mut api: Rest, guild: str, options: GuildSearchOptions) -> Result<GuildSearchResult, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) || !search_validate(options) { return .Err(ApiError { kind: "validation" }) }
+    let path = search_path(guild, options)
+    let r = match api.checked("GET", path, "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    if r.status == 202u16 {
+        let retry_ms: u64 = if decode_json(r.body) is .Ok(v) {
+            strict_decimal(json_number(v, "retry_after")) * 1000u64
+        } else { 0u64 }
+        let e = parse_api_error_body(202u16, r.body, retry_ms)
+        e.kind = "indexing"
+        e.status = 202u16
+        return .Err(e)
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    match GuildSearchResult.parse(v) {
+        .Some(result) => .Ok(result),
+        .None => .Err(ApiError { kind: "parse" }),
+    }
+}

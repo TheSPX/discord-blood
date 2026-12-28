@@ -42,12 +42,16 @@ pub struct User {
     pub premium_type: u64 = 0u64,
     pub public_flags: u64 = 0u64,
     pub avatar_decoration_data: str = "",
+    pub collectibles: str = "",
+    pub primary_guild: str = "",
 }
 
 pub fn User.parse(d: std.json.Value) -> Option<User> {
     let id = json_str(d, "id")
     if !valid_id(id) { return .None }
     let decoration = if json_field(d, "avatar_decoration_data") is .Some(v) { v.encode() } else { "" }
+    let collectibles = if json_field(d, "collectibles") is .Some(v) { v.encode() } else { "" }
+    let primary_guild = if json_field(d, "primary_guild") is .Some(v) { v.encode() } else { "" }
     .Some(User {
         id: id,
         username: json_str(d, "username"),
@@ -66,6 +70,8 @@ pub fn User.parse(d: std.json.Value) -> Option<User> {
         premium_type: strict_decimal(json_number(d, "premium_type")),
         public_flags: strict_decimal(json_number(d, "public_flags")),
         avatar_decoration_data: decoration,
+        collectibles: collectibles,
+        primary_guild: primary_guild,
     })
 }
 
@@ -101,12 +107,33 @@ pub struct Application {
     pub approximate_guild_count: u64 = 0u64,
     pub guild_id: str = "",
     pub primary_skip_entrypoint: bool = false,
+    pub bot: Option<User> = .None,
+    pub flags_new: str = "",
+    pub approximate_user_install_count: u64 = 0u64,
+    pub approximate_user_authorization_count: u64 = 0u64,
+    pub redirect_uris: Vec<str> = [],
+    pub interactions_endpoint_url: str = "",
+    pub role_connections_verification_url: str = "",
+    pub event_webhooks_url: str = "",
+    pub event_webhooks_status: u64 = 0u64,
+    pub event_webhooks_types: Vec<str> = [],
+    pub tags: Vec<str> = [],
+    pub install_params: str = "",
+    pub integration_types_config: str = "",
+    pub custom_install_url: str = "",
+    pub primary_sku_id: str = "",
+    pub slug: str = "",
+    pub terms_of_service_url: str = "",
+    pub privacy_policy_url: str = "",
+    pub team: str = "",
+    pub guild_raw: str = "",
 }
 
 pub fn Application.parse(d: std.json.Value) -> Option<Application> {
     let id = json_str(d, "id")
     if !valid_id(id) { return .None }
     let owner: Option<User> = if json_field(d, "owner") is .Some(o) { User.parse(o) } else { Option.None }
+    let bot: Option<User> = if json_field(d, "bot") is .Some(b) { User.parse(b) } else { Option.None }
     let owner_id = if json_str(d, "owner_id").len() > 0u64 {
         json_str(d, "owner_id")
     } else if owner is .Some(u) {
@@ -114,6 +141,10 @@ pub fn Application.parse(d: std.json.Value) -> Option<Application> {
     } else {
         ""
     }
+    let install_params = if json_field(d, "install_params") is .Some(v) { v.encode() } else { "" }
+    let integration_types_config = if json_field(d, "integration_types_config") is .Some(v) { v.encode() } else { "" }
+    let team = if json_field(d, "team") is .Some(v) { v.encode() } else { "" }
+    let guild_raw = if json_field(d, "guild") is .Some(v) { v.encode() } else { "" }
     .Some(Application {
         id: id,
         name: json_str(d, "name"),
@@ -129,6 +160,26 @@ pub fn Application.parse(d: std.json.Value) -> Option<Application> {
         approximate_guild_count: strict_decimal(json_number(d, "approximate_guild_count")),
         guild_id: json_str(d, "guild_id"),
         primary_skip_entrypoint: json_bool(d, "primary_skip_entrypoint"),
+        bot: bot,
+        flags_new: json_str(d, "flags_new"),
+        approximate_user_install_count: strict_decimal(json_number(d, "approximate_user_install_count")),
+        approximate_user_authorization_count: strict_decimal(json_number(d, "approximate_user_authorization_count")),
+        redirect_uris: json_str_list(d, "redirect_uris"),
+        interactions_endpoint_url: json_str(d, "interactions_endpoint_url"),
+        role_connections_verification_url: json_str(d, "role_connections_verification_url"),
+        event_webhooks_url: json_str(d, "event_webhooks_url"),
+        event_webhooks_status: strict_decimal(json_number(d, "event_webhooks_status")),
+        event_webhooks_types: json_str_list(d, "event_webhooks_types"),
+        tags: json_str_list(d, "tags"),
+        install_params: install_params,
+        integration_types_config: integration_types_config,
+        custom_install_url: json_str(d, "custom_install_url"),
+        primary_sku_id: json_str(d, "primary_sku_id"),
+        slug: json_str(d, "slug"),
+        terms_of_service_url: json_str(d, "terms_of_service_url"),
+        privacy_policy_url: json_str(d, "privacy_policy_url"),
+        team: team,
+        guild_raw: guild_raw,
     })
 }
 
@@ -357,6 +408,8 @@ pub struct Channel {
     pub video_quality_mode: u64 = 0u64,
     pub rtc_region: str = "",
     pub permissions: str = "",
+    pub app_permissions: str = "",
+    pub member: Option<ThreadMember> = .None,
     pub recipients: Vec<User> = [],
     pub icon: str = "",
     pub managed: bool = false,
@@ -381,6 +434,7 @@ pub struct Member {
     pub accent_color: u64 = 0u64,
     pub user: Option<User> = .None,
 }
+@derive(std.Eq, std.Show)
 pub struct Role {
     pub id: str,
     pub name: str,
@@ -555,6 +609,14 @@ pub struct Message {
     pub pinned_at: str = "",
     pub call: str = "",
     pub position: u64 = 0u64,
+    pub mention_channels: str = "",
+    pub activity: str = "",
+    pub application: str = "",
+    pub interaction_metadata: str = "",
+    pub role_subscription_data: str = "",
+    pub resolved: str = "",
+    pub actor: Option<User> = .None,
+    pub stickers: Vec<Sticker> = [],
 }
 
 priv fn json_str_list(v: std.json.Value, key: str) -> Vec<str> {
@@ -748,10 +810,12 @@ pub fn Channel.parse(d: std.json.Value) -> Option<Channel> {
         video_quality_mode:strict_decimal(json_number(d,"video_quality_mode")),
         rtc_region:json_str(d,"rtc_region"),
         permissions:json_str(d,"permissions"),
+        app_permissions:json_str(d,"app_permissions"),
         icon:json_str(d,"icon"),
         managed:json_bool(d,"managed"),
     }
     if json_field(d,"thread_metadata") is .Some(meta) { c.thread_metadata = .Some(ThreadMetadata.parse(meta)) }
+    if json_field(d,"member") is .Some(member) { c.member = ThreadMember.parse(member) }
     if json_field(d,"recipients") is .Some(list) {
         if list is .List {items} {
             for i in 0..items.len() {
@@ -888,6 +952,20 @@ pub fn Message.parse(d: std.json.Value) -> Option<Message> {
         pinned_at:json_str(d,"pinned_at"),
         call: if json_field(d,"call") is .Some(v) { v.encode() } else { "" },
         position:strict_decimal(json_number(d,"position")),
+        mention_channels: if json_field(d,"mention_channels") is .Some(v) { v.encode() } else { "" },
+        activity: if json_field(d,"activity") is .Some(v) { v.encode() } else { "" },
+        application: if json_field(d,"application") is .Some(v) { v.encode() } else { "" },
+        interaction_metadata: if json_field(d,"interaction_metadata") is .Some(v) { v.encode() } else { "" },
+        role_subscription_data: if json_field(d,"role_subscription_data") is .Some(v) { v.encode() } else { "" },
+        resolved: if json_field(d,"resolved") is .Some(v) { v.encode() } else { "" },
+    }
+    if json_field(d,"actor") is .Some(a) { m.actor = User.parse(a) }
+    if json_field(d,"stickers") is .Some(list) {
+        if list is .List {items} {
+            for i in 0..items.len() {
+                if Sticker.parse(items.get(i).clone()) is .Some(s) { m.stickers.push(s) }
+            }
+        }
     }
     if json_field(d,"mentions") is .Some(list) {
         if list is .List {items} {

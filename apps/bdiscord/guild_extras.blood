@@ -1,0 +1,264 @@
+/// Additional guild, member, role and channel-position endpoints.
+namespace bdiscord;
+
+/// One entry for `PATCH /guilds/{guild.id}/channels`.
+@derive(std.Eq, std.Show)
+pub struct ChannelPosition {
+    pub id: str,
+    pub position: Option<u64> = .None,
+    pub parent_id: Option<str> = .None,
+    pub lock_permissions: Option<bool> = .None,
+}
+
+pub fn ChannelPosition.new(id: str) -> ChannelPosition { ChannelPosition { id: id.clone() } }
+
+/// Optional fields for `PATCH /guilds/{guild.id}/members/@me`. An empty string for a nullable
+/// field sends JSON null.
+@derive(std.Eq, std.Show)
+pub struct CurrentMemberEdit {
+    pub nick: Option<str> = .None,
+    pub banner: Option<str> = .None,
+    pub avatar: Option<str> = .None,
+    pub bio: Option<str> = .None,
+    pub reason: str = "",
+}
+
+pub fn CurrentMemberEdit.new() -> CurrentMemberEdit { CurrentMemberEdit {} }
+
+/// Parameters for `PUT /guilds/{guild.id}/members/{user.id}`. `access_token` is an OAuth2 user
+/// token with the `guilds.join` scope; Show redacts it.
+@derive(std.Eq)
+pub struct AddGuildMember {
+    pub access_token: str,
+    pub nick: Option<str> = .None,
+    pub roles: Vec<str> = [],
+    pub mute: Option<bool> = .None,
+    pub deaf: Option<bool> = .None,
+}
+
+impl std.Show for AddGuildMember {
+    fn show(x: AddGuildMember, mut s: str) {
+        s.push("AddGuildMember { access_token: <redacted>, nick: ")
+        if x.nick is .Some(v) { s.push(sanitize_terminal(v)) }
+        s.push(", roles: ${x.roles.len()} }")
+    }
+}
+
+pub fn AddGuildMember.new(access_token: str) -> AddGuildMember {
+    AddGuildMember { access_token: access_token.clone() }
+}
+
+/// One entry of `GET /guilds/{guild.id}/roles/member-counts`.
+@derive(std.Eq, std.Show)
+pub struct RoleMemberCount {
+    pub role_id: str,
+    pub count: u64 = 0u64,
+}
+
+priv fn guild_extra_parse_guild_reply(r: RestReply) -> Result<Guild, ApiError> {
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    match Guild.parse(v) {
+        .Some(g) => .Ok(g),
+        .None => .Err(ApiError { kind: "parse" }),
+    }
+}
+
+priv fn guild_extra_parse_role_reply(guild: str, r: RestReply) -> Result<Role, ApiError> {
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    match Role.parse(v) {
+        .Some(role) => {
+            role.guild = guild.clone()
+            .Ok(role)
+        },
+        .None => .Err(ApiError { kind: "parse" }),
+    }
+}
+
+priv fn guild_extra_parse_member_reply(guild: str, r: RestReply) -> Result<Member, ApiError> {
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    match Member.parse(guild, v) {
+        .Some(m) => .Ok(m),
+        .None => .Err(ApiError { kind: "parse" }),
+    }
+}
+
+priv fn guild_extra_parse_permissions_reply(r: RestReply) -> Result<u64, ApiError> {
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    let text = json_str(v, "permissions")
+    if text.len() == 0u64 { return .Err(ApiError { kind: "parse" }) }
+    let bits = strict_decimal(text)
+    if bits == 0u64 && text != "0" { return .Err(ApiError { kind: "parse" }) }
+    .Ok(bits)
+}
+
+priv fn guild_extra_valid_image_data(value: str) -> bool {
+    if value.len() == 0u64 { return true }
+    value.starts_with("data:image/") && value.contains(";base64,")
+}
+
+/// GET `/guilds/{guild.id}` with optional `with_counts=true`.
+pub fn Rest.guild_with_counts(mut api: Rest, guild: str, with_counts: bool) -> Result<Guild, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) { return .Err(ApiError { kind: "validation" }) }
+    let path = if with_counts { "/guilds/${guild}?with_counts=true" } else { "/guilds/${guild}" }
+    let r = match api.checked("GET", path, "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    guild_extra_parse_guild_reply(r)
+}
+
+/// PATCH `/guilds/{guild.id}/channels`. At most one entry may change `parent_id` per request.
+/// Destructive ordering changes are not retried on transport or 5xx failures.
+pub fn Guild.set_channel_positions(mut g: Guild, mut api: Rest, positions: Vec<ChannelPosition>, reason: str) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(g.id) || positions.len() == 0u64 || positions.len() > 100u64 { return .Err(ApiError { kind: "validation" }) }
+    let parent_changes: u64 = 0u64
+    for i in 0..positions.len() {
+        if !valid_id(positions[i].id) { return .Err(ApiError { kind: "validation" }) }
+        for j in 0..i { if positions[i].id == positions[j].id { return .Err(ApiError { kind: "validation" }) } }
+        if positions[i].parent_id is .Some(v) {
+            if !valid_id(v) { return .Err(ApiError { kind: "validation" }) }
+            parent_changes = parent_changes + 1u64
+        }
+    }
+    if parent_changes > 1u64 { return .Err(ApiError { kind: "validation" }) }
+    let out = std.text.with_capacity(positions.len() * 96u64 + 16u64)
+    out.push("[")
+    for i in 0..positions.len() {
+        if i > 0u64 { out.push(",") }
+        let p = positions[i]
+        out.push("{\"id\":${json_string(p.id)}")
+        if p.position is .Some(v) { out.push(",\"position\":${v}") }
+        if p.parent_id is .Some(v) { out.push(",\"parent_id\":${json_string(v)}") }
+        if p.lock_permissions is .Some(v) { out.push(",\"lock_permissions\":${if v { "true" } else { "false" }}") }
+        out.push("}")
+    }
+    out.push("]")
+    api.checked_reason("PATCH", "/guilds/${g.id}/channels", out, optional_reason(reason))
+}
+
+/// GET `/guilds/{guild.id}/roles/{role.id}`.
+pub fn Rest.guild_role(mut api: Rest, guild: str, role: str) -> Result<Role, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) || !valid_id(role) { return .Err(ApiError { kind: "validation" }) }
+    let r = match api.checked("GET", "/guilds/${guild}/roles/${role}", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    guild_extra_parse_role_reply(guild, r)
+}
+
+/// GET `/guilds/{guild.id}/permissions/role/{role.id}`.
+pub fn Rest.guild_role_permissions(mut api: Rest, guild: str, role: str) -> Result<u64, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) || !valid_id(role) { return .Err(ApiError { kind: "validation" }) }
+    let r = match api.checked("GET", "/guilds/${guild}/permissions/role/${role}", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    guild_extra_parse_permissions_reply(r)
+}
+
+/// GET `/guilds/{guild.id}/permissions/member/{user.id}`.
+pub fn Rest.guild_member_permissions(mut api: Rest, guild: str, user: str) -> Result<u64, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) || !valid_id(user) { return .Err(ApiError { kind: "validation" }) }
+    let r = match api.checked("GET", "/guilds/${guild}/permissions/member/${user}", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    guild_extra_parse_permissions_reply(r)
+}
+
+/// GET `/guilds/{guild.id}/roles/member-counts`.
+pub fn Guild.role_member_counts(mut g: Guild, mut api: Rest) -> Result<Vec<RoleMemberCount>, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(g.id) { return .Err(ApiError { kind: "validation" }) }
+    let r = match api.checked("GET", "/guilds/${g.id}/roles/member-counts", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    let .Object { keys, values } = v else { return .Err(ApiError { kind: "parse" }) }
+    let out: Vec<RoleMemberCount> = []
+    for i in 0..keys.len() {
+        let key = keys.get(i).clone()
+        if !valid_id(key) { return .Err(ApiError { kind: "parse" }) }
+        let value = values.get(i).clone()
+        let .Number { value: num } = value else { return .Err(ApiError { kind: "parse" }) }
+        out.push(RoleMemberCount { role_id: key, count: strict_decimal(num.text) })
+    }
+    .Ok(out)
+}
+
+/// PATCH `/guilds/{guild.id}/members/@me`.
+pub fn Rest.modify_current_member(mut api: Rest, guild: str, spec: CurrentMemberEdit) -> Result<Member, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) { return .Err(ApiError { kind: "validation" }) }
+    if spec.nick is .Some(v) { if std.text.char_count(v) > 32u64 { return .Err(ApiError { kind: "validation" }) } }
+    if spec.avatar is .Some(v) { if !guild_extra_valid_image_data(v) { return .Err(ApiError { kind: "validation" }) } }
+    if spec.banner is .Some(v) { if !guild_extra_valid_image_data(v) { return .Err(ApiError { kind: "validation" }) } }
+    if spec.bio is .Some(v) { if std.text.char_count(v) > 1024u64 { return .Err(ApiError { kind: "validation" }) } }
+    if spec.nick is .None && spec.avatar is .None && spec.banner is .None && spec.bio is .None { return .Err(ApiError { kind: "validation" }) }
+    let out = std.text.with_capacity(512u64)
+    out.push("{")
+    let first = true
+    if spec.nick is .Some(v) {
+        if v.len() == 0u64 { out.push("\"nick\":null") } else { out.push("\"nick\":${json_string(v)}") }
+        first = false
+    }
+    if spec.avatar is .Some(v) {
+        if !first { out.push(",") }
+        if v.len() == 0u64 { out.push("\"avatar\":null") } else { out.push("\"avatar\":${json_string(v)}") }
+        first = false
+    }
+    if spec.banner is .Some(v) {
+        if !first { out.push(",") }
+        if v.len() == 0u64 { out.push("\"banner\":null") } else { out.push("\"banner\":${json_string(v)}") }
+        first = false
+    }
+    if spec.bio is .Some(v) {
+        if !first { out.push(",") }
+        if v.len() == 0u64 { out.push("\"bio\":null") } else { out.push("\"bio\":${json_string(v)}") }
+    }
+    out.push("}")
+    let r = match api.checked_reason("PATCH", "/guilds/${guild}/members/@me", out, optional_reason(spec.reason)) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    guild_extra_parse_member_reply(guild, r)
+}
+
+/// PUT `/guilds/{guild.id}/members/{user.id}`. Returns `.None` when Discord reports the user is
+/// already a member (204 No Content). `access_token` is never logged or shown.
+pub fn Rest.add_guild_member(mut api: Rest, guild: str, user: str, spec: AddGuildMember) -> Result<Option<Member>, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) || !valid_id(user) { return .Err(ApiError { kind: "validation" }) }
+    if spec.access_token.len() == 0u64 || spec.access_token.len() > 512u64 { return .Err(ApiError { kind: "validation" }) }
+    for i in 0..spec.access_token.len() {
+        let c = spec.access_token.byte(i)
+        if c < 0x20u8 || c == 0x7Fu8 || c == '"' || c == '\\' { return .Err(ApiError { kind: "validation" }) }
+    }
+    if spec.nick is .Some(v) { if std.text.char_count(v) > 32u64 { return .Err(ApiError { kind: "validation" }) } }
+    if spec.roles.len() > 250u64 { return .Err(ApiError { kind: "validation" }) }
+    for i in 0..spec.roles.len() {
+        if !valid_id(spec.roles[i]) { return .Err(ApiError { kind: "validation" }) }
+        for j in 0..i { if spec.roles[i] == spec.roles[j] { return .Err(ApiError { kind: "validation" }) } }
+    }
+    let out = std.text.with_capacity(512u64 + spec.roles.len() * 24u64)
+    out.push("{\"access_token\":${json_string(spec.access_token)}")
+    if spec.nick is .Some(v) { out.push(",\"nick\":${json_string(v)}") }
+    if spec.roles.len() > 0u64 {
+        out.push(",\"roles\":[")
+        for i in 0..spec.roles.len() {
+            if i > 0u64 { out.push(",") }
+            out.push(json_string(spec.roles[i]))
+        }
+        out.push("]")
+    }
+    if spec.mute is .Some(v) { out.push(",\"mute\":${if v { "true" } else { "false" }}") }
+    if spec.deaf is .Some(v) { out.push(",\"deaf\":${if v { "true" } else { "false" }}") }
+    out.push("}")
+    let r = match api.checked("PUT", "/guilds/${guild}/members/${user}", out) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    if r.status == 204u16 { return .Ok(.None) }
+    match guild_extra_parse_member_reply(guild, r) {
+        .Ok(m) => .Ok(.Some(m)),
+        .Err(e) => .Err(e),
+    }
+}

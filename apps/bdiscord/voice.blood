@@ -1,0 +1,155 @@
+/// Voice region and voice-state endpoints.
+namespace bdiscord;
+
+@derive(std.Eq, std.Show)
+pub struct VoiceRegion {
+    pub id: str,
+    pub name: str = "",
+    pub optimal: bool = false,
+    pub deprecated: bool = false,
+    pub custom: bool = false,
+}
+
+pub fn VoiceRegion.parse(d: std.json.Value) -> Option<VoiceRegion> {
+    let id = json_str(d, "id")
+    if id.len() == 0u64 { return .None }
+    .Some(VoiceRegion {
+        id: id,
+        name: json_str(d, "name"),
+        optimal: json_bool(d, "optimal"),
+        deprecated: json_bool(d, "deprecated"),
+        custom: json_bool(d, "custom"),
+    })
+}
+
+@derive(std.Eq, std.Show)
+pub struct CurrentVoiceStateEdit {
+    pub channel_id: Option<str> = .None,
+    pub suppress: Option<bool> = .None,
+    pub request_to_speak_timestamp: Option<str> = .None,
+}
+
+pub fn CurrentVoiceStateEdit.new() -> CurrentVoiceStateEdit { CurrentVoiceStateEdit {} }
+
+@derive(std.Eq, std.Show)
+pub struct UserVoiceStateEdit {
+    pub channel_id: Option<str> = .None,
+    pub suppress: Option<bool> = .None,
+}
+
+pub fn UserVoiceStateEdit.new() -> UserVoiceStateEdit { UserVoiceStateEdit {} }
+
+priv fn voice_valid_timestamp(value: str) -> bool {
+    if value.len() == 0u64 { return true }
+    let ok: bool = try {
+        let _ = std.time.parse_rfc3339(value)?
+        true
+    } catch {
+        std.Malformed { .. } => false
+    }
+    ok
+}
+
+priv fn voice_parse_state_reply(r: RestReply) -> Result<VoiceState, ApiError> {
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    match VoiceState.parse(v) {
+        .Some(s) => .Ok(s),
+        .None => .Err(ApiError { kind: "parse" }),
+    }
+}
+
+priv fn voice_parse_regions_reply(r: RestReply) -> Result<Vec<VoiceRegion>, ApiError> {
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    let .List { items } = v else { return .Err(ApiError { kind: "parse" }) }
+    let out: Vec<VoiceRegion> = []
+    for i in 0..items.len() {
+        let .Some(reg) = VoiceRegion.parse(items.get(i).clone()) else { return .Err(ApiError { kind: "parse" }) }
+        out.push(reg)
+    }
+    .Ok(out)
+}
+
+/// GET `/voice/regions`.
+pub fn Rest.voice_regions(mut api: Rest) -> Result<Vec<VoiceRegion>, ApiError> needs { http.Client, std.sys.Clock } {
+    let r = match api.checked("GET", "/voice/regions", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    voice_parse_regions_reply(r)
+}
+
+/// GET `/guilds/{guild.id}/regions`.
+pub fn Rest.guild_voice_regions(mut api: Rest, guild: str) -> Result<Vec<VoiceRegion>, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) { return .Err(ApiError { kind: "validation" }) }
+    let r = match api.checked("GET", "/guilds/${guild}/regions", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    voice_parse_regions_reply(r)
+}
+
+/// GET `/guilds/{guild.id}/voice-states/@me`.
+pub fn Rest.current_user_voice_state(mut api: Rest, guild: str) -> Result<VoiceState, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) { return .Err(ApiError { kind: "validation" }) }
+    let r = match api.checked("GET", "/guilds/${guild}/voice-states/@me", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    voice_parse_state_reply(r)
+}
+
+/// GET `/guilds/{guild.id}/voice-states/{user.id}`.
+pub fn Rest.user_voice_state(mut api: Rest, guild: str, user: str) -> Result<VoiceState, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) || !valid_id(user) { return .Err(ApiError { kind: "validation" }) }
+    let r = match api.checked("GET", "/guilds/${guild}/voice-states/${user}", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    voice_parse_state_reply(r)
+}
+
+/// PATCH `/guilds/{guild.id}/voice-states/@me`.
+pub fn Rest.modify_current_user_voice_state(mut api: Rest, guild: str, spec: CurrentVoiceStateEdit) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) { return .Err(ApiError { kind: "validation" }) }
+    if spec.channel_id is .Some(v) { if !valid_id(v) { return .Err(ApiError { kind: "validation" }) } }
+    if spec.request_to_speak_timestamp is .Some(v) { if !voice_valid_timestamp(v) { return .Err(ApiError { kind: "validation" }) } }
+    if spec.channel_id is .None && spec.suppress is .None && spec.request_to_speak_timestamp is .None { return .Err(ApiError { kind: "validation" }) }
+    let out = std.text.with_capacity(192u64)
+    out.push("{")
+    let first = true
+    if spec.channel_id is .Some(v) {
+        out.push("\"channel_id\":${json_string(v)}")
+        first = false
+    }
+    if spec.suppress is .Some(v) {
+        if !first { out.push(",") }
+        out.push("\"suppress\":${if v { "true" } else { "false" }}")
+        first = false
+    }
+    if spec.request_to_speak_timestamp is .Some(v) {
+        if !first { out.push(",") }
+        if v.len() == 0u64 { out.push("\"request_to_speak_timestamp\":null") } else { out.push("\"request_to_speak_timestamp\":${json_string(v)}") }
+    }
+    out.push("}")
+    api.checked("PATCH", "/guilds/${guild}/voice-states/@me", out)
+}
+
+/// PATCH `/guilds/{guild.id}/voice-states/{user.id}`.
+pub fn Rest.modify_user_voice_state(mut api: Rest, guild: str, user: str, spec: UserVoiceStateEdit) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) || !valid_id(user) { return .Err(ApiError { kind: "validation" }) }
+    if spec.channel_id is .Some(v) { if !valid_id(v) { return .Err(ApiError { kind: "validation" }) } }
+    if spec.channel_id is .None && spec.suppress is .None { return .Err(ApiError { kind: "validation" }) }
+    let out = std.text.with_capacity(128u64)
+    out.push("{")
+    let first = true
+    if spec.channel_id is .Some(v) {
+        out.push("\"channel_id\":${json_string(v)}")
+        first = false
+    }
+    if spec.suppress is .Some(v) {
+        if !first { out.push(",") }
+        out.push("\"suppress\":${if v { "true" } else { "false" }}")
+    }
+    out.push("}")
+    api.checked("PATCH", "/guilds/${guild}/voice-states/${user}", out)
+}

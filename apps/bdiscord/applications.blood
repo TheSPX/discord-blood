@@ -1,0 +1,240 @@
+/// Current application settings and activity-instance endpoints.
+namespace bdiscord;
+
+@derive(std.Eq, std.Show)
+pub struct InstallParams {
+    pub scopes: Vec<str> = [],
+    pub permissions: str = "0",
+}
+
+pub fn InstallParams.new(scopes: Vec<str>, permissions: str) -> InstallParams {
+    InstallParams { scopes: scopes.clone(), permissions: permissions.clone() }
+}
+
+pub fn InstallParams.build(p: InstallParams) -> Result<str, str> {
+    if p.scopes.len() == 0u64 || p.scopes.len() > 20u64 { return .Err("invalid install scopes") }
+    for i in 0..p.scopes.len() {
+        if p.scopes[i].len() == 0u64 || std.text.char_count(p.scopes[i]) > 64u64 { return .Err("invalid install scope") }
+    }
+    if p.permissions.len() == 0u64 || strict_decimal(p.permissions) == 0u64 && p.permissions != "0" { return .Err("invalid install permissions") }
+    let out = std.text.with_capacity(p.scopes.len() * 32u64 + 64u64)
+    out.push("{\"scopes\":[")
+    for i in 0..p.scopes.len() {
+        if i > 0u64 { out.push(",") }
+        out.push(json_string(p.scopes[i]))
+    }
+    out.push("],\"permissions\":${json_string(p.permissions)}}")
+    .Ok(out)
+}
+
+/// Optional fields for `PATCH /applications/@me`. Empty icon/cover_image sends JSON null.
+@derive(std.Eq, std.Show)
+pub struct ApplicationEdit {
+    pub custom_install_url: Option<str> = .None,
+    pub description: Option<str> = .None,
+    pub role_connections_verification_url: Option<str> = .None,
+    pub install_params: Option<InstallParams> = .None,
+    pub integration_types_config: Option<str> = .None,
+    pub flags: Option<u64> = .None,
+    pub icon: Option<str> = .None,
+    pub cover_image: Option<str> = .None,
+    pub interactions_endpoint_url: Option<str> = .None,
+    pub tags: Option<Vec<str>> = .None,
+    pub event_webhooks_url: Option<str> = .None,
+    pub event_webhooks_status: Option<u64> = .None,
+    pub event_webhooks_types: Option<Vec<str>> = .None,
+}
+
+pub fn ApplicationEdit.new() -> ApplicationEdit { ApplicationEdit {} }
+
+@derive(std.Eq, std.Show)
+pub struct ActivityLocation {
+    pub id: str = "",
+    pub kind: str = "",
+    pub channel_id: str = "",
+    pub guild_id: str = "",
+}
+
+pub fn ActivityLocation.parse(d: std.json.Value) -> Option<ActivityLocation> {
+    if !(d is .Object) { return .None }
+    .Some(ActivityLocation {
+        id: json_str(d, "id"),
+        kind: json_str(d, "kind"),
+        channel_id: json_str(d, "channel_id"),
+        guild_id: json_str(d, "guild_id"),
+    })
+}
+
+@derive(std.Eq, std.Show)
+pub struct ActivityInstance {
+    pub application_id: str = "",
+    pub instance_id: str = "",
+    pub launch_id: str = "",
+    pub location: Option<ActivityLocation> = .None,
+    pub users: Vec<str> = [],
+}
+
+pub fn ActivityInstance.parse(d: std.json.Value) -> Option<ActivityInstance> {
+    if !(d is .Object) { return .None }
+    let location: Option<ActivityLocation> = if json_field(d, "location") is .Some(v) { ActivityLocation.parse(v) } else { Option.None }
+    .Some(ActivityInstance {
+        application_id: json_str(d, "application_id"),
+        instance_id: json_str(d, "instance_id"),
+        launch_id: json_str(d, "launch_id"),
+        location: location,
+        users: json_str_list(d, "users"),
+    })
+}
+
+priv fn application_parse_reply(r: RestReply) -> Result<Application, ApiError> {
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    match Application.parse(v) {
+        .Some(a) => .Ok(a),
+        .None => .Err(ApiError { kind: "parse" }),
+    }
+}
+
+priv fn application_valid_image(value: str) -> bool {
+    if value.len() == 0u64 { return true }
+    value.starts_with("data:image/") && value.contains(";base64,")
+}
+
+priv fn application_valid_url(value: str) -> bool {
+    value.len() == 0u64 || valid_url(value)
+}
+
+priv fn application_edit_body(spec: ApplicationEdit) -> Result<str, ApiError> {
+    if spec.custom_install_url is .Some(v) { if !application_valid_url(v) { return .Err(ApiError { kind: "validation" }) } }
+    if spec.role_connections_verification_url is .Some(v) { if !application_valid_url(v) { return .Err(ApiError { kind: "validation" }) } }
+    if spec.interactions_endpoint_url is .Some(v) { if !application_valid_url(v) { return .Err(ApiError { kind: "validation" }) } }
+    if spec.event_webhooks_url is .Some(v) { if !application_valid_url(v) { return .Err(ApiError { kind: "validation" }) } }
+    if spec.icon is .Some(v) { if !application_valid_image(v) { return .Err(ApiError { kind: "validation" }) } }
+    if spec.cover_image is .Some(v) { if !application_valid_image(v) { return .Err(ApiError { kind: "validation" }) } }
+    if spec.event_webhooks_status is .Some(v) { if v != 1u64 && v != 2u64 { return .Err(ApiError { kind: "validation" }) } }
+    if spec.tags is .Some(tags) {
+        if tags.len() > 5u64 { return .Err(ApiError { kind: "validation" }) }
+        for i in 0..tags.len() {
+            if std.text.char_count(tags[i]) == 0u64 || std.text.char_count(tags[i]) > 20u64 { return .Err(ApiError { kind: "validation" }) }
+        }
+    }
+    if spec.integration_types_config is .Some(v) { if decode_json(v) is .Err(_) { return .Err(ApiError { kind: "validation" }) } }
+    if spec.custom_install_url is .None && spec.description is .None && spec.role_connections_verification_url is .None && spec.install_params is .None && spec.integration_types_config is .None && spec.flags is .None && spec.icon is .None && spec.cover_image is .None && spec.interactions_endpoint_url is .None && spec.tags is .None && spec.event_webhooks_url is .None && spec.event_webhooks_status is .None && spec.event_webhooks_types is .None {
+        return .Err(ApiError { kind: "validation" })
+    }
+    let out = std.text.with_capacity(512u64)
+    out.push("{")
+    let first = true
+    if spec.custom_install_url is .Some(v) { out.push("\"custom_install_url\":${json_string(v)}"); first = false }
+    if spec.description is .Some(v) {
+        if !first { out.push(",") }
+        out.push("\"description\":${json_string(v)}")
+        first = false
+    }
+    if spec.role_connections_verification_url is .Some(v) {
+        if !first { out.push(",") }
+        out.push("\"role_connections_verification_url\":${json_string(v)}")
+        first = false
+    }
+    if spec.install_params is .Some(p) {
+        let built = match InstallParams.build(p) { .Ok(v) => v, .Err(_) => return .Err(ApiError { kind: "validation" }) }
+        if !first { out.push(",") }
+        out.push("\"install_params\":${built}")
+        first = false
+    }
+    if spec.integration_types_config is .Some(v) {
+        if !first { out.push(",") }
+        out.push("\"integration_types_config\":${v}")
+        first = false
+    }
+    if spec.flags is .Some(v) {
+        if !first { out.push(",") }
+        out.push("\"flags\":${v}")
+        first = false
+    }
+    if spec.icon is .Some(v) {
+        if !first { out.push(",") }
+        if v.len() == 0u64 { out.push("\"icon\":null") } else { out.push("\"icon\":${json_string(v)}") }
+        first = false
+    }
+    if spec.cover_image is .Some(v) {
+        if !first { out.push(",") }
+        if v.len() == 0u64 { out.push("\"cover_image\":null") } else { out.push("\"cover_image\":${json_string(v)}") }
+        first = false
+    }
+    if spec.interactions_endpoint_url is .Some(v) {
+        if !first { out.push(",") }
+        out.push("\"interactions_endpoint_url\":${json_string(v)}")
+        first = false
+    }
+    if spec.tags is .Some(tags) {
+        if !first { out.push(",") }
+        out.push("\"tags\":[")
+        for i in 0..tags.len() {
+            if i > 0u64 { out.push(",") }
+            out.push(json_string(tags[i]))
+        }
+        out.push("]")
+        first = false
+    }
+    if spec.event_webhooks_url is .Some(v) {
+        if !first { out.push(",") }
+        out.push("\"event_webhooks_url\":${json_string(v)}")
+        first = false
+    }
+    if spec.event_webhooks_status is .Some(v) {
+        if !first { out.push(",") }
+        out.push("\"event_webhooks_status\":${v}")
+        first = false
+    }
+    if spec.event_webhooks_types is .Some(types) {
+        if !first { out.push(",") }
+        out.push("\"event_webhooks_types\":[")
+        for i in 0..types.len() {
+            if i > 0u64 { out.push(",") }
+            out.push(json_string(types[i]))
+        }
+        out.push("]")
+    }
+    out.push("}")
+    .Ok(out)
+}
+
+/// GET `/applications/@me`.
+pub fn Rest.current_application(mut api: Rest) -> Result<Application, ApiError> needs { http.Client, std.sys.Clock } {
+    let r = match api.checked("GET", "/applications/@me", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    application_parse_reply(r)
+}
+
+/// PATCH `/applications/@me`.
+pub fn Rest.modify_current_application(mut api: Rest, spec: ApplicationEdit) -> Result<Application, ApiError> needs { http.Client, std.sys.Clock } {
+    let body = match application_edit_body(spec) {
+        .Ok(b) => b,
+        .Err(e) => return .Err(e),
+    }
+    let r = match api.checked("PATCH", "/applications/@me", body) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    application_parse_reply(r)
+}
+
+/// GET `/applications/{application.id}/activity-instances/{instance_id}`.
+pub fn Rest.application_activity_instance(mut api: Rest, app: str, instance: str) -> Result<ActivityInstance, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(app) || instance.len() == 0u64 || instance.len() > 256u64 { return .Err(ApiError { kind: "validation" }) }
+    for i in 0..instance.len() {
+        let c = instance.byte(i)
+        if c <= 32u8 || c == 0x7Fu8 || c == '/' || c == '?' || c == '#' { return .Err(ApiError { kind: "validation" }) }
+    }
+    let r = match api.checked("GET", "/applications/${app}/activity-instances/${percent_encode(instance)}", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    match ActivityInstance.parse(v) {
+        .Some(a) => .Ok(a),
+        .None => .Err(ApiError { kind: "parse" }),
+    }
+}

@@ -1,0 +1,319 @@
+/// User lookups, current-user settings, direct messages and user connections.
+namespace bdiscord;
+
+/// A partial guild returned by `GET /users/@me/guilds`.
+@derive(std.Eq, std.Show)
+pub struct PartialGuild {
+    pub id: str,
+    pub name: str = "",
+    pub icon: str = "",
+    pub banner: str = "",
+    pub owner: bool = false,
+    pub permissions: str = "",
+    pub features: Vec<str> = [],
+    pub approximate_member_count: u64 = 0u64,
+    pub approximate_presence_count: u64 = 0u64,
+}
+
+pub fn PartialGuild.parse(d: std.json.Value) -> Option<PartialGuild> {
+    let id = json_str(d, "id")
+    if !valid_id(id) { return .None }
+    .Some(PartialGuild {
+        id: id,
+        name: json_str(d, "name"),
+        icon: json_str(d, "icon"),
+        banner: json_str(d, "banner"),
+        owner: json_bool(d, "owner"),
+        permissions: json_str(d, "permissions"),
+        features: json_str_list(d, "features"),
+        approximate_member_count: strict_decimal(json_number(d, "approximate_member_count")),
+        approximate_presence_count: strict_decimal(json_number(d, "approximate_presence_count")),
+    })
+}
+
+/// A linked third-party account returned by `GET /users/@me/connections`.
+@derive(std.Eq, std.Show)
+pub struct Connection {
+    pub id: str,
+    pub name: str = "",
+    pub kind: str = "",
+    pub revoked: bool = false,
+    pub integrations: str = "",
+    pub verified: bool = false,
+    pub friend_sync: bool = false,
+    pub show_activity: bool = false,
+    pub two_way_link: bool = false,
+    pub visibility: u64 = 0u64,
+}
+
+pub fn Connection.parse(d: std.json.Value) -> Option<Connection> {
+    let id = json_str(d, "id")
+    if id.len() == 0u64 { return .None }
+    let integrations = if json_field(d, "integrations") is .Some(v) { v.encode() } else { "" }
+    .Some(Connection {
+        id: id,
+        name: json_str(d, "name"),
+        kind: json_str(d, "type"),
+        revoked: json_bool(d, "revoked"),
+        integrations: integrations,
+        verified: json_bool(d, "verified"),
+        friend_sync: json_bool(d, "friend_sync"),
+        show_activity: json_bool(d, "show_activity"),
+        two_way_link: json_bool(d, "two_way_link"),
+        visibility: strict_decimal(json_number(d, "visibility")),
+    })
+}
+
+/// Optional fields for `PATCH /users/@me`. An empty avatar or banner string sends JSON null to
+/// clear the image; a non-empty value must be a base64 data URI.
+@derive(std.Eq, std.Show)
+pub struct CurrentUserEdit {
+    pub username: Option<str> = .None,
+    pub avatar: Option<str> = .None,
+    pub banner: Option<str> = .None,
+}
+
+pub fn CurrentUserEdit.new() -> CurrentUserEdit { CurrentUserEdit {} }
+
+/// Query options for `GET /users/@me/guilds`.
+@derive(std.Eq, std.Show)
+pub struct CurrentUserGuildsOptions {
+    pub limit: u64 = 200u64,
+    pub before: str = "",
+    pub after: str = "",
+    pub shard: Option<u64> = .None,
+    pub with_counts: bool = false,
+}
+
+pub fn CurrentUserGuildsOptions.new() -> CurrentUserGuildsOptions { CurrentUserGuildsOptions {} }
+
+priv fn users_parse_user_reply(r: RestReply) -> Result<User, ApiError> {
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    match User.parse(v) {
+        .Some(u) => .Ok(u),
+        .None => .Err(ApiError { kind: "parse" }),
+    }
+}
+
+priv fn users_parse_channel_reply(r: RestReply) -> Result<Channel, ApiError> {
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    match Channel.parse(v) {
+        .Some(c) => .Ok(c),
+        .None => .Err(ApiError { kind: "parse" }),
+    }
+}
+
+priv fn users_parse_member_reply(guild: str, r: RestReply) -> Result<Member, ApiError> {
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    match Member.parse(guild, v) {
+        .Some(m) => .Ok(m),
+        .None => .Err(ApiError { kind: "parse" }),
+    }
+}
+
+priv fn users_ascii_lower(c: u8) -> u8 {
+    if c >= 'A' && c <= 'Z' { c + 32u8 } else { c }
+}
+
+priv fn users_contains_ci(s: str, needle: str) -> bool {
+    if needle.len() == 0u64 || needle.len() > s.len() { return false }
+    for i in 0..(s.len() - needle.len() + 1u64) {
+        let ok = for j in 0..needle.len() {
+            if users_ascii_lower(s.byte(i + j)) != users_ascii_lower(needle.byte(j)) { break false }
+        } else { true }
+        if ok { return true }
+    }
+    false
+}
+
+priv fn users_valid_username(name: str) -> bool {
+    let n = std.text.char_count(name)
+    if n < 2u64 || n > 32u64 { return false }
+    if name.contains("@") || name.contains("#") || name.contains(":") || name.contains("```") { return false }
+    if users_contains_ci(name, "discord") { return false }
+    if users_contains_ci(name, "everyone") || users_contains_ci(name, "here") { return false }
+    true
+}
+
+priv fn users_valid_image_data(value: str) -> bool {
+    if value.len() == 0u64 { return true }
+    value.starts_with("data:image/") && value.contains(";base64,")
+}
+
+priv fn users_edit_body(spec: CurrentUserEdit) -> Result<str, ApiError> {
+    if spec.username is .Some(v) { if !users_valid_username(v) { return .Err(ApiError { kind: "validation" }) } }
+    if spec.avatar is .Some(v) { if !users_valid_image_data(v) { return .Err(ApiError { kind: "validation" }) } }
+    if spec.banner is .Some(v) { if !users_valid_image_data(v) { return .Err(ApiError { kind: "validation" }) } }
+    if spec.username is .None && spec.avatar is .None && spec.banner is .None { return .Err(ApiError { kind: "validation" }) }
+    let out = std.text.with_capacity(256u64)
+    out.push("{")
+    let first = true
+    if spec.username is .Some(v) {
+        out.push("\"username\":${json_string(v)}")
+        first = false
+    }
+    if spec.avatar is .Some(v) {
+        if !first { out.push(",") }
+        if v.len() == 0u64 { out.push("\"avatar\":null") } else { out.push("\"avatar\":${json_string(v)}") }
+        first = false
+    }
+    if spec.banner is .Some(v) {
+        if !first { out.push(",") }
+        if v.len() == 0u64 { out.push("\"banner\":null") } else { out.push("\"banner\":${json_string(v)}") }
+    }
+    out.push("}")
+    .Ok(out)
+}
+
+/// GET `/users/@me`.
+pub fn Rest.current_user(mut api: Rest) -> Result<User, ApiError> needs { http.Client, std.sys.Clock } {
+    let r = match api.checked("GET", "/users/@me", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    users_parse_user_reply(r)
+}
+
+/// GET `/users/{user.id}`.
+pub fn Rest.user(mut api: Rest, user: str) -> Result<User, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(user) { return .Err(ApiError { kind: "validation" }) }
+    let r = match api.checked("GET", "/users/${user}", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    users_parse_user_reply(r)
+}
+
+/// PATCH `/users/@me`. Only supplied fields are sent; empty avatar/banner clears the image.
+pub fn Rest.modify_current_user(mut api: Rest, spec: CurrentUserEdit) -> Result<User, ApiError> needs { http.Client, std.sys.Clock } {
+    let body = match users_edit_body(spec) {
+        .Ok(b) => b,
+        .Err(e) => return .Err(e),
+    }
+    let r = match api.checked("PATCH", "/users/@me", body) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    users_parse_user_reply(r)
+}
+
+priv fn users_parse_partial_guild(v: std.json.Value, ctx: str) -> Option<PartialGuild> {
+    let _ = ctx
+    PartialGuild.parse(v)
+}
+
+priv fn users_partial_guild_id(g: PartialGuild) -> str { g.id.clone() }
+
+/// GET `/users/@me/guilds` with bounded pagination. `before` and `after` are mutually exclusive
+/// snowflake cursors; with neither, the page is treated as the newest page and `next_cursor` is
+/// the oldest guild id for a subsequent `before` request.
+pub fn Rest.current_user_guilds(mut api: Rest, options: CurrentUserGuildsOptions) -> Result<CursorPage<PartialGuild>, ApiError> needs { http.Client, std.sys.Clock } {
+    if options.limit == 0u64 || options.limit > 200u64 { return .Err(ApiError { kind: "validation" }) }
+    if options.before.len() > 0u64 && options.after.len() > 0u64 { return .Err(ApiError { kind: "validation" }) }
+    if options.before.len() > 0u64 && !valid_id(options.before) { return .Err(ApiError { kind: "validation" }) }
+    if options.after.len() > 0u64 && !valid_id(options.after) { return .Err(ApiError { kind: "validation" }) }
+    if options.shard is .Some(v) { if v > 63u64 { return .Err(ApiError { kind: "validation" }) } }
+    let path = std.text.with_capacity(160u64)
+    path.push("/users/@me/guilds?limit=${options.limit}")
+    if options.before.len() > 0u64 { path.push("&before=${options.before}") }
+    if options.after.len() > 0u64 { path.push("&after=${options.after}") }
+    if options.shard is .Some(v) { path.push("&shard=${v}") }
+    if options.with_counts { path.push("&with_counts=true") }
+    let r = match api.checked("GET", path, "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let page = match parse_cursor_page<PartialGuild>(r.body, options.limit, "", users_parse_partial_guild, users_partial_guild_id) {
+        .Ok(p) => p,
+        .Err(e) => return .Err(e),
+    }
+    if options.after.len() > 0u64 {
+        finish_after_page<PartialGuild>(page, options.after, users_partial_guild_id)
+    } else {
+        finish_before_page<PartialGuild>(page, options.before, users_partial_guild_id)
+    }
+}
+
+/// GET `/users/@me/guilds/{guild.id}/member`.
+pub fn Rest.current_user_guild_member(mut api: Rest, guild: str) -> Result<Member, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) { return .Err(ApiError { kind: "validation" }) }
+    let r = match api.checked("GET", "/users/@me/guilds/${guild}/member", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    users_parse_member_reply(guild, r)
+}
+
+/// DELETE `/users/@me/guilds/{guild.id}`. Destructive: transport and 5xx failures are never
+/// retried automatically; only a confirmed 429 rate-limit response is retried by the REST layer.
+pub fn Rest.leave_guild(mut api: Rest, guild: str) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) { return .Err(ApiError { kind: "validation" }) }
+    api.checked("DELETE", "/users/@me/guilds/${guild}", "")
+}
+
+/// POST `/users/@me/channels` to open (or reuse) a DM channel with `recipient_id`.
+pub fn Rest.create_dm(mut api: Rest, recipient_id: str) -> Result<Channel, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(recipient_id) { return .Err(ApiError { kind: "validation" }) }
+    let body = "{\"recipient_id\":${json_string(recipient_id)}}"
+    let r = match api.checked("POST", "/users/@me/channels", body) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    users_parse_channel_reply(r)
+}
+
+priv fn users_valid_access_token(token: str) -> bool {
+    if token.len() == 0u64 || token.len() > 512u64 { return false }
+    for i in 0..token.len() {
+        let c = token.byte(i)
+        if c < 0x20u8 || c == 0x7Fu8 || c == '"' || c == '\\' { return false }
+    }
+    true
+}
+
+/// POST `/users/@me/channels` to create a Group DM. Access tokens are credentials and are never
+/// included in Show or diagnostics; `nicks` is a list of `(user_id, nickname)` pairs.
+pub fn Rest.create_group_dm(mut api: Rest, access_tokens: Vec<str>, nicks: Vec<(str, str)>) -> Result<Channel, ApiError> needs { http.Client, std.sys.Clock } {
+    if access_tokens.len() == 0u64 || access_tokens.len() > 10u64 { return .Err(ApiError { kind: "validation" }) }
+    for i in 0..access_tokens.len() {
+        if !users_valid_access_token(access_tokens[i]) { return .Err(ApiError { kind: "validation" }) }
+    }
+    for i in 0..nicks.len() {
+        if !valid_id(nicks[i].0) || std.text.char_count(nicks[i].1) > 100u64 { return .Err(ApiError { kind: "validation" }) }
+        for j in 0..i { if nicks[i].0 == nicks[j].0 { return .Err(ApiError { kind: "validation" }) } }
+    }
+    let body = std.text.with_capacity(access_tokens.len() * 64u64 + nicks.len() * 64u64 + 64u64)
+    body.push("{\"access_tokens\":[")
+    for i in 0..access_tokens.len() {
+        if i > 0u64 { body.push(",") }
+        body.push(json_string(access_tokens[i]))
+    }
+    body.push("],\"nicks\":{")
+    for i in 0..nicks.len() {
+        if i > 0u64 { body.push(",") }
+        body.push("${json_string(nicks[i].0)}:${json_string(nicks[i].1)}")
+    }
+    body.push("}}")
+    let r = match api.checked("POST", "/users/@me/channels", body) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    users_parse_channel_reply(r)
+}
+
+/// GET `/users/@me/connections`. Requires an OAuth2 user token with the `connections` scope;
+/// bot tokens normally receive an authorization error.
+pub fn Rest.current_user_connections(mut api: Rest) -> Result<Vec<Connection>, ApiError> needs { http.Client, std.sys.Clock } {
+    let r = match api.checked("GET", "/users/@me/connections", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    let .List { items } = v else { return .Err(ApiError { kind: "parse" }) }
+    let out: Vec<Connection> = []
+    for i in 0..items.len() {
+        let .Some(c) = Connection.parse(items.get(i).clone()) else { return .Err(ApiError { kind: "parse" }) }
+        out.push(c)
+    }
+    .Ok(out)
+}

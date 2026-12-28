@@ -1,6 +1,9 @@
 /// Reaction operations beyond adding the bot's own reaction.
 namespace bdiscord;
 
+pub const REACTION_NORMAL: u64 = 0u64;
+pub const REACTION_BURST: u64 = 1u64;
+
 @derive(std.Eq, std.Show)
 pub struct Reaction {
     pub emoji: str,
@@ -77,4 +80,24 @@ pub fn Rest.reaction_users(mut api: Rest, target: ReactionTarget, after: str, li
         "/channels/${target.channel}/messages/${target.message}/reactions/${percent_encode(target.emoji)}?limit=${limit}"
     }
     api.request("GET", path, "")
+}
+
+/// Typed reaction-user page with Discord's `type` filter (`REACTION_NORMAL` or `REACTION_BURST`).
+pub fn Rest.reaction_users_page_type(mut api: Rest, target: ReactionTarget, after: str, limit: u64, kind: u64) -> Result<CursorPage<User>, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(target.channel) || !valid_id(target.message) || target.emoji.len() == 0u64 || limit == 0u64 || limit > 100u64 || (after.len() > 0u64 && !valid_id(after)) {
+        return .Err(ApiError { kind: "validation" })
+    }
+    if kind != REACTION_NORMAL && kind != REACTION_BURST { return .Err(ApiError { kind: "validation" }) }
+    let path = std.text.with_capacity(220u64)
+    path.push("/channels/${target.channel}/messages/${target.message}/reactions/${percent_encode(target.emoji)}?limit=${limit}&type=${kind}")
+    if after.len() > 0u64 { path.push("&after=${after}") }
+    let r = match api.checked("GET", path, "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let page = match parse_cursor_page<User>(r.body, limit, "", page_parse_user, page_user_id) {
+        .Ok(p) => p,
+        .Err(e) => return .Err(e),
+    }
+    finish_after_page<User>(page, after, page_user_id)
 }

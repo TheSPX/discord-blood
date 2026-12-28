@@ -1158,6 +1158,9 @@ pub struct MessageBuilder {
     pub files: Vec<FileUpload> = [],
     pub kept_attachments: Vec<KeptAttachment> = [],
     pub embed_chars: u64 = 0u64,
+    pub nonce: str = "",
+    pub tts: bool = false,
+    pub enforce_nonce: bool = false,
     pub invalid: bool = false,
     pub reason: str = "",
 }
@@ -1173,6 +1176,20 @@ pub fn MessageBuilder.content(mut m: MessageBuilder, text: str) {
     }
     m.content = text.clone()
 }
+
+pub fn MessageBuilder.nonce(mut m: MessageBuilder, value: str) {
+    if m.invalid { return }
+    if std.text.char_count(value) > 25u64 {
+        m.invalid = true
+        m.reason = "message nonce exceeds 25 characters"
+        return
+    }
+    m.nonce = value.clone()
+}
+
+pub fn MessageBuilder.tts(mut m: MessageBuilder, on: bool) { m.tts = on }
+
+pub fn MessageBuilder.enforce_nonce(mut m: MessageBuilder, on: bool) { m.enforce_nonce = on }
 
 pub fn MessageBuilder.embed(mut m: MessageBuilder, e: EmbedBuilder) {
     if m.invalid { return }
@@ -1477,8 +1494,11 @@ pub fn MessageBuilder.build(m: MessageBuilder) -> Result<str, str> {
         let flags: u64 = COMPONENTS_V2_FLAG
         if m.ephemeral { flags = flags | EPHEMERAL_FLAG }
         if m.suppress_notifications { flags = flags | 4096u64 }
-        let out: str = std.text.with_capacity(m.panel.len() + mentions.len() + 96u64)
+        let out: str = std.text.with_capacity(m.panel.len() + mentions.len() + 160u64)
         out.push("{\"flags\":${flags},\"allowed_mentions\":${mentions},\"components\":${m.panel}")
+        if m.tts { out.push(",\"tts\":true") }
+        if m.nonce.len() > 0u64 { out.push(",\"nonce\":${json_string(m.nonce)}") }
+        if m.enforce_nonce { out.push(",\"enforce_nonce\":true") }
         if m.files.len() > 0u64 || m.kept_attachments.len() > 0u64 { out.push(",\"attachments\":${attachments_metadata(m.kept_attachments, m.files)}") }
         out.push("}")
         return .Ok(out)
@@ -1489,9 +1509,12 @@ pub fn MessageBuilder.build(m: MessageBuilder) -> Result<str, str> {
     let flags: u64 = 0u64
     if m.ephemeral { flags = flags | EPHEMERAL_FLAG }
     if m.suppress_notifications { flags = flags | 4096u64 }
-    let out: str = std.text.with_capacity(m.content.len() + mentions.len() + 256u64)
+    let out: str = std.text.with_capacity(m.content.len() + mentions.len() + 320u64)
     out.push("{\"allowed_mentions\":${mentions}")
     if flags != 0u64 { out.push(",\"flags\":${flags}") }
+    if m.tts { out.push(",\"tts\":true") }
+    if m.nonce.len() > 0u64 { out.push(",\"nonce\":${json_string(m.nonce)}") }
+    if m.enforce_nonce { out.push(",\"enforce_nonce\":true") }
     if m.content.len() > 0u64 { out.push(",\"content\":${json_string(m.content)}") }
     if m.embeds.len() > 0u64 {
         out.push(",\"embeds\":[")

@@ -448,3 +448,84 @@ pub fn Rest.checked_json_reason(mut api: Rest, method: str, path: str, body: str
     let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse", status: r.status }) }
     .Ok(v)
 }
+
+/// Typed multipart helper: performs a multipart request and returns a structured [[ApiError]]
+/// for non-2xx replies. The raw response body is never retained.
+pub fn Rest.checked_multipart(mut api: Rest, method: str, path: str, body: str, multipart: Vec<u8>) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    let r = match api.request_multipart(method, path, body, multipart) {
+        .Ok(r) => r,
+        .Err(stage) => return .Err(ApiError { kind: stage }),
+    }
+    if r.status >= 200u16 && r.status < 300u16 { return .Ok(r) }
+    .Err(api_error_from_reply(r))
+}
+
+/// Like [[Rest.checked_multipart]], with an optional audit-log reason.
+pub fn Rest.checked_multipart_reason(mut api: Rest, method: str, path: str, body: str, multipart: Vec<u8>, reason: Option<str>) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    let r = match api.request_multipart_reason(method, path, body, multipart, reason) {
+        .Ok(r) => r,
+        .Err(stage) => return .Err(ApiError { kind: stage }),
+    }
+    if r.status >= 200u16 && r.status < 300u16 { return .Ok(r) }
+    .Err(api_error_from_reply(r))
+}
+
+/// Shared-rate-limit variant of [[Rest.checked]].
+pub fn Rest.checked_shared(mut api: Rest, method: str, path: str, body: str) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock, RateLimits } {
+    let r = match api.request_shared(method, path, body) {
+        .Ok(r) => r,
+        .Err(stage) => return .Err(ApiError { kind: stage }),
+    }
+    if r.status >= 200u16 && r.status < 300u16 { return .Ok(r) }
+    .Err(api_error_from_reply(r))
+}
+
+/// Shared-rate-limit variant of [[Rest.checked_reason]].
+pub fn Rest.checked_reason_shared(mut api: Rest, method: str, path: str, body: str, reason: Option<str>) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock, RateLimits } {
+    let r = match api.request_reason_shared(method, path, body, reason) {
+        .Ok(r) => r,
+        .Err(stage) => return .Err(ApiError { kind: stage }),
+    }
+    if r.status >= 200u16 && r.status < 300u16 { return .Ok(r) }
+    .Err(api_error_from_reply(r))
+}
+
+/// Shared-rate-limit variant of [[Rest.checked_multipart]].
+pub fn Rest.checked_multipart_shared(mut api: Rest, method: str, path: str, body: str, multipart: Vec<u8>) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock, RateLimits } {
+    let r = match api.request_multipart_shared(method, path, body, multipart) {
+        .Ok(r) => r,
+        .Err(stage) => return .Err(ApiError { kind: stage }),
+    }
+    if r.status >= 200u16 && r.status < 300u16 { return .Ok(r) }
+    .Err(api_error_from_reply(r))
+}
+
+/// Shared-rate-limit variant of [[Rest.checked_multipart_reason]].
+pub fn Rest.checked_multipart_reason_shared(mut api: Rest, method: str, path: str, body: str, multipart: Vec<u8>, reason: Option<str>) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock, RateLimits } {
+    let r = match api.request_multipart_reason_shared(method, path, body, multipart, reason) {
+        .Ok(r) => r,
+        .Err(stage) => return .Err(ApiError { kind: stage }),
+    }
+    if r.status >= 200u16 && r.status < 300u16 { return .Ok(r) }
+    .Err(api_error_from_reply(r))
+}
+
+/// Shared-rate-limit variant of [[Rest.checked_json]].
+pub fn Rest.checked_json_shared(mut api: Rest, method: str, path: str, body: str) -> Result<std.json.Value, ApiError> needs { http.Client, std.sys.Clock, RateLimits } {
+    let r = match api.checked_shared(method, path, body) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse", status: r.status }) }
+    .Ok(v)
+}
+
+/// Shared-rate-limit variant of [[Rest.checked_json_reason]].
+pub fn Rest.checked_json_reason_shared(mut api: Rest, method: str, path: str, body: str, reason: Option<str>) -> Result<std.json.Value, ApiError> needs { http.Client, std.sys.Clock, RateLimits } {
+    let r = match api.checked_reason_shared(method, path, body, reason) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse", status: r.status }) }
+    .Ok(v)
+}

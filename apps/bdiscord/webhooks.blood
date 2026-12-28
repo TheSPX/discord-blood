@@ -29,6 +29,7 @@ pub struct WebhookInfo {
     pub token: str = "",
     pub source_guild_id: str = "",
     pub source_channel_id: str = "",
+    pub url: str = "",
     pub user: Option<User> = .None,
 }
 
@@ -63,6 +64,7 @@ pub fn WebhookInfo.parse(d: std.json.Value) -> Option<WebhookInfo> {
         token:json_str(d,"token"),
         source_guild_id:source_guild,
         source_channel_id:source_channel,
+        url:json_str(d,"url"),
         user:user,
     })
 }
@@ -78,8 +80,23 @@ pub struct WebhookOptions {
     pub with_components: bool = false,
 }
 
+@derive(std.Eq, std.Show)
+pub struct WebhookMessageOptions {
+    pub thread_id: str = "",
+    pub with_components: bool = false,
+}
+
+pub fn WebhookMessageOptions.new() -> WebhookMessageOptions { WebhookMessageOptions {} }
+
 pub fn Webhook.new(id: str, token: str) -> Webhook {
     Webhook { id: id.clone(), token: token.clone() }
+}
+
+priv struct WebhookRequestParts {
+    pub path: str = "",
+    pub body: str = "",
+    pub multipart: Vec<u8> = [],
+    pub has_multipart: bool = false,
 }
 
 priv fn valid_webhook_token(token: str) -> bool {
@@ -113,7 +130,7 @@ priv fn webhook_message_ok(message: MessageBuilder) -> Result<(), str> {
     .Ok(())
 }
 
-pub fn Webhook.execute(w: Webhook, mut api: Rest, message: MessageBuilder, options: WebhookOptions) -> Result<RestReply, str> needs { http.Client, std.sys.Clock } {
+priv fn webhook_execute_parts(w: Webhook, message: MessageBuilder, options: WebhookOptions) -> Result<WebhookRequestParts, str> {
     if !valid_webhook(w) { return .Err("invalid webhook") }
     if webhook_message_ok(message) is .Err(reason) { return .Err(reason) }
     if options.thread_id.len() > 0u64 && !valid_id(options.thread_id) { return .Err("invalid thread id") }
@@ -155,20 +172,36 @@ pub fn Webhook.execute(w: Webhook, mut api: Rest, message: MessageBuilder, optio
             .Ok(v) => v,
             .Err(reason) => return .Err(reason),
         }
-        return api.request_multipart("POST", path, "", multipart)
+        return .Ok(WebhookRequestParts { path: path, body: "", multipart: multipart, has_multipart: true })
     }
-    api.request("POST", path, final_body)
+    .Ok(WebhookRequestParts { path: path, body: final_body })
 }
 
-pub fn Webhook.edit_message(w: Webhook, mut api: Rest, message_id: str, message: MessageBuilder) -> Result<RestReply, str> needs { http.Client, std.sys.Clock } {
+pub fn Webhook.execute(w: Webhook, mut api: Rest, message: MessageBuilder, options: WebhookOptions) -> Result<RestReply, str> needs { http.Client, std.sys.Clock } {
+    let parts = match webhook_execute_parts(w, message, options) {
+        .Ok(p) => p,
+        .Err(reason) => return .Err(reason),
+    }
+    if parts.has_multipart { return api.request_multipart("POST", parts.path, "", parts.multipart) }
+    api.request("POST", parts.path, parts.body)
+}
+
+priv fn webhook_edit_parts(w: Webhook, message_id: str, message: MessageBuilder, options: WebhookMessageOptions) -> Result<WebhookRequestParts, str> {
     if !valid_webhook(w) || !valid_id(message_id) { return .Err("invalid webhook message") }
+    if options.thread_id.len() > 0u64 && !valid_id(options.thread_id) { return .Err("invalid thread id") }
     if webhook_message_ok(message) is .Err(reason) { return .Err(reason) }
     let body = match message.build() {
         .Ok(b) => b,
         .Err(reason) => return .Err(reason),
     }
-    let path = if message.has_components() {
-        "/webhooks/${w.id}/${w.token}/messages/${message_id}?with_components=true"
+    let query = std.text.with_capacity(64u64)
+    if options.thread_id.len() > 0u64 { query.push("thread_id=${options.thread_id}") }
+    if options.with_components || message.has_components() {
+        if query.len() > 0u64 { query.push("&") }
+        query.push("with_components=true")
+    }
+    let path = if query.len() > 0u64 {
+        "/webhooks/${w.id}/${w.token}/messages/${message_id}?${query}"
     } else {
         "/webhooks/${w.id}/${w.token}/messages/${message_id}"
     }
@@ -177,9 +210,18 @@ pub fn Webhook.edit_message(w: Webhook, mut api: Rest, message_id: str, message:
             .Ok(v) => v,
             .Err(reason) => return .Err(reason),
         }
-        return api.request_multipart("PATCH", path, "", multipart)
+        return .Ok(WebhookRequestParts { path: path, body: "", multipart: multipart, has_multipart: true })
     }
-    api.request("PATCH", path, body)
+    .Ok(WebhookRequestParts { path: path, body: body })
+}
+
+pub fn Webhook.edit_message(w: Webhook, mut api: Rest, message_id: str, message: MessageBuilder) -> Result<RestReply, str> needs { http.Client, std.sys.Clock } {
+    let parts = match webhook_edit_parts(w, message_id, message, WebhookMessageOptions {}) {
+        .Ok(p) => p,
+        .Err(reason) => return .Err(reason),
+    }
+    if parts.has_multipart { return api.request_multipart("PATCH", parts.path, "", parts.multipart) }
+    api.request("PATCH", parts.path, parts.body)
 }
 
 pub fn Webhook.delete_message(w: Webhook, mut api: Rest, message_id: str) -> Result<RestReply, str> needs { http.Client, std.sys.Clock } {
@@ -190,6 +232,139 @@ pub fn Webhook.delete_message(w: Webhook, mut api: Rest, message_id: str) -> Res
 pub fn Webhook.get_message(w: Webhook, mut api: Rest, message_id: str) -> Result<RestReply, str> needs { http.Client, std.sys.Clock } {
     if !valid_webhook(w) || !valid_id(message_id) { return .Err("invalid webhook message") }
     api.request("GET", "/webhooks/${w.id}/${w.token}/messages/${message_id}", "")
+}
+
+priv fn webhook_parse_info_reply(r: RestReply) -> Result<WebhookInfo, ApiError> {
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    match WebhookInfo.parse(v) {
+        .Some(w) => .Ok(w),
+        .None => .Err(ApiError { kind: "parse" }),
+    }
+}
+
+priv fn webhook_parse_info_list(r: RestReply) -> Result<Vec<WebhookInfo>, ApiError> {
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    let .List { items } = v else { return .Err(ApiError { kind: "parse" }) }
+    let out: Vec<WebhookInfo> = []
+    for i in 0..items.len() {
+        let .Some(w) = WebhookInfo.parse(items.get(i).clone()) else { return .Err(ApiError { kind: "parse" }) }
+        out.push(w)
+    }
+    .Ok(out)
+}
+
+priv fn webhook_parse_message_reply(r: RestReply) -> Result<Message, ApiError> {
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    match Message.parse(v) {
+        .Some(m) => .Ok(m),
+        .None => .Err(ApiError { kind: "parse" }),
+    }
+}
+
+priv fn webhook_valid_avatar(value: str) -> bool {
+    if value.len() == 0u64 { return true }
+    value.starts_with("data:image/") && value.contains(";base64,")
+}
+
+/// Typed webhook execution. Returns `.Some(message)` when Discord returns a message body
+/// (`wait=true` or file upload) and `.None` for a 204 No Content response.
+pub fn Webhook.execute_message(w: Webhook, mut api: Rest, message: MessageBuilder, options: WebhookOptions) -> Result<Option<Message>, ApiError> needs { http.Client, std.sys.Clock } {
+    let parts = match webhook_execute_parts(w, message, options) {
+        .Ok(p) => p,
+        .Err(_) => return .Err(ApiError { kind: "validation" }),
+    }
+    let r = if parts.has_multipart {
+        match api.checked_multipart("POST", parts.path, "", parts.multipart) {
+            .Ok(r) => r,
+            .Err(e) => return .Err(e),
+        }
+    } else {
+        match api.checked("POST", parts.path, parts.body) {
+            .Ok(r) => r,
+            .Err(e) => return .Err(e),
+        }
+    }
+    if r.status == 204u16 || r.body.len() == 0u64 { return .Ok(.None) }
+    match webhook_parse_message_reply(r) {
+        .Ok(m) => .Ok(.Some(m)),
+        .Err(e) => .Err(e),
+    }
+}
+
+/// Typed webhook message edit with optional thread and component query parameters.
+pub fn Webhook.edit_message_typed(w: Webhook, mut api: Rest, message_id: str, message: MessageBuilder, options: WebhookMessageOptions) -> Result<Message, ApiError> needs { http.Client, std.sys.Clock } {
+    let parts = match webhook_edit_parts(w, message_id, message, options) {
+        .Ok(p) => p,
+        .Err(_) => return .Err(ApiError { kind: "validation" }),
+    }
+    let r = if parts.has_multipart {
+        match api.checked_multipart("PATCH", parts.path, "", parts.multipart) {
+            .Ok(r) => r,
+            .Err(e) => return .Err(e),
+        }
+    } else {
+        match api.checked("PATCH", parts.path, parts.body) {
+            .Ok(r) => r,
+            .Err(e) => return .Err(e),
+        }
+    }
+    webhook_parse_message_reply(r)
+}
+
+/// Typed webhook message lookup with optional `thread_id`.
+pub fn Webhook.get_message_typed(w: Webhook, mut api: Rest, message_id: str, thread_id: str) -> Result<Message, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_webhook(w) || !valid_id(message_id) { return .Err(ApiError { kind: "validation" }) }
+    if thread_id.len() > 0u64 && !valid_id(thread_id) { return .Err(ApiError { kind: "validation" }) }
+    let path = if thread_id.len() > 0u64 {
+        "/webhooks/${w.id}/${w.token}/messages/${message_id}?thread_id=${thread_id}"
+    } else {
+        "/webhooks/${w.id}/${w.token}/messages/${message_id}"
+    }
+    let r = match api.checked("GET", path, "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    webhook_parse_message_reply(r)
+}
+
+/// Typed webhook message deletion with optional `thread_id`.
+pub fn Webhook.delete_message_typed(w: Webhook, mut api: Rest, message_id: str, thread_id: str) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_webhook(w) || !valid_id(message_id) { return .Err(ApiError { kind: "validation" }) }
+    if thread_id.len() > 0u64 && !valid_id(thread_id) { return .Err(ApiError { kind: "validation" }) }
+    let path = if thread_id.len() > 0u64 {
+        "/webhooks/${w.id}/${w.token}/messages/${message_id}?thread_id=${thread_id}"
+    } else {
+        "/webhooks/${w.id}/${w.token}/messages/${message_id}"
+    }
+    api.checked("DELETE", path, "")
+}
+
+/// Execute a Slack-compatible webhook payload. `payload` must be valid JSON.
+pub fn Webhook.execute_slack(w: Webhook, mut api: Rest, payload: str, thread_id: str, wait: bool) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_webhook(w) || payload.len() == 0u64 || decode_json(payload) is .Err(_) { return .Err(ApiError { kind: "validation" }) }
+    if thread_id.len() > 0u64 && !valid_id(thread_id) { return .Err(ApiError { kind: "validation" }) }
+    let query = std.text.with_capacity(64u64)
+    if !wait { query.push("wait=false") }
+    if thread_id.len() > 0u64 {
+        if query.len() > 0u64 { query.push("&") }
+        query.push("thread_id=${thread_id}")
+    }
+    let path = if query.len() > 0u64 { "/webhooks/${w.id}/${w.token}/slack?${query}" } else { "/webhooks/${w.id}/${w.token}/slack" }
+    api.checked("POST", path, payload)
+}
+
+/// Execute a GitHub-compatible webhook payload. `payload` must be valid JSON.
+pub fn Webhook.execute_github(w: Webhook, mut api: Rest, payload: str, thread_id: str, wait: bool) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_webhook(w) || payload.len() == 0u64 || decode_json(payload) is .Err(_) { return .Err(ApiError { kind: "validation" }) }
+    if thread_id.len() > 0u64 && !valid_id(thread_id) { return .Err(ApiError { kind: "validation" }) }
+    let query = std.text.with_capacity(64u64)
+    if !wait { query.push("wait=false") }
+    if thread_id.len() > 0u64 {
+        if query.len() > 0u64 { query.push("&") }
+        query.push("thread_id=${thread_id}")
+    }
+    let path = if query.len() > 0u64 { "/webhooks/${w.id}/${w.token}/github?${query}" } else { "/webhooks/${w.id}/${w.token}/github" }
+    api.checked("POST", path, payload)
 }
 
 priv fn ascii_lower(c: u8) -> u8 {
@@ -214,14 +389,88 @@ priv fn valid_webhook_name(name: str) -> bool {
     true
 }
 
-pub fn Rest.create_webhook(mut api: Rest, channel: str, name: str, avatar: str) -> Result<RestReply, str> needs { http.Client, std.sys.Clock } {
+priv fn webhook_create_body(channel: str, name: str, avatar: str) -> Result<str, str> {
     if !valid_id(channel) || !valid_webhook_name(name) { return .Err("invalid webhook channel or name") }
-    let body = if avatar.len() > 0u64 {
-        "{\"name\":${json_string(name)},\"avatar\":${json_string(avatar)}}"
+    if avatar.len() > 0u64 {
+        .Ok("{\"name\":${json_string(name)},\"avatar\":${json_string(avatar)}}")
     } else {
-        "{\"name\":${json_string(name)}}"
+        .Ok("{\"name\":${json_string(name)}}")
+    }
+}
+
+pub fn Rest.create_webhook(mut api: Rest, channel: str, name: str, avatar: str) -> Result<RestReply, str> needs { http.Client, std.sys.Clock } {
+    let body = match webhook_create_body(channel, name, avatar) {
+        .Ok(b) => b,
+        .Err(reason) => return .Err(reason),
     }
     api.request("POST", "/channels/${channel}/webhooks", body)
+}
+
+/// Parameters for `POST /channels/{channel.id}/webhooks`.
+@derive(std.Eq, std.Show)
+pub struct WebhookCreate {
+    pub channel: str,
+    pub name: str,
+    pub avatar: str = "",
+    pub reason: str = "",
+}
+
+pub fn WebhookCreate.new(channel: str, name: str) -> WebhookCreate {
+    WebhookCreate { channel: channel.clone(), name: name.clone() }
+}
+
+/// Typed `POST /channels/{channel.id}/webhooks` with optional audit-log reason.
+pub fn Rest.create_webhook_info(mut api: Rest, spec: WebhookCreate) -> Result<WebhookInfo, ApiError> needs { http.Client, std.sys.Clock } {
+    if !webhook_valid_avatar(spec.avatar) { return .Err(ApiError { kind: "validation" }) }
+    let body = match webhook_create_body(spec.channel, spec.name, spec.avatar) {
+        .Ok(b) => b,
+        .Err(_) => return .Err(ApiError { kind: "validation" }),
+    }
+    let r = match api.checked_reason("POST", "/channels/${spec.channel}/webhooks", body, optional_reason(spec.reason)) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    webhook_parse_info_reply(r)
+}
+
+/// Typed `GET /channels/{channel.id}/webhooks`.
+pub fn Rest.channel_webhooks_info(mut api: Rest, channel: str) -> Result<Vec<WebhookInfo>, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(channel) { return .Err(ApiError { kind: "validation" }) }
+    let r = match api.checked("GET", "/channels/${channel}/webhooks", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    webhook_parse_info_list(r)
+}
+
+/// Typed `GET /guilds/{guild.id}/webhooks`.
+pub fn Rest.guild_webhooks_info(mut api: Rest, guild: str) -> Result<Vec<WebhookInfo>, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) { return .Err(ApiError { kind: "validation" }) }
+    let r = match api.checked("GET", "/guilds/${guild}/webhooks", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    webhook_parse_info_list(r)
+}
+
+/// Typed `GET /webhooks/{webhook.id}`.
+pub fn Rest.webhook_info(mut api: Rest, id: str) -> Result<WebhookInfo, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(id) { return .Err(ApiError { kind: "validation" }) }
+    let r = match api.checked("GET", "/webhooks/${id}", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    webhook_parse_info_reply(r)
+}
+
+/// Typed `GET /webhooks/{webhook.id}/{webhook.token}`. No Authorization header is sent.
+pub fn Rest.webhook_with_token(mut api: Rest, id: str, token: str) -> Result<WebhookInfo, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(id) || !valid_webhook_token(token) { return .Err(ApiError { kind: "validation" }) }
+    let r = match api.checked("GET", "/webhooks/${id}/${token}", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    webhook_parse_info_reply(r)
 }
 
 pub fn Rest.channel_webhooks(mut api: Rest, channel: str) -> Result<RestReply, str> needs { http.Client, std.sys.Clock } {
@@ -246,10 +495,10 @@ pub struct WebhookEdit {
     pub channel: str = "",
 }
 
-pub fn Rest.modify_webhook(mut api: Rest, id: str, spec: WebhookEdit) -> Result<RestReply, str> needs { http.Client, std.sys.Clock } {
-    if !valid_id(id) { return .Err("invalid webhook") }
+priv fn webhook_edit_body(spec: WebhookEdit, allow_channel: bool) -> Result<str, str> {
     if spec.name.len() > 0u64 && !valid_webhook_name(spec.name) { return .Err("invalid webhook name") }
     if spec.channel.len() > 0u64 && !valid_id(spec.channel) { return .Err("invalid webhook channel") }
+    if !allow_channel && spec.channel.len() > 0u64 { return .Err("invalid webhook channel") }
     let body = std.text.with_capacity(128u64)
     body.push("{")
     let first = true
@@ -259,17 +508,66 @@ pub fn Rest.modify_webhook(mut api: Rest, id: str, spec: WebhookEdit) -> Result<
         body.push("\"avatar\":${json_string(spec.avatar)}")
         first = false
     }
-    if spec.channel.len() > 0u64 {
+    if allow_channel && spec.channel.len() > 0u64 {
         if !first { body.push(",") }
         body.push("\"channel_id\":${json_string(spec.channel)}")
         first = false
     }
     if first { return .Err("empty webhook update") }
     body.push("}")
+    .Ok(body)
+}
+
+pub fn Rest.modify_webhook(mut api: Rest, id: str, spec: WebhookEdit) -> Result<RestReply, str> needs { http.Client, std.sys.Clock } {
+    if !valid_id(id) { return .Err("invalid webhook") }
+    let body = match webhook_edit_body(spec, true) {
+        .Ok(b) => b,
+        .Err(reason) => return .Err(reason),
+    }
     api.request("PATCH", "/webhooks/${id}", body)
+}
+
+/// Typed `PATCH /webhooks/{webhook.id}` with optional audit-log reason.
+pub fn Rest.modify_webhook_info(mut api: Rest, id: str, spec: WebhookEdit, reason: str) -> Result<WebhookInfo, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(id) || !webhook_valid_avatar(spec.avatar) { return .Err(ApiError { kind: "validation" }) }
+    let body = match webhook_edit_body(spec, true) {
+        .Ok(b) => b,
+        .Err(_) => return .Err(ApiError { kind: "validation" }),
+    }
+    let r = match api.checked_reason("PATCH", "/webhooks/${id}", body, optional_reason(reason)) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    webhook_parse_info_reply(r)
+}
+
+/// Typed `PATCH /webhooks/{webhook.id}/{webhook.token}`. `channel_id` is not accepted here.
+pub fn Rest.modify_webhook_with_token(mut api: Rest, id: str, token: str, spec: WebhookEdit) -> Result<WebhookInfo, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(id) || !valid_webhook_token(token) || !webhook_valid_avatar(spec.avatar) { return .Err(ApiError { kind: "validation" }) }
+    let body = match webhook_edit_body(spec, false) {
+        .Ok(b) => b,
+        .Err(_) => return .Err(ApiError { kind: "validation" }),
+    }
+    let r = match api.checked("PATCH", "/webhooks/${id}/${token}", body) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    webhook_parse_info_reply(r)
 }
 
 pub fn Rest.delete_webhook(mut api: Rest, id: str) -> Result<RestReply, str> needs { http.Client, std.sys.Clock } {
     if !valid_id(id) { return .Err("invalid webhook") }
     api.request("DELETE", "/webhooks/${id}", "")
+}
+
+/// Typed `DELETE /webhooks/{webhook.id}` with optional audit-log reason.
+pub fn Rest.delete_webhook_reason(mut api: Rest, id: str, reason: str) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(id) { return .Err(ApiError { kind: "validation" }) }
+    api.checked_reason("DELETE", "/webhooks/${id}", "", optional_reason(reason))
+}
+
+/// Typed `DELETE /webhooks/{webhook.id}/{webhook.token}`. No Authorization header is sent.
+pub fn Rest.delete_webhook_with_token(mut api: Rest, id: str, token: str) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(id) || !valid_webhook_token(token) { return .Err(ApiError { kind: "validation" }) }
+    api.checked("DELETE", "/webhooks/${id}/${token}", "")
 }
