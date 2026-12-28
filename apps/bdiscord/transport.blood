@@ -68,6 +68,8 @@ priv fn live_slot_index(id: u64, len: u64) -> Option<u64> {
 pub service GatewayTransport {
     fn connect(url: str, now: u64) -> Result<u64, GatewayTransportError>;
     fn send_text(id: u64, text: str, deadline: u64) -> Result<(), GatewayTransportError>;
+    /// Blocks until an event arrives or `deadline` (nanoseconds) is reached. A `Timeout` error
+    /// means the deadline elapsed; returning it immediately would spin the Gateway loop.
     fn next_event(id: u64, deadline: u64) -> Result<Option<GatewayEvent>, GatewayTransportError>;
     fn close(id: u64, code: u16, timeout: u64);
     fn abort(id: u64);

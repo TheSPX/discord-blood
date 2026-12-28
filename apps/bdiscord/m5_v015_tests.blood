@@ -80,7 +80,7 @@ priv service M5GatewayCtrl {
 /// Deterministic multi-connection Gateway transport. Connections receive HELLO first; the shard
 /// is learned from the IDENTIFY `shard` array or the RESUME `session_id` (`sess-<index>`). Each
 /// shard has its own script and position that survive reconnects.
-priv layer M5Gateway(move scripts: Vec<Vec<ScriptStep>>, move positions: Vec<u64>, step_ns: u64, hello_interval_ms: u64): GatewayTransport, M5GatewayCtrl needs { std.sim.ClockCtrl, std.sys.Clock } {
+priv layer M5Gateway(move scripts: Vec<Vec<ScriptStep>>, move positions: Vec<u64>, step_ns: u64, hello_interval_ms: u64): GatewayTransport, M5GatewayCtrl needs { std.sim.ClockCtrl, std.sys.Clock, std.tasks.Tasks } {
     let state: std.sync.Mutex<M5GatewayState> = m5_gateway_mutex(move scripts, move positions, step_ns, hello_interval_ms)
     defer m5_gateway_shutdown(move state)
 
@@ -119,7 +119,7 @@ priv layer M5Gateway(move scripts: Vec<Vec<ScriptStep>>, move positions: Vec<u64
         let _ = deadline
         let step_ns = std.sync.Mutex.with<M5GatewayState, u64>(state, |mut s: M5GatewayState| -> u64 { s.step_ns })
         if step_ns > 0u64 { std.sim.ClockCtrl.advance(step_ns) }
-        std.sync.Mutex.with<M5GatewayState, Result<Option<GatewayEvent>, GatewayTransportError>>(state, |mut s: M5GatewayState| -> Result<Option<GatewayEvent>, GatewayTransportError> {
+        let result = std.sync.Mutex.with<M5GatewayState, Result<Option<GatewayEvent>, GatewayTransportError>>(state, |mut s: M5GatewayState| -> Result<Option<GatewayEvent>, GatewayTransportError> {
             let idx = m5_conn_index(s, id)
             let .Some(i) = idx else { return .Err(GatewayTransportError { detail: "unknown connection", kind: GatewayTransportErrorKind.Closed }) }
             if !s.conns[i].open { return .Err(GatewayTransportError { detail: "closed", kind: GatewayTransportErrorKind.Closed }) }
@@ -151,6 +151,18 @@ priv layer M5Gateway(move scripts: Vec<Vec<ScriptStep>>, move positions: Vec<u64
                 ScriptStep.None => .Ok(Option.None),
             }
         })
+        match result {
+            .Err(e) => {
+                // A real transport blocks until `deadline` before reporting a read timeout. This
+                // harness advances the shared simulated clock in small steps instead, so yield a
+                // real scheduler slice on timeout to keep shards from starving each other.
+                if e.kind is .Timeout && step_ns > 0u64 {
+                    let _ = try { std.tasks.sleep(std.time.millis(1))?; true } catch { std.tasks.Cancelled { .. } => false }
+                }
+                .Err(e)
+            },
+            .Ok(v) => .Ok(v),
+        }
     }
 
     fn close(id: u64, code: u16, timeout: u64) {
