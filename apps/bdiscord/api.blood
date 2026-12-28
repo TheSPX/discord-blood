@@ -69,7 +69,10 @@ pub fn Rest.request_multipart_reason_shared(mut api: Rest, method: str, path: st
 }
 
 priv fn Rest.perform_shared(mut api: Rest,method: str,path: str,body: str,multipart: Vec<u8>,reason: Option<str>) -> Result<RestReply,str> needs { http.Client,std.sys.Clock,RateLimits } {
-    if api.token.len() == 0 && !webhook_token_path(path) { return .Err("missing bot token") }
+    if api.token.len() == 0 && !webhook_token_path(path) {
+        if api.bearer { return .Err("missing bearer token") }
+        return .Err("missing bot token")
+    }
     let local_now = std.sys.Clock.now() / 1_000_000
     let local_wait = api.limits.wait_ms(method,path,local_now)
     if local_wait > MAX_RATE_WAIT_MS {
@@ -111,7 +114,10 @@ priv fn Rest.perform_shared(mut api: Rest,method: str,path: str,body: str,multip
 }
 
 priv fn Rest.perform(mut api: Rest,method: str,path: str,body: str,multipart: Vec<u8>,reason: Option<str>) -> Result<RestReply,str> needs { http.Client,std.sys.Clock } {
-    if api.token.len() == 0 && !webhook_token_path(path) { return .Err("missing bot token") }
+    if api.token.len() == 0 && !webhook_token_path(path) {
+        if api.bearer { return .Err("missing bearer token") }
+        return .Err("missing bot token")
+    }
     let wait = api.limits.wait_ms(method,path,std.sys.Clock.now() / 1_000_000)
     if wait > MAX_RATE_WAIT_MS { return .Ok(RestReply {status:429,retry_after_ms:wait,global:api.limits.global_waiting(std.sys.Clock.now() / 1_000_000)}) }
     if wait > 0 { std.time.sleep(std.time.millis(wait.to_i64())) }

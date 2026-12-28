@@ -29,6 +29,19 @@ pub const COMMAND_PERMISSION_ROLE: u64 = 1u64;
 pub const COMMAND_PERMISSION_USER: u64 = 2u64;
 pub const COMMAND_PERMISSION_CHANNEL: u64 = 3u64;
 
+/// Official per-type application command limits. Discord documents these per type; there is no
+/// documented aggregate limit across command types. Guild commands have the same limits except
+/// that PRIMARY_ENTRY_POINT commands are global-only.
+pub const COMMAND_LIMIT_CHAT_INPUT: u64 = 100u64;
+pub const COMMAND_LIMIT_USER: u64 = 15u64;
+pub const COMMAND_LIMIT_MESSAGE: u64 = 15u64;
+pub const COMMAND_LIMIT_PRIMARY_ENTRY_POINT: u64 = 1u64;
+
+/// OAuth2 scopes documented for application command management. The SDK does not verify token
+/// scopes locally; request these scopes when creating a Bearer token.
+pub const OAUTH_SCOPE_APPLICATIONS_COMMANDS_UPDATE: str = "applications.commands.update";
+pub const OAUTH_SCOPE_APPLICATIONS_COMMANDS_PERMISSIONS_UPDATE: str = "applications.commands.permissions.update";
+
 @derive(std.Eq, std.Show)
 pub struct ApplicationCommandChoice {
     pub name: str,
@@ -57,6 +70,29 @@ pub struct ApplicationCommandOption {
 
 pub fn ApplicationCommandOption.new(kind: u64, name: str, description: str) -> ApplicationCommandOption {
     ApplicationCommandOption { kind: kind, name: name.clone(), description: description.clone() }
+}
+
+/// Mark a typed option required or optional.
+pub fn ApplicationCommandOption.required(mut o: ApplicationCommandOption, on: bool) { o.required = on }
+
+/// Enable or disable autocomplete on a typed option.
+pub fn ApplicationCommandOption.autocomplete(mut o: ApplicationCommandOption, on: bool) { o.autocomplete = on }
+
+/// Add a choice to a typed option. Integer/number choices are validated when built.
+pub fn ApplicationCommandOption.choice(mut o: ApplicationCommandOption, name: str, value: str) {
+    o.choices.push(ApplicationCommandChoice { name: name.clone(), value: value.clone() })
+}
+
+pub fn ApplicationCommandOption.localize_name(mut o: ApplicationCommandOption, locale: str, text: str) {
+    o.name_localizations.push((locale.clone(), text.clone()))
+}
+
+pub fn ApplicationCommandOption.localize_description(mut o: ApplicationCommandOption, locale: str, text: str) {
+    o.description_localizations.push((locale.clone(), text.clone()))
+}
+
+pub fn ApplicationCommandChoice.new(name: str, value: str) -> ApplicationCommandChoice {
+    ApplicationCommandChoice { name: name.clone(), value: value.clone() }
 }
 
 @derive(std.Eq, std.Show)
@@ -101,6 +137,61 @@ pub struct ApplicationCommandSpec {
 
 pub fn ApplicationCommandSpec.new(kind: u64, name: str, description: str) -> ApplicationCommandSpec {
     ApplicationCommandSpec { kind: kind, name: name.clone(), description: description.clone() }
+}
+
+/// Append a typed option to a command spec.
+pub fn ApplicationCommandSpec.option(mut s: ApplicationCommandSpec, opt: ApplicationCommandOption) {
+    s.options.push(opt.clone())
+}
+
+/// Set `default_member_permissions` from a permission bitfield; 0 clears it.
+pub fn ApplicationCommandSpec.permission(mut s: ApplicationCommandSpec, bit: u64) {
+    s.default_member_permissions = if bit == 0u64 { "" } else { "${bit}" }
+}
+
+pub fn ApplicationCommandSpec.localize_name(mut s: ApplicationCommandSpec, locale: str, text: str) {
+    s.name_localizations.push((locale.clone(), text.clone()))
+}
+
+pub fn ApplicationCommandSpec.localize_description(mut s: ApplicationCommandSpec, locale: str, text: str) {
+    s.description_localizations.push((locale.clone(), text.clone()))
+}
+
+/// Build an edit payload containing every field of this spec.
+pub fn ApplicationCommandSpec.edit(s: ApplicationCommandSpec) -> ApplicationCommandEdit {
+    ApplicationCommandEdit {
+        name: .Some(s.name.clone()),
+        description: .Some(s.description.clone()),
+        options: .Some(s.options.clone()),
+        default_member_permissions: .Some(s.default_member_permissions.clone()),
+        dm_permission: s.dm_permission,
+        default_permission: s.default_permission,
+        nsfw: .Some(s.nsfw),
+        integration_types: .Some(s.integration_types.clone()),
+        contexts: .Some(s.contexts.clone()),
+        handler: s.handler,
+        name_localizations: .Some(s.name_localizations.clone()),
+        description_localizations: .Some(s.description_localizations.clone()),
+    }
+}
+
+/// Convert a parsed remote command back into a deployable spec.
+pub fn ApplicationCommand.to_spec(c: ApplicationCommand) -> ApplicationCommandSpec {
+    ApplicationCommandSpec {
+        kind: c.kind,
+        name: c.name.clone(),
+        description: c.description.clone(),
+        options: c.options.clone(),
+        default_member_permissions: c.default_member_permissions.clone(),
+        dm_permission: c.dm_permission,
+        default_permission: c.default_permission,
+        nsfw: c.nsfw,
+        integration_types: c.integration_types.clone(),
+        contexts: c.contexts.clone(),
+        handler: c.handler,
+        name_localizations: c.name_localizations.clone(),
+        description_localizations: c.description_localizations.clone(),
+    }
 }
 
 pub fn ApplicationCommandSpec.from_slash(builder: SlashBuilder) -> Result<ApplicationCommandSpec, str> {
@@ -191,6 +282,8 @@ pub struct CommandDeploymentItem {
     pub kind: str = "",
     pub remote_id: str = "",
     pub action: str = "",
+    /// Operation state: planned, confirmed, failed, ambiguous, unattempted, unchanged or preserved.
+    pub status: str = "",
 }
 
 @derive(std.Eq, std.Show)
@@ -205,12 +298,34 @@ pub struct CommandDeploymentReport {
     pub deleted: Vec<CommandDeploymentItem> = [],
     pub preserved: Vec<CommandDeploymentItem> = [],
     pub replaced: Vec<CommandDeploymentItem> = [],
+    /// Confirmed writes (HTTP success with a valid response where one is required).
     pub written: u64 = 0u64,
+    /// Planned counts from the read-only plan. After deployment these remain the planned counts;
+    /// use `confirmed`, `failed`, `ambiguous` and `unattempted` for execution state.
     pub created_count: u64 = 0u64,
     pub updated_count: u64 = 0u64,
     pub unchanged_count: u64 = 0u64,
     pub deleted_count: u64 = 0u64,
     pub concurrent_upserts: u64 = 0u64,
+    /// Number of write operations in the plan (commands for bulk replace).
+    pub planned_operations: u64 = 0u64,
+    /// Operations for which an HTTP request was issued.
+    pub attempted: u64 = 0u64,
+    /// Operations confirmed by a valid success response.
+    pub confirmed: u64 = 0u64,
+    /// Operations that definitely failed (HTTP error or local validation before the request).
+    pub failed: u64 = 0u64,
+    /// Operations whose outcome is unknown (transport error or malformed success response).
+    pub ambiguous: u64 = 0u64,
+    /// Planned operations that were not attempted because an earlier operation stopped the run.
+    pub unattempted: u64 = 0u64,
+    /// Safe, credential-free summary of the first error, or empty when none occurred.
+    pub error: str = "",
+}
+
+/// Whether a deployment report completed without failed or ambiguous operations.
+pub fn CommandDeploymentReport.ok(r: CommandDeploymentReport) -> bool {
+    r.error.len() == 0u64 && r.failed == 0u64 && r.ambiguous == 0u64
 }
 
 priv struct CommandDeploymentWrite {
@@ -224,6 +339,7 @@ priv struct CommandDeploymentWrite {
 priv struct CommandDeploymentPlan {
     pub report: CommandDeploymentReport = CommandDeploymentReport {},
     pub writes: Vec<CommandDeploymentWrite> = [],
+    pub local_specs: Vec<ApplicationCommandSpec> = [],
     pub local_payloads: Vec<str> = [],
 }
 
@@ -1013,8 +1129,41 @@ pub fn Rest.delete_guild_command(mut api: Rest, app: str, guild: str, command: s
     api.checked("DELETE", "/applications/${app}/guilds/${guild}/commands/${command}", "")
 }
 
-priv fn command_bulk_body(specs: Vec<ApplicationCommandSpec>) -> Result<str, ApiError> {
-    if specs.len() == 0u64 || specs.len() > 100u64 { return .Err(ApiError { kind: "validation" }) }
+/// Validate a typed command list against Discord's documented per-type limits and uniqueness
+/// rules. `guild_scope` rejects PRIMARY_ENTRY_POINT commands, which are global-only.
+priv fn command_specs_valid(specs: Vec<ApplicationCommandSpec>, guild_scope: bool) -> bool {
+    let chat: u64 = 0u64
+    let user: u64 = 0u64
+    let message: u64 = 0u64
+    let entry: u64 = 0u64
+    for i in 0..specs.len() {
+        let spec = specs[i]
+        if ApplicationCommandSpec.build(spec).is_err() { return false }
+        if spec.kind == COMMAND_TYPE_CHAT_INPUT {
+            chat += 1u64
+            if chat > COMMAND_LIMIT_CHAT_INPUT { return false }
+        } else if spec.kind == COMMAND_TYPE_USER {
+            user += 1u64
+            if user > COMMAND_LIMIT_USER { return false }
+        } else if spec.kind == COMMAND_TYPE_MESSAGE {
+            message += 1u64
+            if message > COMMAND_LIMIT_MESSAGE { return false }
+        } else if spec.kind == COMMAND_TYPE_PRIMARY_ENTRY_POINT {
+            if guild_scope { return false }
+            entry += 1u64
+            if entry > COMMAND_LIMIT_PRIMARY_ENTRY_POINT { return false }
+        } else {
+            return false
+        }
+        for j in 0..i {
+            if specs[j].kind == spec.kind && specs[j].name == spec.name { return false }
+        }
+    }
+    true
+}
+
+priv fn command_bulk_body(specs: Vec<ApplicationCommandSpec>, guild_scope: bool) -> Result<str, ApiError> {
+    if specs.len() == 0u64 || !command_specs_valid(specs, guild_scope) { return .Err(ApiError { kind: "validation" }) }
     let out = std.text.with_capacity(specs.len() * 256u64 + 16u64)
     out.push("[")
     for i in 0..specs.len() {
@@ -1027,17 +1176,20 @@ priv fn command_bulk_body(specs: Vec<ApplicationCommandSpec>) -> Result<str, Api
 }
 
 /// PUT bulk overwrite global commands. `confirm` must be true; this replaces all command types.
+/// Discord documents per-type limits (100 chat input, 15 user, 15 message, 1 entry point) and
+/// does not document an aggregate 100-command limit.
 pub fn Rest.bulk_overwrite_global_commands(mut api: Rest, app: str, specs: Vec<ApplicationCommandSpec>, confirm: bool) -> Result<Vec<ApplicationCommand>, ApiError> needs { http.Client, std.sys.Clock } {
     if !valid_id(app) || !confirm { return .Err(ApiError { kind: "validation" }) }
-    let body = match command_bulk_body(specs) { .Ok(v) => v, .Err(e) => return .Err(e) }
+    let body = match command_bulk_body(specs, false) { .Ok(v) => v, .Err(e) => return .Err(e) }
     let r = match api.checked("PUT", "/applications/${app}/commands", body) { .Ok(r) => r, .Err(e) => return .Err(e) }
     command_parse_list_reply(r)
 }
 
 /// PUT bulk overwrite guild commands. `confirm` must be true; this replaces all command types.
+/// Guild commands use the same per-type limits except PRIMARY_ENTRY_POINT is not allowed.
 pub fn Rest.bulk_overwrite_guild_commands(mut api: Rest, app: str, guild: str, specs: Vec<ApplicationCommandSpec>, confirm: bool) -> Result<Vec<ApplicationCommand>, ApiError> needs { http.Client, std.sys.Clock } {
     if !valid_id(app) || !valid_id(guild) || !confirm { return .Err(ApiError { kind: "validation" }) }
-    let body = match command_bulk_body(specs) { .Ok(v) => v, .Err(e) => return .Err(e) }
+    let body = match command_bulk_body(specs, true) { .Ok(v) => v, .Err(e) => return .Err(e) }
     let r = match api.checked("PUT", "/applications/${app}/guilds/${guild}/commands", body) { .Ok(r) => r, .Err(e) => return .Err(e) }
     command_parse_list_reply(r)
 }
@@ -1090,21 +1242,71 @@ priv fn command_deployment_kind(kind: u64) -> str {
     "entry_point"
 }
 
-priv fn command_deployment_item(spec: ApplicationCommandSpec, remote_id: str, action: str) -> CommandDeploymentItem {
-    CommandDeploymentItem { name: spec.name.clone(), kind: command_deployment_kind(spec.kind), remote_id: remote_id.clone(), action: action.clone() }
+priv fn command_deployment_item(spec: ApplicationCommandSpec, remote_id: str, action: str, status: str) -> CommandDeploymentItem {
+    CommandDeploymentItem { name: spec.name.clone(), kind: command_deployment_kind(spec.kind), remote_id: remote_id.clone(), action: action.clone(), status: status.clone() }
 }
 
-priv fn command_deployment_plan(bot: Client, mut api: Rest, app: str, guild: str, config: CommandDeploymentConfig) -> Result<CommandDeploymentPlan, ApiError> needs { http.Client, std.sys.Clock } {
+priv fn command_deployment_error_text(e: ApiError) -> str {
+    if e.kind == "http" { return "http ${e.status}" }
+    e.kind.clone()
+}
+
+priv fn command_deployment_mark(mut report: CommandDeploymentReport, w: CommandDeploymentWrite, status: str, remote_id: str) {
+    if w.action == "create" {
+        for j in 0..report.created.len() {
+            if report.created[j].name == w.name && report.created[j].kind == w.kind {
+                report.created[j].status = status.clone()
+                if remote_id.len() > 0u64 { report.created[j].remote_id = remote_id.clone() }
+            }
+        }
+    } else if w.action == "update" {
+        for j in 0..report.updated.len() {
+            if report.updated[j].name == w.name && report.updated[j].kind == w.kind {
+                report.updated[j].status = status.clone()
+                if remote_id.len() > 0u64 { report.updated[j].remote_id = remote_id.clone() }
+            }
+        }
+    } else if w.action == "delete" {
+        for j in 0..report.deleted.len() {
+            if report.deleted[j].name == w.name && report.deleted[j].kind == w.kind {
+                report.deleted[j].status = status.clone()
+                if remote_id.len() > 0u64 { report.deleted[j].remote_id = remote_id.clone() }
+            }
+        }
+    }
+}
+
+priv fn command_deployment_mark_remaining(mut report: CommandDeploymentReport) {
+    for j in 0..report.created.len() {
+        if report.created[j].status == "planned" { report.created[j].status = "unattempted" }
+    }
+    for j in 0..report.updated.len() {
+        if report.updated[j].status == "planned" { report.updated[j].status = "unattempted" }
+    }
+    for j in 0..report.deleted.len() {
+        if report.deleted[j].status == "planned" { report.deleted[j].status = "unattempted" }
+    }
+}
+
+priv fn command_deployment_bulk_items(specs: Vec<ApplicationCommandSpec>, status: str) -> Vec<CommandDeploymentItem> {
+    let out: Vec<CommandDeploymentItem> = []
+    for i in 0..specs.len() {
+        out.push(command_deployment_item(specs[i], "", "replace", status))
+    }
+    out
+}
+
+priv fn command_deployment_plan_from_specs(specs: Vec<ApplicationCommandSpec>, mut api: Rest, app: str, guild: str, config: CommandDeploymentConfig) -> Result<CommandDeploymentPlan, ApiError> needs { http.Client, std.sys.Clock } {
     if !valid_id(app) || (guild.len() > 0u64 && !valid_id(guild)) { return .Err(ApiError { kind: "validation" }) }
     if config.prune && config.prune_names.len() == 0u64 { return .Err(ApiError { kind: "validation" }) }
     if config.bulk_replace && !(config.mode is .Replace) { return .Err(ApiError { kind: "validation" }) }
-    let local_body = match bot.commands() { .Ok(v) => v, .Err(_) => return .Err(ApiError { kind: "validation" }) }
-    let .Ok(local_v) = decode_json(local_body) else { return .Err(ApiError { kind: "parse" }) }
-    let .List { items: local_items } = local_v else { return .Err(ApiError { kind: "parse" }) }
+    if config.bulk_replace && (config.prune || config.prune_names.len() > 0u64) { return .Err(ApiError { kind: "validation" }) }
+    if !command_specs_valid(specs, guild.len() > 0u64) { return .Err(ApiError { kind: "validation" }) }
+    if config.bulk_replace && specs.len() == 0u64 { return .Err(ApiError { kind: "validation" }) }
     let local_specs: Vec<ApplicationCommandSpec> = []
     let local_payloads: Vec<str> = []
-    for i in 0..local_items.len() {
-        let .Some(spec) = ApplicationCommandSpec.parse(local_items.get(i).clone()) else { return .Err(ApiError { kind: "parse" }) }
+    for i in 0..specs.len() {
+        let spec = specs[i].clone()
         let built = match ApplicationCommandSpec.build(spec) { .Ok(v) => v, .Err(_) => return .Err(ApiError { kind: "validation" }) }
         local_specs.push(spec)
         local_payloads.push(built)
@@ -1119,7 +1321,7 @@ priv fn command_deployment_plan(bot: Client, mut api: Rest, app: str, guild: str
         let .Some(cmd) = ApplicationCommand.parse(remote_items.get(i).clone()) else { return .Err(ApiError { kind: "parse" }) }
         remote_commands.push(cmd)
     }
-    let plan = CommandDeploymentPlan { local_payloads: local_payloads.clone() }
+    let plan = CommandDeploymentPlan { local_specs: local_specs.clone(), local_payloads: local_payloads.clone() }
     plan.report.planned = true
     plan.report.bulk_replace = config.bulk_replace
     for i in 0..local_specs.len() {
@@ -1139,14 +1341,14 @@ priv fn command_deployment_plan(bot: Client, mut api: Rest, app: str, guild: str
         }
         if found {
             if same {
-                plan.report.unchanged.push(command_deployment_item(spec, remote_id, "unchanged"))
+                plan.report.unchanged.push(command_deployment_item(spec, remote_id, "unchanged", "unchanged"))
                 continue
             }
             if config.mode is .CreateOnly {
                 plan.report.collisions.push(CommandCollision { name: spec.name.clone(), kind: command_deployment_kind(spec.kind), reason: "schema_diff", remote_id: remote_id.clone() })
                 continue
             }
-            plan.report.updated.push(command_deployment_item(spec, remote_id, "update"))
+            plan.report.updated.push(command_deployment_item(spec, remote_id, "update", "planned"))
             if !(config.mode is .Plan) {
                 plan.writes.push(CommandDeploymentWrite { action: "update", name: spec.name.clone(), kind: command_deployment_kind(spec.kind), remote_id: remote_id.clone(), payload: built.clone() })
             }
@@ -1170,7 +1372,7 @@ priv fn command_deployment_plan(bot: Client, mut api: Rest, app: str, guild: str
             plan.report.collisions.push(CommandCollision { name: spec.name.clone(), kind: command_deployment_kind(spec.kind), reason: "missing_remote", remote_id: "" })
             continue
         }
-        plan.report.created.push(command_deployment_item(spec, "", "create"))
+        plan.report.created.push(command_deployment_item(spec, "", "create", "planned"))
         if !(config.mode is .Plan) {
             plan.writes.push(CommandDeploymentWrite { action: "create", name: spec.name.clone(), kind: command_deployment_kind(spec.kind), remote_id: "", payload: built.clone() })
         }
@@ -1184,7 +1386,7 @@ priv fn command_deployment_plan(bot: Client, mut api: Rest, app: str, guild: str
                 if local_specs[i].name == remote.name && local_specs[i].kind == remote.kind { break true }
             } else { false }
             if local_match { continue }
-            let item = CommandDeploymentItem { name: remote.name.clone(), kind: command_deployment_kind(remote.kind), remote_id: remote.id.clone(), action: "delete" }
+            let item = CommandDeploymentItem { name: remote.name.clone(), kind: command_deployment_kind(remote.kind), remote_id: remote.id.clone(), action: "delete", status: "planned" }
             plan.report.deleted.push(item)
             if !(config.mode is .Plan) {
                 plan.writes.push(CommandDeploymentWrite { action: "delete", name: remote.name.clone(), kind: command_deployment_kind(remote.kind), remote_id: remote.id.clone(), payload: "" })
@@ -1199,13 +1401,31 @@ priv fn command_deployment_plan(bot: Client, mut api: Rest, app: str, guild: str
         if local_match { continue }
         let deleted = for d in plan.report.deleted.view_of() { if d.remote_id == remote.id { break true } } else { false }
         if deleted { continue }
-        plan.report.preserved.push(CommandDeploymentItem { name: remote.name.clone(), kind: command_deployment_kind(remote.kind), remote_id: remote.id.clone(), action: "preserve" })
+        plan.report.preserved.push(CommandDeploymentItem { name: remote.name.clone(), kind: command_deployment_kind(remote.kind), remote_id: remote.id.clone(), action: "preserve", status: "preserved" })
     }
     plan.report.created_count = plan.report.created.len()
     plan.report.updated_count = plan.report.updated.len()
     plan.report.unchanged_count = plan.report.unchanged.len()
     plan.report.deleted_count = plan.report.deleted.len()
+    if config.bulk_replace {
+        plan.report.planned_operations = local_specs.len()
+    } else {
+        plan.report.planned_operations = plan.report.created.len() + plan.report.updated.len() + plan.report.deleted.len()
+    }
+    plan.report.unattempted = plan.report.planned_operations
     .Ok(plan)
+}
+
+priv fn command_deployment_plan(bot: Client, mut api: Rest, app: str, guild: str, config: CommandDeploymentConfig) -> Result<CommandDeploymentPlan, ApiError> needs { http.Client, std.sys.Clock } {
+    let local_body = match bot.commands() { .Ok(v) => v, .Err(_) => return .Err(ApiError { kind: "validation" }) }
+    let .Ok(local_v) = decode_json(local_body) else { return .Err(ApiError { kind: "parse" }) }
+    let .List { items: local_items } = local_v else { return .Err(ApiError { kind: "parse" }) }
+    let local_specs: Vec<ApplicationCommandSpec> = []
+    for i in 0..local_items.len() {
+        let .Some(spec) = ApplicationCommandSpec.parse(local_items.get(i).clone()) else { return .Err(ApiError { kind: "parse" }) }
+        local_specs.push(spec)
+    }
+    command_deployment_plan_from_specs(local_specs, mut api, app, guild, config)
 }
 
 /// Read-only command deployment plan. Never writes, regardless of `config.apply`.
@@ -1214,18 +1434,22 @@ pub fn Client.plan_commands(bot: Client, mut api: Rest, app: str, guild: str, co
     .Ok(plan.report)
 }
 
-/// Deploy commands with explicit opt-in. Requires `config.apply = true` and a non-plan mode.
-/// Pruning requires `prune = true` and explicit `prune_names`; bulk replacement requires
-/// `bulk_replace = true` with `Replace` mode. Discord POST is an upsert by name+type; a planned
-/// create that returns HTTP 200 is reported as a `concurrent_upsert` collision and stops further
-/// writes.
-pub fn Client.deploy_commands(bot: Client, mut api: Rest, app: str, guild: str, config: CommandDeploymentConfig) -> Result<CommandDeploymentReport, ApiError> needs { http.Client, std.sys.Clock } {
+/// Read-only deployment plan for an explicit typed command list. Never writes.
+pub fn Client.plan_command_specs(bot: Client, mut api: Rest, app: str, guild: str, specs: Vec<ApplicationCommandSpec>, config: CommandDeploymentConfig) -> Result<CommandDeploymentReport, ApiError> needs { http.Client, std.sys.Clock } {
+    let _ = bot
+    let plan = match command_deployment_plan_from_specs(specs, mut api, app, guild, config) { .Ok(p) => p, .Err(e) => return .Err(e) }
+    .Ok(plan.report)
+}
+
+priv fn command_deployment_deploy_from_specs(specs: Vec<ApplicationCommandSpec>, mut api: Rest, app: str, guild: str, config: CommandDeploymentConfig) -> Result<CommandDeploymentReport, ApiError> needs { http.Client, std.sys.Clock } {
     if !config.apply { return .Err(ApiError { kind: "validation" }) }
     if config.mode is .Plan { return .Err(ApiError { kind: "validation" }) }
     if config.bulk_replace && !(config.mode is .Replace) { return .Err(ApiError { kind: "validation" }) }
     if config.prune && config.prune_names.len() == 0u64 { return .Err(ApiError { kind: "validation" }) }
-    let plan = match command_deployment_plan(bot, mut api, app, guild, config) { .Ok(p) => p, .Err(e) => return .Err(e) }
+    if config.bulk_replace && (config.prune || config.prune_names.len() > 0u64) { return .Err(ApiError { kind: "validation" }) }
+    let plan = match command_deployment_plan_from_specs(specs, mut api, app, guild, config) { .Ok(p) => p, .Err(e) => return .Err(e) }
     let report = plan.report.clone()
+    report.planned = false
     let base = command_base_path(app, guild)
     if config.bulk_replace {
         let body = std.text.with_capacity(plan.local_payloads.len() * 256u64 + 16u64)
@@ -1235,54 +1459,229 @@ pub fn Client.deploy_commands(bot: Client, mut api: Rest, app: str, guild: str, 
             body.push(plan.local_payloads[i])
         }
         body.push("]")
-        let r = match api.checked("PUT", base, body) { .Ok(r) => r, .Err(e) => return .Err(e) }
-        let _ = match command_parse_list_reply(r) { .Ok(v) => v, .Err(e) => return .Err(e) }
-        report.bulk_replaced = true
-        report.planned = false
-        report.written = plan.local_payloads.len()
-        for i in 0..plan.local_payloads.len() {
-            let .Ok(v) = decode_json(plan.local_payloads[i].clone()) else { continue }
-            if ApplicationCommandSpec.parse(v) is .Some(spec) {
-                report.replaced.push(command_deployment_item(spec, "", "replace"))
-            }
+        let r = match api.checked("PUT", base, body) {
+            .Ok(r) => r,
+            .Err(e) => {
+                report.attempted = report.planned_operations
+                report.unattempted = 0u64
+                report.error = command_deployment_error_text(e)
+                if e.kind == "http" || e.kind == "validation" {
+                    report.failed = report.planned_operations
+                    report.replaced = command_deployment_bulk_items(plan.local_specs, "failed")
+                } else {
+                    report.ambiguous = report.planned_operations
+                    report.replaced = command_deployment_bulk_items(plan.local_specs, "ambiguous")
+                }
+                return .Ok(report)
+            },
         }
+        report.attempted = report.planned_operations
+        report.unattempted = 0u64
+        let parsed = match command_parse_list_reply(r) {
+            .Ok(v) => v,
+            .Err(e) => {
+                report.ambiguous = report.planned_operations
+                report.error = if e.kind == "parse" { "parse" } else { e.kind.clone() }
+                report.replaced = command_deployment_bulk_items(plan.local_specs, "ambiguous")
+                return .Ok(report)
+            },
+        }
+        if parsed.len() != plan.local_specs.len() {
+            report.ambiguous = report.planned_operations
+            report.error = "response_mismatch"
+            report.replaced = command_deployment_bulk_items(plan.local_specs, "ambiguous")
+            return .Ok(report)
+        }
+        let items: Vec<CommandDeploymentItem> = []
+        let all_matched = true
+        for i in 0..plan.local_specs.len() {
+            let spec = plan.local_specs[i]
+            let found = false
+            let remote_id = ""
+            for j in 0..parsed.len() {
+                let cmd = parsed[j]
+                if cmd.name == spec.name && cmd.kind == spec.kind {
+                    if found { all_matched = false; break }
+                    found = true
+                    remote_id = cmd.id.clone()
+                }
+            }
+            if !found { all_matched = false }
+            items.push(command_deployment_item(spec, remote_id, "replace", if found { "confirmed" } else { "ambiguous" }))
+        }
+        if !all_matched {
+            report.ambiguous = report.planned_operations
+            report.error = "response_mismatch"
+            report.replaced = command_deployment_bulk_items(plan.local_specs, "ambiguous")
+            return .Ok(report)
+        }
+        report.replaced = items
+        report.confirmed = report.planned_operations
+        report.written = report.planned_operations
+        report.bulk_replaced = true
         return .Ok(report)
     }
     for i in 0..plan.writes.len() {
         let w = plan.writes[i]
+        report.attempted += 1u64
+        if report.unattempted > 0u64 { report.unattempted -= 1u64 }
         if w.action == "create" {
-            let r = match api.checked("POST", base, w.payload) { .Ok(r) => r, .Err(e) => return .Err(e) }
-            if r.status == 201u16 {
-                report.written += 1u64
-                if command_parse_reply(r) is .Ok(cmd) {
-                    for j in 0..report.created.len() {
-                        if report.created[j].name == w.name && report.created[j].kind == w.kind { report.created[j].remote_id = cmd.id.clone() }
+            let r = match api.checked("POST", base, w.payload) {
+                .Ok(r) => r,
+                .Err(e) => {
+                    report.error = command_deployment_error_text(e)
+                    if e.kind == "http" || e.kind == "validation" {
+                        report.failed += 1u64
+                        command_deployment_mark(mut report, w, "failed", "")
+                    } else {
+                        report.ambiguous += 1u64
+                        command_deployment_mark(mut report, w, "ambiguous", "")
                     }
+                    command_deployment_mark_remaining(mut report)
+                    return .Ok(report)
+                },
+            }
+            if r.status == 201u16 {
+                match command_parse_reply(r) {
+                    .Ok(cmd) => {
+                        report.confirmed += 1u64
+                        report.written += 1u64
+                        command_deployment_mark(mut report, w, "confirmed", cmd.id.clone())
+                    },
+                    .Err(e) => {
+                        report.ambiguous += 1u64
+                        report.error = if e.kind == "parse" { "parse" } else { e.kind.clone() }
+                        command_deployment_mark(mut report, w, "ambiguous", "")
+                        command_deployment_mark_remaining(mut report)
+                        return .Ok(report)
+                    },
                 }
                 continue
             }
             if r.status == 200u16 {
-                report.written += 1u64
-                report.concurrent_upserts += 1u64
-                report.collisions.push(CommandCollision { name: w.name.clone(), kind: w.kind.clone(), reason: "concurrent_upsert", remote_id: "" })
-                break
+                match command_parse_reply(r) {
+                    .Ok(cmd) => {
+                        report.confirmed += 1u64
+                        report.written += 1u64
+                        report.concurrent_upserts += 1u64
+                        report.collisions.push(CommandCollision { name: w.name.clone(), kind: w.kind.clone(), reason: "concurrent_upsert", remote_id: cmd.id.clone() })
+                        command_deployment_mark(mut report, w, "concurrent_upsert", cmd.id.clone())
+                    },
+                    .Err(e) => {
+                        report.ambiguous += 1u64
+                        report.error = if e.kind == "parse" { "parse" } else { e.kind.clone() }
+                        command_deployment_mark(mut report, w, "ambiguous", "")
+                    },
+                }
+                command_deployment_mark_remaining(mut report)
+                return .Ok(report)
             }
-            return .Err(ApiError { kind: "http", status: r.status })
+            report.ambiguous += 1u64
+            report.error = "unexpected_status"
+            command_deployment_mark(mut report, w, "ambiguous", "")
+            command_deployment_mark_remaining(mut report)
+            return .Ok(report)
         }
         if w.action == "update" {
-            let r = match api.checked("PATCH", "${base}/${w.remote_id}", w.payload) { .Ok(r) => r, .Err(e) => return .Err(e) }
-            if r.status != 200u16 && r.status != 201u16 { return .Err(ApiError { kind: "http", status: r.status }) }
-            report.written += 1u64
+            let r = match api.checked("PATCH", "${base}/${w.remote_id}", w.payload) {
+                .Ok(r) => r,
+                .Err(e) => {
+                    report.error = command_deployment_error_text(e)
+                    if e.kind == "http" || e.kind == "validation" {
+                        report.failed += 1u64
+                        command_deployment_mark(mut report, w, "failed", "")
+                    } else {
+                        report.ambiguous += 1u64
+                        command_deployment_mark(mut report, w, "ambiguous", "")
+                    }
+                    command_deployment_mark_remaining(mut report)
+                    return .Ok(report)
+                },
+            }
+            if r.status != 200u16 && r.status != 201u16 {
+                report.ambiguous += 1u64
+                report.error = "unexpected_status"
+                command_deployment_mark(mut report, w, "ambiguous", "")
+                command_deployment_mark_remaining(mut report)
+                return .Ok(report)
+            }
+            match command_parse_reply(r) {
+                .Ok(cmd) => {
+                    if cmd.id != w.remote_id {
+                        report.ambiguous += 1u64
+                        report.error = "response_mismatch"
+                        command_deployment_mark(mut report, w, "ambiguous", "")
+                        command_deployment_mark_remaining(mut report)
+                        return .Ok(report)
+                    }
+                    report.confirmed += 1u64
+                    report.written += 1u64
+                    command_deployment_mark(mut report, w, "confirmed", cmd.id.clone())
+                },
+                .Err(e) => {
+                    report.ambiguous += 1u64
+                    report.error = if e.kind == "parse" { "parse" } else { e.kind.clone() }
+                    command_deployment_mark(mut report, w, "ambiguous", "")
+                    command_deployment_mark_remaining(mut report)
+                    return .Ok(report)
+                },
+            }
             continue
         }
         if w.action == "delete" {
-            let r = match api.checked("DELETE", "${base}/${w.remote_id}", "") { .Ok(r) => r, .Err(e) => return .Err(e) }
-            if r.status != 204u16 && r.status != 200u16 { return .Err(ApiError { kind: "http", status: r.status }) }
+            let r = match api.checked("DELETE", "${base}/${w.remote_id}", "") {
+                .Ok(r) => r,
+                .Err(e) => {
+                    report.error = command_deployment_error_text(e)
+                    if e.kind == "http" || e.kind == "validation" {
+                        report.failed += 1u64
+                        command_deployment_mark(mut report, w, "failed", "")
+                    } else {
+                        report.ambiguous += 1u64
+                        command_deployment_mark(mut report, w, "ambiguous", "")
+                    }
+                    command_deployment_mark_remaining(mut report)
+                    return .Ok(report)
+                },
+            }
+            if r.status != 204u16 && r.status != 200u16 {
+                report.ambiguous += 1u64
+                report.error = "unexpected_status"
+                command_deployment_mark(mut report, w, "ambiguous", "")
+                command_deployment_mark_remaining(mut report)
+                return .Ok(report)
+            }
+            report.confirmed += 1u64
             report.written += 1u64
+            command_deployment_mark(mut report, w, "confirmed", w.remote_id.clone())
         }
     }
-    report.planned = false
     .Ok(report)
+}
+
+/// Deploy commands with explicit opt-in. Requires `config.apply = true` and a non-plan mode.
+/// Pruning requires `prune = true` and explicit `prune_names`; bulk replacement requires
+/// `bulk_replace = true` with `Replace` mode and cannot be combined with pruning. Discord POST is
+/// an upsert by name+type; a planned create that returns HTTP 200 is reported as a
+/// `concurrent_upsert` collision and stops further writes. HTTP failures and malformed success
+/// responses return a partial report with `error`, `failed`/`ambiguous` and `unattempted` counts
+/// instead of discarding earlier confirmed writes.
+pub fn Client.deploy_commands(bot: Client, mut api: Rest, app: str, guild: str, config: CommandDeploymentConfig) -> Result<CommandDeploymentReport, ApiError> needs { http.Client, std.sys.Clock } {
+    let local_body = match bot.commands() { .Ok(v) => v, .Err(_) => return .Err(ApiError { kind: "validation" }) }
+    let .Ok(local_v) = decode_json(local_body) else { return .Err(ApiError { kind: "parse" }) }
+    let .List { items: local_items } = local_v else { return .Err(ApiError { kind: "parse" }) }
+    let local_specs: Vec<ApplicationCommandSpec> = []
+    for i in 0..local_items.len() {
+        let .Some(spec) = ApplicationCommandSpec.parse(local_items.get(i).clone()) else { return .Err(ApiError { kind: "parse" }) }
+        local_specs.push(spec)
+    }
+    command_deployment_deploy_from_specs(local_specs, mut api, app, guild, config)
+}
+
+/// Deploy an explicit typed command list with the same safety rules as [[Client.deploy_commands]].
+pub fn Client.deploy_command_specs(bot: Client, mut api: Rest, app: str, guild: str, specs: Vec<ApplicationCommandSpec>, config: CommandDeploymentConfig) -> Result<CommandDeploymentReport, ApiError> needs { http.Client, std.sys.Clock } {
+    let _ = bot
+    command_deployment_deploy_from_specs(specs, mut api, app, guild, config)
 }
 
 pub fn Client.plan_guild_commands(bot: Client, mut api: Rest, app: str, guild: str, config: CommandDeploymentConfig) -> Result<CommandDeploymentReport, ApiError> needs { http.Client, std.sys.Clock } {

@@ -378,12 +378,13 @@ pub fn Reply.edit_original_data(mut r: Reply, data: str) {
 /// Returns the builder error without mutating the reply when the message is invalid.
 pub fn Reply.followup_builder(mut r: Reply, m: MessageBuilder, ephemeral: bool) -> Result<(), str> {
     let built = m.clone()
-    if ephemeral { built.ephemeral = true }
+    let effective = ephemeral || m.ephemeral
+    if effective { built.ephemeral = true }
     let data = match built.build() {
         .Ok(v) => v,
         .Err(reason) => return .Err(reason),
     }
-    r.followups.push(Followup { data: data, ephemeral: ephemeral })
+    r.followups.push(Followup { data: data, ephemeral: effective })
     .Ok(())
 }
 
@@ -401,12 +402,13 @@ pub fn Reply.edit_original_builder(mut r: Reply, m: MessageBuilder) -> Result<()
 /// Appends a Components V2 panel follow-up. When `ephemeral` is true the panel is marked ephemeral.
 pub fn Reply.followup_panel(mut r: Reply, p: PanelBuilder, ephemeral: bool) -> Result<(), str> {
     let built = p.clone()
-    if ephemeral { built.ephemeral = true }
+    let effective = ephemeral || p.ephemeral
+    if effective { built.ephemeral = true }
     let data = match built.build_checked() {
         .Ok(v) => v,
         .Err(reason) => return .Err(reason),
     }
-    r.followups.push(Followup { data: data, ephemeral: ephemeral })
+    r.followups.push(Followup { data: data, ephemeral: effective })
     .Ok(())
 }
 
@@ -501,6 +503,9 @@ pub struct Route {
     pub permission: u64 = 0,
     pub argument: str = "",
     pub schema: str = "",
+    /// Typed command spec when the route was registered with [[Client.command_spec]] or
+    /// [[Client.context_menu_spec]].
+    pub spec: Option<ApplicationCommandSpec> = .None,
     /// Effectful acknowledgement strategy; pure dispatch ignores it.
     pub ack: AckStrategy = AckStrategy.Defer,
 }
@@ -596,6 +601,38 @@ pub fn Client.on_command(mut bot: Client, name: str, description: str, argument:
         argument: argument.clone(), permission: permission, handle: handler })
 }
 
+/// Register a typed CHAT_INPUT command spec directly, without a SlashBuilder round-trip.
+pub fn Client.command_spec(mut bot: Client, spec: ApplicationCommandSpec, handler: fn(Event) -> Reply) -> Result<(), str> {
+    if spec.kind != COMMAND_TYPE_CHAT_INPUT { return .Err("command_spec requires CHAT_INPUT") }
+    let schema = match spec.build() { .Ok(v) => v, .Err(reason) => return .Err(reason) }
+    bot.routes.push(Route {
+        kind: "slash",
+        key: spec.name.clone(),
+        description: spec.description.clone(),
+        permission: strict_decimal(spec.default_member_permissions),
+        schema: schema,
+        spec: .Some(spec.clone()),
+        handle: handler,
+    })
+    .Ok(())
+}
+
+/// Register a typed USER or MESSAGE context menu spec directly.
+pub fn Client.context_menu_spec(mut bot: Client, spec: ApplicationCommandSpec, handler: fn(Event) -> Reply) -> Result<(), str> {
+    if spec.kind != COMMAND_TYPE_USER && spec.kind != COMMAND_TYPE_MESSAGE { return .Err("context_menu_spec requires USER or MESSAGE") }
+    let schema = match spec.build() { .Ok(v) => v, .Err(reason) => return .Err(reason) }
+    let kind = if spec.kind == COMMAND_TYPE_USER { "user_command" } else { "message_command" }
+    bot.routes.push(Route {
+        kind: kind,
+        key: spec.name.clone(),
+        permission: strict_decimal(spec.default_member_permissions),
+        schema: schema,
+        spec: .Some(spec.clone()),
+        handle: handler,
+    })
+    .Ok(())
+}
+
 pub fn Client.dispatch(bot: Client, e: Event) -> Option<Reply> {
     let state = DispatchState {capacity:0}
     bot.dispatch_at(mut state,e,0)
@@ -648,6 +685,11 @@ pub fn Client.commands(bot: Client) -> Result<str, str> {
         if count > 0u64 { body.push(",") }
         count += 1u64
         if route.schema.len() > 0 { body.push(route.schema); continue }
+        if route.spec is .Some(spec) {
+            let built = match spec.build() { .Ok(v) => v, .Err(reason) => return .Err(reason) }
+            body.push(built)
+            continue
+        }
         if kind == "slash" {
             body.push("{\"type\":1,\"name\":${json_string(key)},\"description\":${json_string(route.description)}")
             if route.permission != 0 { body.push(",\"default_member_permissions\":\"${route.permission}\"") }
