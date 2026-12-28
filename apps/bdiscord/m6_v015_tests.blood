@@ -137,6 +137,62 @@ test "m6v15 private storage files use owner-only permissions where supported" {
     }
 }
 
+test "m6v15 async log accounting preserves concurrent drops and all attempted records" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let path = m6v15_temp("async-accounting")
+        let _ = try { std.sys.Fs.remove(path)?; true } catch { std.sys.IoError { .. } => false }
+        let cfg = LogFileConfig {
+            path: path.clone(),
+            max_bytes: 262_144u64,
+            max_files: 2u64,
+            min_level: LogLevel.Info,
+            async_queue_capacity: 2u64,
+        }
+        provide { Log.AsyncFile(cfg), std.sys.Clock.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+            std.Log.debug("filtered", [])
+            assert LogControl.filtered() == 1u64 && LogControl.attempted() == 1u64
+            assert LogControl.written() == 0u64 && LogControl.dropped() == 0u64
+            scope {
+                let state = LogAsyncRuntime.worker_state()
+                let worker = fork {
+                    let local = state.share()
+                    Log.async_file_worker(local)
+                }
+                defer {
+                    let _ = LogControl.shutdown()
+                    let _ = std.tasks.Task.join(move worker)
+                    std.sync.Shared.release_mutex<LogAsyncState>(move state)
+                }
+                std.Log.info("warmup", [])
+                assert LogControl.flush()
+                assert LogControl.written() == 1u64
+                for i in 0..1000u64 {
+                    std.Log.info("burst", [std.log.Field.Str("i", "x")])
+                }
+                assert LogControl.shutdown()
+                let attempted = LogControl.attempted()
+                let filtered = LogControl.filtered()
+                let enqueued = LogControl.enqueued()
+                let written = LogControl.written()
+                let dropped = LogControl.dropped()
+                let failed = LogControl.failed()
+                let queued = LogControl.queued()
+                let in_flight = LogControl.in_flight()
+                assert attempted == 1_002u64
+                assert filtered == 1u64
+                assert enqueued == written + failed + queued + in_flight
+                assert attempted == filtered + written + dropped + queued + in_flight
+                assert dropped > 0u64
+                assert failed == 0u64
+                assert queued == 0u64 && in_flight == 0u64
+                let text = std.sys.Fs.read_text(path)?
+                assert text.contains("warmup") && text.contains("burst")
+            }
+        }
+        let _ = try { std.sys.Fs.remove(path)?; true } catch { std.sys.IoError { .. } => false }
+    }
+}
+
 test "m6v15 journal and log files are created with private permissions where supported" {
     provide { std.sys.SystemFs, std.sys.SystemEnv } {
         let base = m6v15_temp("journal-mode")

@@ -13,7 +13,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-yellow.svg?style=flat-square" alt="License: MIT"></a>
   <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.25"><img src="docs/assets/badges/blood-0.0.25.svg" alt="Blood 0.0.25"></a>
   <a href="CHANGELOG.md"><img src="docs/assets/badges/version-v0.15.0-preview.svg" alt="Version v0.15.0-preview"></a>
-  <a href="docs/TESTING.md"><img src="https://img.shields.io/badge/native%20tests-640%20passing-brightgreen.svg?style=flat-square" alt="640 native tests passing"></a>
+  <a href="docs/TESTING.md"><img src="https://img.shields.io/badge/native%20tests-642%20passing-brightgreen.svg?style=flat-square" alt="642 native tests passing"></a>
   <a href="docs/TESTING.md"><img src="https://img.shields.io/badge/verified-Windows%20x86--64-lightgrey.svg?style=flat-square" alt="Verified on Windows x86-64"></a>
 </p>
 
@@ -31,7 +31,7 @@
 </p>
 
 > [!NOTE]
-> **Release status:** `v0.15.0-preview` is a release candidate on `develop/0.15.0` with a local annotated tag; it is **not published** and publication is pending final approval. `v0.14.0-preview` remains the current published pre-release. The 0.15.0 candidate adds acknowledgement metrics, atomic rate-limit reservations, an append-only journal state backend, non-blocking structured logging, single-process shard supervision, application permissions, broader credential redaction and private storage file permissions. It preserves all 635 M5 tests and adds 5 M6 tests (640 total); the standalone bot preserves 63 tests and adds 7 M6 tests (70 total); all 51 benchmarks are preserved. Windows x86-64 offline verification and focused live verification completed with Blood 0.0.25; Linux offline verification was not possible in this environment and live Linux networking remains unverified. See the [0.15.0 release notes](docs/release-notes-0.15.0-preview.md) and [live verification record](docs/LIVE-VERIFICATION-0.15.0.md) for results and known limitations.
+> **Release status:** `v0.15.0-preview` is a release candidate on `develop/0.15.0` with a local annotated tag; it is **not published** and publication is pending final approval. `v0.14.0-preview` remains the current published pre-release. The 0.15.0 candidate adds acknowledgement metrics, atomic rate-limit reservations, an append-only journal state backend, non-blocking structured logging, single-process shard supervision, application permissions, broader credential redaction and private storage file permissions. It preserves all 635 M5 tests and adds 7 M6 tests (642 total); the standalone bot preserves 63 tests and adds 8 M6 tests (71 total); all 51 benchmarks are preserved. Windows x86-64 offline verification and focused live verification completed with Blood 0.0.25; Linux offline verification was not possible in this environment and live Linux networking remains unverified. See the [0.15.0 release notes](docs/release-notes-0.15.0-preview.md) and [live verification record](docs/LIVE-VERIFICATION-0.15.0.md) for results and known limitations.
 
 Discord Blood is a Blood-native SDK for building Discord bots and tools. It provides typed slash commands, Components V2 panels, modals, collectors, REST and Gateway clients, bounded workers, structured logging, scheduled tasks and management/moderation helpers — with deterministic offline tests and no external language runtime.
 
@@ -52,7 +52,7 @@ Discord Blood is a Blood-native SDK for building Discord bots and tools. It prov
 | **Runtime** | Bounded worker queues, in-memory `StateStore`, durable `StateBackend` (memory, file and checksummed journal), declarative scheduled tasks, bounded/async structured logging with expanded credential-key redaction, diagnostics and cooperative stop. |
 | **Reliability** | Pooled HTTP transport metrics, atomic rate-limit reservations, shared in-process rate limits, single-process shard supervision with bounded restarts, presence pacing and shard-zero-only scheduled work. |
 | **Safety & limits** | Application-permission parsing/checks separate from member permissions, owner-only POSIX permissions for private state/journal/log files, redacted `RestReply` Show output with sanitized bucket, terminal sanitization, REST path and webhook-token validation, bounded caches/collectors and zeroed cleared state rows. |
-| **Tooling** | `bdiscord` CLI, offline showcase demos, native benchmarks and 640 deterministic Blood-native tests. |
+| **Tooling** | `bdiscord` CLI, offline showcase demos, native benchmarks and 642 deterministic Blood-native tests. |
 
 ## Requirements
 

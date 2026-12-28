@@ -23,7 +23,7 @@ The separate `blood-guild-bot` project (kept outside the SDK repository) migrate
 4. **Shared rate limits:** `RateLimits.Shared` shared across preflight and runtime.
 5. **Application permissions and private storage:** application-permission checks separate from member permissions, expanded credential redaction and owner-only POSIX file modes where supported.
 
-The bot preserves its 63 tests and adds 7 M6 tests (70 total). See the bot repository's `docs/VERIFICATION.md`, `docs/LIMITATIONS.md` and `docs/SECURITY.md`.
+The bot preserves its 63 tests and adds 8 M6 tests (71 total). See the bot repository's `docs/VERIFICATION.md`, `docs/LIMITATIONS.md` and `docs/SECURITY.md`.
 
 ## Verification
 
@@ -31,13 +31,13 @@ The bot preserves its 63 tests and adds 7 M6 tests (70 total). See the bot repos
 | --- | --- |
 | `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler` | `ok: check` |
 | `blood lint ...` (same packages) | `ok: 0 lint findings` |
-| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=640 executed=640 passed=640 failed=0 skipped=0 refused=0` (635 M5 baseline preserved + 5 additive M6 tests) |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=642 executed=642 passed=642 failed=0 skipped=0 refused=0` (635 M5 baseline preserved + 7 additive M6 tests) |
 | CLI and showcase builds | `bdiscord 0.15.0`; `showcase --demo` exit 0 |
-| Benchmarks | 51 preserved; raw candidate JSON in `docs/performance-baseline-0.15.0-m6-candidate.json`; median delta -0.39% vs M5 candidate (28 faster, 23 slower), allocations unchanged |
-| Standalone bot | `blood check` ok; `blood lint` 0 findings; `70/70` native tests (63 preserved + 7 M6 tests); build ok |
+| Benchmarks | 51 preserved; raw candidate JSON in `docs/performance-baseline-0.15.0-m6-candidate.json`; final median delta +6.10% vs M5 candidate (17 faster, 34 slower), allocations unchanged |
+| Standalone bot | `blood check` ok; `blood lint` 0 findings; `71/71` native tests (63 preserved + 8 M6 tests); build ok |
 | Linux offline verification | Not possible in this environment (WSL not installed; no Docker or Linux host); live Linux networking remains unverified |
 | Focused live verification | Completed in the authorized test category; see [Focused live verification](#focused-live-verification) and [LIVE-VERIFICATION-0.15.0.md](LIVE-VERIFICATION-0.15.0.md). v0.15.0 guided sample n=12; v0.14.0 guided sample skipped; controlled RESUME PASS for both; cleanup verified. |
-| Release archives | Local source and Windows archives prepared with `SHA256SUMS` and `PACKAGE-README.txt`; fresh extraction verified (source archive check ok, lint 0 findings, 640/640 tests, both builds; Windows archive `bdiscord 0.15.0` and `showcase --demo` exit 0); SHA-256 checksums verified |
+| Release archives | Local source and Windows archives prepared with `SHA256SUMS` and `PACKAGE-README.txt`; fresh extraction verified (source archive check ok, lint 0 findings, 642/642 tests, both builds; Windows archive `bdiscord 0.15.0` and `showcase --demo` exit 0); SHA-256 checksums verified |
 
 ### M6 SDK tests
 
@@ -65,9 +65,14 @@ Focused live verification was completed in the previously authorized test catego
 - **HTTP connection pooling:** v0.15.0 REST probe (`http.Client.Reactor` + `HttpPoolMetrics.Reactor`) reported `available=true dials=1 reuses=10 idle=1 active=0` on each of 3 alternating runs; v0.14.0 (`ClientFetch`) exposes no pool counters. REST latency (10 `GET /users/@me` after one warm-up, 3 alternating pairs plus a pre-guided pair): v0.14.0 n=40 median 276.5 ms, p95 331 ms; v0.15.0 n=40 median 194.5 ms, p95 254 ms. The sample is small and the difference is consistent with connection reuse, not a statistically reliable p95 improvement claim.
 - **Actual interaction acknowledgement latency:** v0.15.0 guided session n=12 (7 slash, 3 button, 1 select, 1 modal). Receipt-to-ack: min 214.3 ms, median 323.6 ms, p95 546 ms, max 546 ms. Queue wait: min 0.02 ms, median 0.415 ms, p95 6.36 ms, max 6.36 ms. HTTP duration: min 213.5 ms, median 316.3 ms, p95 533 ms, max 533 ms. The v0.14.0 guided interaction sequence was skipped, so no v0.14.0 real-interaction latency sample was collected. The sample is small; p95 is near the sample maximum and is not statistically reliable.
 - **Journal persistence and restart recovery:** v0.15.0 probe wrote config/ticket/audit state, restarted and hydrated entries=4, bytes=1666, recovered=true, journal_records=19; config and ticket workflow survived restart. After the live guided session, hydrate reported entries=5, bytes=2695, recovered=false, journal_records=22 with snapshot, journal and manifest files present. v0.14.0 `StateBackend.File` comparison hydrated entries=4, bytes=1666, version=1.
-- **Asynchronous logging:** v0.15.0 probe reported `log_written=5 log_dropped=0 log_queued=1 log_capacity=64` and flush written=6. Offline simulated load with 1000 records and capacity 8 reported `queued_at_check=8 written=27 dropped=0`, redaction true, secret false. Live guided logs contained ticket open/close records with token hits 0. v0.14.0 `Log.File` probe reported `log_written=6 log_dropped=0`, flush written=6.
+- **Asynchronous logging:** v0.15.0 probe reported `log_written=5 log_dropped=0 log_queued=1 log_capacity=64` and flush written=6. The first 1000-record/capacity-8 offline load reported `written=27 dropped=0`; investigation found a real counter-loss defect (the worker published a stale local snapshot over concurrent `emit` drops). After the fix, the same load reported `attempted=1000 filtered=0 enqueued=35 written=35 dropped=965 failed=0`, with `queued=0` and `in_flight=0` after shutdown; redaction true, secret false. Live guided logs contained ticket open/close records with token hits 0. v0.14.0 `Log.File` probe reported `log_written=6 log_dropped=0`, flush written=6.
 - **Shared rate limits and unfinished work:** 120 s sessions reported `rate_limited=0 queue_saturated=0 unfinished_jobs=0 unfinished_acks=0 unfinished_effect_jobs=0 unfinished_background_jobs=0` for both versions. Offline simulated load with 8 concurrent tasks sharing `RateLimits.Shared` granted exactly 1 task and reported `wait_ms=65000`. No Discord rate limit was deliberately triggered.
 - **Representative workflows and cleanup:** v0.14.0 and v0.15.0 probes produced expected replies for config commands, `/panel`, `/about`, `/runtime-status`, panel refresh/select, feedback modal open/submit, ticket open, ownership denial, ticket close, warnings and audit. The live v0.15.0 guided session verified `/runtime-status`, `/panel`, Refresh, topic select, Feedback modal open/submit, Close, `/about`, `/config-show`, `/ticket-open`, `/ticket-close` and `/audit`; the ticket channel was created and closed. All 3 temporary test channels and 18 test-created commands were deleted; the pre-existing channel and 14 pre-existing commands were preserved with unchanged IDs; token hits in evidence were 0.
+
+## Post-verification gap resolution
+
+- **Async logging accounting:** the 1000-record probe exposed a real defect in `Log.AsyncFile`: the worker and drain helper published a stale local metrics snapshot over shared counters, erasing concurrent `emit` drops. The fix adds `LogControl.attempted()`, `filtered()`, `enqueued()`, `in_flight()` and `failed()`, separates pre-enqueue drops from post-enqueue failures, and merges per-record deltas into shared state. Regression tests cover concurrent drops with a running worker, filtered records, write failures and shutdown draining. The corrected load accounts for all 1000 records (`attempted=1000`, `filtered=0`, `enqueued=35`, `written=35`, `dropped=965`, `failed=0`, `queued=0`, `in_flight=0` after shutdown).
+- **Guided Ctrl-C diagnostics:** the guided build used a temporary `BOT_LIVE_STOP_AFTER_MS` timer fork that `run_live` joined unconditionally; Ctrl-C stopped the Gateway loop but the process waited for the timer/monitor before printing diagnostics, and a second Ctrl-C terminated it early. The repository bot has no such timer/monitor; a focused repository-bot Ctrl-C test printed `run:`/`run_diagnostics`. `signal_watch_loop` now keeps the watcher open until done and ignores repeated signals during graceful shutdown. Focused tests verify the watcher behavior, cooperative stop with unfinished-work reporting, and async log flushing on shutdown.
 
 ## Security review
 
@@ -87,7 +92,7 @@ M6 reviewed credential isolation, redaction, storage file permissions and failur
 
 ## Performance
 
-The 51 benchmarks are preserved. Raw M6 candidate results: [`docs/performance-baseline-0.15.0-m6-candidate.json`](performance-baseline-0.15.0-m6-candidate.json). M6 candidate medians versus the M5 candidate: median delta **-0.39%** (28 faster, 23 slower), allocations unchanged on all 51 benchmarks. M6 changes are on application-permission parsing/checks, credential redaction, private file permission helpers and the standalone bot composition; the existing benchmark paths were not rewritten. No performance improvement is claimed.
+The 51 benchmarks are preserved. Raw final M6 candidate results: [`docs/performance-baseline-0.15.0-m6-candidate.json`](performance-baseline-0.15.0-m6-candidate.json). Final M6 candidate medians versus the M5 candidate: median delta **+6.10%** (17 faster, 34 slower), allocations unchanged on all 51 benchmarks. M6 changes are on application-permission parsing/checks, credential redaction, private file permission helpers, async logging accounting and the standalone bot composition; the existing benchmark paths were not rewritten. No performance improvement is claimed.
 
 ## Release artifacts
 

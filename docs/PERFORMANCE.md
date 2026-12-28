@@ -7,8 +7,8 @@ This document records reproducible native Blood measurements for the SDK hot pat
 Raw results: [`docs/performance-baseline-0.15.0-m6-candidate.json`](performance-baseline-0.15.0-m6-candidate.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler --samples 10 --min-ms 200 --json`.
 
 - All 51 M5 benchmarks are preserved; no benchmark was removed or renamed. M6 adds no new benchmark entries, so the suite remains 51.
-- M6 candidate medians versus the M5 candidate: median delta **-0.39%** (28 faster, 23 slower), with host variance visible; allocations are unchanged on all 51 benchmarks. No performance improvement is claimed for M6.
-- M6 changes are on application-permission parsing/checks, credential-key redaction, private file permission helpers and the standalone bot's composition; the existing benchmark paths were not rewritten. No authenticated live verification was performed for v0.15.0-preview.
+- Final M6 candidate medians versus the M5 candidate: median delta **+6.10%** (17 faster, 34 slower), with host variance and the added logging accounting work visible; allocations are unchanged on all 51 benchmarks. No performance improvement is claimed for M6.
+- M6 changes are on application-permission parsing/checks, credential-key redaction, private file permission helpers, async logging accounting and the standalone bot's composition; the existing benchmark paths were not rewritten. Focused live verification was completed for v0.15.0-preview; see [LIVE-VERIFICATION-0.15.0.md](LIVE-VERIFICATION-0.15.0.md).
 
 ## 0.15.0 M5 checkpoint (51 benchmarks preserved)
 

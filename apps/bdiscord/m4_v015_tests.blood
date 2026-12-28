@@ -234,6 +234,9 @@ test "async file log reports filesystem failures and invalid config" {
             }
             assert !LogControl.flush()
             assert LogControl.dropped() == 1u64 && LogControl.written() == 0u64
+            assert LogControl.failed() == 1u64 && LogControl.enqueued() == 1u64
+            assert LogControl.attempted() == 1u64 && LogControl.filtered() == 0u64
+            assert LogControl.queued() == 0u64 && LogControl.in_flight() == 0u64
             assert LogControl.last_error() == "write failed"
             assert !LogControl.shutdown()
         }
@@ -259,6 +262,8 @@ test "async file log reports filesystem failures and invalid config" {
             }
             std.Log.info("hello", [])
             assert LogControl.dropped() == 1u64 && LogControl.written() == 0u64
+            assert LogControl.failed() == 0u64 && LogControl.enqueued() == 0u64
+            assert LogControl.attempted() == 1u64 && LogControl.filtered() == 0u64
             assert LogControl.last_error() == "invalid config"
             assert !LogControl.flush()
             assert !LogControl.shutdown()
