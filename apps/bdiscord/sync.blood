@@ -6,14 +6,15 @@ priv fn field_text(v: std.json.Value,k: str) -> str {
         if !(value is .Null) { return value.encode() }
     }
     if k == "autocomplete" || k == "required" || k == "nsfw" { return "false" }
-    if k == "choices" || k == "channel_types" || k == "contexts" || k == "integration_types" { return "[]" }
+    if k == "dm_permission" || k == "default_permission" { return "true" }
+    if k == "choices" || k == "channel_types" || k == "contexts" || k == "integration_types" || k == "file_types" { return "[]" }
     if k == "name_localizations" || k == "description_localizations" { return "{}" }
     "null"
 }
 
 priv fn same_schema(a: std.json.Value,b: std.json.Value,depth: u64) -> bool {
     if depth > 3 || !(a is .Object) || !(b is .Object) { return false }
-    for k in ["type","name","description","default_member_permissions","nsfw","required","autocomplete","choices","channel_types","min_length","max_length","min_value","max_value","contexts","integration_types","name_localizations","description_localizations"] {
+    for k in ["type","name","description","default_member_permissions","nsfw","required","autocomplete","choices","channel_types","min_length","max_length","min_value","max_value","contexts","integration_types","name_localizations","description_localizations","file_types","handler","dm_permission","default_permission"] {
         if field_text(a,k) != field_text(b,k) { return false }
     }
     let left = json_field(a,"options")
@@ -52,7 +53,9 @@ pub enum SyncMode { Replace, CreateOnly, PlanOnly }
 
 /// One command that could not be created or updated safely.
 /// `reason` is `schema_diff` (same name+type, different schema), `type_mismatch` (same name,
-/// different command type) or `concurrent_upsert` (a create POST returned HTTP 200).
+/// different command type), `missing_remote` (UpdateOnly found no remote command) or
+/// `concurrent_upsert` (a create POST returned HTTP 200).
+@derive(std.Eq, std.Show)
 pub struct CommandCollision {
     pub name: str = "",
     pub kind: str = "",

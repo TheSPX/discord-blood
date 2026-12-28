@@ -23,6 +23,14 @@ pub fn auth_header(token: str) -> str {
     out
 }
 
+/// The Authorization header value for an OAuth2 token: `Bearer <token>`.
+pub fn bearer_header(token: str) -> str {
+    let out: str = std.text.with_capacity(token.len() + 10u64)
+    out.push("Bearer ")
+    out.push(token)
+    out
+}
+
 /// The full URL of Discord REST `path` (which starts with `/`) on the API base.
 pub fn api_url(path: str) -> str {
     let out: str = std.text.with_capacity(API_BASE.len() + path.len())
@@ -74,6 +82,8 @@ pub struct RestRequest {
     pub body: str = "",
     /// Optional audit-log reason, sent as X-Audit-Log-Reason (URL-encoded).
     pub reason: str = "",
+    /// When true, send `Authorization: Bearer <token>` instead of `Bot <token>`.
+    pub bearer: bool = false,
 }
 
 /// The timeout of every Discord REST call: bounded, so a hung socket cannot stall the caller
@@ -180,7 +190,8 @@ priv fn rest_attempt_with_timeout(call: RestRequest, timeout: http.ClientTimeout
     let signed: http.ClientRequest = if call.path.starts_with("/interactions/") || webhook_token_path(call.path) {
         with_reason
     } else {
-        try { with_reason.with_header("Authorization", auth_header(call.token))? } catch {
+        let header = if call.bearer { bearer_header(call.token) } else { auth_header(call.token) }
+        try { with_reason.with_header("Authorization", header)? } catch {
             _ => return .Err("bad authorization header"),
         }
     }

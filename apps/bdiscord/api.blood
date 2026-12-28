@@ -5,9 +5,17 @@ pub struct Rest {
     priv cache: Cache,
     priv limits: RateBook = RateBook {},
     priv token: str,
+    priv bearer: bool = false,
 }
 
 pub fn Rest.new(token: str) -> Rest { Rest { token: token.clone(), cache: Cache.new(128u64, 60_000u64) } }
+
+/// A REST client that sends `Authorization: Bearer <token>` instead of `Bot <token>`. Use this
+/// for OAuth2 user-token endpoints such as editing application command permissions.
+pub fn Rest.new_bearer(token: str) -> Rest { Rest { token: token.clone(), bearer: true, cache: Cache.new(128u64, 60_000u64) } }
+
+/// Whether this client authenticates with a Bearer token rather than a bot token.
+pub fn Rest.is_bearer(api: Rest) -> bool { api.bearer }
 
 /// A copy of this client's rate book, for shared coordination with [[RateBook.absorb]].
 pub fn Rest.book(api: Rest) -> RateBook { api.limits.clone() }
@@ -81,7 +89,7 @@ priv fn Rest.perform_shared(mut api: Rest,method: str,path: str,body: str,multip
             let global = reservation.global || api.limits.global_waiting(std.sys.Clock.now() / 1_000_000)
             return .Ok(RestReply {status:429,retry_after_ms:reservation.wait_ms,global:global})
         }
-        let response = rest_attempt(RestRequest { method: method.clone(), path: path.clone(), token: api.token.clone(), body: body.clone(), multipart: multipart.clone(), reason: reason_text.clone() })
+        let response = rest_attempt(RestRequest { method: method.clone(), path: path.clone(), token: api.token.clone(), bearer: api.bearer, body: body.clone(), multipart: multipart.clone(), reason: reason_text.clone() })
         match response {
             .Ok(reply) => {
                 let observed = std.sys.Clock.now() / 1_000_000
@@ -114,7 +122,7 @@ priv fn Rest.perform(mut api: Rest,method: str,path: str,body: str,multipart: Ve
     }
     let attempt: u64 = 0u64
     while attempt <= MAX_RATE_RETRIES {
-        let response = rest_attempt(RestRequest { method: method.clone(), path: path.clone(), token: api.token.clone(), body: body.clone(), multipart: multipart.clone(), reason: reason_text.clone() })
+        let response = rest_attempt(RestRequest { method: method.clone(), path: path.clone(), token: api.token.clone(), bearer: api.bearer, body: body.clone(), multipart: multipart.clone(), reason: reason_text.clone() })
         match response {
             .Ok(reply) => {
                 api.limits.observe(method,path,reply,std.sys.Clock.now() / 1_000_000)

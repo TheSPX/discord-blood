@@ -1,0 +1,1295 @@
+/// Application command models, typed CRUD, command permissions and safe deployment planning.
+namespace bdiscord;
+
+pub const COMMAND_TYPE_CHAT_INPUT: u64 = 1u64;
+pub const COMMAND_TYPE_USER: u64 = 2u64;
+pub const COMMAND_TYPE_MESSAGE: u64 = 3u64;
+pub const COMMAND_TYPE_PRIMARY_ENTRY_POINT: u64 = 4u64;
+
+pub const COMMAND_OPTION_SUB_COMMAND: u64 = 1u64;
+pub const COMMAND_OPTION_SUB_COMMAND_GROUP: u64 = 2u64;
+pub const COMMAND_OPTION_STRING: u64 = 3u64;
+pub const COMMAND_OPTION_INTEGER: u64 = 4u64;
+pub const COMMAND_OPTION_BOOLEAN: u64 = 5u64;
+pub const COMMAND_OPTION_USER: u64 = 6u64;
+pub const COMMAND_OPTION_CHANNEL: u64 = 7u64;
+pub const COMMAND_OPTION_ROLE: u64 = 8u64;
+pub const COMMAND_OPTION_MENTIONABLE: u64 = 9u64;
+pub const COMMAND_OPTION_NUMBER: u64 = 10u64;
+pub const COMMAND_OPTION_ATTACHMENT: u64 = 11u64;
+
+pub const COMMAND_CONTEXT_GUILD: u64 = 0u64;
+pub const COMMAND_CONTEXT_BOT_DM: u64 = 1u64;
+pub const COMMAND_CONTEXT_PRIVATE_CHANNEL: u64 = 2u64;
+
+pub const COMMAND_INTEGRATION_GUILD_INSTALL: u64 = 0u64;
+pub const COMMAND_INTEGRATION_USER_INSTALL: u64 = 1u64;
+
+pub const COMMAND_PERMISSION_ROLE: u64 = 1u64;
+pub const COMMAND_PERMISSION_USER: u64 = 2u64;
+pub const COMMAND_PERMISSION_CHANNEL: u64 = 3u64;
+
+@derive(std.Eq, std.Show)
+pub struct ApplicationCommandChoice {
+    pub name: str,
+    pub value: str = "",
+    pub name_localizations: Vec<(str, str)> = [],
+}
+
+@derive(std.Eq, std.Show)
+pub struct ApplicationCommandOption {
+    pub kind: u64 = COMMAND_OPTION_STRING,
+    pub name: str,
+    pub description: str = "",
+    pub required: bool = false,
+    pub autocomplete: bool = false,
+    pub choices: Vec<ApplicationCommandChoice> = [],
+    pub options: Vec<ApplicationCommandOption> = [],
+    pub channel_types: Vec<u64> = [],
+    pub min_value: Option<f64> = .None,
+    pub max_value: Option<f64> = .None,
+    pub min_length: Option<u64> = .None,
+    pub max_length: Option<u64> = .None,
+    pub file_types: Vec<str> = [],
+    pub name_localizations: Vec<(str, str)> = [],
+    pub description_localizations: Vec<(str, str)> = [],
+}
+
+pub fn ApplicationCommandOption.new(kind: u64, name: str, description: str) -> ApplicationCommandOption {
+    ApplicationCommandOption { kind: kind, name: name.clone(), description: description.clone() }
+}
+
+@derive(std.Eq, std.Show)
+pub struct ApplicationCommand {
+    pub id: str = "",
+    pub application_id: str = "",
+    pub guild_id: str = "",
+    pub kind: u64 = COMMAND_TYPE_CHAT_INPUT,
+    pub name: str = "",
+    pub description: str = "",
+    pub options: Vec<ApplicationCommandOption> = [],
+    pub default_member_permissions: str = "",
+    pub dm_permission: Option<bool> = .None,
+    pub default_permission: Option<bool> = .None,
+    pub nsfw: bool = false,
+    pub integration_types: Vec<u64> = [],
+    pub contexts: Vec<u64> = [],
+    pub version: str = "",
+    pub handler: Option<u64> = .None,
+    pub name_localizations: Vec<(str, str)> = [],
+    pub description_localizations: Vec<(str, str)> = [],
+}
+
+/// A command schema used for create, edit and safe deployment. `from_slash` and
+/// `from_context_menu` convert existing builders; `build` validates and serializes it.
+@derive(std.Eq, std.Show)
+pub struct ApplicationCommandSpec {
+    pub kind: u64 = COMMAND_TYPE_CHAT_INPUT,
+    pub name: str,
+    pub description: str = "",
+    pub options: Vec<ApplicationCommandOption> = [],
+    pub default_member_permissions: str = "",
+    pub dm_permission: Option<bool> = .None,
+    pub default_permission: Option<bool> = .None,
+    pub nsfw: bool = false,
+    pub integration_types: Vec<u64> = [],
+    pub contexts: Vec<u64> = [],
+    pub handler: Option<u64> = .None,
+    pub name_localizations: Vec<(str, str)> = [],
+    pub description_localizations: Vec<(str, str)> = [],
+}
+
+pub fn ApplicationCommandSpec.new(kind: u64, name: str, description: str) -> ApplicationCommandSpec {
+    ApplicationCommandSpec { kind: kind, name: name.clone(), description: description.clone() }
+}
+
+pub fn ApplicationCommandSpec.from_slash(builder: SlashBuilder) -> Result<ApplicationCommandSpec, str> {
+    let json = match builder.build() {
+        .Ok(v) => v,
+        .Err(reason) => return .Err(reason),
+    }
+    let .Ok(v) = decode_json(json) else { return .Err("invalid slash command schema") }
+    match ApplicationCommandSpec.parse(v) {
+        .Some(spec) => .Ok(spec),
+        .None => .Err("invalid slash command schema"),
+    }
+}
+
+pub fn ApplicationCommandSpec.from_context_menu(builder: ContextMenuBuilder) -> Result<ApplicationCommandSpec, str> {
+    let json = match builder.build() {
+        .Ok(v) => v,
+        .Err(reason) => return .Err(reason),
+    }
+    let .Ok(v) = decode_json(json) else { return .Err("invalid context menu schema") }
+    match ApplicationCommandSpec.parse(v) {
+        .Some(spec) => .Ok(spec),
+        .None => .Err("invalid context menu schema"),
+    }
+}
+
+@derive(std.Eq, std.Show)
+pub struct ApplicationCommandEdit {
+    pub name: Option<str> = .None,
+    pub description: Option<str> = .None,
+    pub options: Option<Vec<ApplicationCommandOption>> = .None,
+    pub default_member_permissions: Option<str> = .None,
+    pub dm_permission: Option<bool> = .None,
+    pub default_permission: Option<bool> = .None,
+    pub nsfw: Option<bool> = .None,
+    pub integration_types: Option<Vec<u64>> = .None,
+    pub contexts: Option<Vec<u64>> = .None,
+    pub handler: Option<u64> = .None,
+    pub name_localizations: Option<Vec<(str, str)>> = .None,
+    pub description_localizations: Option<Vec<(str, str)>> = .None,
+}
+
+pub fn ApplicationCommandEdit.new() -> ApplicationCommandEdit { ApplicationCommandEdit {} }
+
+@derive(std.Eq, std.Show)
+pub struct CommandWriteResult {
+    pub command: ApplicationCommand = ApplicationCommand {},
+    pub created: bool = false,
+    pub updated: bool = false,
+}
+
+@derive(std.Eq, std.Show)
+pub struct ApplicationCommandPermission {
+    pub id: str,
+    pub kind: u64 = COMMAND_PERMISSION_ROLE,
+    pub permission: bool = true,
+}
+
+@derive(std.Eq, std.Show)
+pub struct GuildApplicationCommandPermissions {
+    pub id: str = "",
+    pub application_id: str = "",
+    pub guild_id: str = "",
+    pub permissions: Vec<ApplicationCommandPermission> = [],
+}
+
+@derive(Copy, std.Eq, std.Show)
+pub enum CommandDeploymentMode { Plan, CreateOnly, UpdateOnly, Replace }
+
+/// Safe command deployment configuration. The default is read-only planning: `mode` is `Plan`
+/// and `apply` is false. Writes require `apply = true` and a non-plan mode; pruning requires
+/// `prune = true` plus explicit `prune_names`; bulk replacement requires `bulk_replace = true`
+/// with `Replace` mode and `apply = true`.
+@derive(std.Eq, std.Show)
+pub struct CommandDeploymentConfig {
+    pub mode: CommandDeploymentMode = CommandDeploymentMode.Plan,
+    pub apply: bool = false,
+    pub prune: bool = false,
+    pub prune_names: Vec<str> = [],
+    pub bulk_replace: bool = false,
+}
+
+pub fn CommandDeploymentConfig.new() -> CommandDeploymentConfig { CommandDeploymentConfig {} }
+
+@derive(std.Eq, std.Show)
+pub struct CommandDeploymentItem {
+    pub name: str = "",
+    pub kind: str = "",
+    pub remote_id: str = "",
+    pub action: str = "",
+}
+
+@derive(std.Eq, std.Show)
+pub struct CommandDeploymentReport {
+    pub planned: bool = true,
+    pub bulk_replace: bool = false,
+    pub bulk_replaced: bool = false,
+    pub created: Vec<CommandDeploymentItem> = [],
+    pub updated: Vec<CommandDeploymentItem> = [],
+    pub unchanged: Vec<CommandDeploymentItem> = [],
+    pub collisions: Vec<CommandCollision> = [],
+    pub deleted: Vec<CommandDeploymentItem> = [],
+    pub preserved: Vec<CommandDeploymentItem> = [],
+    pub replaced: Vec<CommandDeploymentItem> = [],
+    pub written: u64 = 0u64,
+    pub created_count: u64 = 0u64,
+    pub updated_count: u64 = 0u64,
+    pub unchanged_count: u64 = 0u64,
+    pub deleted_count: u64 = 0u64,
+    pub concurrent_upserts: u64 = 0u64,
+}
+
+priv struct CommandDeploymentWrite {
+    pub action: str = "",
+    pub name: str = "",
+    pub kind: str = "",
+    pub remote_id: str = "",
+    pub payload: str = "",
+}
+
+priv struct CommandDeploymentPlan {
+    pub report: CommandDeploymentReport = CommandDeploymentReport {},
+    pub writes: Vec<CommandDeploymentWrite> = [],
+    pub local_payloads: Vec<str> = [],
+}
+
+priv fn command_parse_f64_text(text: str) -> Option<f64> {
+    let parsed: Result<f64, str> = try {
+        .Ok(std.num.parse_f64(text)?)
+    } catch {
+        std.Malformed { .. } => .Err("bad"),
+    }
+    match parsed {
+        .Ok(v) => .Some(v),
+        .Err(_) => .None,
+    }
+}
+
+priv fn command_parse_localizations(v: std.json.Value, key: str) -> Option<Vec<(str, str)>> {
+    match json_field(v, key) {
+        Option.None => .Some([]),
+        Option.Some(x) => {
+            if x is .Null { return .Some([]) }
+            let .Object { keys, values } = x else { return .None }
+            let out: Vec<(str, str)> = []
+            for i in 0..keys.len() {
+                let k = keys.get(i).clone()
+                let val = values.get(i).clone()
+                let .Str { value } = val else { return .None }
+                out.push((k, value.clone()))
+            }
+            .Some(out)
+        }
+    }
+}
+
+priv fn command_parse_u64_list(v: std.json.Value, key: str) -> Option<Vec<u64>> {
+    match json_field(v, key) {
+        Option.None => .Some([]),
+        Option.Some(x) => {
+            if x is .Null { return .Some([]) }
+            let .List { items } = x else { return .None }
+            let out: Vec<u64> = []
+            for i in 0..items.len() {
+                let item = items.get(i).clone()
+                let .Number { value } = item else { return .None }
+                let n = strict_decimal(value.text)
+                if n == 0u64 && value.text != "0" { return .None }
+                out.push(n)
+            }
+            .Some(out)
+        }
+    }
+}
+
+priv fn command_parse_str_list(v: std.json.Value, key: str) -> Option<Vec<str>> {
+    match json_field(v, key) {
+        Option.None => .Some([]),
+        Option.Some(x) => {
+            if x is .Null { return .Some([]) }
+            let .List { items } = x else { return .None }
+            let out: Vec<str> = []
+            for i in 0..items.len() {
+                let item = items.get(i).clone()
+                let .Str { value } = item else { return .None }
+                out.push(value.clone())
+            }
+            .Some(out)
+        }
+    }
+}
+
+priv fn command_parse_bool_opt(v: std.json.Value, key: str) -> Option<Option<bool>> {
+    match json_field(v, key) {
+        Option.None => .Some(Option.None),
+        Option.Some(x) => {
+            if x is .Null { return .Some(Option.None) }
+            let .Bool { value } = x else { return .None }
+            .Some(Option.Some(value))
+        }
+    }
+}
+
+priv fn command_parse_u64_opt(v: std.json.Value, key: str) -> Option<Option<u64>> {
+    match json_field(v, key) {
+        Option.None => .Some(Option.None),
+        Option.Some(x) => {
+            if x is .Null { return .Some(Option.None) }
+            let .Number { value } = x else { return .None }
+            let n = strict_decimal(value.text)
+            if n == 0u64 && value.text != "0" { return .None }
+            .Some(Option.Some(n))
+        }
+    }
+}
+
+priv fn command_parse_optional_f64(v: std.json.Value, key: str) -> Option<Option<f64>> {
+    match json_field(v, key) {
+        Option.None => .Some(Option.None),
+        Option.Some(x) => {
+            if x is .Null { return .Some(Option.None) }
+            let .Number { value } = x else { return .None }
+            let .Some(n) = command_parse_f64_text(value.text) else { return .None }
+            .Some(Option.Some(n))
+        }
+    }
+}
+
+priv fn command_parse_optional_u64(v: std.json.Value, key: str) -> Option<Option<u64>> {
+    match json_field(v, key) {
+        Option.None => .Some(Option.None),
+        Option.Some(x) => {
+            if x is .Null { return .Some(Option.None) }
+            let .Number { value } = x else { return .None }
+            let n = strict_decimal(value.text)
+            if n == 0u64 && value.text != "0" { return .None }
+            .Some(Option.Some(n))
+        }
+    }
+}
+
+pub fn ApplicationCommandChoice.parse(d: std.json.Value) -> Option<ApplicationCommandChoice> {
+    if !(d is .Object) { return .None }
+    let name = json_str(d, "name")
+    if std.text.char_count(name) == 0u64 || std.text.char_count(name) > 100u64 { return .None }
+    let .Some(value_v) = json_field(d, "value") else { return .None }
+    let value = match value_v {
+        std.json.Value.Str { value } => value.clone(),
+        std.json.Value.Number { value } => value.text.clone(),
+        _ => return .None,
+    }
+    let .Some(locs) = command_parse_localizations(d, "name_localizations") else { return .None }
+    .Some(ApplicationCommandChoice { name: name, value: value, name_localizations: locs })
+}
+
+pub fn ApplicationCommandOption.parse(d: std.json.Value) -> Option<ApplicationCommandOption> {
+    if !(d is .Object) { return .None }
+    let kind = strict_decimal(json_number(d, "type"))
+    if kind < COMMAND_OPTION_SUB_COMMAND || kind > COMMAND_OPTION_ATTACHMENT { return .None }
+    let name = json_str(d, "name")
+    let description = json_str(d, "description")
+    if std.text.char_count(name) == 0u64 || std.text.char_count(name) > 32u64 { return .None }
+    if std.text.char_count(description) == 0u64 || std.text.char_count(description) > 100u64 { return .None }
+    let choices: Vec<ApplicationCommandChoice> = []
+    if json_field(d, "choices") is .Some(list) {
+        let .List { items } = list else { return .None }
+        for i in 0..items.len() {
+            let .Some(c) = ApplicationCommandChoice.parse(items.get(i).clone()) else { return .None }
+            choices.push(c)
+        }
+    }
+    let options: Vec<ApplicationCommandOption> = []
+    if json_field(d, "options") is .Some(list) {
+        let .List { items } = list else { return .None }
+        for i in 0..items.len() {
+            let .Some(o) = ApplicationCommandOption.parse(items.get(i).clone()) else { return .None }
+            options.push(o)
+        }
+    }
+    let .Some(channel_types) = command_parse_u64_list(d, "channel_types") else { return .None }
+    let .Some(file_types) = command_parse_str_list(d, "file_types") else { return .None }
+    let .Some(min_value) = command_parse_optional_f64(d, "min_value") else { return .None }
+    let .Some(max_value) = command_parse_optional_f64(d, "max_value") else { return .None }
+    let .Some(min_length) = command_parse_optional_u64(d, "min_length") else { return .None }
+    let .Some(max_length) = command_parse_optional_u64(d, "max_length") else { return .None }
+    let .Some(name_locs) = command_parse_localizations(d, "name_localizations") else { return .None }
+    let .Some(desc_locs) = command_parse_localizations(d, "description_localizations") else { return .None }
+    .Some(ApplicationCommandOption {
+        kind: kind,
+        name: name,
+        description: description,
+        required: json_bool(d, "required"),
+        autocomplete: json_bool(d, "autocomplete"),
+        choices: choices,
+        options: options,
+        channel_types: channel_types,
+        min_value: min_value,
+        max_value: max_value,
+        min_length: min_length,
+        max_length: max_length,
+        file_types: file_types,
+        name_localizations: name_locs,
+        description_localizations: desc_locs,
+    })
+}
+
+pub fn ApplicationCommandSpec.parse(d: std.json.Value) -> Option<ApplicationCommandSpec> {
+    if !(d is .Object) { return .None }
+    let kind: u64 = if json_field(d, "type") is .Some(v) {
+        let .Number { value } = v else { return .None }
+        let n = strict_decimal(value.text)
+        if "${n}" != value.text || n < COMMAND_TYPE_CHAT_INPUT || n > COMMAND_TYPE_PRIMARY_ENTRY_POINT { return .None }
+        n
+    } else {
+        COMMAND_TYPE_CHAT_INPUT
+    }
+    let name = json_str(d, "name")
+    if std.text.char_count(name) == 0u64 || std.text.char_count(name) > 32u64 { return .None }
+    let description = json_str(d, "description")
+    let options: Vec<ApplicationCommandOption> = []
+    if json_field(d, "options") is .Some(list) {
+        let .List { items } = list else { return .None }
+        for i in 0..items.len() {
+            let .Some(o) = ApplicationCommandOption.parse(items.get(i).clone()) else { return .None }
+            options.push(o)
+        }
+    }
+    let default_member_permissions = match json_field(d, "default_member_permissions") {
+        Option.None => "",
+        Option.Some(v) => match v {
+            std.json.Value.Null => "",
+            std.json.Value.Str { value } => value.clone(),
+            std.json.Value.Number { value } => value.text.clone(),
+            _ => return .None,
+        },
+    }
+    let .Some(dm_permission) = command_parse_bool_opt(d, "dm_permission") else { return .None }
+    let .Some(default_permission) = command_parse_bool_opt(d, "default_permission") else { return .None }
+    let .Some(integration_types) = command_parse_u64_list(d, "integration_types") else { return .None }
+    let .Some(contexts) = command_parse_u64_list(d, "contexts") else { return .None }
+    let .Some(handler) = command_parse_u64_opt(d, "handler") else { return .None }
+    let .Some(name_locs) = command_parse_localizations(d, "name_localizations") else { return .None }
+    let .Some(desc_locs) = command_parse_localizations(d, "description_localizations") else { return .None }
+    .Some(ApplicationCommandSpec {
+        kind: kind,
+        name: name,
+        description: description,
+        options: options,
+        default_member_permissions: default_member_permissions,
+        dm_permission: dm_permission,
+        default_permission: default_permission,
+        nsfw: json_bool(d, "nsfw"),
+        integration_types: integration_types,
+        contexts: contexts,
+        handler: handler,
+        name_localizations: name_locs,
+        description_localizations: desc_locs,
+    })
+}
+
+pub fn ApplicationCommand.parse(d: std.json.Value) -> Option<ApplicationCommand> {
+    if !(d is .Object) { return .None }
+    let id = json_str(d, "id")
+    let application_id = json_str(d, "application_id")
+    if !valid_id(id) || !valid_id(application_id) { return .None }
+    let guild_id = json_str(d, "guild_id")
+    if guild_id.len() > 0u64 && !valid_id(guild_id) { return .None }
+    let .Some(spec) = ApplicationCommandSpec.parse(d) else { return .None }
+    .Some(ApplicationCommand {
+        id: id,
+        application_id: application_id,
+        guild_id: guild_id,
+        kind: spec.kind,
+        name: spec.name,
+        description: spec.description,
+        options: spec.options,
+        default_member_permissions: spec.default_member_permissions,
+        dm_permission: spec.dm_permission,
+        default_permission: spec.default_permission,
+        nsfw: spec.nsfw,
+        integration_types: spec.integration_types,
+        contexts: spec.contexts,
+        version: json_str(d, "version"),
+        handler: spec.handler,
+        name_localizations: spec.name_localizations,
+        description_localizations: spec.description_localizations,
+    })
+}
+
+pub fn ApplicationCommandPermission.parse(d: std.json.Value) -> Option<ApplicationCommandPermission> {
+    if !(d is .Object) { return .None }
+    let id = json_str(d, "id")
+    if !valid_id(id) { return .None }
+    let kind = strict_decimal(json_number(d, "type"))
+    if kind < COMMAND_PERMISSION_ROLE || kind > COMMAND_PERMISSION_CHANNEL { return .None }
+    let .Some(permission_v) = json_field(d, "permission") else { return .None }
+    let .Bool { value: permission } = permission_v else { return .None }
+    .Some(ApplicationCommandPermission { id: id, kind: kind, permission: permission })
+}
+
+pub fn GuildApplicationCommandPermissions.parse(d: std.json.Value) -> Option<GuildApplicationCommandPermissions> {
+    if !(d is .Object) { return .None }
+    let id = json_str(d, "id")
+    let application_id = json_str(d, "application_id")
+    let guild_id = json_str(d, "guild_id")
+    if !valid_id(id) || !valid_id(application_id) || !valid_id(guild_id) { return .None }
+    let .Some(list) = json_field(d, "permissions") else { return .None }
+    let .List { items } = list else { return .None }
+    let permissions: Vec<ApplicationCommandPermission> = []
+    for i in 0..items.len() {
+        let .Some(p) = ApplicationCommandPermission.parse(items.get(i).clone()) else { return .None }
+        permissions.push(p)
+    }
+    .Some(GuildApplicationCommandPermissions { id: id, application_id: application_id, guild_id: guild_id, permissions: permissions })
+}
+
+priv fn command_valid_permission_string(value: str) -> bool {
+    if value.len() == 0u64 || value.len() > 20u64 { return false }
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if c < '0' || c > '9' { return false }
+    }
+    true
+}
+
+priv fn command_valid_localizations(locs: Vec<(str, str)>, max_chars: u64) -> bool {
+    for i in 0..locs.len() {
+        if !valid_locale(locs[i].0) { return false }
+        let n = std.text.char_count(locs[i].1)
+        if n == 0u64 || n > max_chars { return false }
+        for j in 0..i { if locs[i].0 == locs[j].0 { return false } }
+    }
+    true
+}
+
+priv fn command_valid_u64_values(values: Vec<u64>, max: u64) -> bool {
+    for i in 0..values.len() {
+        if values[i] > max { return false }
+        for j in 0..i { if values[i] == values[j] { return false } }
+    }
+    true
+}
+
+priv fn command_valid_file_type(value: str) -> bool {
+    if value == "image" || value == "video" || value == "audio" { return true }
+    if !value.starts_with(".") { return false }
+    let n = value.len()
+    n >= 2u64 && n <= 16u64
+}
+
+priv fn command_valid_choice(choice: ApplicationCommandChoice, kind: u64) -> bool {
+    if std.text.char_count(choice.name) == 0u64 || std.text.char_count(choice.name) > 100u64 { return false }
+    if !command_valid_localizations(choice.name_localizations, 100u64) { return false }
+    if kind == COMMAND_OPTION_STRING {
+        let n = std.text.char_count(choice.value)
+        return n > 0u64 && n <= 100u64
+    }
+    let .Some(v) = command_parse_f64_text(choice.value) else { return false }
+    if kind == COMMAND_OPTION_INTEGER {
+        return v >= -9_007_199_254_740_991.0 && v <= 9_007_199_254_740_991.0
+    }
+    v >= -9_007_199_254_740_992.0 && v <= 9_007_199_254_740_992.0
+}
+
+priv fn command_valid_option(opt: ApplicationCommandOption, depth: u64) -> Result<(), str> {
+    if opt.kind < COMMAND_OPTION_SUB_COMMAND || opt.kind > COMMAND_OPTION_ATTACHMENT { return .Err("invalid command option type") }
+    if !valid_key(opt.name) { return .Err("invalid command option name") }
+    if std.text.char_count(opt.description) == 0u64 || std.text.char_count(opt.description) > 100u64 { return .Err("invalid command option description") }
+    if !command_valid_localizations(opt.name_localizations, 32u64) { return .Err("invalid option name localization") }
+    if !command_valid_localizations(opt.description_localizations, 100u64) { return .Err("invalid option description localization") }
+    if opt.options.len() > 25u64 { return .Err("too many nested command options") }
+    if opt.options.len() > 0u64 && depth >= 2u64 { return .Err("command options are nested too deeply") }
+    if opt.kind != COMMAND_OPTION_SUB_COMMAND && opt.kind != COMMAND_OPTION_SUB_COMMAND_GROUP && opt.options.len() > 0u64 { return .Err("only subcommands can contain options") }
+    if opt.kind == COMMAND_OPTION_SUB_COMMAND || opt.kind == COMMAND_OPTION_SUB_COMMAND_GROUP {
+        if opt.required { return .Err("subcommands cannot be required") }
+        if opt.autocomplete || opt.choices.len() > 0u64 || opt.channel_types.len() > 0u64 || opt.file_types.len() > 0u64 || opt.min_value is .Some(_) || opt.max_value is .Some(_) || opt.min_length is .Some(_) || opt.max_length is .Some(_) {
+            return .Err("subcommands cannot use leaf option fields")
+        }
+        if opt.kind == COMMAND_OPTION_SUB_COMMAND_GROUP && opt.options.len() == 0u64 { return .Err("subcommand group must contain subcommands") }
+    } else {
+        if opt.kind == COMMAND_OPTION_STRING {
+            if opt.min_value is .Some(_) || opt.max_value is .Some(_) { return .Err("string option cannot use numeric bounds") }
+            if opt.channel_types.len() > 0u64 || opt.file_types.len() > 0u64 { return .Err("string option cannot use channel or file filters") }
+            if opt.min_length is .Some(v) { if v > 6000u64 { return .Err("min_length out of range") } }
+            if opt.max_length is .Some(v) { if v < 1u64 || v > 6000u64 { return .Err("max_length out of range") } }
+            if opt.min_length is .Some(lo) && opt.max_length is .Some(hi) { if lo > hi { return .Err("min_length exceeds max_length") } }
+        } else if opt.kind == COMMAND_OPTION_INTEGER || opt.kind == COMMAND_OPTION_NUMBER {
+            if opt.min_length is .Some(_) || opt.max_length is .Some(_) { return .Err("numeric option cannot use length bounds") }
+            if opt.channel_types.len() > 0u64 || opt.file_types.len() > 0u64 { return .Err("numeric option cannot use channel or file filters") }
+            if opt.min_value is .Some(v) { if !valid_number(v) { return .Err("min_value out of range") } }
+            if opt.max_value is .Some(v) { if !valid_number(v) { return .Err("max_value out of range") } }
+            if opt.min_value is .Some(lo) && opt.max_value is .Some(hi) { if lo > hi { return .Err("min_value exceeds max_value") } }
+        } else {
+            if opt.autocomplete || opt.choices.len() > 0u64 || opt.min_value is .Some(_) || opt.max_value is .Some(_) || opt.min_length is .Some(_) || opt.max_length is .Some(_) {
+                return .Err("option type cannot use choices, autocomplete or bounds")
+            }
+            if opt.kind == COMMAND_OPTION_CHANNEL {
+                if opt.file_types.len() > 0u64 { return .Err("channel option cannot use file filters") }
+                if !command_valid_u64_values(opt.channel_types, 16u64) { return .Err("invalid channel type") }
+            } else if opt.kind == COMMAND_OPTION_ATTACHMENT {
+                if opt.channel_types.len() > 0u64 { return .Err("attachment option cannot use channel filters") }
+                if opt.file_types.len() > 10u64 { return .Err("too many file types") }
+                for i in 0..opt.file_types.len() { if !command_valid_file_type(opt.file_types[i]) { return .Err("invalid file type") } }
+            } else {
+                if opt.channel_types.len() > 0u64 || opt.file_types.len() > 0u64 { return .Err("option type cannot use channel or file filters") }
+            }
+        }
+        if opt.choices.len() > 25u64 { return .Err("too many choices") }
+        if opt.autocomplete && opt.choices.len() > 0u64 { return .Err("choices cannot be combined with autocomplete") }
+        if opt.choices.len() > 0u64 && opt.kind != COMMAND_OPTION_STRING && opt.kind != COMMAND_OPTION_INTEGER && opt.kind != COMMAND_OPTION_NUMBER {
+            return .Err("choices are only valid for string, integer and number options")
+        }
+        for i in 0..opt.choices.len() { if !command_valid_choice(opt.choices[i], opt.kind) { return .Err("invalid command choice") } }
+    }
+    let seen_optional = false
+    for i in 0..opt.options.len() {
+        let child = opt.options[i]
+        if !valid_key(child.name) { return .Err("invalid command option name") }
+        for j in 0..i { if opt.options[j].name == child.name { return .Err("duplicate command option name") } }
+        if opt.kind == COMMAND_OPTION_SUB_COMMAND_GROUP && child.kind != COMMAND_OPTION_SUB_COMMAND {
+            return .Err("subcommand group can only contain subcommands")
+        }
+        if opt.kind == COMMAND_OPTION_SUB_COMMAND && (child.kind == COMMAND_OPTION_SUB_COMMAND || child.kind == COMMAND_OPTION_SUB_COMMAND_GROUP) {
+            return .Err("subcommand can only contain leaf options")
+        }
+        if child.required && seen_optional { return .Err("required option must come before optional options") }
+        if !child.required { seen_optional = true }
+        if command_valid_option(child, depth + 1u64) is .Err(reason) { return .Err(reason) }
+    }
+    .Ok(())
+}
+
+priv fn command_valid_options(options: Vec<ApplicationCommandOption>) -> Result<(), str> {
+    if options.len() > 25u64 { return .Err("too many command options") }
+    let has_sub = false
+    let has_group = false
+    for opt in options.view_of() {
+        if opt.kind == COMMAND_OPTION_SUB_COMMAND { has_sub = true }
+        if opt.kind == COMMAND_OPTION_SUB_COMMAND_GROUP { has_group = true }
+    }
+    if has_sub && has_group { return .Err("command cannot mix subcommands and subcommand groups") }
+    if has_sub || has_group {
+        for opt in options.view_of() {
+            if opt.kind != COMMAND_OPTION_SUB_COMMAND && opt.kind != COMMAND_OPTION_SUB_COMMAND_GROUP {
+                return .Err("command with subcommands cannot have top-level leaf options")
+            }
+        }
+    }
+    let seen_optional = false
+    for i in 0..options.len() {
+        let opt = options[i]
+        if !valid_key(opt.name) { return .Err("invalid command option name") }
+        for j in 0..i { if options[j].name == opt.name { return .Err("duplicate command option name") } }
+        if opt.required && seen_optional { return .Err("required option must come before optional options") }
+        if !opt.required { seen_optional = true }
+        if command_valid_option(opt, 0u64) is .Err(reason) { return .Err(reason) }
+    }
+    .Ok(())
+}
+
+priv fn command_append_localizations(mut out: str, key: str, locs: Vec<(str, str)>) {
+    if locs.len() == 0u64 { return }
+    out.push(",\"${key}\":{")
+    for i in 0..locs.len() {
+        if i > 0u64 { out.push(",") }
+        out.push("${json_string(locs[i].0)}:${json_string(locs[i].1)}")
+    }
+    out.push("}")
+}
+
+priv fn command_append_u64_array(mut out: str, key: str, values: Vec<u64>) {
+    if values.len() == 0u64 { return }
+    out.push(",\"${key}\":[")
+    for i in 0..values.len() {
+        if i > 0u64 { out.push(",") }
+        out.push("${values[i]}")
+    }
+    out.push("]")
+}
+
+priv fn command_choice_json(choice: ApplicationCommandChoice, kind: u64) -> Result<str, str> {
+    if !command_valid_choice(choice, kind) { return .Err("invalid command choice") }
+    let out = std.text.with_capacity(choice.name.len() + choice.value.len() + 96u64)
+    out.push("{\"name\":${json_string(choice.name)},\"value\":")
+    if kind == COMMAND_OPTION_STRING { out.push(json_string(choice.value)) } else { out.push(choice.value) }
+    command_append_localizations(mut out, "name_localizations", choice.name_localizations)
+    out.push("}")
+    .Ok(out)
+}
+
+priv fn command_option_json(opt: ApplicationCommandOption) -> Result<str, str> {
+    if command_valid_option(opt, 0u64) is .Err(reason) { return .Err(reason) }
+    let out = std.text.with_capacity(opt.name.len() + opt.description.len() + 256u64)
+    out.push("{\"type\":${opt.kind},\"name\":${json_string(opt.name)},\"description\":${json_string(opt.description)}")
+    if opt.kind != COMMAND_OPTION_SUB_COMMAND && opt.kind != COMMAND_OPTION_SUB_COMMAND_GROUP {
+        out.push(",\"required\":${if opt.required { "true" } else { "false" }}")
+    }
+    if opt.autocomplete { out.push(",\"autocomplete\":true") }
+    if opt.choices.len() > 0u64 {
+        out.push(",\"choices\":[")
+        for i in 0..opt.choices.len() {
+            let c = match command_choice_json(opt.choices[i], opt.kind) { .Ok(v) => v, .Err(reason) => return .Err(reason) }
+            if i > 0u64 { out.push(",") }
+            out.push(c)
+        }
+        out.push("]")
+    }
+    if opt.options.len() > 0u64 {
+        out.push(",\"options\":[")
+        for i in 0..opt.options.len() {
+            let child = match command_option_json(opt.options[i]) { .Ok(v) => v, .Err(reason) => return .Err(reason) }
+            if i > 0u64 { out.push(",") }
+            out.push(child)
+        }
+        out.push("]")
+    }
+    command_append_u64_array(mut out, "channel_types", opt.channel_types)
+    if opt.min_value is .Some(v) { out.push(",\"min_value\":${f64_text(v)}") }
+    if opt.max_value is .Some(v) { out.push(",\"max_value\":${f64_text(v)}") }
+    if opt.min_length is .Some(v) { out.push(",\"min_length\":${v}") }
+    if opt.max_length is .Some(v) { out.push(",\"max_length\":${v}") }
+    if opt.file_types.len() > 0u64 {
+        out.push(",\"file_types\":[")
+        for i in 0..opt.file_types.len() {
+            if i > 0u64 { out.push(",") }
+            out.push(json_string(opt.file_types[i]))
+        }
+        out.push("]")
+    }
+    command_append_localizations(mut out, "name_localizations", opt.name_localizations)
+    command_append_localizations(mut out, "description_localizations", opt.description_localizations)
+    out.push("}")
+    .Ok(out)
+}
+
+pub fn ApplicationCommandSpec.build(spec: ApplicationCommandSpec) -> Result<str, str> {
+    if spec.kind < COMMAND_TYPE_CHAT_INPUT || spec.kind > COMMAND_TYPE_PRIMARY_ENTRY_POINT { return .Err("invalid command type") }
+    if spec.kind == COMMAND_TYPE_CHAT_INPUT || spec.kind == COMMAND_TYPE_PRIMARY_ENTRY_POINT {
+        if !valid_key(spec.name) { return .Err("invalid command name") }
+        if std.text.char_count(spec.description) == 0u64 || std.text.char_count(spec.description) > 100u64 { return .Err("command description must be 1..=100 characters") }
+    } else {
+        if !valid_context_name(spec.name) { return .Err("invalid context menu command name") }
+        if spec.description.len() > 0u64 { return .Err("context menu commands cannot have a description") }
+    }
+    if spec.kind != COMMAND_TYPE_CHAT_INPUT && spec.options.len() > 0u64 { return .Err("only chat input commands can have options") }
+    if command_valid_options(spec.options) is .Err(reason) { return .Err(reason) }
+    if spec.default_member_permissions.len() > 0u64 && !command_valid_permission_string(spec.default_member_permissions) { return .Err("invalid default_member_permissions") }
+    if !command_valid_u64_values(spec.integration_types, 1u64) { return .Err("invalid integration type") }
+    if !command_valid_u64_values(spec.contexts, 2u64) { return .Err("invalid command context") }
+    if !command_valid_localizations(spec.name_localizations, 32u64) { return .Err("invalid command name localization") }
+    if !command_valid_localizations(spec.description_localizations, 100u64) { return .Err("invalid command description localization") }
+    if spec.handler is .Some(v) {
+        if spec.kind != COMMAND_TYPE_PRIMARY_ENTRY_POINT || (v != 1u64 && v != 2u64) { return .Err("invalid entry point handler") }
+    }
+    let out = std.text.with_capacity(spec.name.len() + spec.description.len() + 512u64)
+    out.push("{\"type\":${spec.kind},\"name\":${json_string(spec.name)}")
+    if spec.description.len() > 0u64 { out.push(",\"description\":${json_string(spec.description)}") }
+    if spec.options.len() > 0u64 {
+        out.push(",\"options\":[")
+        for i in 0..spec.options.len() {
+            let opt = match command_option_json(spec.options[i]) { .Ok(v) => v, .Err(reason) => return .Err(reason) }
+            if i > 0u64 { out.push(",") }
+            out.push(opt)
+        }
+        out.push("]")
+    }
+    if spec.default_member_permissions.len() > 0u64 { out.push(",\"default_member_permissions\":${json_string(spec.default_member_permissions)}") }
+    if spec.dm_permission is .Some(v) { out.push(",\"dm_permission\":${if v { "true" } else { "false" }}") }
+    if spec.default_permission is .Some(v) { out.push(",\"default_permission\":${if v { "true" } else { "false" }}") }
+    if spec.nsfw { out.push(",\"nsfw\":true") }
+    command_append_u64_array(mut out, "integration_types", spec.integration_types)
+    command_append_u64_array(mut out, "contexts", spec.contexts)
+    if spec.handler is .Some(v) { out.push(",\"handler\":${v}") }
+    command_append_localizations(mut out, "name_localizations", spec.name_localizations)
+    command_append_localizations(mut out, "description_localizations", spec.description_localizations)
+    out.push("}")
+    .Ok(out)
+}
+
+pub fn ApplicationCommandEdit.build(edit: ApplicationCommandEdit) -> Result<str, str> {
+    let out = std.text.with_capacity(512u64)
+    out.push("{")
+    let first = true
+    if edit.name is .Some(v) {
+        if !valid_context_name(v) { return .Err("invalid command name") }
+        out.push("\"name\":${json_string(v)}")
+        first = false
+    }
+    if edit.description is .Some(v) {
+        if std.text.char_count(v) > 100u64 { return .Err("command description exceeds 100 characters") }
+        if !first { out.push(",") }
+        out.push("\"description\":${json_string(v)}")
+        first = false
+    }
+    if edit.options is .Some(options) {
+        if command_valid_options(options) is .Err(reason) { return .Err(reason) }
+        if !first { out.push(",") }
+        out.push("\"options\":[")
+        for i in 0..options.len() {
+            let opt = match command_option_json(options[i]) { .Ok(v) => v, .Err(reason) => return .Err(reason) }
+            if i > 0u64 { out.push(",") }
+            out.push(opt)
+        }
+        out.push("]")
+        first = false
+    }
+    if edit.default_member_permissions is .Some(v) {
+        if !first { out.push(",") }
+        if v.len() == 0u64 { out.push("\"default_member_permissions\":null") } else {
+            if !command_valid_permission_string(v) { return .Err("invalid default_member_permissions") }
+            out.push("\"default_member_permissions\":${json_string(v)}")
+        }
+        first = false
+    }
+    if edit.dm_permission is .Some(v) {
+        if !first { out.push(",") }
+        out.push("\"dm_permission\":${if v { "true" } else { "false" }}")
+        first = false
+    }
+    if edit.default_permission is .Some(v) {
+        if !first { out.push(",") }
+        out.push("\"default_permission\":${if v { "true" } else { "false" }}")
+        first = false
+    }
+    if edit.nsfw is .Some(v) {
+        if !first { out.push(",") }
+        out.push("\"nsfw\":${if v { "true" } else { "false" }}")
+        first = false
+    }
+    if edit.integration_types is .Some(values) {
+        if !command_valid_u64_values(values, 1u64) { return .Err("invalid integration type") }
+        if !first { out.push(",") }
+        out.push("\"integration_types\":[")
+        for i in 0..values.len() {
+            if i > 0u64 { out.push(",") }
+            out.push("${values[i]}")
+        }
+        out.push("]")
+        first = false
+    }
+    if edit.contexts is .Some(values) {
+        if !command_valid_u64_values(values, 2u64) { return .Err("invalid command context") }
+        if !first { out.push(",") }
+        out.push("\"contexts\":[")
+        for i in 0..values.len() {
+            if i > 0u64 { out.push(",") }
+            out.push("${values[i]}")
+        }
+        out.push("]")
+        first = false
+    }
+    if edit.handler is .Some(v) {
+        if v != 1u64 && v != 2u64 { return .Err("invalid entry point handler") }
+        if !first { out.push(",") }
+        out.push("\"handler\":${v}")
+        first = false
+    }
+    if edit.name_localizations is .Some(locs) {
+        if !command_valid_localizations(locs, 32u64) { return .Err("invalid command name localization") }
+        if !first { out.push(",") }
+        out.push("\"name_localizations\":{")
+        for i in 0..locs.len() {
+            if i > 0u64 { out.push(",") }
+            out.push("${json_string(locs[i].0)}:${json_string(locs[i].1)}")
+        }
+        out.push("}")
+        first = false
+    }
+    if edit.description_localizations is .Some(locs) {
+        if !command_valid_localizations(locs, 100u64) { return .Err("invalid command description localization") }
+        if !first { out.push(",") }
+        out.push("\"description_localizations\":{")
+        for i in 0..locs.len() {
+            if i > 0u64 { out.push(",") }
+            out.push("${json_string(locs[i].0)}:${json_string(locs[i].1)}")
+        }
+        out.push("}")
+        first = false
+    }
+    if first { return .Err("empty command edit") }
+    out.push("}")
+    .Ok(out)
+}
+
+priv fn command_parse_reply(r: RestReply) -> Result<ApplicationCommand, ApiError> {
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    match ApplicationCommand.parse(v) {
+        .Some(c) => .Ok(c),
+        .None => .Err(ApiError { kind: "parse" }),
+    }
+}
+
+priv fn command_parse_list_reply(r: RestReply) -> Result<Vec<ApplicationCommand>, ApiError> {
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    let .List { items } = v else { return .Err(ApiError { kind: "parse" }) }
+    let out: Vec<ApplicationCommand> = []
+    for i in 0..items.len() {
+        let .Some(c) = ApplicationCommand.parse(items.get(i).clone()) else { return .Err(ApiError { kind: "parse" }) }
+        out.push(c)
+    }
+    .Ok(out)
+}
+
+priv fn command_parse_permissions_reply(r: RestReply) -> Result<GuildApplicationCommandPermissions, ApiError> {
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    match GuildApplicationCommandPermissions.parse(v) {
+        .Some(p) => .Ok(p),
+        .None => .Err(ApiError { kind: "parse" }),
+    }
+}
+
+priv fn command_parse_permissions_list_reply(r: RestReply) -> Result<Vec<GuildApplicationCommandPermissions>, ApiError> {
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    let .List { items } = v else { return .Err(ApiError { kind: "parse" }) }
+    let out: Vec<GuildApplicationCommandPermissions> = []
+    for i in 0..items.len() {
+        let .Some(p) = GuildApplicationCommandPermissions.parse(items.get(i).clone()) else { return .Err(ApiError { kind: "parse" }) }
+        out.push(p)
+    }
+    .Ok(out)
+}
+
+priv fn command_base_path(app: str, guild: str) -> str {
+    if guild.len() > 0u64 { "/applications/${app}/guilds/${guild}/commands" } else { "/applications/${app}/commands" }
+}
+
+/// GET global application commands.
+pub fn Rest.global_commands(mut api: Rest, app: str, with_localizations: bool) -> Result<Vec<ApplicationCommand>, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(app) { return .Err(ApiError { kind: "validation" }) }
+    let path = if with_localizations { "/applications/${app}/commands?with_localizations=true" } else { "/applications/${app}/commands" }
+    let r = match api.checked("GET", path, "") { .Ok(r) => r, .Err(e) => return .Err(e) }
+    command_parse_list_reply(r)
+}
+
+/// GET guild application commands.
+pub fn Rest.guild_commands(mut api: Rest, app: str, guild: str, with_localizations: bool) -> Result<Vec<ApplicationCommand>, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(app) || !valid_id(guild) { return .Err(ApiError { kind: "validation" }) }
+    let path = if with_localizations { "/applications/${app}/guilds/${guild}/commands?with_localizations=true" } else { "/applications/${app}/guilds/${guild}/commands" }
+    let r = match api.checked("GET", path, "") { .Ok(r) => r, .Err(e) => return .Err(e) }
+    command_parse_list_reply(r)
+}
+
+/// GET one global application command.
+pub fn Rest.global_command(mut api: Rest, app: str, command: str) -> Result<ApplicationCommand, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(app) || !valid_id(command) { return .Err(ApiError { kind: "validation" }) }
+    let r = match api.checked("GET", "/applications/${app}/commands/${command}", "") { .Ok(r) => r, .Err(e) => return .Err(e) }
+    command_parse_reply(r)
+}
+
+/// GET one guild application command.
+pub fn Rest.guild_command(mut api: Rest, app: str, guild: str, command: str) -> Result<ApplicationCommand, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(app) || !valid_id(guild) || !valid_id(command) { return .Err(ApiError { kind: "validation" }) }
+    let r = match api.checked("GET", "/applications/${app}/guilds/${guild}/commands/${command}", "") { .Ok(r) => r, .Err(e) => return .Err(e) }
+    command_parse_reply(r)
+}
+
+/// POST a global command. Discord POST is an upsert by name+type; `created` is true only for
+/// HTTP 201 and `updated` is true for HTTP 200.
+pub fn Rest.create_global_command(mut api: Rest, app: str, spec: ApplicationCommandSpec) -> Result<CommandWriteResult, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(app) { return .Err(ApiError { kind: "validation" }) }
+    let body = match ApplicationCommandSpec.build(spec) { .Ok(v) => v, .Err(_) => return .Err(ApiError { kind: "validation" }) }
+    let r = match api.checked("POST", "/applications/${app}/commands", body) { .Ok(r) => r, .Err(e) => return .Err(e) }
+    let status = r.status
+    let command = match command_parse_reply(r) { .Ok(c) => c, .Err(e) => return .Err(e) }
+    .Ok(CommandWriteResult { command: command, created: status == 201u16, updated: status == 200u16 })
+}
+
+/// POST a guild command. Discord POST is an upsert by name+type.
+pub fn Rest.create_guild_command(mut api: Rest, app: str, guild: str, spec: ApplicationCommandSpec) -> Result<CommandWriteResult, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(app) || !valid_id(guild) { return .Err(ApiError { kind: "validation" }) }
+    let body = match ApplicationCommandSpec.build(spec) { .Ok(v) => v, .Err(_) => return .Err(ApiError { kind: "validation" }) }
+    let r = match api.checked("POST", "/applications/${app}/guilds/${guild}/commands", body) { .Ok(r) => r, .Err(e) => return .Err(e) }
+    let status = r.status
+    let command = match command_parse_reply(r) { .Ok(c) => c, .Err(e) => return .Err(e) }
+    .Ok(CommandWriteResult { command: command, created: status == 201u16, updated: status == 200u16 })
+}
+
+/// PATCH a global command.
+pub fn Rest.edit_global_command(mut api: Rest, app: str, command: str, edit: ApplicationCommandEdit) -> Result<ApplicationCommand, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(app) || !valid_id(command) { return .Err(ApiError { kind: "validation" }) }
+    let body = match ApplicationCommandEdit.build(edit) { .Ok(v) => v, .Err(_) => return .Err(ApiError { kind: "validation" }) }
+    let r = match api.checked("PATCH", "/applications/${app}/commands/${command}", body) { .Ok(r) => r, .Err(e) => return .Err(e) }
+    command_parse_reply(r)
+}
+
+/// PATCH a guild command.
+pub fn Rest.edit_guild_command(mut api: Rest, app: str, guild: str, command: str, edit: ApplicationCommandEdit) -> Result<ApplicationCommand, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(app) || !valid_id(guild) || !valid_id(command) { return .Err(ApiError { kind: "validation" }) }
+    let body = match ApplicationCommandEdit.build(edit) { .Ok(v) => v, .Err(_) => return .Err(ApiError { kind: "validation" }) }
+    let r = match api.checked("PATCH", "/applications/${app}/guilds/${guild}/commands/${command}", body) { .Ok(r) => r, .Err(e) => return .Err(e) }
+    command_parse_reply(r)
+}
+
+/// DELETE a global command.
+pub fn Rest.delete_global_command(mut api: Rest, app: str, command: str) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(app) || !valid_id(command) { return .Err(ApiError { kind: "validation" }) }
+    api.checked("DELETE", "/applications/${app}/commands/${command}", "")
+}
+
+/// DELETE a guild command.
+pub fn Rest.delete_guild_command(mut api: Rest, app: str, guild: str, command: str) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(app) || !valid_id(guild) || !valid_id(command) { return .Err(ApiError { kind: "validation" }) }
+    api.checked("DELETE", "/applications/${app}/guilds/${guild}/commands/${command}", "")
+}
+
+priv fn command_bulk_body(specs: Vec<ApplicationCommandSpec>) -> Result<str, ApiError> {
+    if specs.len() == 0u64 || specs.len() > 100u64 { return .Err(ApiError { kind: "validation" }) }
+    let out = std.text.with_capacity(specs.len() * 256u64 + 16u64)
+    out.push("[")
+    for i in 0..specs.len() {
+        let built = match ApplicationCommandSpec.build(specs[i]) { .Ok(v) => v, .Err(_) => return .Err(ApiError { kind: "validation" }) }
+        if i > 0u64 { out.push(",") }
+        out.push(built)
+    }
+    out.push("]")
+    .Ok(out)
+}
+
+/// PUT bulk overwrite global commands. `confirm` must be true; this replaces all command types.
+pub fn Rest.bulk_overwrite_global_commands(mut api: Rest, app: str, specs: Vec<ApplicationCommandSpec>, confirm: bool) -> Result<Vec<ApplicationCommand>, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(app) || !confirm { return .Err(ApiError { kind: "validation" }) }
+    let body = match command_bulk_body(specs) { .Ok(v) => v, .Err(e) => return .Err(e) }
+    let r = match api.checked("PUT", "/applications/${app}/commands", body) { .Ok(r) => r, .Err(e) => return .Err(e) }
+    command_parse_list_reply(r)
+}
+
+/// PUT bulk overwrite guild commands. `confirm` must be true; this replaces all command types.
+pub fn Rest.bulk_overwrite_guild_commands(mut api: Rest, app: str, guild: str, specs: Vec<ApplicationCommandSpec>, confirm: bool) -> Result<Vec<ApplicationCommand>, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(app) || !valid_id(guild) || !confirm { return .Err(ApiError { kind: "validation" }) }
+    let body = match command_bulk_body(specs) { .Ok(v) => v, .Err(e) => return .Err(e) }
+    let r = match api.checked("PUT", "/applications/${app}/guilds/${guild}/commands", body) { .Ok(r) => r, .Err(e) => return .Err(e) }
+    command_parse_list_reply(r)
+}
+
+/// GET all guild command permissions.
+pub fn Rest.guild_command_permissions(mut api: Rest, app: str, guild: str) -> Result<Vec<GuildApplicationCommandPermissions>, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(app) || !valid_id(guild) { return .Err(ApiError { kind: "validation" }) }
+    let r = match api.checked("GET", "/applications/${app}/guilds/${guild}/commands/permissions", "") { .Ok(r) => r, .Err(e) => return .Err(e) }
+    command_parse_permissions_list_reply(r)
+}
+
+/// GET one command's guild permissions.
+pub fn Rest.command_permissions(mut api: Rest, app: str, guild: str, command: str) -> Result<GuildApplicationCommandPermissions, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(app) || !valid_id(guild) || !valid_id(command) { return .Err(ApiError { kind: "validation" }) }
+    let r = match api.checked("GET", "/applications/${app}/guilds/${guild}/commands/${command}/permissions", "") { .Ok(r) => r, .Err(e) => return .Err(e) }
+    command_parse_permissions_reply(r)
+}
+
+priv fn command_permissions_body(permissions: Vec<ApplicationCommandPermission>) -> Result<str, ApiError> {
+    if permissions.len() > 100u64 { return .Err(ApiError { kind: "validation" }) }
+    let out = std.text.with_capacity(permissions.len() * 96u64 + 32u64)
+    out.push("{\"permissions\":[")
+    for i in 0..permissions.len() {
+        let p = permissions[i]
+        if !valid_id(p.id) || p.kind < COMMAND_PERMISSION_ROLE || p.kind > COMMAND_PERMISSION_CHANNEL { return .Err(ApiError { kind: "validation" }) }
+        for j in 0..i {
+            if permissions[j].id == p.id && permissions[j].kind == p.kind { return .Err(ApiError { kind: "validation" }) }
+        }
+        if i > 0u64 { out.push(",") }
+        out.push("{\"id\":${json_string(p.id)},\"type\":${p.kind},\"permission\":${if p.permission { "true" } else { "false" }}}")
+    }
+    out.push("]}")
+    .Ok(out)
+}
+
+/// PUT command permissions. Official Discord documentation requires a Bearer token with the
+/// `applications.commands.permissions.update` scope; use [[Rest.new_bearer]].
+pub fn Rest.edit_command_permissions(mut api: Rest, app: str, guild: str, command: str, permissions: Vec<ApplicationCommandPermission>) -> Result<GuildApplicationCommandPermissions, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(app) || !valid_id(guild) || !valid_id(command) { return .Err(ApiError { kind: "validation" }) }
+    if !api.is_bearer() { return .Err(ApiError { kind: "validation" }) }
+    let body = match command_permissions_body(permissions) { .Ok(v) => v, .Err(e) => return .Err(e) }
+    let r = match api.checked("PUT", "/applications/${app}/guilds/${guild}/commands/${command}/permissions", body) { .Ok(r) => r, .Err(e) => return .Err(e) }
+    command_parse_permissions_reply(r)
+}
+
+priv fn command_deployment_kind(kind: u64) -> str {
+    if kind == COMMAND_TYPE_CHAT_INPUT { return "slash" }
+    if kind == COMMAND_TYPE_USER { return "user_command" }
+    if kind == COMMAND_TYPE_MESSAGE { return "message_command" }
+    "entry_point"
+}
+
+priv fn command_deployment_item(spec: ApplicationCommandSpec, remote_id: str, action: str) -> CommandDeploymentItem {
+    CommandDeploymentItem { name: spec.name.clone(), kind: command_deployment_kind(spec.kind), remote_id: remote_id.clone(), action: action.clone() }
+}
+
+priv fn command_deployment_plan(bot: Client, mut api: Rest, app: str, guild: str, config: CommandDeploymentConfig) -> Result<CommandDeploymentPlan, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(app) || (guild.len() > 0u64 && !valid_id(guild)) { return .Err(ApiError { kind: "validation" }) }
+    if config.prune && config.prune_names.len() == 0u64 { return .Err(ApiError { kind: "validation" }) }
+    if config.bulk_replace && !(config.mode is .Replace) { return .Err(ApiError { kind: "validation" }) }
+    let local_body = match bot.commands() { .Ok(v) => v, .Err(_) => return .Err(ApiError { kind: "validation" }) }
+    let .Ok(local_v) = decode_json(local_body) else { return .Err(ApiError { kind: "parse" }) }
+    let .List { items: local_items } = local_v else { return .Err(ApiError { kind: "parse" }) }
+    let local_specs: Vec<ApplicationCommandSpec> = []
+    let local_payloads: Vec<str> = []
+    for i in 0..local_items.len() {
+        let .Some(spec) = ApplicationCommandSpec.parse(local_items.get(i).clone()) else { return .Err(ApiError { kind: "parse" }) }
+        let built = match ApplicationCommandSpec.build(spec) { .Ok(v) => v, .Err(_) => return .Err(ApiError { kind: "validation" }) }
+        local_specs.push(spec)
+        local_payloads.push(built)
+    }
+    let base = command_base_path(app, guild)
+    let get_path = "${base}?with_localizations=true"
+    let r = match api.checked("GET", get_path, "") { .Ok(r) => r, .Err(e) => return .Err(e) }
+    let .Ok(remote_v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    let .List { items: remote_items } = remote_v else { return .Err(ApiError { kind: "parse" }) }
+    let remote_commands: Vec<ApplicationCommand> = []
+    for i in 0..remote_items.len() {
+        let .Some(cmd) = ApplicationCommand.parse(remote_items.get(i).clone()) else { return .Err(ApiError { kind: "parse" }) }
+        remote_commands.push(cmd)
+    }
+    let plan = CommandDeploymentPlan { local_payloads: local_payloads.clone() }
+    plan.report.planned = true
+    plan.report.bulk_replace = config.bulk_replace
+    for i in 0..local_specs.len() {
+        let spec = local_specs[i]
+        let built = local_payloads[i].clone()
+        let .Ok(local_json) = decode_json(built) else { return .Err(ApiError { kind: "parse" }) }
+        let found = false
+        let same = false
+        let remote_id = ""
+        for j in 0..remote_commands.len() {
+            let remote = remote_commands[j]
+            if remote.name != spec.name || remote.kind != spec.kind { continue }
+            if found { return .Err(ApiError { kind: "parse" }) }
+            found = true
+            remote_id = remote.id.clone()
+            same = same_schema(local_json, remote_items.get(j).clone(), 0u64)
+        }
+        if found {
+            if same {
+                plan.report.unchanged.push(command_deployment_item(spec, remote_id, "unchanged"))
+                continue
+            }
+            if config.mode is .CreateOnly {
+                plan.report.collisions.push(CommandCollision { name: spec.name.clone(), kind: command_deployment_kind(spec.kind), reason: "schema_diff", remote_id: remote_id.clone() })
+                continue
+            }
+            plan.report.updated.push(command_deployment_item(spec, remote_id, "update"))
+            if !(config.mode is .Plan) {
+                plan.writes.push(CommandDeploymentWrite { action: "update", name: spec.name.clone(), kind: command_deployment_kind(spec.kind), remote_id: remote_id.clone(), payload: built.clone() })
+            }
+            continue
+        }
+        let other_type = false
+        let other_id = ""
+        for j in 0..remote_commands.len() {
+            let remote = remote_commands[j]
+            if remote.name == spec.name && remote.kind != spec.kind {
+                other_type = true
+                other_id = remote.id.clone()
+                break
+            }
+        }
+        if other_type {
+            plan.report.collisions.push(CommandCollision { name: spec.name.clone(), kind: command_deployment_kind(spec.kind), reason: "type_mismatch", remote_id: other_id.clone() })
+            continue
+        }
+        if config.mode is .UpdateOnly {
+            plan.report.collisions.push(CommandCollision { name: spec.name.clone(), kind: command_deployment_kind(spec.kind), reason: "missing_remote", remote_id: "" })
+            continue
+        }
+        plan.report.created.push(command_deployment_item(spec, "", "create"))
+        if !(config.mode is .Plan) {
+            plan.writes.push(CommandDeploymentWrite { action: "create", name: spec.name.clone(), kind: command_deployment_kind(spec.kind), remote_id: "", payload: built.clone() })
+        }
+    }
+    if config.prune {
+        for j in 0..remote_commands.len() {
+            let remote = remote_commands[j]
+            let named = for n in config.prune_names.view_of() { if n == remote.name { break true } } else { false }
+            if !named { continue }
+            let local_match = for i in 0..local_specs.len() {
+                if local_specs[i].name == remote.name && local_specs[i].kind == remote.kind { break true }
+            } else { false }
+            if local_match { continue }
+            let item = CommandDeploymentItem { name: remote.name.clone(), kind: command_deployment_kind(remote.kind), remote_id: remote.id.clone(), action: "delete" }
+            plan.report.deleted.push(item)
+            if !(config.mode is .Plan) {
+                plan.writes.push(CommandDeploymentWrite { action: "delete", name: remote.name.clone(), kind: command_deployment_kind(remote.kind), remote_id: remote.id.clone(), payload: "" })
+            }
+        }
+    }
+    for j in 0..remote_commands.len() {
+        let remote = remote_commands[j]
+        let local_match = for i in 0..local_specs.len() {
+            if local_specs[i].name == remote.name && local_specs[i].kind == remote.kind { break true }
+        } else { false }
+        if local_match { continue }
+        let deleted = for d in plan.report.deleted.view_of() { if d.remote_id == remote.id { break true } } else { false }
+        if deleted { continue }
+        plan.report.preserved.push(CommandDeploymentItem { name: remote.name.clone(), kind: command_deployment_kind(remote.kind), remote_id: remote.id.clone(), action: "preserve" })
+    }
+    plan.report.created_count = plan.report.created.len()
+    plan.report.updated_count = plan.report.updated.len()
+    plan.report.unchanged_count = plan.report.unchanged.len()
+    plan.report.deleted_count = plan.report.deleted.len()
+    .Ok(plan)
+}
+
+/// Read-only command deployment plan. Never writes, regardless of `config.apply`.
+pub fn Client.plan_commands(bot: Client, mut api: Rest, app: str, guild: str, config: CommandDeploymentConfig) -> Result<CommandDeploymentReport, ApiError> needs { http.Client, std.sys.Clock } {
+    let plan = match command_deployment_plan(bot, mut api, app, guild, config) { .Ok(p) => p, .Err(e) => return .Err(e) }
+    .Ok(plan.report)
+}
+
+/// Deploy commands with explicit opt-in. Requires `config.apply = true` and a non-plan mode.
+/// Pruning requires `prune = true` and explicit `prune_names`; bulk replacement requires
+/// `bulk_replace = true` with `Replace` mode. Discord POST is an upsert by name+type; a planned
+/// create that returns HTTP 200 is reported as a `concurrent_upsert` collision and stops further
+/// writes.
+pub fn Client.deploy_commands(bot: Client, mut api: Rest, app: str, guild: str, config: CommandDeploymentConfig) -> Result<CommandDeploymentReport, ApiError> needs { http.Client, std.sys.Clock } {
+    if !config.apply { return .Err(ApiError { kind: "validation" }) }
+    if config.mode is .Plan { return .Err(ApiError { kind: "validation" }) }
+    if config.bulk_replace && !(config.mode is .Replace) { return .Err(ApiError { kind: "validation" }) }
+    if config.prune && config.prune_names.len() == 0u64 { return .Err(ApiError { kind: "validation" }) }
+    let plan = match command_deployment_plan(bot, mut api, app, guild, config) { .Ok(p) => p, .Err(e) => return .Err(e) }
+    let report = plan.report.clone()
+    let base = command_base_path(app, guild)
+    if config.bulk_replace {
+        let body = std.text.with_capacity(plan.local_payloads.len() * 256u64 + 16u64)
+        body.push("[")
+        for i in 0..plan.local_payloads.len() {
+            if i > 0u64 { body.push(",") }
+            body.push(plan.local_payloads[i])
+        }
+        body.push("]")
+        let r = match api.checked("PUT", base, body) { .Ok(r) => r, .Err(e) => return .Err(e) }
+        let _ = match command_parse_list_reply(r) { .Ok(v) => v, .Err(e) => return .Err(e) }
+        report.bulk_replaced = true
+        report.planned = false
+        report.written = plan.local_payloads.len()
+        for i in 0..plan.local_payloads.len() {
+            let .Ok(v) = decode_json(plan.local_payloads[i].clone()) else { continue }
+            if ApplicationCommandSpec.parse(v) is .Some(spec) {
+                report.replaced.push(command_deployment_item(spec, "", "replace"))
+            }
+        }
+        return .Ok(report)
+    }
+    for i in 0..plan.writes.len() {
+        let w = plan.writes[i]
+        if w.action == "create" {
+            let r = match api.checked("POST", base, w.payload) { .Ok(r) => r, .Err(e) => return .Err(e) }
+            if r.status == 201u16 {
+                report.written += 1u64
+                if command_parse_reply(r) is .Ok(cmd) {
+                    for j in 0..report.created.len() {
+                        if report.created[j].name == w.name && report.created[j].kind == w.kind { report.created[j].remote_id = cmd.id.clone() }
+                    }
+                }
+                continue
+            }
+            if r.status == 200u16 {
+                report.written += 1u64
+                report.concurrent_upserts += 1u64
+                report.collisions.push(CommandCollision { name: w.name.clone(), kind: w.kind.clone(), reason: "concurrent_upsert", remote_id: "" })
+                break
+            }
+            return .Err(ApiError { kind: "http", status: r.status })
+        }
+        if w.action == "update" {
+            let r = match api.checked("PATCH", "${base}/${w.remote_id}", w.payload) { .Ok(r) => r, .Err(e) => return .Err(e) }
+            if r.status != 200u16 && r.status != 201u16 { return .Err(ApiError { kind: "http", status: r.status }) }
+            report.written += 1u64
+            continue
+        }
+        if w.action == "delete" {
+            let r = match api.checked("DELETE", "${base}/${w.remote_id}", "") { .Ok(r) => r, .Err(e) => return .Err(e) }
+            if r.status != 204u16 && r.status != 200u16 { return .Err(ApiError { kind: "http", status: r.status }) }
+            report.written += 1u64
+        }
+    }
+    report.planned = false
+    .Ok(report)
+}
+
+pub fn Client.plan_guild_commands(bot: Client, mut api: Rest, app: str, guild: str, config: CommandDeploymentConfig) -> Result<CommandDeploymentReport, ApiError> needs { http.Client, std.sys.Clock } {
+    bot.plan_commands(mut api, app, guild, config)
+}
+
+pub fn Client.deploy_guild_commands(bot: Client, mut api: Rest, app: str, guild: str, config: CommandDeploymentConfig) -> Result<CommandDeploymentReport, ApiError> needs { http.Client, std.sys.Clock } {
+    bot.deploy_commands(mut api, app, guild, config)
+}
+
+pub fn Client.plan_global_commands(bot: Client, mut api: Rest, app: str, config: CommandDeploymentConfig) -> Result<CommandDeploymentReport, ApiError> needs { http.Client, std.sys.Clock } {
+    bot.plan_commands(mut api, app, "", config)
+}
+
+pub fn Client.deploy_global_commands(bot: Client, mut api: Rest, app: str, config: CommandDeploymentConfig) -> Result<CommandDeploymentReport, ApiError> needs { http.Client, std.sys.Clock } {
+    bot.deploy_commands(mut api, app, "", config)
+}
