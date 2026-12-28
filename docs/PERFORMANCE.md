@@ -2,6 +2,15 @@
 
 This document records reproducible native Blood measurements for the SDK hot paths. It is a baseline, not a cross-machine comparison. Re-run on the same machine and compiler before comparing changes.
 
+## 0.16.0 M3.1 checkpoint (51 benchmarks preserved)
+
+Raw results: [`docs/performance-baseline-0.16.0-m3.1-candidate.json`](performance-baseline-0.16.0-m3.1-candidate.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler --samples 10 --min-ms 200 --json`.
+
+- All 51 M3 benchmarks are preserved; no benchmark was removed or renamed. M3.1 adds no new benchmark entries, so the suite remains 51.
+- M3.1 candidate medians versus the M3 candidate: median delta **-2.57%** (38 faster, 13 slower), with host variance visible. No performance improvement is claimed.
+- Allocations are unchanged on 50 of 51 benchmarks; `bench_log_file_append` shows only the prior floating-point rounding difference in `allocs_per_iter` (17.0055908 -> 17.0055786) and heap bytes (1723.52 -> 1723.52). Dispatch/component allocations remain unchanged (for example `bench_dispatch_slash_1` 6 allocs/904 bytes).
+- M3.1 changes are on command deployment safety/reporting, schema normalization, Bearer errors, Components V2 builders/validation and the multi-shard test harness; existing benchmark paths were not rewritten. No authenticated live verification was performed in M3.1.
+
 ## 0.16.0 M3 checkpoint (51 benchmarks preserved)
 
 Raw results: [`docs/performance-baseline-0.16.0-m3-candidate.json`](performance-baseline-0.16.0-m3-candidate.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler --samples 10 --min-ms 200 --json`.

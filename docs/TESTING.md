@@ -1,5 +1,29 @@
 # Testing
 
+## 0.16.0 M3.1 correctness/reliability checkpoint (Windows x86-64, Blood 0.0.25)
+
+Branch `develop/0.16.0` from M3 commit `9db6b97`. M3.1 addresses the eight high-priority and four medium-priority assessment findings before M4. No M4 work, authenticated Discord operations, publication, push or upstream Blood changes were performed. Official command limits and component rules were rechecked against Discord documentation on 2026-12-28.
+
+| Check | Result |
+| --- | --- |
+| `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: check` |
+| `blood lint apps/bdiscord` | `ok: 0 lint findings` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=696 executed=696 passed=696 failed=0 skipped=0 refused=0` (689 M3 baseline preserved + 7 M3.1 regressions) |
+| Benchmarks | 51 preserved; raw candidate JSON in `docs/performance-baseline-0.16.0-m3.1-candidate.json`; median delta **-2.57%** vs M3 candidate (38 faster, 13 slower); allocations unchanged on 50/51 (one logging floating-point rounding difference) |
+| Flaky multi-shard tests | `m5v15 multi-shard supervisor runs scheduled tasks only on shard zero`: **0/50** failures normal, **0/50** under concurrent host load; `m5v15 shared rate limits suppress scheduled side effects across shards`: **0/50** normal, **0/50** under concurrent host load; original assertions preserved |
+| CLI and showcase builds | `bdiscord 0.15.0`; `showcase --demo` exit 0 |
+| Offline example | `examples/commands-tour` is a workspace member using `.Path { path: "../../apps/bdiscord" }`; `blood check` ok and `blood run` exit 0 offline from repository root and example directory; CI checks and runs it |
+| Independent consumer | Local candidate tag `v0.16.0-m3.1-candidate`: `blood check` ok; `blood lint` 0 findings; `7/7` native tests; build ok; run exit 0 |
+| Standalone `blood-guild-bot` | Copy against candidate tag: `blood check` ok; `blood lint` 0 findings; `71/71` native tests; build ok (separate private repository, not modified) |
+| Live verification | Not performed for M3.1; no authenticated Discord operations |
+| Linux offline verification | Not possible in this environment; live Linux networking remains unverified |
+
+**M3.1 corrections delivered:** command deployment now rejects empty bulk replacement, enforces Discord's documented per-type limits (100 chat input, 15 user, 15 message, 1 global entry point; guild commands reject entry points) instead of an undocumented aggregate 100 limit, rejects `bulk_replace` combined with pruning, preserves read-only planning by default, reports planned/attempted/confirmed/failed/ambiguous/unattempted operations with per-item status and a safe error summary, returns partial reports after HTTP failures and malformed success responses, populates remote IDs from create/update/bulk responses, and normalizes Discord default contexts/integration types and canonical choices/localizations to prevent update churn. Typed command declarations gained fluent helpers, `Client.command_spec`/`context_menu_spec`, `CommandModule.command_spec`/`context_menu_spec`, and direct `Client.plan_command_specs`/`deploy_command_specs`. Bearer handling gained distinct empty-token errors, scope constants and shared-path coverage. Components V2 now propagates `PanelBuilder.ephemeral` through `MessageBuilder.panel` and follow-ups, counts the Container toward Discord's 40-component limit, validates duplicate component `id`/`custom_id`, attachment references, modal `disabled`/duplicate `custom_id`, allowed-mentions duplicates, flag bits, legacy poll/attachments/message_reference/embed shapes, and adds `V2Builder`, `CollapsibleBuilder.section_overflow`/`section_thumbnail_spec`, premium/emoji-only buttons, select min/max/disabled controls and multi-text sections. The multi-shard test harness now yields on simulated-clock timeouts so shards cannot starve each other; production Gateway timeout handling remains a blocking deadline return with no added delay.
+
+**Corrected test expectations (official API):** `panel enforces 40 components and 4000 aggregate text characters` now counts the Container itself (12 sections + text + two separators = 40; a third separator exceeds 40). The M3 bulk-replace test now returns all three commands in the Discord response so remote IDs can be populated, and the M3 attachment-panel assertion validates an attachment-free V2 payload while attachment references are covered with matching attachment metadata in M3.1 regressions. All other 689 M3 baseline tests remain present and passing.
+
+**M3.1 limitations:** batch edit command permissions remains disabled by Discord; Bearer scopes are documented constants but not verified locally; concurrent command registration is not prevented; component validation is structural; no authenticated live operations or publication. The REST layer retries only confirmed 429 responses; transport/5xx failures are never retried automatically.
+
 ## 0.16.0 M3 offline checkpoint (Windows x86-64, Blood 0.0.25)
 
 Branch `develop/0.16.0` from M2 follow-up commit `b8626ab`. M3 is an offline checkpoint; no M4 work, authenticated Discord operations, publication, billing changes or unrelated PR merges were performed. Endpoint status and permissions/intents/limitations are recorded in [ENDPOINT-COVERAGE.md](ENDPOINT-COVERAGE.md), verified against official Discord documentation on 2026-12-28.

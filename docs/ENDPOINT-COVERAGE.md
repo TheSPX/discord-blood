@@ -1,4 +1,4 @@
-# Discord REST endpoint coverage (v0.16.0 M3)
+# Discord REST endpoint coverage (v0.16.0 M3.1)
 
 Verified against the official Discord developer documentation at `docs.discord.com` on 2026-12-28. Status values:
 
@@ -8,7 +8,7 @@ Verified against the official Discord developer documentation at `docs.discord.c
 - **Partial** — a useful subset is implemented; the remaining documented fields or variants are listed.
 - **Deferred** — not implemented in M3; kept out of scope or deferred to a later milestone.
 
-M3 adds typed application command CRUD, command permissions and safe deployment APIs. Deployment defaults to read-only planning (`CommandDeploymentMode.Plan`, `apply = false`); writes require `apply = true` and a non-plan mode; pruning requires `prune = true` plus explicit `prune_names`; bulk replacement requires `bulk_replace = true` with `Replace` mode and `apply = true`. Legacy `SyncMode` remains unchanged. Command permission edits require a Bearer token (`Rest.new_bearer`); bot tokens are rejected locally before HTTP.
+M3 adds typed application command CRUD, command permissions and safe deployment APIs; M3.1 hardens deployment safety, schema comparison, Bearer errors and Components V2 validation. Deployment defaults to read-only planning (`CommandDeploymentMode.Plan`, `apply = false`); writes require `apply = true` and a non-plan mode; pruning requires `prune = true` plus explicit `prune_names`; bulk replacement requires `bulk_replace = true` with `Replace` mode and `apply = true` and cannot be combined with pruning. Empty bulk replacement is rejected. Discord's documented per-type limits are enforced (100 chat input, 15 user, 15 message, 1 global entry point; guild commands reject entry points); no undocumented aggregate 100-command limit is enforced. Reports distinguish planned/attempted/confirmed/failed/ambiguous/unattempted operations, preserve partial results after failures and malformed success responses, and populate remote IDs. Legacy `SyncMode` remains unchanged. Command permission edits require a Bearer token (`Rest.new_bearer`); bot tokens are rejected locally before HTTP. Scope constants `OAUTH_SCOPE_APPLICATIONS_COMMANDS_UPDATE` and `OAUTH_SCOPE_APPLICATIONS_COMMANDS_PERMISSIONS_UPDATE` document required scopes; scopes are not verified locally.
 
 ## Users and direct messages
 
@@ -170,16 +170,16 @@ M3 adds typed application command CRUD, command permissions and safe deployment 
 | `GET /applications/{application.id}/commands` | New (M3) | `Rest.global_commands`; optional `with_localizations=true`; bot or client-credentials token. |
 | `POST /applications/{application.id}/commands` | New (M3) | `Rest.create_global_command`; `ApplicationCommandSpec`; Discord POST is an upsert (201 created, 200 updated). |
 | `GET/PATCH/DELETE /applications/{application.id}/commands/{command.id}` | New (M3) | `Rest.global_command` / `edit_global_command` (`ApplicationCommandEdit`) / `delete_global_command`. |
-| `PUT /applications/{application.id}/commands` | New (M3) | `Rest.bulk_overwrite_global_commands`; requires `confirm = true`; overwrites all command types. |
+| `PUT /applications/{application.id}/commands` | New (M3/M3.1) | `Rest.bulk_overwrite_global_commands`; requires `confirm = true`; rejects empty lists; enforces per-type limits; overwrites all command types. |
 | `GET /applications/{application.id}/guilds/{guild.id}/commands` | New (M3) | `Rest.guild_commands`; optional `with_localizations=true`. |
 | `POST /applications/{application.id}/guilds/{guild.id}/commands` | New (M3) | `Rest.create_guild_command`; upsert by name+type. |
 | `GET/PATCH/DELETE /applications/{application.id}/guilds/{guild.id}/commands/{command.id}` | New (M3) | `Rest.guild_command` / `edit_guild_command` / `delete_guild_command`. |
-| `PUT /applications/{application.id}/guilds/{guild.id}/commands` | New (M3) | `Rest.bulk_overwrite_guild_commands`; requires `confirm = true`; overwrites all command types. |
+| `PUT /applications/{application.id}/guilds/{guild.id}/commands` | New (M3/M3.1) | `Rest.bulk_overwrite_guild_commands`; requires `confirm = true`; rejects empty lists and entry-point commands; enforces per-type limits; overwrites all command types. |
 | `GET /applications/{application.id}/guilds/{guild.id}/commands/permissions` | New (M3) | `Rest.guild_command_permissions`; returns `GuildApplicationCommandPermissions` list. |
 | `GET /applications/{application.id}/guilds/{guild.id}/commands/{command.id}/permissions` | New (M3) | `Rest.command_permissions`. |
 | `PUT /applications/{application.id}/guilds/{guild.id}/commands/{command.id}/permissions` | New (M3) | `Rest.edit_command_permissions`; **Bearer token required** with `applications.commands.permissions.update` scope; bot tokens are rejected locally; up to 100 unique permission overwrites. |
 | `PUT /applications/{application.id}/guilds/{guild.id}/commands/permissions` (batch edit) | Deferred | Disabled by Discord with Permissions v2; edit each command's permissions instead. |
-| Safe command deployment | New (M3) | `Client.plan_commands` / `deploy_commands` and guild/global wrappers; default read-only planning; explicit `apply`, `prune_names` and `bulk_replace` opt-ins; legacy `SyncMode` preserved. |
+| Safe command deployment | New (M3/M3.1) | `Client.plan_commands` / `deploy_commands` and guild/global wrappers; default read-only planning; explicit `apply`, `prune_names` and `bulk_replace` opt-ins; conflicting options rejected; partial reports with planned/attempted/confirmed/failed/ambiguous/unattempted counts and item status; remote IDs populated; schema normalization prevents churn; direct typed-spec planning/deployment; legacy `SyncMode` preserved. |
 
 ## Voice
 
@@ -207,7 +207,7 @@ M3 adds typed application command CRUD, command permissions and safe deployment 
 | Moderation | Supported | Bans, bulk bans, timeouts, prune, bulk delete. |
 | Attachments and multipart | Supported | Bounded uploads, multipart message send/edit, webhook files. |
 | Gateway and interactions | Supported + New (M3) | Existing Gateway loop, interactions, components and modals; M3 adds interaction metadata/resolved-data accessors, autocomplete pairs, deferred ephemeral replies, builder-based follow-ups/edits, modal text display/descriptions, File/Collapsible/Overflow Menu/Menu Action Item builders and raw component validation. |
-| Command deployment APIs | New (M3) | Safe read-only-by-default planning and explicit write/prune/bulk-replace opt-ins; legacy `SyncMode` remains unchanged. |
+| Command deployment APIs | New (M3/M3.1) | Safe read-only-by-default planning and explicit write/prune/bulk-replace opt-ins; per-type limits, partial reports, schema normalization and direct typed specs; legacy `SyncMode` remains unchanged. |
 | Guild widget image (`widget.png`) | Deferred | Binary PNG response not represented by the current text `RestReply`. |
 | OAuth2 role connections | Deferred | Requires OAuth2 user token with `role_connections.write`. |
 
