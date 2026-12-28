@@ -7,7 +7,66 @@ pub struct RateBook {
     pub global_until: u64 = 0,
     pub routes: Cache = Cache { cap:256, ttl_ms:600_000 },
     pub deadlines: Cache = Cache { cap:256, ttl_ms:0 },
+    /// Per-bucket capacity/reservation state. Bounded to [[RATE_BUCKET_CAP]].
+    pub buckets: Vec<RateBucket> = [],
+    /// Requests currently reserved or in flight. Bounded to [[RATE_IN_FLIGHT_CAP]].
+    pub in_flight: Vec<RateInFlight> = [],
+    /// Per-book global pacing window (0 disables pacing). Default 50 requests/second.
+    pub global_limit: u64 = 50u64,
+    pub global_window_start_ms: u64 = 0u64,
+    pub global_window_count: u64 = 0u64,
+    pub next_reservation_id: u64 = 1u64,
 }
+
+/// One bucket's capacity and in-flight accounting. `remaining` is decremented atomically on
+/// reservation and reconciled with response headers on completion. `epoch` increments when a
+/// reset window rolls over so late responses from an older window cannot reduce the new window.
+@derive(std.Eq, std.Show)
+pub struct RateBucket {
+    pub key: str = "",
+    pub known: bool = false,
+    pub limit: u64 = 0u64,
+    pub remaining: u64 = 0u64,
+    pub reset_at_ms: u64 = 0u64,
+    pub in_flight: u64 = 0u64,
+    pub epoch: u64 = 1u64,
+}
+
+/// One reserved request. `id` makes completion/cancellation idempotent; no path, token or body is
+/// stored here.
+@derive(std.Eq, std.Show)
+pub struct RateInFlight {
+    pub id: u64 = 0u64,
+    pub route_key: str = "",
+    pub bucket_key: str = "",
+    pub epoch: u64 = 0u64,
+    pub window_start_ms: u64 = 0u64,
+    pub deadline_ms: u64 = 0u64,
+}
+
+/// Result of an atomic reservation attempt. A granted reservation must be completed with
+/// [[RateLimits.complete]], [[RateLimits.complete_ambiguous]] or [[RateLimits.cancel]]. `expired`
+/// means the required wait cannot fit the supplied deadline; no request should be sent.
+@derive(std.Eq, std.Show)
+pub struct RateReservation {
+    pub granted: bool = false,
+    pub wait_ms: u64 = 0u64,
+    pub global: bool = false,
+    pub expired: bool = false,
+    pub id: u64 = 0u64,
+    pub category: str = "",
+    pub route_key: str = "",
+    pub bucket_key: str = "",
+    pub bucket_prefix: str = "",
+    pub epoch: u64 = 0u64,
+    pub window_start_ms: u64 = 0u64,
+    pub deadline_ms: u64 = 0u64,
+}
+
+pub const RATE_BUCKET_CAP: u64 = 256u64;
+pub const RATE_IN_FLIGHT_CAP: u64 = 1_024u64;
+pub const RATE_GLOBAL_WINDOW_MS: u64 = 1_000u64;
+pub const RATE_PROBE_WAIT_MS: u64 = 1u64;
 
 priv fn route_key(method: str,path: str) -> str {
     let parts = path.split("?")
@@ -143,3 +202,250 @@ pub fn RateBook.absorb(mut a: RateBook, b: RateBook, now_ms: u64) {
 
 /// Whether the book still holds a global 429 deadline in the future.
 pub fn RateBook.global_waiting(b: RateBook, now: u64) -> bool { b.global_until > now }
+
+priv fn bucket_find(book: RateBook, key: str) -> Option<u64> {
+    for i in 0..book.buckets.len() {
+        if book.buckets[i].key == key { return .Some(i) }
+    }
+    .None
+}
+
+priv fn bucket_ensure(mut book: RateBook, key: str, now: u64) -> Option<u64> {
+    if bucket_find(book, key) is .Some(i) { return .Some(i) }
+    if book.buckets.len() >= RATE_BUCKET_CAP {
+        let remove_idx: Option<u64> = .None
+        for i in 0..book.buckets.len() {
+            if book.buckets[i].in_flight == 0u64 && (book.buckets[i].reset_at_ms == 0u64 || book.buckets[i].reset_at_ms <= now) {
+                remove_idx = .Some(i)
+                break
+            }
+        }
+        let .Some(idx) = remove_idx else { return .None }
+        let kept: Vec<RateBucket> = []
+        for i in 0..book.buckets.len() {
+            if i != idx { kept.push(book.buckets[i].clone()) }
+        }
+        book.buckets = kept
+    }
+    book.buckets.push(RateBucket { key: key.clone(), epoch: 1u64 })
+    .Some(book.buckets.len() - 1u64)
+}
+
+priv fn route_in_flight(book: RateBook, route: str) -> bool {
+    for e in book.in_flight.view_of() {
+        if e.route_key == route { return true }
+    }
+    false
+}
+
+priv fn in_flight_remove(mut book: RateBook, id: u64) -> Option<RateInFlight> {
+    let found: Option<RateInFlight> = .None
+    let kept: Vec<RateInFlight> = []
+    for i in 0..book.in_flight.len() {
+        if book.in_flight[i].id == id && found is .None {
+            found = .Some(book.in_flight[i].clone())
+        } else {
+            kept.push(book.in_flight[i].clone())
+        }
+    }
+    book.in_flight = kept
+    found
+}
+
+priv fn bucket_decrement_in_flight(mut book: RateBook, key: str) {
+    if bucket_find(book, key) is .Some(i) {
+        if book.buckets[i].in_flight > 0u64 { book.buckets[i].in_flight -= 1u64 }
+    }
+}
+
+priv fn reservation_wait(wait_ms: u64, now: u64, deadline_ms: u64, global: bool) -> RateReservation {
+    let expired = deadline_ms != 0u64 && (now >= deadline_ms || wait_ms >= deadline_ms - now)
+    RateReservation { granted: false, wait_ms: wait_ms, global: global, expired: expired, deadline_ms: deadline_ms }
+}
+
+/// Atomically reserve one request against the book's global pacing window and route bucket.
+/// Returns a granted reservation, a wait hint, or an expired result when the wait cannot fit the
+/// supplied deadline. The caller must not send HTTP unless `granted` is true.
+pub fn RateBook.reserve(mut book: RateBook, method: str, path: str, now: u64, deadline_ms: u64) -> RateReservation {
+    let legacy_wait = book.wait_ms(method, path, now)
+    if legacy_wait > 0u64 {
+        return reservation_wait(legacy_wait, now, deadline_ms, book.global_waiting(now))
+    }
+    if book.global_limit > 0u64 {
+        if (book.global_window_start_ms == 0u64 && book.global_window_count == 0u64) || now >= book.global_window_start_ms + RATE_GLOBAL_WINDOW_MS {
+            book.global_window_start_ms = now
+            book.global_window_count = 0u64
+        }
+        if book.global_window_count >= book.global_limit {
+            let wait = book.global_window_start_ms + RATE_GLOBAL_WINDOW_MS - now
+            return reservation_wait(wait, now, deadline_ms, true)
+        }
+    }
+    let route = route_key(method, path)
+    let prefix = major_key(path)
+    let bucket_key = book.routes.get(route, now) ?? route
+    let idx: u64 = match bucket_find(book, bucket_key) {
+        .Some(i) => i,
+        .None => {
+            if route_in_flight(book, route) {
+                return reservation_wait(RATE_PROBE_WAIT_MS, now, deadline_ms, false)
+            }
+            let .Some(i) = bucket_ensure(mut book, bucket_key, now) else {
+                return reservation_wait(RATE_PROBE_WAIT_MS, now, deadline_ms, false)
+            }
+            i
+        },
+    }
+    if book.buckets[idx].known && book.buckets[idx].reset_at_ms != 0u64 && now >= book.buckets[idx].reset_at_ms {
+        book.buckets[idx].epoch += 1u64
+        book.buckets[idx].remaining = book.buckets[idx].limit
+        book.buckets[idx].reset_at_ms = 0u64
+    }
+    let known = book.buckets[idx].known
+    if !known {
+        if route_in_flight(book, route) {
+            return reservation_wait(RATE_PROBE_WAIT_MS, now, deadline_ms, false)
+        }
+    } else if book.buckets[idx].remaining == 0u64 {
+        if book.buckets[idx].reset_at_ms > now {
+            let wait = book.buckets[idx].reset_at_ms - now
+            return reservation_wait(wait, now, deadline_ms, false)
+        }
+        if book.buckets[idx].limit > 0u64 {
+            book.buckets[idx].epoch += 1u64
+            book.buckets[idx].remaining = book.buckets[idx].limit
+            book.buckets[idx].reset_at_ms = 0u64
+        } else {
+            return reservation_wait(RATE_PROBE_WAIT_MS, now, deadline_ms, false)
+        }
+    }
+    if book.in_flight.len() >= RATE_IN_FLIGHT_CAP {
+        return reservation_wait(RATE_PROBE_WAIT_MS, now, deadline_ms, false)
+    }
+    let id = book.next_reservation_id
+    book.next_reservation_id += 1u64
+    if book.next_reservation_id == 0u64 { book.next_reservation_id = 1u64 }
+    if known { book.buckets[idx].remaining -= 1u64 }
+    book.buckets[idx].in_flight += 1u64
+    let epoch = book.buckets[idx].epoch
+    let window_start = book.global_window_start_ms
+    book.in_flight.push(RateInFlight {
+        id: id,
+        route_key: route.clone(),
+        bucket_key: bucket_key.clone(),
+        epoch: epoch,
+        window_start_ms: window_start,
+        deadline_ms: deadline_ms,
+    })
+    if book.global_limit > 0u64 { book.global_window_count += 1u64 }
+    RateReservation {
+        granted: true,
+        wait_ms: 0u64,
+        global: false,
+        expired: false,
+        id: id,
+        category: "",
+        route_key: route,
+        bucket_key: bucket_key,
+        bucket_prefix: prefix,
+        epoch: epoch,
+        window_start_ms: window_start,
+        deadline_ms: deadline_ms,
+    }
+}
+
+/// Complete a granted reservation with a confirmed HTTP reply. Capacity is never refunded here:
+/// the request may already have been sent. Out-of-order replies are reconciled with `min` and the
+/// bucket epoch so a late older reply cannot increase capacity.
+pub fn RateBook.complete(mut book: RateBook, reservation: RateReservation, reply: RestReply, now: u64) {
+    let entry = in_flight_remove(mut book, reservation.id)
+    let .Some(flight) = entry else { return }
+    bucket_decrement_in_flight(mut book, flight.bucket_key)
+    let route = reservation.route_key.clone()
+    let new_bucket_key = if reply.bucket.len() > 0u64 {
+        "${reservation.bucket_prefix}#${reply.bucket}"
+    } else {
+        reservation.bucket_key.clone()
+    }
+    if reply.bucket.len() > 0u64 {
+        book.routes.put(route, new_bucket_key, now)
+    }
+    let limited = reply.status == 429u16
+    let delay = if limited {
+        rate_limit_wait_ms(reply)
+    } else if reply.remaining == 0i64 {
+        reply.reset_after_ms
+    } else { 0u64 }
+    if delay > 0u64 {
+        let until = if delay > std.u64.MAX - now { std.u64.MAX } else { now + delay }
+        let global_limit = reply.global
+        if limited {
+            if decode_json(reply.body) is .Ok(d) { global_limit = global_limit || json_bool(d, "global") }
+        }
+        if global_limit {
+            if until > book.global_until { book.global_until = until }
+        } else if until > strict_decimal(book.deadlines.get(new_bucket_key, now) ?? "0") {
+            book.deadlines.put(new_bucket_key.clone(), "${until}", now)
+        }
+    }
+    let .Some(idx) = bucket_ensure(mut book, new_bucket_key, now) else { return }
+    if limited {
+        book.buckets[idx].known = true
+        if book.buckets[idx].limit == 0u64 { book.buckets[idx].limit = 1u64 }
+        book.buckets[idx].remaining = 0u64
+        book.buckets[idx].reset_at_ms = if delay > std.u64.MAX - now { std.u64.MAX } else { now + delay }
+        return
+    }
+    let reset_at = if reply.reset_after_ms > 0u64 {
+        if reply.reset_after_ms > std.u64.MAX - now { std.u64.MAX } else { now + reply.reset_after_ms }
+    } else { 0u64 }
+    if reply.remaining >= 0i64 {
+        let header_remaining = reply.remaining.to_u64()
+        let header_limit = if reply.limit > 0i64 { reply.limit.to_u64() } else { 0u64 }
+        if !book.buckets[idx].known {
+            book.buckets[idx].known = true
+            book.buckets[idx].limit = if header_limit > 0u64 { header_limit } else { header_remaining + 1u64 }
+            book.buckets[idx].remaining = header_remaining
+            book.buckets[idx].reset_at_ms = reset_at
+        } else if reservation.epoch == book.buckets[idx].epoch {
+            if !(reset_at > 0u64 && book.buckets[idx].reset_at_ms > 0u64 && reset_at < book.buckets[idx].reset_at_ms) {
+                if header_limit > 0u64 { book.buckets[idx].limit = header_limit }
+                if reset_at > book.buckets[idx].reset_at_ms { book.buckets[idx].reset_at_ms = reset_at }
+                if header_remaining < book.buckets[idx].remaining { book.buckets[idx].remaining = header_remaining }
+                if book.buckets[idx].limit == 0u64 { book.buckets[idx].limit = header_remaining + 1u64 }
+            }
+        }
+    } else if reply.bucket.len() > 0u64 && !book.buckets[idx].known && reply.limit > 0i64 {
+        let header_limit = reply.limit.to_u64()
+        book.buckets[idx].known = true
+        book.buckets[idx].limit = header_limit
+        book.buckets[idx].remaining = if header_limit > 0u64 { header_limit - 1u64 } else { 0u64 }
+        book.buckets[idx].reset_at_ms = reset_at
+    }
+}
+
+/// Complete a granted reservation whose request may have reached Discord but no reply was
+/// confirmed. Capacity is never refunded; only the in-flight count is released.
+pub fn RateBook.complete_ambiguous(mut book: RateBook, reservation: RateReservation, now: u64) {
+    let _ = now
+    let entry = in_flight_remove(mut book, reservation.id)
+    let .Some(flight) = entry else { return }
+    bucket_decrement_in_flight(mut book, flight.bucket_key)
+}
+
+/// Cancel a reservation before any HTTP request was sent. This is the only path that refunds
+/// reserved capacity; callers must never use it after sending.
+pub fn RateBook.cancel(mut book: RateBook, reservation: RateReservation, now: u64) {
+    let _ = now
+    let entry = in_flight_remove(mut book, reservation.id)
+    let .Some(flight) = entry else { return }
+    bucket_decrement_in_flight(mut book, flight.bucket_key)
+    if bucket_find(book, flight.bucket_key) is .Some(idx) {
+        if book.buckets[idx].known && reservation.epoch == book.buckets[idx].epoch && book.buckets[idx].remaining < book.buckets[idx].limit {
+            book.buckets[idx].remaining += 1u64
+        }
+    }
+    if book.global_limit > 0u64 && book.global_window_start_ms == reservation.window_start_ms && book.global_window_count > 0u64 {
+        book.global_window_count -= 1u64
+    }
+}

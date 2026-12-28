@@ -1,0 +1,214 @@
+namespace bdiscord;
+
+test "reservation prevents concurrent workers consuming the same remaining capacity" {
+    provide { RateLimits.Local, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let probe = RateLimits.reserve("GET", "/channels/1/messages", 0u64, 0u64)
+        assert probe.granted
+        RateLimits.complete(probe, RestReply { status: 200u16, bucket: "A", limit: 3i64, remaining: 3i64, reset_after_ms: 1000u64 }, 0u64)
+        let wins = StateStore.new(8u64, 0u64)
+        scope {
+            let t1 = fork { for i in 0..4u64 { let r = RateLimits.reserve("GET", "/channels/1/messages", 0u64, 0u64); if r.granted { let _ = wins.increment("n", 0u64, 1u64, 0u64) } } }
+            let t2 = fork { for i in 0..4u64 { let r = RateLimits.reserve("GET", "/channels/1/messages", 0u64, 0u64); if r.granted { let _ = wins.increment("n", 0u64, 1u64, 0u64) } } }
+            let t3 = fork { for i in 0..4u64 { let r = RateLimits.reserve("GET", "/channels/1/messages", 0u64, 0u64); if r.granted { let _ = wins.increment("n", 0u64, 1u64, 0u64) } } }
+            let t4 = fork { for i in 0..4u64 { let r = RateLimits.reserve("GET", "/channels/1/messages", 0u64, 0u64); if r.granted { let _ = wins.increment("n", 0u64, 1u64, 0u64) } } }
+            let _ = std.tasks.Task.join(move t1)
+            let _ = std.tasks.Task.join(move t2)
+            let _ = std.tasks.Task.join(move t3)
+            let _ = std.tasks.Task.join(move t4)
+        }
+        assert wins.get("n", 0u64) == .Some("3")
+        let snap = RateLimits.snapshot()
+        assert snap.bot.in_flight.len() == 3u64
+    }
+}
+
+test "out-of-order responses cannot restore consumed bucket capacity" {
+    let book = RateBook { global_limit: 0u64 }
+    let probe = book.reserve("GET", "/channels/1/messages", 0u64, 0u64)
+    assert probe.granted
+    book.complete(probe, RestReply { status: 200u16, bucket: "A", limit: 3i64, remaining: 3i64, reset_after_ms: 1000u64 }, 0u64)
+    let r1 = book.reserve("GET", "/channels/1/messages", 0u64, 0u64)
+    let r2 = book.reserve("GET", "/channels/1/messages", 0u64, 0u64)
+    let r3 = book.reserve("GET", "/channels/1/messages", 0u64, 0u64)
+    assert r1.granted && r2.granted && r3.granted
+    book.complete(r3, RestReply { status: 200u16, bucket: "A", limit: 3i64, remaining: 0i64, reset_after_ms: 1000u64 }, 10u64)
+    book.complete(r2, RestReply { status: 200u16, bucket: "A", limit: 3i64, remaining: 1i64, reset_after_ms: 1000u64 }, 20u64)
+    book.complete(r1, RestReply { status: 200u16, bucket: "A", limit: 3i64, remaining: 2i64, reset_after_ms: 1000u64 }, 30u64)
+    let .Some(idx) = bucket_find(book, "channels/1#A") else { assert false; return }
+    assert book.buckets[idx].remaining == 0u64
+    let blocked = book.reserve("GET", "/channels/1/messages", 40u64, 0u64)
+    assert !blocked.granted && blocked.wait_ms > 0u64
+}
+
+test "ambiguous completion never refunds capacity and cancel refunds only before send" {
+    let book = RateBook { global_limit: 0u64 }
+    let probe = book.reserve("GET", "/channels/1/messages", 0u64, 0u64)
+    assert probe.granted
+    book.complete(probe, RestReply { status: 200u16, bucket: "A", limit: 1i64, remaining: 1i64, reset_after_ms: 1000u64 }, 0u64)
+    let r = book.reserve("GET", "/channels/1/messages", 0u64, 0u64)
+    assert r.granted
+    book.complete_ambiguous(r, 10u64)
+    let blocked = book.reserve("GET", "/channels/1/messages", 20u64, 0u64)
+    assert !blocked.granted && blocked.wait_ms > 0u64
+    let book2 = RateBook { global_limit: 0u64 }
+    let p2 = book2.reserve("GET", "/channels/1/messages", 0u64, 0u64)
+    assert p2.granted
+    book2.complete(p2, RestReply { status: 200u16, bucket: "A", limit: 1i64, remaining: 1i64, reset_after_ms: 1000u64 }, 0u64)
+    let r2 = book2.reserve("GET", "/channels/1/messages", 0u64, 0u64)
+    assert r2.granted
+    book2.cancel(r2, 10u64)
+    let again = book2.reserve("GET", "/channels/1/messages", 20u64, 0u64)
+    assert again.granted
+}
+
+test "global pacing is bounded and deadline-aware" {
+    let book = RateBook { global_limit: 2u64 }
+    let a = book.reserve("GET", "/channels/1/messages", 0u64, 0u64)
+    let b = book.reserve("GET", "/channels/2/messages", 0u64, 0u64)
+    assert a.granted && b.granted
+    let c = book.reserve("GET", "/channels/3/messages", 10u64, 0u64)
+    assert !c.granted && c.global && c.wait_ms == 990u64
+    let d = book.reserve("GET", "/channels/4/messages", 10u64, 500u64)
+    assert !d.granted && d.expired
+    let e = book.reserve("GET", "/channels/5/messages", 1000u64, 0u64)
+    assert e.granted
+}
+
+test "reservations preserve bot interaction and webhook isolation" {
+    provide { RateLimits.Local } {
+        RateLimits.observe("GET", "/channels/1/messages", RestReply { status: 429u16, global: true, retry_after_ms: 1000u64 }, 0u64)
+        let bot = RateLimits.reserve("GET", "/channels/1/messages", 0u64, 0u64)
+        assert !bot.granted && bot.global
+        let inter = RateLimits.reserve("POST", "/interactions/1/tok/callback", 0u64, 0u64)
+        let hook = RateLimits.reserve("PATCH", "/webhooks/1/tok/messages/@original", 0u64, 0u64)
+        assert inter.granted && hook.granted
+        RateLimits.complete(inter, RestReply { status: 204u16 }, 0u64)
+        RateLimits.complete(hook, RestReply { status: 200u16 }, 0u64)
+    }
+}
+
+test "rate_limit_acquire waits within deadline and expires when wait cannot fit" {
+    provide { RateLimits.Local, std.sys.Clock.Live } {
+        let now = std.sys.Clock.now() / 1_000_000u64
+        let probe = RateLimits.reserve("GET", "/channels/1/messages", now, 0u64)
+        assert probe.granted
+        RateLimits.complete(probe, RestReply { status: 200u16, bucket: "A", limit: 1i64, remaining: 0i64, reset_after_ms: 40u64 }, now)
+        let r = rate_limit_acquire("GET", "/channels/1/messages", now + 1000u64)
+        assert r.granted
+        let now2 = std.sys.Clock.now() / 1_000_000u64
+        RateLimits.complete(r, RestReply { status: 200u16, bucket: "A", limit: 1i64, remaining: 0i64, reset_after_ms: 40u64 }, now2)
+        let expired = rate_limit_acquire("GET", "/channels/1/messages", now2 + 10u64)
+        assert !expired.granted && expired.expired
+    }
+}
+
+test "shared REST uses reservations and waits for bucket reset" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { RateLimits.Local, http.Client.Stub(move cfg), std.sys.Clock.Live } {
+        let headers = http.ClientHeaders.new()
+        let _ = headers.set("X-RateLimit-Limit", "1") ?? ()
+        let _ = headers.set("X-RateLimit-Remaining", "0") ?? ()
+        let _ = headers.set("X-RateLimit-Reset-After", "0.05") ?? ()
+        let _ = headers.set("X-RateLimit-Bucket", "A") ?? ()
+        http.ClientStubCtrl.add_route(http.StubRoute.ok(http.Method.Get, http.StubMatch.Exact { path: "/api/v10/channels/1/messages" }, 200u16, headers, std.bytes.of_str("[]")))
+        let api = Rest.new("fixture")
+        let .Ok(first) = api.request_shared("GET", "/channels/1/messages", "") else { assert false; return }
+        assert first.status == 200u16 && http.ClientStubCtrl.request_count() == 1u64
+        let .Ok(second) = api.request_shared("GET", "/channels/1/messages", "") else { assert false; return }
+        assert second.status == 200u16 && http.ClientStubCtrl.request_count() == 2u64
+    }
+}
+
+test "rate limit headers parse capacity and scope" {
+    let headers = http.ClientHeaders.new()
+    let _ = headers.set("X-RateLimit-Limit", "5") ?? ()
+    let _ = headers.set("X-RateLimit-Remaining", "4") ?? ()
+    let _ = headers.set("X-RateLimit-Reset-After", "1.5") ?? ()
+    let _ = headers.set("X-RateLimit-Bucket", "B") ?? ()
+    let _ = headers.set("X-RateLimit-Scope", "user") ?? ()
+    let resp = http.ClientResponse { status: 200u16, headers: headers, body: std.bytes.of_str(""), method: http.Method.Get, url: "" }
+    let rl = rate_limit_of(resp)
+    assert rl.limit == 5i64 && rl.remaining == 4i64 && rl.reset_after_ms == 1500u64 && rl.bucket == "B" && rl.scope == "user"
+}
+
+test "reservation diagnostics never expose credentials" {
+    provide { RateLimits.Local } {
+        let r = RateLimits.reserve("PATCH", "/webhooks/123/secret-webhook-token/messages/@original", 0u64, 0u64)
+        assert r.granted
+        let snap = RateLimits.snapshot()
+        let shown = ""
+        std.Show.show(snap, mut shown)
+        assert !shown.contains("secret-webhook-token")
+        let diag = snap.diagnostics_json(0u64)
+        assert !diag.contains("secret-webhook-token") && !diag.contains("webhooks/")
+        let r2 = RateLimits.reserve("POST", "/interactions/456/secret-interaction-token/callback", 0u64, 0u64)
+        assert r2.granted
+        let snap2 = RateLimits.snapshot()
+        let diag2 = snap2.diagnostics_json(0u64)
+        assert !diag2.contains("secret-interaction-token") && !diag2.contains("interactions/")
+    }
+}
+priv fn m2_reply(e: Event) -> Reply { let _ = e; reply("ok") }
+
+priv layer M2App: AppHandlers needs { HandlerRuntime, StateBackend, std.Log, std.tasks.Tasks } {
+    fn slash(ctx: CommandContext) -> Result<Reply, CommandError> {
+        let _ = ctx
+        .Ok(reply("ok"))
+    }
+}
+
+priv fn m2_config() -> RuntimeConfig {
+    RuntimeConfig {
+        application_id: "9",
+        guild_id: "7",
+        effect_queue_capacity: 8u64,
+        effect_workers: 1u64,
+        ack_workers: 2u64,
+        effect_timeout_ms: 60_000u64,
+        autocomplete_timeout_ms: 2_500u64,
+    }
+}
+
+priv fn m2_state_cfg() -> StateBackendConfig {
+    StateBackendConfig { max_entries: 32u64, max_key_bytes: 64u64, max_value_bytes: 512u64, max_total_bytes: 8192u64 }
+}
+
+test "concurrent acknowledgement workers respect reservations" {
+    let steps: Vec<ScriptStep> = [script_hello_interval(2000u64), script_ready()]
+    steps.push(ScriptStep.Text { text: "{\"op\":0,\"s\":2,\"t\":\"INTERACTION_CREATE\",\"d\":{\"id\":\"1\",\"type\":2,\"data\":{\"name\":\"ping\"},\"token\":\"tok1\",\"guild_id\":\"7\",\"channel_id\":\"4\",\"member\":{\"user\":{\"id\":\"5\"},\"permissions\":\"0\"}}}" })
+    steps.push(ScriptStep.Text { text: "{\"op\":0,\"s\":3,\"t\":\"INTERACTION_CREATE\",\"d\":{\"id\":\"2\",\"type\":2,\"data\":{\"name\":\"ping\"},\"token\":\"tok2\",\"guild_id\":\"7\",\"channel_id\":\"4\",\"member\":{\"user\":{\"id\":\"5\"},\"permissions\":\"0\"}}}" })
+    for i in 0..12u64 { steps.push(ScriptStep.Timeout) }
+    let cfg = http.ClientStubConfig.empty()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    provide { std.sim.SimClockStore, std.sim.SimClock, ScriptedGateway(move steps, 100_000_000u64), RateLimits.Local, http.Client.Stub(move cfg), http.LiteralLookup, std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Fixed, std.sys.TlsRoots.Empty, std.tasks.Tasks = std.tasks.PoolTasks, M2App, HandlerRuntime.Live("fixture", m2_config()), StateBackend.Memory(m2_state_cfg()), std.Log.Null } {
+        http.ClientStubCtrl.on_post("/api/v10/interactions/1/tok1/callback", 204, "")
+        http.ClientStubCtrl.on_post("/api/v10/interactions/2/tok2/callback", 204, "")
+        http.ClientStubCtrl.on_patch("/api/v10/webhooks/9/tok1/messages/@original", 200, "{}")
+        let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+        let probe = RateLimits.reserve("POST", "/interactions/1/tok1/callback", 0u64, 0u64)
+        assert probe.granted
+        RateLimits.complete(probe, RestReply { status: 200u16, bucket: "A", limit: 1i64, remaining: 1i64, reset_after_ms: 5000u64 }, 0u64)
+        let bot = Client {}
+        bot.command("ping", "Ping", m2_reply)
+        let gate = std.sync.Channel.new<StartGate>(1)
+        let _ = gate.send(StartGate.new(SessionStartLimit { remaining: 1u64, max_concurrency: 1u64 }))
+        let control = RunControl.new()
+        let report = bot.run_report_controlled_effectful_with_transport("fixture", 1u64, gate, control)
+        let _ = std.sync.Channel.into_vec(move gate)
+        let snap = RateLimits.snapshot()
+        let .Some(idx) = bucket_find(snap.interactions, "#A") else { assert false; return }
+        assert snap.interactions.buckets[idx].remaining == 0u64
+        assert snap.interactions.buckets[idx].reset_at_ms > 0u64
+        assert report.delivery.acknowledgements_succeeded == 1u64 && report.delivery.expired_jobs == 1u64
+        assert report.effect.ack_failed == 1u64
+        let sent = http.ClientStubCtrl.requests()
+        let callbacks: u64 = 0u64
+        let edits: u64 = 0u64
+        for req in sent.view_of() {
+            if req.url.contains("/callback") { callbacks += 1u64 }
+            if req.url.contains("/messages/@original") { edits += 1u64 }
+        }
+        assert callbacks == 1u64
+        assert edits == 1u64
+    }
+}

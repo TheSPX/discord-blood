@@ -63,26 +63,29 @@ priv fn ack_http(token: str, job: Delivery) -> AckHttpResult needs { RateLimits,
     if deadline == 0u64 { return AckHttpResult { outcome: AckHttpOutcome.Expired } }
     let initial = std.sys.Clock.now()
     if initial >= deadline { return AckHttpResult { outcome: AckHttpOutcome.Expired } }
-    while true {
-        let now_ms = std.sys.Clock.now() / 1_000_000u64
-        let wait = RateLimits.wait("POST", job.path, now_ms)
-        if wait == 0u64 { break }
-        let current = std.sys.Clock.now()
-        let remaining_ms = (deadline - current) / 1_000_000u64
-        let margin = ack_margin_ms(remaining_ms)
-        if remaining_ms == 0u64 || wait + margin >= remaining_ms {
-            return AckHttpResult { outcome: AckHttpOutcome.Expired }
-        }
-        std.time.sleep(std.time.millis(wait.to_i64()))
+    let deadline_ms = deadline / 1_000_000u64
+    if deadline_ms == 0u64 { return AckHttpResult { outcome: AckHttpOutcome.Expired } }
+    let reservation = rate_limit_acquire("POST", job.path, deadline_ms)
+    if !reservation.granted {
+        return AckHttpResult { outcome: AckHttpOutcome.Expired }
     }
     let send_now = std.sys.Clock.now()
-    if send_now >= deadline { return AckHttpResult { outcome: AckHttpOutcome.Expired } }
+    if send_now >= deadline {
+        RateLimits.cancel(reservation, send_now / 1_000_000u64)
+        return AckHttpResult { outcome: AckHttpOutcome.Expired }
+    }
     let remaining_ms = (deadline - send_now) / 1_000_000u64
-    if remaining_ms == 0u64 { return AckHttpResult { outcome: AckHttpOutcome.Expired } }
+    if remaining_ms == 0u64 {
+        RateLimits.cancel(reservation, send_now / 1_000_000u64)
+        return AckHttpResult { outcome: AckHttpOutcome.Expired }
+    }
     let margin = ack_margin_ms(remaining_ms)
     let available_ms = remaining_ms - margin
     let total_ms = if available_ms > ACK_DEFAULT_TOTAL_MS { ACK_DEFAULT_TOTAL_MS } else { available_ms }
-    if total_ms == 0u64 { return AckHttpResult { outcome: AckHttpOutcome.Expired } }
+    if total_ms == 0u64 {
+        RateLimits.cancel(reservation, send_now / 1_000_000u64)
+        return AckHttpResult { outcome: AckHttpOutcome.Expired }
+    }
     let connect_ms = if total_ms < 1200u64 { total_ms } else { 1200u64 }
     let headers_ms = if total_ms < 2000u64 { total_ms } else { 2000u64 }
     let idle_ms = if total_ms < 1500u64 { total_ms } else { 1500u64 }
@@ -96,13 +99,16 @@ priv fn ack_http(token: str, job: Delivery) -> AckHttpResult needs { RateLimits,
     AckMetricsCount.http_request(finished - started, before, after)
     match result {
         .Ok(reply) => {
-            RateLimits.observe("POST", job.path, reply, std.sys.Clock.now() / 1_000_000u64)
+            RateLimits.complete(reservation, reply, std.sys.Clock.now() / 1_000_000u64)
             if ack_accepted(reply.status) {
                 return AckHttpResult { outcome: AckHttpOutcome.Accepted, status: reply.status }
             }
             AckHttpResult { outcome: AckHttpOutcome.Rejected, status: reply.status }
         },
-        .Err(_) => AckHttpResult { outcome: AckHttpOutcome.Ambiguous },
+        .Err(_) => {
+            RateLimits.complete_ambiguous(reservation, std.sys.Clock.now() / 1_000_000u64)
+            AckHttpResult { outcome: AckHttpOutcome.Ambiguous }
+        },
     }
 }
 
@@ -481,7 +487,29 @@ priv fn run_report_with_limits_effectful(bot: Client, token: str, seconds: u64, 
     let report: RunReport = provide { RunDelivery, RunEffect, RunAckMetrics } {
         let merged = scope {
             let sender = fork { deliveries_controlled(token, jobs, control) }
-            let acker = fork { callbacks_effectful(token, urgent, jobs) }
+            let ack_rx = std.sync.Channel.with_receiver(urgent, |r: std.sync.Receiver<Delivery>| -> std.sync.Receiver<Delivery> { r.share() })
+            let aw1 = fork {
+                let local = ack_rx.share()
+                callbacks_effectful_receiver(token, move local, jobs)
+            }
+            let aw2 = fork {
+                if config.ack_workers >= 2u64 {
+                    let local = ack_rx.share()
+                    callbacks_effectful_receiver(token, move local, jobs)
+                }
+            }
+            let aw3 = fork {
+                if config.ack_workers >= 3u64 {
+                    let local = ack_rx.share()
+                    callbacks_effectful_receiver(token, move local, jobs)
+                }
+            }
+            let aw4 = fork {
+                if config.ack_workers >= 4u64 {
+                    let local = ack_rx.share()
+                    callbacks_effectful_receiver(token, move local, jobs)
+                }
+            }
             let scheduler_loop = fork { background_scheduler_loop(background_jobs, control, scheduler_stop) }
             let bw1 = fork {
                 if config.background_workers >= 1u64 { background_worker_loop(background_jobs, control) }
@@ -543,12 +571,17 @@ priv fn run_report_with_limits_effectful(bot: Client, token: str, seconds: u64, 
             let _ = std.tasks.Task.join(move bw4)
             EffectCount.unfinished_effect_jobs(effect_jobs.len() + autocomplete_jobs.len())
             urgent.close()
-            let acks = std.tasks.Task.join(move acker)
-            if acks.is_err() { DeliveryCount.unfinished_acks(urgent.len()) }
+            let a1 = std.tasks.Task.join(move aw1)
+            let a2 = std.tasks.Task.join(move aw2)
+            let a3 = std.tasks.Task.join(move aw3)
+            let a4 = std.tasks.Task.join(move aw4)
+            ack_rx.release()
+            let acks_failed = a1.is_err() || a2.is_err() || a3.is_err() || a4.is_err()
+            if acks_failed { DeliveryCount.unfinished_acks(urgent.len()) }
             jobs.close()
             let sends = std.tasks.Task.join(move sender)
             if sends.is_err() { DeliveryCount.unfinished_jobs(jobs.len()) }
-            merge_worker_failure(move outcome, WorkerStatus { acks_failed: acks.is_err(), sends_failed: sends.is_err() })
+            merge_worker_failure(move outcome, WorkerStatus { acks_failed: acks_failed, sends_failed: sends.is_err() })
         }
         let delivery: DeliveryMetrics = DeliveryCount.snapshot()
         let unfinished: UnfinishedWork = DeliveryCount.unfinished_snapshot()

@@ -1,6 +1,6 @@
 # Architecture
 
-Discord Blood is a Blood-native Discord SDK and bot CLI. The 0.13.1 hotfix keeps the 0.13.0 architecture and hardens authorization, input validation, logging and transport boundaries. The 0.13.2-preview toolchain compatibility release keeps the same architecture and updates the workspace lock to Blood 0.0.25. The 0.14.0-preview release adds effectful runtime, durable state and background jobs. The unpublished 0.15.0 M1 checkpoint adds acknowledgement latency/pool metrics and deadline-aware acknowledgement processing without changing the default one-worker acknowledgement model.
+Discord Blood is a Blood-native Discord SDK and bot CLI. The 0.13.1 hotfix keeps the 0.13.0 architecture and hardens authorization, input validation, logging and transport boundaries. The 0.13.2-preview toolchain compatibility release keeps the same architecture and updates the workspace lock to Blood 0.0.25. The 0.14.0-preview release adds effectful runtime, durable state and background jobs. The unpublished 0.15.0 M1 checkpoint adds acknowledgement latency/pool metrics and deadline-aware acknowledgement processing. The unpublished 0.15.0 M2 checkpoint adds atomic rate-limit reservations, bounded global pacing and opt-in multiple acknowledgement workers (default remains one).
 
 Gateway deliveries are routed through `Client.dispatch_at` with a `DispatchState` owned by `StreamState`. Interaction deduplication precedes dispatch. Slash/context routes evaluate permission, route checks, guards, middleware, cooldown and then the handler. Parameterized `ComponentRoute` handlers evaluate permission, route checks, module guards, module middleware, route guards, route middleware, ownership and then the handler. Autocomplete evaluates the parent slash command's permission, guards, checks and middleware before the autocomplete route. The callback and delivery workers remain separate bounded queues. The reminder and task schedulers run after heartbeat processing on an established connection and only attempt non-blocking admission to the message queue. Command list comparison and REST writes run outside the Gateway loop.
 
@@ -21,12 +21,13 @@ Gateway deliveries are routed through `Client.dispatch_at` with a `DispatchState
 | `workers.blood` | Bounded acknowledgement and delivery workers (channels) |
 | `delivery.blood` | Thread-safe delivery counters and unfinished-work accounting |
 | `ack_metrics.blood` | Acknowledgement queue-wait/HTTP-duration metrics, optional HTTP pool metrics and credential-free diagnostics |
-| `worker_limits.blood` | Shared per-run rate books with no lock held across network calls |
+| `worker_limits.blood` | Shared per-run rate books with atomic reservations and no lock held across network calls |
+| `rate_limits.blood` | Shared `RateLimits` service, book isolation and deadline-aware reservation helper |
 | `api.blood` | `Rest` facade, cache, rate book, registration, start helpers, multipart requests with optional audit reason |
 | `discord.blood` | REST transport, path validation, JSON helpers, payload builders, terminal sanitization, redacted `RestReply` Show |
 | `ratelimit.blood` | Rate-limit header parsing, fractional delays, jittered backoff |
 | `cache.blood` | Bounded TTL `Cache` |
-| `limits.blood` | Per-client `RateBook` and snapshot merge |
+| `limits.blood` | Per-client `RateBook`, bucket/in-flight reservation accounting, global pacing and snapshot merge |
 | `logging.blood` | `LogLevel`, `LogRecord`, `Logger`, credential-key redaction, diagnostics |
 | `tasks.blood` | Bounded declarative `TaskSpec` scheduler |
 | `schedule.blood` | Bounded in-memory reminders |
@@ -72,6 +73,12 @@ Gateway deliveries are routed through `Client.dispatch_at` with a `DispatchState
 The callback worker acknowledges the interaction before handing the job to the work queue. A full queue skips the command and triggers a "Busy" edit. Both edit paths use `deliver_edit` in [workers.blood](../apps/bdiscord/workers.blood). [DeliveryMetrics](../apps/bdiscord/delivery.blood) records the acknowledgement and edit separately. A single interaction can therefore have a successful acknowledgement, a saturated queue and a failed edit.
 
 The rate book uses the latest applicable deadline across the direct route, mapped bucket and global limit. `Rest.perform` observes every attempt, including a 429 that is later retried, so shared books do not miss cooldowns. An in-flight response can reveal a bucket after a route has already received a 429; keeping the direct deadline effective prevents an early retry.
+
+## Rate-limit reservations
+
+M2 makes rate-limit admission atomic before HTTP. Each `RateBook` holds bounded bucket state (`RATE_BUCKET_CAP` = 256), bounded in-flight reservations (`RATE_IN_FLIGHT_CAP` = 1024) and a per-book global pacing window (default 50 requests/second). `RateBook.reserve` runs under the book's lock, checks the legacy cooldown, global window and route bucket, decrements known remaining capacity and records an in-flight reservation with an id, bucket epoch and window start. HTTP is always sent outside the lock.
+
+`RateBook.complete` reconciles a confirmed reply with `min` and the bucket epoch, so out-of-order responses from an older window cannot restore consumed capacity. `complete_ambiguous` releases only the in-flight count and never refunds capacity because the request may have reached Discord. `cancel` is the only refund path and is used only when no request was sent. Unknown buckets are probed one at a time per route; a response reveals the bucket mapping and capacity. Bot, interaction-callback and webhook books stay isolated. `Rest.perform_shared`, `worker_http`, `HandlerRuntime.request_once` and `ack_http` use reservations; `rate_limit_acquire` waits outside the lock only while the required wait fits the caller's deadline. Multiple acknowledgement workers are opt-in through `RuntimeConfig.ack_workers` (default 1, range 1..=4).
 
 ## Security boundaries
 

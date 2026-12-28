@@ -13,6 +13,8 @@ pub struct RuntimeConfig {
     pub log_level: LogLevel = LogLevel.Info,
     pub effect_queue_capacity: u64 = 64u64,
     pub effect_workers: u64 = 2u64,
+    /// Acknowledgement workers. Default 1; higher values are opt-in after M2 reservations.
+    pub ack_workers: u64 = 1u64,
     pub effect_timeout_ms: u64 = 5_000u64,
     pub autocomplete_timeout_ms: u64 = 2_500u64,
     pub background_queue_capacity: u64 = 16u64,
@@ -29,6 +31,7 @@ pub fn RuntimeConfig.validate(c: RuntimeConfig) -> Result<(), str> {
     if c.guild_id.len() > 0u64 && !valid_id(c.guild_id) { return .Err("invalid guild id") }
     if c.effect_queue_capacity == 0u64 || c.effect_queue_capacity > 1_024u64 { return .Err("effect_queue_capacity out of range") }
     if c.effect_workers == 0u64 || c.effect_workers > 4u64 { return .Err("effect_workers out of range") }
+    if c.ack_workers == 0u64 || c.ack_workers > 4u64 { return .Err("ack_workers out of range") }
     if c.effect_timeout_ms < 100u64 || c.effect_timeout_ms > 60_000u64 { return .Err("effect_timeout_ms out of range") }
     if c.autocomplete_timeout_ms < 100u64 || c.autocomplete_timeout_ms > 3_000u64 { return .Err("autocomplete_timeout_ms out of range") }
     if c.background_queue_capacity == 0u64 || c.background_queue_capacity > 256u64 { return .Err("background_queue_capacity out of range") }
@@ -169,18 +172,21 @@ priv struct EffectRestCall {
 
 priv fn request_once(token: str, call: EffectRestCall) -> RestResult needs { http.Client, std.sys.Clock, RateLimits } {
     let now = std.sys.Clock.now() / 1_000_000u64
-    let wait = RateLimits.wait(call.method, call.path, now)
-    if wait > 0u64 {
-        return RestResult { outcome: RestOutcome.NotSent, status: 429u16, retry_after_ms: wait, global: RateLimits.global_waiting(call.path, now), error: "rate_limited" }
+    let reservation = RateLimits.reserve(call.method, call.path, now, 0u64)
+    if !reservation.granted {
+        return RestResult { outcome: RestOutcome.NotSent, status: 429u16, retry_after_ms: reservation.wait_ms, global: reservation.global, error: "rate_limited" }
     }
     let request = RestRequest { token: token.clone(), method: call.method.clone(), path: call.path.clone(), body: call.body.clone(), reason: call.reason.clone() }
     match rest_attempt(request) {
         .Ok(reply) => {
-            RateLimits.observe(call.method, call.path, reply, now)
+            RateLimits.complete(reservation, reply, std.sys.Clock.now() / 1_000_000u64)
             let outcome = if reply.status >= 200u16 && reply.status < 300u16 { RestOutcome.ConfirmedSuccess } else { RestOutcome.ConfirmedFailure }
             RestResult { outcome: outcome, status: reply.status, body: reply.body.clone(), retry_after_ms: reply.retry_after_ms, global: reply.global, error: "" }
         },
-        .Err(_) => RestResult { outcome: RestOutcome.Ambiguous, status: 0u16, error: "transport" },
+        .Err(_) => {
+            RateLimits.complete_ambiguous(reservation, std.sys.Clock.now() / 1_000_000u64)
+            RestResult { outcome: RestOutcome.Ambiguous, status: 0u16, error: "transport" }
+        },
     }
 }
 
@@ -709,6 +715,17 @@ priv fn callbacks_effectful(token: str, urgent: std.sync.Channel<Delivery>, jobs
         let job = try { urgent.recv()? } catch { std.sync.ChannelClosed {} => break }
         respond_effectful(token, job, jobs)
     }
+}
+
+/// One acknowledgement worker consuming a shared receiver. Used when `RuntimeConfig.ack_workers`
+/// is greater than one; reservations in `RateLimits` prevent workers from consuming the same
+/// remaining bucket capacity.
+priv fn callbacks_effectful_receiver(token: str, move rx: std.sync.Receiver<Delivery>, jobs: std.sync.Channel<Delivery>) needs { RateLimits, DeliveryCount, EffectAckGate, http.Client, std.sys.Clock, std.sys.Stdio, AckMetricsCount, HttpPoolMetrics } {
+    while true {
+        let job = try { rx.recv()? } catch { std.sync.ChannelClosed {} => break }
+        respond_effectful(token, job, jobs)
+    }
+    rx.release()
 }
 
 priv fn wait_effect_ack(id: str, control: RunControl) -> u64 needs { EffectAckGate, std.tasks.Tasks } {

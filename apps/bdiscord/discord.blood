@@ -38,6 +38,8 @@ pub struct RestReply {
     pub body: str = "",
     /// `X-RateLimit-Bucket`, or "" when Discord sent none.
     pub bucket: str = "",
+    /// `X-RateLimit-Limit`, or -1 when the header was absent.
+    pub limit: i64 = -1i64,
     /// `X-RateLimit-Remaining`, or -1 when the header was absent.
     pub remaining: i64 = -1i64,
     /// `X-RateLimit-Reset-After` in milliseconds (0 when absent).
@@ -46,6 +48,8 @@ pub struct RestReply {
     pub retry_after_ms: u64 = 0u64,
     /// `X-RateLimit-Global` (true for a global rate limit).
     pub global: bool = false,
+    /// `X-RateLimit-Scope` (`user`, `global`, `shared`), or "" when absent.
+    pub scope: str = "",
 }
 
 impl std.Show for RestReply {
@@ -54,7 +58,9 @@ impl std.Show for RestReply {
         s.push("${x.status}")
         s.push(", body: <redacted>, bucket: ")
         s.push(sanitize_terminal(x.bucket))
-        s.push(", remaining: ${x.remaining}, reset_after_ms: ${x.reset_after_ms}, retry_after_ms: ${x.retry_after_ms}, global: ${if x.global { "true" } else { "false" }} }")
+        s.push(", limit: ${x.limit}, remaining: ${x.remaining}, reset_after_ms: ${x.reset_after_ms}, retry_after_ms: ${x.retry_after_ms}, global: ${if x.global { "true" } else { "false" }}, scope: ")
+        s.push(sanitize_terminal(x.scope))
+        s.push(" }")
     }
 }
 
@@ -197,10 +203,12 @@ priv fn rest_attempt_with_timeout(call: RestRequest, timeout: http.ClientTimeout
                 status: resp.status,
                 body: text,
                 bucket: rl.bucket,
+                limit: rl.limit,
                 remaining: rl.remaining,
                 reset_after_ms: rl.reset_after_ms,
                 retry_after_ms: rl.retry_after_ms,
                 global: rl.global,
+                scope: rl.scope,
             })
         },
         .Err(m) => .Err(m),

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.15.0 M2 (unpublished offline checkpoint)
+
+- **Atomic rate-limit reservations:** `RateBook` now tracks bounded per-bucket capacity (`buckets`, cap 256), in-flight reservations (`in_flight`, cap 1024) and a per-book global pacing window (default 50 requests/second). Added `RateBook.reserve`, `RateBook.complete`, `RateBook.complete_ambiguous` and `RateBook.cancel`; `RateLimits` gained `reserve`, `complete`, `complete_ambiguous` and `cancel`; added the deadline-aware `rate_limit_acquire` helper. Reservations are taken before HTTP, account for in-flight requests, reconcile out-of-order responses with `min` and bucket epochs, never refund capacity after a request may have been sent, and refund only on pre-send cancellation. Bot, interaction-callback and webhook books remain isolated.
+- **REST and worker integration:** `Rest.perform_shared`, `worker_http`, `HandlerRuntime.request_once` and `ack_http` use reservations. `RestReply` and `RateLimit` gained additive `limit` and `scope` fields parsed from `X-RateLimit-Limit` and `X-RateLimit-Scope`.
+- **Opt-in acknowledgement concurrency:** `RuntimeConfig.ack_workers` (default `1`, validated `1..=4`) enables multiple acknowledgement workers sharing the urgent receiver; the default remains one worker.
+- **Compatibility:** existing `RateLimits.wait`/`observe`, `Rest` APIs, pure handlers and effectful entry points keep their signatures and behaviour; new struct fields have defaults.
+- **Verification:** `blood check` ok; `blood lint` 0 findings; **598/598** native SDK tests (588 M1 baseline preserved + 10 additive M2 tests); **46** benchmarks (44 preserved + 2 new reservation benchmarks) with raw candidate JSON; allocations unchanged on all 44 preserved benchmarks; standalone bot 63/63 preserved. No M3 work, authenticated live testing or publication was performed.
+- **Status:** unpublished offline checkpoint on `develop/0.15.0`.
+
 ## 0.15.0 M1 (unpublished offline checkpoint)
 
 - **Acknowledgement latency and pool metrics:** added `AckLatencyMetrics`, `RunReport.ack_latency`, `RunReport.diagnostics_json()` `ack_latency`, `HttpPoolSnapshot`, `HttpPoolMetrics` (`Noop` default and `Reactor` layer), and additive `Client.run_report_controlled_effectful_with_pool_metrics`. Queue wait is measured from enqueue to acknowledgement-worker start; HTTP duration is the total single callback attempt; connection reuse is reported only when the HTTP transport exposes it. Connect/TLS/header phase timings are not exposed by the current `http.Client` service and are not reported.

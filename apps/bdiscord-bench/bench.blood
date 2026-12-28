@@ -410,3 +410,28 @@ pub fn bench_client_describe(mut b: std.perf.Bencher) -> u64 {
     }
     acc
 }
+
+pub fn bench_rate_reserve_grant(mut b: std.perf.Bencher) -> u64 {
+    let book = bdiscord.RateBook { global_limit: 0u64 }
+    let acc: u64 = 0u64
+    while b.step() {
+        let r = book.reserve("GET", "/channels/1/messages", 0u64, 0u64)
+        if r.granted {
+            acc = acc.wrapping_add(1u64)
+            book.complete(r, bdiscord.RestReply { status: 200u16, bucket: "A", limit: 1000i64, remaining: 1000i64, reset_after_ms: 1000u64 }, 0u64)
+        }
+    }
+    acc
+}
+
+pub fn bench_rate_reserve_wait(mut b: std.perf.Bencher) -> u64 {
+    let book = bdiscord.RateBook { global_limit: 0u64 }
+    book.routes.put("GET/channels/1/messages", "channels/1#A", 0u64)
+    book.buckets.push(bdiscord.RateBucket { key: "channels/1#A", known: true, limit: 1u64, remaining: 0u64, reset_at_ms: 1000u64, epoch: 1u64 })
+    let acc: u64 = 0u64
+    while b.step() {
+        let r = book.reserve("GET", "/channels/1/messages", 0u64, 0u64)
+        if !r.granted { acc = acc.wrapping_add(r.wait_ms) }
+    }
+    acc
+}

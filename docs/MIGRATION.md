@@ -1,5 +1,15 @@
 # Migration guide
 
+## Migrating to 0.15.0 M2 (development checkpoint)
+
+0.15.0 M2 is additive for 0.15.0 M1 and 0.14.0-preview applications. Existing `RateLimits.wait`/`observe`, `Rest` APIs, pure handlers and effectful entry points keep working; new public struct fields have defaults. Blood 0.0.25 is required. **Status:** unpublished offline checkpoint on `develop/0.15.0`; no M3 work, authenticated live testing or publication was performed.
+
+- **Atomic reservations:** `RateLimits` gained `reserve`, `complete`, `complete_ambiguous` and `cancel`; `RateBook` gained matching methods plus bounded `buckets`/`in_flight` state and a default 50 requests/second global pacing window. `rate_limit_acquire(method, path, deadline_ms)` waits outside the lock only while the required wait fits the deadline. Callers that send HTTP after a granted reservation must complete it with the confirmed reply, complete it as ambiguous on transport failure, or cancel it only before sending. Capacity is never refunded after a request may have been sent.
+- **Header fields:** `RestReply` and `RateLimit` gained additive `limit` and `scope` fields (defaults `-1` and `""`) parsed from `X-RateLimit-Limit` and `X-RateLimit-Scope`. Existing struct literals remain valid.
+- **Acknowledgement concurrency:** `RuntimeConfig.ack_workers` defaults to `1` and accepts `1..=4`. Higher values are opt-in and rely on the shared reservations; existing runs keep one acknowledgement worker.
+- **Tests/benchmarks:** all 588 M1 tests remain present; 10 additive M2 tests bring the suite to 598. The 44 existing benchmarks are preserved and 2 reservation benchmarks are added (46 total). The standalone bot keeps 63 tests.
+- **Not included:** no M3 work, no authenticated live verification, no publication.
+
 ## Migrating to 0.15.0 M1 (development checkpoint)
 
 0.15.0 M1 is additive for 0.14.0-preview applications. Existing `ClientFetch` consumers, pure handlers, `Rest`, `ClientConfig`, `StateBackend` and effectful entry points keep working; new public struct fields have defaults. Blood 0.0.25 is required. **Status:** unpublished offline checkpoint on `develop/0.15.0`; no M2 work, authenticated live testing or publication was performed.

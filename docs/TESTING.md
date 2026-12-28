@@ -1,5 +1,24 @@
 # Testing
 
+## 0.15.0 M2 offline checkpoint (Windows x86-64, Blood 0.0.25)
+
+Branch `develop/0.15.0` from M1 commit `ea89b29`. M2 is an offline checkpoint; no M3 work, authenticated live testing or publication was performed.
+
+| Check | Result |
+| --- | --- |
+| `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler` | `ok: check` |
+| `blood lint ...` (same packages) | `ok: 0 lint findings` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=598 executed=598 passed=598 failed=0 skipped=0 refused=0` (588 M1 baseline tests preserved + 10 additive M2 tests) |
+| Benchmarks | 46 total: 44 preserved (35 original + 6 effectful + 3 scheduler) + 2 new reservation benchmarks; raw candidate JSON in `docs/performance-baseline-0.15.0-m2-candidate.json` |
+| Standalone `blood-guild-bot` | `63/63` native tests preserved (separate private repository) |
+| Live verification | Not performed for M2; the v0.14.0-preview guided live record remains historical |
+
+**M2 scope delivered:** atomic rate-limit reservations before HTTP (`RateBook.reserve`/`complete`/`complete_ambiguous`/`cancel`, `RateLimits` service ops, `rate_limit_acquire`); bounded per-bucket capacity (256), in-flight reservations (1024) and per-book global pacing (default 50 requests/second); bucket epochs and `min` reconciliation for out-of-order responses; no capacity refund after a request may have been sent and pre-send-only cancellation; preserved bot/interaction/webhook isolation; `RestReply`/`RateLimit` `limit` and `scope` parsing; reservation integration in `Rest.perform_shared`, `worker_http`, `HandlerRuntime.request_once` and `ack_http`; opt-in `RuntimeConfig.ack_workers` (default 1, range 1..=4).
+
+**M2 tests cover:** concurrent workers cannot consume the same remaining capacity; out-of-order responses cannot restore consumed capacity; ambiguous completion never refunds and cancel refunds only before send; bounded deadline-aware global pacing; bot/interaction/webhook isolation; `rate_limit_acquire` waits within the deadline and expires when the wait cannot fit; shared REST waits for bucket reset; `X-RateLimit-Limit`/`X-RateLimit-Scope` parsing; credential-free reservation diagnostics; concurrent acknowledgement workers respect reservations (one callback sent when capacity is 1).
+
+**M2 limitations:** no authenticated live verification; the 500 ms p95 target remains a measurement objective, not a guarantee; reservation state is per-process and coordinated across independent clients only through `RateLimits.snapshot`/`adopt`; higher acknowledgement concurrency is opt-in and defaults to one worker.
+
 ## 0.15.0 M1 offline checkpoint (Windows x86-64, Blood 0.0.25)
 
 Branch `develop/0.15.0` from published `v0.14.0-preview` (`ba37bc3`). M1 is an offline checkpoint; no M2 work, authenticated live testing or publication was performed.

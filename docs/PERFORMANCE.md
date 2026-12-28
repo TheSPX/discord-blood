@@ -2,6 +2,15 @@
 
 This document records reproducible native Blood measurements for the SDK hot paths. It is a baseline, not a cross-machine comparison. Re-run on the same machine and compiler before comparing changes.
 
+## 0.15.0 M2 checkpoint (46 benchmarks; 44 preserved + 2 reservation benchmarks)
+
+Raw results: [`docs/performance-baseline-0.15.0-m2-candidate.json`](performance-baseline-0.15.0-m2-candidate.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler --samples 10 --min-ms 200 --json`.
+
+- The 44-benchmark M1 suite is preserved as 35 original (`bdiscord-bench`), 6 effectful (`bdiscord-bench-effect`) and 3 scheduler (`bdiscord-bench-scheduler`) benchmarks. M2 adds `bench_rate_reserve_grant` and `bench_rate_reserve_wait` to `bdiscord-bench` (46 total).
+- New reservation benchmarks: `bench_rate_reserve_grant` median **296.25 ns/iter** (p95 333.59, 6 allocs, 408 heap bytes/iter); `bench_rate_reserve_wait` median **291.76 ns/iter** (p95 349.12, 6 allocs, 408 heap bytes/iter). Existing `bench_rate_observe` measured 101.59 ns (2 allocs) and `bench_rate_wait` 114.34 ns (2 allocs).
+- Allocations are unchanged on all 44 preserved benchmarks. Wall-clock comparison against the M1 candidate gave a median delta of +5.2% (6 faster, 38 slower), but repeated runs on this host showed >20% swings in both directions on unrelated benchmarks (for example `bench_audit_parse`, `bench_background_tick_idle` and `bench_background_tick_due`), so no CPU performance improvement is claimed. Peak RSS stayed around 4.4 MiB.
+- M2 changes the rate-limit admission path (`RateBook.reserve`/`complete`/`cancel`, `RateLimits` service ops, `Rest.perform_shared`, `worker_http`, `HandlerRuntime.request_once` and `ack_http`) and adds opt-in `RuntimeConfig.ack_workers` (default 1). No authenticated live verification was performed in M2; the published v0.14.0-preview measured bot-side p95 remains **941 ms** (18 interactions, 0 failed/expired) as the historical reference.
+
 ## 0.15.0 M1 checkpoint (44 benchmarks; baseline before optimization and candidate)
 
 Raw results: [`docs/performance-baseline-0.15.0-m1-baseline.json`](performance-baseline-0.15.0-m1-baseline.json) and [`docs/performance-baseline-0.15.0-m1-candidate.json`](performance-baseline-0.15.0-m1-candidate.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler --samples 10 --min-ms 200 --json`.
