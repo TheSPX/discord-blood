@@ -1,4 +1,4 @@
-namespace bdiscord;
+﻿namespace bdiscord;
 
 /// A fixed author/channel scope prevents a collector from mixing conversations.
 @derive(std.Eq, std.Show)
@@ -172,6 +172,11 @@ pub fn invalidates_rest_cache(t: str) -> bool {
         || t == "GUILD_SCHEDULED_EVENT_CREATE" || t == "GUILD_SCHEDULED_EVENT_UPDATE" || t == "GUILD_SCHEDULED_EVENT_DELETE"
         || t == "GUILD_SCHEDULED_EVENT_USER_ADD" || t == "GUILD_SCHEDULED_EVENT_USER_REMOVE"
         || t == "GUILD_INTEGRATIONS_UPDATE" || t == "WEBHOOKS_UPDATE"
+        || t == "INTEGRATION_CREATE" || t == "INTEGRATION_UPDATE" || t == "INTEGRATION_DELETE"
+        || t == "INVITE_CREATE" || t == "INVITE_DELETE"
+        || t == "GUILD_AUDIT_LOG_ENTRY_CREATE"
+        || t == "GUILD_MEMBERS_CHUNK"
+        || t == "THREAD_LIST_SYNC" || t == "THREAD_MEMBER_UPDATE" || t == "THREAD_MEMBERS_UPDATE"
         || t == "AUTO_MODERATION_RULE_CREATE" || t == "AUTO_MODERATION_RULE_UPDATE" || t == "AUTO_MODERATION_RULE_DELETE"
         || t == "AUTO_MODERATION_ACTION_EXECUTION"
         || t == "STAGE_INSTANCE_CREATE" || t == "STAGE_INSTANCE_UPDATE" || t == "STAGE_INSTANCE_DELETE"
@@ -180,13 +185,18 @@ pub fn invalidates_rest_cache(t: str) -> bool {
         || t == "GUILD_EMOJIS_UPDATE" || t == "GUILD_STICKERS_UPDATE"
         || t == "ENTITLEMENT_CREATE" || t == "ENTITLEMENT_UPDATE" || t == "ENTITLEMENT_DELETE"
         || t == "SUBSCRIPTION_CREATE" || t == "SUBSCRIPTION_UPDATE" || t == "SUBSCRIPTION_DELETE"
-        || t == "VOICE_CHANNEL_STATUS_UPDATE"
+        || t == "MESSAGE_POLL_VOTE_ADD" || t == "MESSAGE_POLL_VOTE_REMOVE"
+        || t == "APPLICATION_COMMAND_PERMISSIONS_UPDATE"
+        || t == "USER_UPDATE" || t == "VOICE_CHANNEL_EFFECT_SEND" || t == "VOICE_SERVER_UPDATE"
+        || t == "VOICE_CHANNEL_STATUS_UPDATE" || t == "VOICE_CHANNEL_START_TIME_UPDATE"
+        || t == "CHANNEL_INFO"
 }
 
 /// Per connection. Cache only display names and never message bodies or credentials.
 pub struct StreamState {
     pub dispatch_state: DispatchState = DispatchState {},
     pub collectors: Vec<Collector> = [],
+    pub cache: GatewayCache = GatewayCache {},
     pub names: Cache = Cache { cap:256, ttl_ms:300_000 },
     /// Bumped by every gateway event that can change a cached REST GET ([[invalidates_rest_cache]]).
     pub rest_epoch: u64 = 0,
@@ -194,13 +204,21 @@ pub struct StreamState {
     pub ready_count: u64 = 0,
 }
 
+/// Ingest only when `intents` can deliver event `t`; events with no associated intent are always
+/// accepted. Useful for deterministic offline dispatch and simulator filtering.
+pub fn StreamState.ingest_filtered(mut state: StreamState, t: str, d: std.json.Value, prefix: str, now: u64, intents: u64) -> Option<Event> {
+    if !gateway_event_allowed(intents, t) { return .None }
+    state.ingest(t, d, prefix, now)
+}
+
 pub fn StreamState.ingest(mut state: StreamState,t: str,d: std.json.Value,prefix: str,now: u64) -> Option<Event> {
     if invalidates_rest_cache(t) { state.rest_epoch += 1u64 }
     let .Some(e) = event_from(t,d,prefix) else { return .None }
+    state.cache.apply(t,d,e,now)
     if t == "READY" || t == "GUILD_DELETE" { state.names.entries = [] }
-    if t == "GUILD_CREATE" || t == "GUILD_UPDATE" || t == "CHANNEL_CREATE" || t == "CHANNEL_UPDATE" || t == "CHANNEL_DELETE" {
+    if t == "GUILD_CREATE" || t == "GUILD_UPDATE" || t == "CHANNEL_CREATE" || t == "CHANNEL_UPDATE" || t == "CHANNEL_DELETE" || t == "THREAD_CREATE" || t == "THREAD_UPDATE" || t == "THREAD_DELETE" {
         let key = if t.starts_with("GUILD_") { "g:${e.id}" } else { "c:${e.id}" }
-        let name = if t == "CHANNEL_DELETE" { "" } else { json_str(d,"name") }
+        let name = if t == "CHANNEL_DELETE" || t == "THREAD_DELETE" { "" } else { json_str(d,"name") }
         if valid_id(e.id) { state.names.put(key,name,now) }
     }
     if t == "GUILD_CREATE" {

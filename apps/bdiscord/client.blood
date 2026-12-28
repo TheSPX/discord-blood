@@ -20,6 +20,8 @@ pub const INTENT_DIRECT_MESSAGE_REACTIONS: u64 = 1u64 << 13;
 pub const INTENT_DIRECT_MESSAGE_TYPING: u64 = 1u64 << 14;
 pub const INTENT_MESSAGE_CONTENT: u64 = 1u64 << 15;
 pub const INTENT_GUILD_SCHEDULED_EVENTS: u64 = 1u64 << 16;
+pub const INTENT_AUTO_MODERATION_CONFIGURATION: u64 = 1u64 << 20;
+pub const INTENT_AUTO_MODERATION_EXECUTION: u64 = 1u64 << 21;
 pub const INTENT_GUILD_MESSAGE_POLLS: u64 = 1u64 << 24;
 pub const INTENT_DIRECT_MESSAGE_POLLS: u64 = 1u64 << 25;
 
@@ -81,6 +83,8 @@ pub struct Event {
     pub focused: str = "",
     pub collection_complete: bool = false,
     pub collected: Vec<str> = [],
+    /// Number of collectors that accepted this event (registration order is deterministic).
+    pub collector_matches: u64 = 0u64,
     pub guild_name: str = "",
     pub channel_name: str = "",
     pub notes: Vec<str> = [],
@@ -125,6 +129,26 @@ pub struct Event {
     pub command_guild_id: str = "",
     /// Raw `data.resolved` JSON snapshot; parsed lazily by [[Event.resolved]] and its helpers.
     pub resolved_data: str = "",
+    /// Raw snapshots for Gateway events whose typed models are parsed lazily by accessors.
+    pub thread_list_sync_data: str = "",
+    pub thread_member_data: str = "",
+    pub thread_members_data: str = "",
+    pub guild_members_chunk_data: str = "",
+    pub audit_log_entry_data: str = "",
+    pub integration_data: str = "",
+    pub invite_data: str = "",
+    pub voice_server_data: str = "",
+    pub voice_channel_effect_data: str = "",
+    pub poll_vote_data: str = "",
+    pub application_command_permissions_data: str = "",
+    pub rate_limited_data: str = "",
+    pub channel_info_data: str = "",
+    pub user_snapshot_data: str = "",
+    pub voice_channel_start_time_data: str = "",
+    /// True when the Gateway event name is not in the documented event set.
+    pub unknown: bool = false,
+    /// Bounded raw payload for unknown events only; empty for known events.
+    pub unknown_data: str = "",
 }
 
 pub fn Event.option(e: Event, key: str) -> str {
@@ -1033,9 +1057,72 @@ pub fn event_from(t: str, d: std.json.Value, prefix: str) -> Option<Event> {
         e.channel = json_str(d,"id")
         e.guild = json_str(d,"guild_id")
         e.text = json_str(d,"status")
+    } else if t == "VOICE_CHANNEL_START_TIME_UPDATE" {
+        e.channel = json_str(d,"id")
+        e.guild = json_str(d,"guild_id")
+        e.voice_channel_start_time_data = d.encode()
+    } else if t == "CHANNEL_INFO" {
+        e.guild = json_str(d,"guild_id")
+        e.channel_info_data = d.encode()
+    } else if t == "THREAD_LIST_SYNC" {
+        e.guild = json_str(d,"guild_id")
+        e.thread_list_sync_data = d.encode()
+    } else if t == "THREAD_MEMBER_UPDATE" {
+        e.guild = json_str(d,"guild_id")
+        e.id = json_str(d,"id")
+        e.user_id = json_str(d,"user_id")
+        e.thread_member_data = d.encode()
+    } else if t == "THREAD_MEMBERS_UPDATE" {
+        e.guild = json_str(d,"guild_id")
+        e.id = json_str(d,"id")
+        e.thread_members_data = d.encode()
+    } else if t == "GUILD_MEMBERS_CHUNK" {
+        e.guild = json_str(d,"guild_id")
+        e.guild_members_chunk_data = d.encode()
+    } else if t == "GUILD_AUDIT_LOG_ENTRY_CREATE" {
+        e.guild = json_str(d,"guild_id")
+        e.id = json_str(d,"id")
+        e.audit_log_entry_data = d.encode()
+    } else if t == "INTEGRATION_CREATE" || t == "INTEGRATION_UPDATE" || t == "INTEGRATION_DELETE" {
+        e.guild = json_str(d,"guild_id")
+        e.id = json_str(d,"id")
+        e.integration_data = d.encode()
+    } else if t == "INVITE_CREATE" || t == "INVITE_DELETE" {
+        e.guild = json_str(d,"guild_id")
+        e.channel = json_str(d,"channel_id")
+        e.invite_data = d.encode()
+    } else if t == "USER_UPDATE" {
+        e.user_id = json_str(d,"id")
+        e.user = json_str(d,"username")
+        e.user_snapshot_data = d.encode()
+    } else if t == "VOICE_CHANNEL_EFFECT_SEND" {
+        e.guild = json_str(d,"guild_id")
+        e.channel = json_str(d,"channel_id")
+        e.user_id = json_str(d,"user_id")
+        e.voice_channel_effect_data = d.encode()
+    } else if t == "VOICE_SERVER_UPDATE" {
+        e.guild = json_str(d,"guild_id")
+        // The voice connection token is a credential and is intentionally not retained.
+        e.voice_server_data = "{\"guild_id\":${json_string(e.guild)},\"endpoint\":${json_string(json_str(d,"endpoint"))}}"
+    } else if t == "MESSAGE_POLL_VOTE_ADD" || t == "MESSAGE_POLL_VOTE_REMOVE" {
+        e.guild = json_str(d,"guild_id")
+        e.channel = json_str(d,"channel_id")
+        e.id = json_str(d,"message_id")
+        e.user_id = json_str(d,"user_id")
+        e.poll_vote_data = d.encode()
+    } else if t == "APPLICATION_COMMAND_PERMISSIONS_UPDATE" {
+        e.guild = json_str(d,"guild_id")
+        e.id = json_str(d,"id")
+        e.application_command_permissions_data = d.encode()
+    } else if t == "RATE_LIMITED" {
+        e.rate_limited_data = d.encode()
     } else if json_field(d,"user") is .Some(u) {
         e.user_id = json_str(u,"id")
         e.user = json_str(u,"username")
+    }
+    if !gateway_event_known(t) {
+        e.unknown = true
+        e.unknown_data = d.encode()
     }
     .Some(e)
 }

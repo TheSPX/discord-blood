@@ -1,0 +1,862 @@
+/// Typed Gateway event models, event-specific accessors, intent metadata and bounded event cache.
+namespace bdiscord;
+
+priv fn ge_scalar_text(v: std.json.Value, key: str) -> str {
+    match json_field(v, key) {
+        Option.None => "",
+        Option.Some(x) => match x {
+            std.json.Value.Str { value } => value.clone(),
+            std.json.Value.Number { value } => value.text.clone(),
+            _ => "",
+        },
+    }
+}
+
+priv fn ge_parse_f64(text: str) -> Option<f64> {
+    let parsed: Result<f64, str> = try {
+        .Ok(std.num.parse_f64(text)?)
+    } catch {
+        std.Malformed { .. } => .Err("bad"),
+    }
+    match parsed {
+        .Ok(v) => .Some(v),
+        .Err(_) => .None,
+    }
+}
+
+priv fn ge_opt_u64(v: std.json.Value, key: str) -> Option<u64> {
+    match json_field(v, key) {
+        Option.None => .None,
+        Option.Some(x) => match x {
+            std.json.Value.Number { value } => {
+                let n = strict_decimal(value.text)
+                if "${n}" == value.text { .Some(n) } else { .None }
+            },
+            _ => .None,
+        },
+    }
+}
+
+priv fn ge_emoji_text(v: std.json.Value, key: str) -> str {
+    match json_field(v, key) {
+        Option.None => "",
+        Option.Some(x) => {
+            if !(x is .Object) { return "" }
+            let name = json_str(x, "name")
+            let id = json_str(x, "id")
+            if id.len() > 0u64 { "${name}:${id}" } else { name }
+        },
+    }
+}
+
+/// One guild member chunk returned by `GUILD_MEMBERS_CHUNK`.
+@derive(std.Eq, std.Show)
+pub struct GuildMembersChunk {
+    pub guild: str = "",
+    pub members: Vec<Member> = [],
+    pub chunk_index: u64 = 0u64,
+    pub chunk_count: u64 = 0u64,
+    pub nonce: str = "",
+    pub not_found: Vec<str> = [],
+    pub presences: Vec<Presence> = [],
+}
+
+pub fn GuildMembersChunk.parse(d: std.json.Value) -> Option<GuildMembersChunk> {
+    let guild = json_str(d, "guild_id")
+    if !valid_id(guild) { return .None }
+    let out = GuildMembersChunk {
+        guild: guild.clone(),
+        chunk_index: strict_decimal(json_number(d, "chunk_index")),
+        chunk_count: strict_decimal(json_number(d, "chunk_count")),
+        nonce: json_str(d, "nonce"),
+        not_found: json_str_list(d, "not_found"),
+    }
+    if json_field(d, "members") is .Some(list) {
+        if list is .List { items } {
+            for i in 0..items.len() {
+                if Member.parse(guild, items.get(i).clone()) is .Some(m) { out.members.push(m) }
+            }
+        }
+    }
+    if json_field(d, "presences") is .Some(list) {
+        if list is .List { items } {
+            for i in 0..items.len() {
+                if Presence.parse(items.get(i).clone()) is .Some(p) { out.presences.push(p) }
+            }
+        }
+    }
+    .Some(out)
+}
+
+/// `THREAD_LIST_SYNC` payload.
+@derive(std.Eq, std.Show)
+pub struct ThreadListSync {
+    pub guild: str = "",
+    pub channel_ids: Vec<str> = [],
+    pub threads: Vec<Thread> = [],
+    pub members: Vec<ThreadMember> = [],
+}
+
+pub fn ThreadListSync.parse(d: std.json.Value) -> Option<ThreadListSync> {
+    let guild = json_str(d, "guild_id")
+    if !valid_id(guild) { return .None }
+    let out = ThreadListSync { guild: guild, channel_ids: json_str_list(d, "channel_ids") }
+    if json_field(d, "threads") is .Some(list) {
+        if list is .List { items } {
+            for i in 0..items.len() {
+                if Thread.parse(items.get(i).clone()) is .Some(t) { out.threads.push(t) }
+            }
+        }
+    }
+    if json_field(d, "members") is .Some(list) {
+        if list is .List { items } {
+            for i in 0..items.len() {
+                if ThreadMember.parse(items.get(i).clone()) is .Some(m) { out.members.push(m) }
+            }
+        }
+    }
+    .Some(out)
+}
+
+/// `THREAD_MEMBERS_UPDATE` payload.
+@derive(std.Eq, std.Show)
+pub struct ThreadMembersUpdate {
+    pub thread: str = "",
+    pub guild: str = "",
+    pub member_count: u64 = 0u64,
+    pub added_members: Vec<ThreadMember> = [],
+    pub removed_member_ids: Vec<str> = [],
+}
+
+pub fn ThreadMembersUpdate.parse(d: std.json.Value) -> Option<ThreadMembersUpdate> {
+    let thread = json_str(d, "id")
+    let guild = json_str(d, "guild_id")
+    if !valid_id(thread) || !valid_id(guild) { return .None }
+    let out = ThreadMembersUpdate {
+        thread: thread,
+        guild: guild,
+        member_count: strict_decimal(json_number(d, "member_count")),
+        removed_member_ids: json_str_list(d, "removed_member_ids"),
+    }
+    if json_field(d, "added_members") is .Some(list) {
+        if list is .List { items } {
+            for i in 0..items.len() {
+                if ThreadMember.parse(items.get(i).clone()) is .Some(m) { out.added_members.push(m) }
+            }
+        }
+    }
+    .Some(out)
+}
+
+/// `INTEGRATION_CREATE`, `INTEGRATION_UPDATE` or `INTEGRATION_DELETE` payload.
+@derive(std.Eq, std.Show)
+pub struct IntegrationEvent {
+    pub guild: str = "",
+    pub id: str = "",
+    pub application_id: str = "",
+    pub integration: Option<Integration> = .None,
+}
+
+pub fn IntegrationEvent.parse(d: std.json.Value) -> Option<IntegrationEvent> {
+    let guild = json_str(d, "guild_id")
+    let id = json_str(d, "id")
+    if !valid_id(guild) || !valid_id(id) { return .None }
+    let integration: Option<Integration> = if json_field(d, "name") is .Some(_) || json_field(d, "type") is .Some(_) {
+        Integration.parse(d)
+    } else { Option.None }
+    .Some(IntegrationEvent { guild: guild, id: id, application_id: json_str(d, "application_id"), integration: integration })
+}
+
+/// `INVITE_CREATE` or `INVITE_DELETE` payload.
+@derive(std.Eq, std.Show)
+pub struct InviteEvent {
+    pub code: str = "",
+    pub guild: str = "",
+    pub channel: str = "",
+    pub inviter_id: str = "",
+    pub max_age: u64 = 0u64,
+    pub max_uses: u64 = 0u64,
+    pub target_type: u64 = 0u64,
+    pub temporary: bool = false,
+    pub uses: u64 = 0u64,
+    pub created_at: str = "",
+    pub expires_at: str = "",
+    pub role_ids: Vec<str> = [],
+    pub invite: Option<Invite> = .None,
+}
+
+pub fn InviteEvent.parse(d: std.json.Value) -> Option<InviteEvent> {
+    let code = json_str(d, "code")
+    if code.len() == 0u64 { return .None }
+    let guild = if json_str(d, "guild_id").len() > 0u64 { json_str(d, "guild_id") } else if json_field(d, "guild") is .Some(g) { json_str(g, "id") } else { "" }
+    let channel = if json_str(d, "channel_id").len() > 0u64 { json_str(d, "channel_id") } else if json_field(d, "channel") is .Some(c) { json_str(c, "id") } else { "" }
+    let inviter_id = if json_field(d, "inviter") is .Some(u) { json_str(u, "id") } else { "" }
+    let invite = Invite.parse(d)
+    .Some(InviteEvent {
+        code: code,
+        guild: guild,
+        channel: channel,
+        inviter_id: inviter_id,
+        max_age: strict_decimal(json_number(d, "max_age")),
+        max_uses: strict_decimal(json_number(d, "max_uses")),
+        target_type: strict_decimal(json_number(d, "target_type")),
+        temporary: json_bool(d, "temporary"),
+        uses: strict_decimal(json_number(d, "uses")),
+        created_at: json_str(d, "created_at"),
+        expires_at: json_str(d, "expires_at"),
+        role_ids: json_str_list(d, "role_ids"),
+        invite: invite,
+    })
+}
+
+/// `VOICE_SERVER_UPDATE` payload. The voice connection token is intentionally not retained.
+@derive(std.Eq, std.Show)
+pub struct VoiceServerUpdate {
+    pub guild: str = "",
+    pub endpoint: str = "",
+}
+
+pub fn VoiceServerUpdate.parse(d: std.json.Value) -> Option<VoiceServerUpdate> {
+    let guild = json_str(d, "guild_id")
+    if !valid_id(guild) { return .None }
+    .Some(VoiceServerUpdate { guild: guild, endpoint: json_str(d, "endpoint") })
+}
+
+/// `VOICE_CHANNEL_EFFECT_SEND` payload.
+@derive(std.Eq, std.Show)
+pub struct VoiceChannelEffect {
+    pub guild: str = "",
+    pub channel: str = "",
+    pub user_id: str = "",
+    pub emoji: str = "",
+    pub animation_type: Option<u64> = .None,
+    pub animation_id: Option<u64> = .None,
+    pub sound_id: str = "",
+    pub sound_volume: Option<f64> = .None,
+}
+
+pub fn VoiceChannelEffect.parse(d: std.json.Value) -> Option<VoiceChannelEffect> {
+    let guild = json_str(d, "guild_id")
+    let channel = json_str(d, "channel_id")
+    let user_id = json_str(d, "user_id")
+    if !valid_id(guild) || !valid_id(channel) || !valid_id(user_id) { return .None }
+    let volume: Option<f64> = if json_field(d, "sound_volume") is .Some(_) { ge_parse_f64(json_number(d, "sound_volume")) } else { Option.None }
+    .Some(VoiceChannelEffect {
+        guild: guild,
+        channel: channel,
+        user_id: user_id,
+        emoji: ge_emoji_text(d, "emoji"),
+        animation_type: ge_opt_u64(d, "animation_type"),
+        animation_id: ge_opt_u64(d, "animation_id"),
+        sound_id: ge_scalar_text(d, "sound_id"),
+        sound_volume: volume,
+    })
+}
+
+/// `MESSAGE_POLL_VOTE_ADD` or `MESSAGE_POLL_VOTE_REMOVE` payload.
+@derive(std.Eq, std.Show)
+pub struct MessagePollVote {
+    pub guild: str = "",
+    pub channel: str = "",
+    pub message_id: str = "",
+    pub user_id: str = "",
+    pub answer_id: u64 = 0u64,
+}
+
+pub fn MessagePollVote.parse(d: std.json.Value) -> Option<MessagePollVote> {
+    let channel = json_str(d, "channel_id")
+    let message_id = json_str(d, "message_id")
+    let user_id = json_str(d, "user_id")
+    if !valid_id(channel) || !valid_id(message_id) || !valid_id(user_id) { return .None }
+    .Some(MessagePollVote {
+        guild: json_str(d, "guild_id"),
+        channel: channel,
+        message_id: message_id,
+        user_id: user_id,
+        answer_id: strict_decimal(json_number(d, "answer_id")),
+    })
+}
+
+/// `RATE_LIMITED` payload.
+@derive(std.Eq, std.Show)
+pub struct RateLimited {
+    pub opcode: u64 = 0u64,
+    pub retry_after_ms: u64 = 0u64,
+    pub guild: str = "",
+    pub nonce: str = "",
+}
+
+pub fn RateLimited.parse(d: std.json.Value) -> Option<RateLimited> {
+    let opcode = ge_opt_u64(d, "opcode") ?? 0u64
+    let seconds = ge_parse_f64(json_number(d, "retry_after")) ?? 0.0
+    let ms = if seconds <= 0.0 { 0u64 } else { (seconds * 1000.0).to_u64() }
+    let guild = if json_field(d, "meta") is .Some(meta) { json_str(meta, "guild_id") } else { "" }
+    let nonce = if json_field(d, "meta") is .Some(meta) { json_str(meta, "nonce") } else { "" }
+    .Some(RateLimited { opcode: opcode, retry_after_ms: ms, guild: guild, nonce: nonce })
+}
+
+/// One channel entry in `CHANNEL_INFO`.
+@derive(std.Eq, std.Show)
+pub struct ChannelInfoEntry {
+    pub id: str = "",
+    pub status: str = "",
+    pub voice_start_time: Option<u64> = .None,
+}
+
+/// `CHANNEL_INFO` payload.
+@derive(std.Eq, std.Show)
+pub struct ChannelInfo {
+    pub guild: str = "",
+    pub channels: Vec<ChannelInfoEntry> = [],
+}
+
+pub fn ChannelInfo.parse(d: std.json.Value) -> Option<ChannelInfo> {
+    let guild = json_str(d, "guild_id")
+    if !valid_id(guild) { return .None }
+    let out = ChannelInfo { guild: guild }
+    if json_field(d, "channels") is .Some(list) {
+        if list is .List { items } {
+            for i in 0..items.len() {
+                let c = items.get(i).clone()
+                let id = json_str(c, "id")
+                if !valid_id(id) { continue }
+                out.channels.push(ChannelInfoEntry {
+                    id: id,
+                    status: json_str(c, "status"),
+                    voice_start_time: ge_opt_u64(c, "voice_start_time"),
+                })
+            }
+        }
+    }
+    .Some(out)
+}
+
+/// `VOICE_CHANNEL_START_TIME_UPDATE` payload.
+@derive(std.Eq, std.Show)
+pub struct VoiceChannelStartTimeUpdate {
+    pub guild: str = "",
+    pub channel: str = "",
+    pub voice_start_time: Option<u64> = .None,
+}
+
+pub fn VoiceChannelStartTimeUpdate.parse(d: std.json.Value) -> Option<VoiceChannelStartTimeUpdate> {
+    let guild = json_str(d, "guild_id")
+    let channel = json_str(d, "id")
+    if !valid_id(guild) || !valid_id(channel) { return .None }
+    .Some(VoiceChannelStartTimeUpdate { guild: guild, channel: channel, voice_start_time: ge_opt_u64(d, "voice_start_time") })
+}
+
+/// Request payload for Gateway opcode 8 (Request Guild Members).
+@derive(std.Eq, std.Show)
+pub struct GuildMembersRequest {
+    pub guild: str = "",
+    pub query: str = "",
+    pub limit: u64 = 0u64,
+    pub presences: bool = false,
+    pub user_ids: Vec<str> = [],
+    pub nonce: str = "",
+}
+
+pub fn GuildMembersRequest.new(guild: str) -> GuildMembersRequest {
+    GuildMembersRequest { guild: guild.clone() }
+}
+
+pub fn GuildMembersRequest.query(mut r: GuildMembersRequest, query: str, limit: u64) -> GuildMembersRequest {
+    r.query = query.clone()
+    r.limit = limit
+    r.clone()
+}
+
+pub fn GuildMembersRequest.users(mut r: GuildMembersRequest, ids: Vec<str>) -> GuildMembersRequest {
+    r.user_ids = ids.clone()
+    r.clone()
+}
+
+pub fn GuildMembersRequest.presences(mut r: GuildMembersRequest, on: bool) -> GuildMembersRequest {
+    r.presences = on
+    r.clone()
+}
+
+pub fn GuildMembersRequest.nonce(mut r: GuildMembersRequest, nonce: str) -> GuildMembersRequest {
+    r.nonce = nonce.clone()
+    r.clone()
+}
+
+/// Validate and encode opcode 8. `presences = true` requires the privileged GUILD_PRESENCES
+/// intent; requesting the entire member list requires GUILD_MEMBERS. The caller owns intent
+/// configuration and must not send a request the app is not authorized to use.
+pub fn guild_members_request_payload(r: GuildMembersRequest) -> Result<str, str> {
+    if !valid_id(r.guild) { return .Err("invalid guild id") }
+    if r.nonce.len() > 32u64 { return .Err("nonce exceeds 32 bytes") }
+    if r.user_ids.len() > 0u64 {
+        if r.query.len() > 0u64 { return .Err("query and user_ids are mutually exclusive") }
+        if r.user_ids.len() > 100u64 { return .Err("too many user_ids") }
+        for i in 0..r.user_ids.len() {
+            if !valid_id(r.user_ids[i]) { return .Err("invalid user id") }
+            for j in 0..i { if r.user_ids[i] == r.user_ids[j] { return .Err("duplicate user id") } }
+        }
+    } else {
+        if std.text.char_count(r.query) > 100u64 { return .Err("query exceeds 100 characters") }
+        if r.limit > 1000u64 { return .Err("limit exceeds 1000") }
+        if r.query.len() > 0u64 && r.limit == 0u64 { return .Err("query requires a positive limit") }
+    }
+    let out = std.text.with_capacity(192u64 + r.query.len() + r.user_ids.len() * 24u64)
+    out.push("{\"op\":8,\"d\":{\"guild_id\":${json_string(r.guild)}")
+    if r.user_ids.len() > 0u64 {
+        out.push(",\"user_ids\":[")
+        for i in 0..r.user_ids.len() {
+            if i > 0u64 { out.push(",") }
+            out.push(json_string(r.user_ids[i]))
+        }
+        out.push("]")
+    } else {
+        out.push(",\"query\":${json_string(r.query)},\"limit\":${r.limit}")
+    }
+    if r.presences { out.push(",\"presences\":true") }
+    if r.nonce.len() > 0u64 { out.push(",\"nonce\":${json_string(r.nonce)}") }
+    out.push("}}")
+    .Ok(out)
+}
+
+/// Whether `t` is a documented Gateway receive event name.
+pub fn gateway_event_known(t: str) -> bool {
+    if t == "HELLO" || t == "READY" || t == "RESUMED" || t == "RECONNECT" || t == "INVALID_SESSION" || t == "RATE_LIMITED" { return true }
+    if t == "APPLICATION_COMMAND_PERMISSIONS_UPDATE" || t == "INTERACTION_CREATE" { return true }
+    if t == "AUTO_MODERATION_RULE_CREATE" || t == "AUTO_MODERATION_RULE_UPDATE" || t == "AUTO_MODERATION_RULE_DELETE" || t == "AUTO_MODERATION_ACTION_EXECUTION" { return true }
+    if t == "CHANNEL_CREATE" || t == "CHANNEL_UPDATE" || t == "CHANNEL_DELETE" || t == "CHANNEL_INFO" || t == "CHANNEL_PINS_UPDATE" { return true }
+    if t == "VOICE_CHANNEL_STATUS_UPDATE" || t == "VOICE_CHANNEL_START_TIME_UPDATE" { return true }
+    if t == "THREAD_CREATE" || t == "THREAD_UPDATE" || t == "THREAD_DELETE" || t == "THREAD_LIST_SYNC" || t == "THREAD_MEMBER_UPDATE" || t == "THREAD_MEMBERS_UPDATE" { return true }
+    if t == "ENTITLEMENT_CREATE" || t == "ENTITLEMENT_UPDATE" || t == "ENTITLEMENT_DELETE" { return true }
+    if t == "GUILD_CREATE" || t == "GUILD_UPDATE" || t == "GUILD_DELETE" || t == "GUILD_AUDIT_LOG_ENTRY_CREATE" { return true }
+    if t == "GUILD_BAN_ADD" || t == "GUILD_BAN_REMOVE" || t == "GUILD_EMOJIS_UPDATE" || t == "GUILD_STICKERS_UPDATE" || t == "GUILD_INTEGRATIONS_UPDATE" { return true }
+    if t == "GUILD_MEMBER_ADD" || t == "GUILD_MEMBER_UPDATE" || t == "GUILD_MEMBER_REMOVE" || t == "GUILD_MEMBERS_CHUNK" { return true }
+    if t == "GUILD_ROLE_CREATE" || t == "GUILD_ROLE_UPDATE" || t == "GUILD_ROLE_DELETE" { return true }
+    if t == "GUILD_SCHEDULED_EVENT_CREATE" || t == "GUILD_SCHEDULED_EVENT_UPDATE" || t == "GUILD_SCHEDULED_EVENT_DELETE" || t == "GUILD_SCHEDULED_EVENT_USER_ADD" || t == "GUILD_SCHEDULED_EVENT_USER_REMOVE" { return true }
+    if t == "GUILD_SOUNDBOARD_SOUND_CREATE" || t == "GUILD_SOUNDBOARD_SOUND_UPDATE" || t == "GUILD_SOUNDBOARD_SOUND_DELETE" || t == "GUILD_SOUNDBOARD_SOUNDS_UPDATE" || t == "SOUNDBOARD_SOUNDS" { return true }
+    if t == "INTEGRATION_CREATE" || t == "INTEGRATION_UPDATE" || t == "INTEGRATION_DELETE" { return true }
+    if t == "INVITE_CREATE" || t == "INVITE_DELETE" { return true }
+    if t == "MESSAGE_CREATE" || t == "MESSAGE_UPDATE" || t == "MESSAGE_DELETE" || t == "MESSAGE_DELETE_BULK" { return true }
+    if t == "MESSAGE_REACTION_ADD" || t == "MESSAGE_REACTION_REMOVE" || t == "MESSAGE_REACTION_REMOVE_ALL" || t == "MESSAGE_REACTION_REMOVE_EMOJI" { return true }
+    if t == "MESSAGE_POLL_VOTE_ADD" || t == "MESSAGE_POLL_VOTE_REMOVE" { return true }
+    if t == "PRESENCE_UPDATE" || t == "TYPING_START" || t == "USER_UPDATE" { return true }
+    if t == "VOICE_CHANNEL_EFFECT_SEND" || t == "VOICE_STATE_UPDATE" || t == "VOICE_SERVER_UPDATE" || t == "WEBHOOKS_UPDATE" { return true }
+    if t == "STAGE_INSTANCE_CREATE" || t == "STAGE_INSTANCE_UPDATE" || t == "STAGE_INSTANCE_DELETE" { return true }
+    if t == "SUBSCRIPTION_CREATE" || t == "SUBSCRIPTION_UPDATE" || t == "SUBSCRIPTION_DELETE" { return true }
+    false
+}
+
+/// Intent bitmask that can deliver `t`; 0 means the event is always delivered.
+pub fn gateway_event_intents(t: str) -> u64 {
+    if t == "GUILD_CREATE" || t == "GUILD_UPDATE" || t == "GUILD_DELETE" || t == "GUILD_ROLE_CREATE" || t == "GUILD_ROLE_UPDATE" || t == "GUILD_ROLE_DELETE" || t == "CHANNEL_CREATE" || t == "CHANNEL_UPDATE" || t == "CHANNEL_DELETE" || t == "CHANNEL_PINS_UPDATE" || t == "THREAD_CREATE" || t == "THREAD_UPDATE" || t == "THREAD_DELETE" || t == "THREAD_LIST_SYNC" || t == "THREAD_MEMBER_UPDATE" || t == "THREAD_MEMBERS_UPDATE" || t == "STAGE_INSTANCE_CREATE" || t == "STAGE_INSTANCE_UPDATE" || t == "STAGE_INSTANCE_DELETE" || t == "VOICE_CHANNEL_STATUS_UPDATE" || t == "VOICE_CHANNEL_START_TIME_UPDATE" { return INTENT_GUILDS }
+    if t == "GUILD_MEMBER_ADD" || t == "GUILD_MEMBER_UPDATE" || t == "GUILD_MEMBER_REMOVE" || t == "GUILD_MEMBERS_CHUNK" { return INTENT_GUILD_MEMBERS }
+    if t == "GUILD_AUDIT_LOG_ENTRY_CREATE" || t == "GUILD_BAN_ADD" || t == "GUILD_BAN_REMOVE" { return INTENT_GUILD_MODERATION }
+    if t == "GUILD_EMOJIS_UPDATE" || t == "GUILD_STICKERS_UPDATE" || t == "GUILD_SOUNDBOARD_SOUND_CREATE" || t == "GUILD_SOUNDBOARD_SOUND_UPDATE" || t == "GUILD_SOUNDBOARD_SOUND_DELETE" || t == "GUILD_SOUNDBOARD_SOUNDS_UPDATE" { return INTENT_GUILD_EMOJIS_AND_STICKERS }
+    if t == "GUILD_INTEGRATIONS_UPDATE" || t == "INTEGRATION_CREATE" || t == "INTEGRATION_UPDATE" || t == "INTEGRATION_DELETE" { return INTENT_GUILD_INTEGRATIONS }
+    if t == "WEBHOOKS_UPDATE" { return INTENT_GUILD_WEBHOOKS }
+    if t == "INVITE_CREATE" || t == "INVITE_DELETE" { return INTENT_GUILD_INVITES }
+    if t == "VOICE_CHANNEL_EFFECT_SEND" || t == "VOICE_STATE_UPDATE" { return INTENT_GUILD_VOICE_STATES }
+    if t == "PRESENCE_UPDATE" { return INTENT_GUILD_PRESENCES }
+    if t == "MESSAGE_CREATE" || t == "MESSAGE_UPDATE" || t == "MESSAGE_DELETE" || t == "MESSAGE_DELETE_BULK" { return INTENT_GUILD_MESSAGES | INTENT_DIRECT_MESSAGES }
+    if t == "MESSAGE_REACTION_ADD" || t == "MESSAGE_REACTION_REMOVE" || t == "MESSAGE_REACTION_REMOVE_ALL" || t == "MESSAGE_REACTION_REMOVE_EMOJI" { return INTENT_GUILD_MESSAGE_REACTIONS | INTENT_DIRECT_MESSAGE_REACTIONS }
+    if t == "TYPING_START" { return INTENT_GUILD_MESSAGE_TYPING | INTENT_DIRECT_MESSAGE_TYPING }
+    if t == "GUILD_SCHEDULED_EVENT_CREATE" || t == "GUILD_SCHEDULED_EVENT_UPDATE" || t == "GUILD_SCHEDULED_EVENT_DELETE" || t == "GUILD_SCHEDULED_EVENT_USER_ADD" || t == "GUILD_SCHEDULED_EVENT_USER_REMOVE" { return INTENT_GUILD_SCHEDULED_EVENTS }
+    if t == "AUTO_MODERATION_RULE_CREATE" || t == "AUTO_MODERATION_RULE_UPDATE" || t == "AUTO_MODERATION_RULE_DELETE" { return INTENT_AUTO_MODERATION_CONFIGURATION }
+    if t == "AUTO_MODERATION_ACTION_EXECUTION" { return INTENT_AUTO_MODERATION_EXECUTION }
+    if t == "MESSAGE_POLL_VOTE_ADD" || t == "MESSAGE_POLL_VOTE_REMOVE" { return INTENT_GUILD_MESSAGE_POLLS | INTENT_DIRECT_MESSAGE_POLLS }
+    0u64
+}
+
+/// Whether `intents` can deliver event `t`. Events with no associated intent are always allowed.
+pub fn gateway_event_allowed(intents: u64, t: str) -> bool {
+    let required = gateway_event_intents(t)
+    required == 0u64 || (intents & required) != 0u64
+}
+
+/// Human-readable intent name for a single intent bit, or "unknown".
+pub fn gateway_intent_name(bit: u64) -> str {
+    if bit == INTENT_GUILDS { return "GUILDS" }
+    if bit == INTENT_GUILD_MEMBERS { return "GUILD_MEMBERS" }
+    if bit == INTENT_GUILD_MODERATION { return "GUILD_MODERATION" }
+    if bit == INTENT_GUILD_EMOJIS_AND_STICKERS { return "GUILD_EXPRESSIONS" }
+    if bit == INTENT_GUILD_INTEGRATIONS { return "GUILD_INTEGRATIONS" }
+    if bit == INTENT_GUILD_WEBHOOKS { return "GUILD_WEBHOOKS" }
+    if bit == INTENT_GUILD_INVITES { return "GUILD_INVITES" }
+    if bit == INTENT_GUILD_VOICE_STATES { return "GUILD_VOICE_STATES" }
+    if bit == INTENT_GUILD_PRESENCES { return "GUILD_PRESENCES" }
+    if bit == INTENT_GUILD_MESSAGES { return "GUILD_MESSAGES" }
+    if bit == INTENT_GUILD_MESSAGE_REACTIONS { return "GUILD_MESSAGE_REACTIONS" }
+    if bit == INTENT_GUILD_MESSAGE_TYPING { return "GUILD_MESSAGE_TYPING" }
+    if bit == INTENT_DIRECT_MESSAGES { return "DIRECT_MESSAGES" }
+    if bit == INTENT_DIRECT_MESSAGE_REACTIONS { return "DIRECT_MESSAGE_REACTIONS" }
+    if bit == INTENT_DIRECT_MESSAGE_TYPING { return "DIRECT_MESSAGE_TYPING" }
+    if bit == INTENT_MESSAGE_CONTENT { return "MESSAGE_CONTENT" }
+    if bit == INTENT_GUILD_SCHEDULED_EVENTS { return "GUILD_SCHEDULED_EVENTS" }
+    if bit == INTENT_AUTO_MODERATION_CONFIGURATION { return "AUTO_MODERATION_CONFIGURATION" }
+    if bit == INTENT_AUTO_MODERATION_EXECUTION { return "AUTO_MODERATION_EXECUTION" }
+    if bit == INTENT_GUILD_MESSAGE_POLLS { return "GUILD_MESSAGE_POLLS" }
+    if bit == INTENT_DIRECT_MESSAGE_POLLS { return "DIRECT_MESSAGE_POLLS" }
+    "unknown"
+}
+
+/// Whether an intent bit requires privileged approval in the Developer Portal.
+pub fn gateway_intent_privileged(bit: u64) -> bool {
+    bit == INTENT_GUILD_MEMBERS || bit == INTENT_GUILD_PRESENCES || bit == INTENT_MESSAGE_CONTENT
+}
+
+/// Bounded typed snapshot cache updated from Gateway events. Keys are namespaced by guild/channel
+/// so a deleted guild cannot leave stale entries behind.
+pub struct GatewayCache {
+    pub guilds: Cache = Cache { cap: 128u64, ttl_ms: 0u64 },
+    pub channels: Cache = Cache { cap: 512u64, ttl_ms: 0u64 },
+    pub threads: Cache = Cache { cap: 512u64, ttl_ms: 0u64 },
+    pub roles: Cache = Cache { cap: 512u64, ttl_ms: 0u64 },
+    pub members: Cache = Cache { cap: 1024u64, ttl_ms: 0u64 },
+    pub messages: Cache = Cache { cap: 512u64, ttl_ms: 0u64 },
+    pub presences: Cache = Cache { cap: 1024u64, ttl_ms: 0u64 },
+    pub voice_states: Cache = Cache { cap: 1024u64, ttl_ms: 0u64 },
+    pub scheduled_events: Cache = Cache { cap: 256u64, ttl_ms: 0u64 },
+    pub automod_rules: Cache = Cache { cap: 256u64, ttl_ms: 0u64 },
+    pub invites: Cache = Cache { cap: 256u64, ttl_ms: 0u64 },
+    pub command_permissions: Cache = Cache { cap: 256u64, ttl_ms: 0u64 },
+}
+
+pub fn GatewayCache.clear(mut c: GatewayCache) {
+    c.guilds.clear()
+    c.channels.clear()
+    c.threads.clear()
+    c.roles.clear()
+    c.members.clear()
+    c.messages.clear()
+    c.presences.clear()
+    c.voice_states.clear()
+    c.scheduled_events.clear()
+    c.automod_rules.clear()
+    c.invites.clear()
+    c.command_permissions.clear()
+}
+
+priv fn ge_key(prefix: str, scope: str, id: str) -> str {
+    "${prefix}:${scope}:${id}"
+}
+
+pub fn GatewayCache.apply(mut c: GatewayCache, t: str, d: std.json.Value, e: Event, now: u64) {
+    if t == "READY" || t == "GUILD_DELETE" {
+        c.clear()
+        return
+    }
+    if t == "GUILD_CREATE" || t == "GUILD_UPDATE" {
+        if valid_id(e.guild) { c.guilds.put(ge_key("g", "", e.guild), d.encode(), now) }
+        if t == "GUILD_CREATE" {
+            if json_field(d, "channels") is .Some(list) {
+                if list is .List { items } {
+                    for i in 0..items.len() {
+                        let ch = items.get(i).clone()
+                        let id = json_str(ch, "id")
+                        if valid_id(id) { c.channels.put(ge_key("c", e.guild, id), ch.encode(), now) }
+                    }
+                }
+            }
+            if json_field(d, "roles") is .Some(list) {
+                if list is .List { items } {
+                    for i in 0..items.len() {
+                        let role = items.get(i).clone()
+                        let id = json_str(role, "id")
+                        if valid_id(id) { c.roles.put(ge_key("r", e.guild, id), role.encode(), now) }
+                    }
+                }
+            }
+            if json_field(d, "members") is .Some(list) {
+                if list is .List { items } {
+                    for i in 0..items.len() {
+                        let member = items.get(i).clone()
+                        let uid = if json_field(member, "user") is .Some(u) { json_str(u, "id") } else { "" }
+                        if valid_id(uid) { c.members.put(ge_key("m", e.guild, uid), member.encode(), now) }
+                    }
+                }
+            }
+        }
+        return
+    }
+    if t == "CHANNEL_CREATE" || t == "CHANNEL_UPDATE" {
+        if valid_id(e.guild) && valid_id(e.channel) { c.channels.put(ge_key("c", e.guild, e.channel), d.encode(), now) }
+        return
+    }
+    if t == "CHANNEL_DELETE" {
+        if valid_id(e.guild) && valid_id(e.channel) { let _ = c.channels.remove(ge_key("c", e.guild, e.channel)) }
+        return
+    }
+    if t == "THREAD_CREATE" || t == "THREAD_UPDATE" {
+        if valid_id(e.guild) && valid_id(e.channel) { c.threads.put(ge_key("t", e.guild, e.channel), d.encode(), now) }
+        return
+    }
+    if t == "THREAD_DELETE" {
+        if valid_id(e.guild) && valid_id(e.channel) { let _ = c.threads.remove(ge_key("t", e.guild, e.channel)) }
+        return
+    }
+    if t == "THREAD_LIST_SYNC" {
+        if json_field(d, "threads") is .Some(list) {
+            if list is .List { items } {
+                for i in 0..items.len() {
+                    let th = items.get(i).clone()
+                    let id = json_str(th, "id")
+                    if valid_id(e.guild) && valid_id(id) { c.threads.put(ge_key("t", e.guild, id), th.encode(), now) }
+                }
+            }
+        }
+        return
+    }
+    if t == "GUILD_ROLE_CREATE" || t == "GUILD_ROLE_UPDATE" {
+        if valid_id(e.guild) && valid_id(e.id) {
+            if json_field(d, "role") is .Some(role) { c.roles.put(ge_key("r", e.guild, e.id), role.encode(), now) }
+        }
+        return
+    }
+    if t == "GUILD_ROLE_DELETE" {
+        if valid_id(e.guild) && valid_id(e.id) { let _ = c.roles.remove(ge_key("r", e.guild, e.id)) }
+        return
+    }
+    if t == "GUILD_MEMBER_ADD" || t == "GUILD_MEMBER_UPDATE" {
+        if valid_id(e.guild) && valid_id(e.user_id) { c.members.put(ge_key("m", e.guild, e.user_id), d.encode(), now) }
+        return
+    }
+    if t == "GUILD_MEMBER_REMOVE" {
+        if valid_id(e.guild) && valid_id(e.user_id) { let _ = c.members.remove(ge_key("m", e.guild, e.user_id)) }
+        return
+    }
+    if t == "GUILD_MEMBERS_CHUNK" {
+        if GuildMembersChunk.parse(d) is .Some(chunk) {
+            if json_field(d, "members") is .Some(list) {
+                if list is .List { items } {
+                    for i in 0..items.len() {
+                        let m = items.get(i).clone()
+                        let uid = if json_field(m, "user") is .Some(u) { json_str(u, "id") } else { "" }
+                        if valid_id(uid) { c.members.put(ge_key("m", chunk.guild, uid), m.encode(), now) }
+                    }
+                }
+            }
+        }
+        return
+    }
+    if t == "MESSAGE_CREATE" || t == "MESSAGE_UPDATE" {
+        if valid_id(e.channel) && valid_id(e.id) { c.messages.put(ge_key("msg", e.channel, e.id), d.encode(), now) }
+        return
+    }
+    if t == "MESSAGE_DELETE" {
+        if valid_id(e.channel) && valid_id(e.id) { let _ = c.messages.remove(ge_key("msg", e.channel, e.id)) }
+        return
+    }
+    if t == "MESSAGE_DELETE_BULK" {
+        for i in 0..e.values.len() {
+            if valid_id(e.channel) && valid_id(e.values[i]) { let _ = c.messages.remove(ge_key("msg", e.channel, e.values[i])) }
+        }
+        return
+    }
+    if t == "PRESENCE_UPDATE" {
+        if valid_id(e.guild) && valid_id(e.user_id) { c.presences.put(ge_key("p", e.guild, e.user_id), d.encode(), now) }
+        return
+    }
+    if t == "VOICE_STATE_UPDATE" {
+        if valid_id(e.guild) && valid_id(e.user_id) { c.voice_states.put(ge_key("v", e.guild, e.user_id), d.encode(), now) }
+        return
+    }
+    if t == "GUILD_SCHEDULED_EVENT_CREATE" || t == "GUILD_SCHEDULED_EVENT_UPDATE" {
+        if valid_id(e.guild) && valid_id(e.id) { c.scheduled_events.put(ge_key("se", e.guild, e.id), d.encode(), now) }
+        return
+    }
+    if t == "GUILD_SCHEDULED_EVENT_DELETE" {
+        if valid_id(e.guild) && valid_id(e.id) { let _ = c.scheduled_events.remove(ge_key("se", e.guild, e.id)) }
+        return
+    }
+    if t == "AUTO_MODERATION_RULE_CREATE" || t == "AUTO_MODERATION_RULE_UPDATE" {
+        if valid_id(e.guild) && valid_id(e.id) { c.automod_rules.put(ge_key("am", e.guild, e.id), d.encode(), now) }
+        return
+    }
+    if t == "AUTO_MODERATION_RULE_DELETE" {
+        if valid_id(e.guild) && valid_id(e.id) { let _ = c.automod_rules.remove(ge_key("am", e.guild, e.id)) }
+        return
+    }
+    if t == "INVITE_CREATE" {
+        let code = json_str(d, "code")
+        if code.len() > 0u64 { c.invites.put(ge_key("inv", "", code), d.encode(), now) }
+        return
+    }
+    if t == "INVITE_DELETE" {
+        let code = json_str(d, "code")
+        if code.len() > 0u64 { let _ = c.invites.remove(ge_key("inv", "", code)) }
+        return
+    }
+    if t == "APPLICATION_COMMAND_PERMISSIONS_UPDATE" {
+        let guild = json_str(d, "guild_id")
+        let command = json_str(d, "id")
+        if valid_id(guild) && valid_id(command) { c.command_permissions.put(ge_key("cp", guild, command), d.encode(), now) }
+        return
+    }
+}
+
+pub fn Event.guild_members_chunk(e: Event) -> Option<GuildMembersChunk> {
+    if e.guild_members_chunk_data.len() == 0u64 { return .None }
+    let .Ok(v) = decode_json(e.guild_members_chunk_data) else { return .None }
+    GuildMembersChunk.parse(v)
+}
+
+pub fn Event.thread_list_sync(e: Event) -> Option<ThreadListSync> {
+    if e.thread_list_sync_data.len() == 0u64 { return .None }
+    let .Ok(v) = decode_json(e.thread_list_sync_data) else { return .None }
+    ThreadListSync.parse(v)
+}
+
+pub fn Event.thread_members_update(e: Event) -> Option<ThreadMembersUpdate> {
+    if e.thread_members_data.len() == 0u64 { return .None }
+    let .Ok(v) = decode_json(e.thread_members_data) else { return .None }
+    ThreadMembersUpdate.parse(v)
+}
+
+pub fn Event.thread_member_update(e: Event) -> Option<ThreadMember> {
+    if e.thread_member_data.len() == 0u64 { return .None }
+    let .Ok(v) = decode_json(e.thread_member_data) else { return .None }
+    ThreadMember.parse(v)
+}
+
+pub fn Event.audit_entry(e: Event) -> Option<AuditEntry> {
+    if e.audit_log_entry_data.len() == 0u64 { return .None }
+    let .Ok(v) = decode_json(e.audit_log_entry_data) else { return .None }
+    AuditEntry.parse(v)
+}
+
+pub fn Event.integration_event(e: Event) -> Option<IntegrationEvent> {
+    if e.integration_data.len() == 0u64 { return .None }
+    let .Ok(v) = decode_json(e.integration_data) else { return .None }
+    IntegrationEvent.parse(v)
+}
+
+pub fn Event.invite_event(e: Event) -> Option<InviteEvent> {
+    if e.invite_data.len() == 0u64 { return .None }
+    let .Ok(v) = decode_json(e.invite_data) else { return .None }
+    InviteEvent.parse(v)
+}
+
+pub fn Event.voice_server(e: Event) -> Option<VoiceServerUpdate> {
+    if e.voice_server_data.len() == 0u64 { return .None }
+    let .Ok(v) = decode_json(e.voice_server_data) else { return .None }
+    VoiceServerUpdate.parse(v)
+}
+
+pub fn Event.voice_channel_effect(e: Event) -> Option<VoiceChannelEffect> {
+    if e.voice_channel_effect_data.len() == 0u64 { return .None }
+    let .Ok(v) = decode_json(e.voice_channel_effect_data) else { return .None }
+    VoiceChannelEffect.parse(v)
+}
+
+pub fn Event.poll_vote(e: Event) -> Option<MessagePollVote> {
+    if e.poll_vote_data.len() == 0u64 { return .None }
+    let .Ok(v) = decode_json(e.poll_vote_data) else { return .None }
+    MessagePollVote.parse(v)
+}
+
+pub fn Event.command_permissions(e: Event) -> Option<GuildApplicationCommandPermissions> {
+    if e.application_command_permissions_data.len() == 0u64 { return .None }
+    let .Ok(v) = decode_json(e.application_command_permissions_data) else { return .None }
+    GuildApplicationCommandPermissions.parse(v)
+}
+
+pub fn Event.rate_limited(e: Event) -> Option<RateLimited> {
+    if e.rate_limited_data.len() == 0u64 { return .None }
+    let .Ok(v) = decode_json(e.rate_limited_data) else { return .None }
+    RateLimited.parse(v)
+}
+
+pub fn Event.channel_info(e: Event) -> Option<ChannelInfo> {
+    if e.channel_info_data.len() == 0u64 { return .None }
+    let .Ok(v) = decode_json(e.channel_info_data) else { return .None }
+    ChannelInfo.parse(v)
+}
+
+pub fn Event.user_snapshot(e: Event) -> Option<User> {
+    if e.user_snapshot_data.len() == 0u64 { return .None }
+    let .Ok(v) = decode_json(e.user_snapshot_data) else { return .None }
+    User.parse(v)
+}
+
+pub fn Event.voice_channel_start_time(e: Event) -> Option<VoiceChannelStartTimeUpdate> {
+    if e.voice_channel_start_time_data.len() == 0u64 { return .None }
+    let .Ok(v) = decode_json(e.voice_channel_start_time_data) else { return .None }
+    VoiceChannelStartTimeUpdate.parse(v)
+}
+
+pub fn Event.unknown_payload(e: Event) -> Option<std.json.Value> {
+    if !e.unknown || e.unknown_data.len() == 0u64 { return .None }
+    let .Ok(v) = decode_json(e.unknown_data) else { return .None }
+    .Some(v)
+}
+
+pub fn StreamState.cached_guild(state: StreamState, id: str) -> Option<Guild> {
+    let .Some(body) = state.cache.guilds.get(ge_key("g", "", id), 0u64) else { return .None }
+    let .Ok(v) = decode_json(body) else { return .None }
+    Guild.parse(v)
+}
+
+pub fn StreamState.cached_channel(state: StreamState, guild: str, id: str) -> Option<Channel> {
+    let .Some(body) = state.cache.channels.get(ge_key("c", guild, id), 0u64) else { return .None }
+    let .Ok(v) = decode_json(body) else { return .None }
+    Channel.parse(v)
+}
+
+pub fn StreamState.cached_thread(state: StreamState, guild: str, id: str) -> Option<Thread> {
+    let .Some(body) = state.cache.threads.get(ge_key("t", guild, id), 0u64) else { return .None }
+    let .Ok(v) = decode_json(body) else { return .None }
+    Thread.parse(v)
+}
+
+pub fn StreamState.cached_role(state: StreamState, guild: str, id: str) -> Option<Role> {
+    let .Some(body) = state.cache.roles.get(ge_key("r", guild, id), 0u64) else { return .None }
+    let .Ok(v) = decode_json(body) else { return .None }
+    Role.parse(v)
+}
+
+pub fn StreamState.cached_member(state: StreamState, guild: str, user: str) -> Option<Member> {
+    let .Some(body) = state.cache.members.get(ge_key("m", guild, user), 0u64) else { return .None }
+    let .Ok(v) = decode_json(body) else { return .None }
+    Member.parse(guild, v)
+}
+
+pub fn StreamState.cached_message(state: StreamState, channel: str, id: str) -> Option<Message> {
+    let .Some(body) = state.cache.messages.get(ge_key("msg", channel, id), 0u64) else { return .None }
+    let .Ok(v) = decode_json(body) else { return .None }
+    Message.parse(v)
+}
+
+pub fn StreamState.cached_presence(state: StreamState, guild: str, user: str) -> Option<Presence> {
+    let .Some(body) = state.cache.presences.get(ge_key("p", guild, user), 0u64) else { return .None }
+    let .Ok(v) = decode_json(body) else { return .None }
+    Presence.parse(v)
+}
+
+pub fn StreamState.cached_voice_state(state: StreamState, guild: str, user: str) -> Option<VoiceState> {
+    let .Some(body) = state.cache.voice_states.get(ge_key("v", guild, user), 0u64) else { return .None }
+    let .Ok(v) = decode_json(body) else { return .None }
+    VoiceState.parse(v)
+}
+
+pub fn StreamState.cached_scheduled_event(state: StreamState, guild: str, id: str) -> Option<ScheduledEvent> {
+    let .Some(body) = state.cache.scheduled_events.get(ge_key("se", guild, id), 0u64) else { return .None }
+    let .Ok(v) = decode_json(body) else { return .None }
+    ScheduledEvent.parse(v)
+}
+
+pub fn StreamState.cached_automod_rule(state: StreamState, guild: str, id: str) -> Option<AutoModerationRule> {
+    let .Some(body) = state.cache.automod_rules.get(ge_key("am", guild, id), 0u64) else { return .None }
+    let .Ok(v) = decode_json(body) else { return .None }
+    AutoModerationRule.parse(v)
+}
+
+pub fn StreamState.cached_invite(state: StreamState, code: str) -> Option<Invite> {
+    let .Some(body) = state.cache.invites.get(ge_key("inv", "", code), 0u64) else { return .None }
+    let .Ok(v) = decode_json(body) else { return .None }
+    Invite.parse(v)
+}
+
+pub fn StreamState.cached_command_permissions(state: StreamState, guild: str, command: str) -> Option<GuildApplicationCommandPermissions> {
+    let .Some(body) = state.cache.command_permissions.get(ge_key("cp", guild, command), 0u64) else { return .None }
+    let .Ok(v) = decode_json(body) else { return .None }
+    GuildApplicationCommandPermissions.parse(v)
+}
