@@ -41,6 +41,8 @@ pub struct ClientConfig {
     /// Opt-in: route non-interaction Gateway events to `AppHandlers.event` in effectful runs.
     /// Pure runs and effectful runs with this false keep the existing pure event dispatch path.
     pub effectful_events: bool = false,
+    /// Initial presence sent after READY. Runtime updates use [[GatewayPresence]].
+    pub presence: Option<PresenceUpdate> = .None,
 }
 
 pub fn ClientConfig.default() -> ClientConfig { ClientConfig {} }
@@ -323,6 +325,8 @@ pub struct Client {
     pub log_handler: Option<fn(LogRecord)> = .None,
     /// Opt-in effectful event routing; see [[ClientConfig.effectful_events]].
     pub effectful_events: bool = false,
+    /// Validated opcode 3 payload sent after READY. Runtime updates use [[GatewayPresence]].
+    pub presence: Option<str> = .None,
 }
 
 pub fn Client.new(config: ClientConfig) -> Client {
@@ -340,6 +344,34 @@ pub fn Client.new(config: ClientConfig) -> Client {
         shutdown_grace_ms: config.shutdown_grace_ms,
         log_level: config.log_level,
         effectful_events: config.effectful_events,
+        presence: match config.presence {
+            .Some(p) => match presence_payload(p) {
+                .Ok(frame) => .Some(frame),
+                .Err(_) => .None,
+            },
+            .None => .None,
+        },
+    }
+}
+
+/// Configuration snapshot of a client. Routes, observers, collectors and scheduled tasks are not
+/// part of [[ClientConfig]]; use a custom [[ShardClientFactory]] layer when shards need them.
+pub fn Client.to_config(bot: Client) -> ClientConfig {
+    ClientConfig {
+        intents: bot.intents,
+        prefix: bot.prefix.clone(),
+        interaction_scope: bot.interaction_scope.clone(),
+        shard_id: bot.shard_id,
+        shard_count: bot.shard_count,
+        probe_resume: bot.probe_resume,
+        builtins: bot.builtins,
+        token_env: bot.token_env.clone(),
+        application_id_env: bot.application_id_env.clone(),
+        guild_id_env: bot.guild_id_env.clone(),
+        shutdown_grace_ms: bot.shutdown_grace_ms,
+        log_level: bot.log_level,
+        effectful_events: bot.effectful_events,
+        presence: .None,
     }
 }
 

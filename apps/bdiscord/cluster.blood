@@ -132,3 +132,127 @@ pub fn gate_should_retry(gate: std.sync.Channel<StartGate>, report: RunReport, r
     if gate.send(move state).is_err() { return false }
     ok
 }
+
+/// Bounded single-process shard supervision configuration. `shard_count == 0` uses Discord's
+/// recommended count from `GET /gateway/bot`; an explicit count must be at least the recommended
+/// count and at most `max_shards`. `max_restarts` bounds automatic retries after the first launch.
+@derive(std.Eq, std.Show)
+pub struct ShardSupervisorConfig {
+    pub max_shards: u64 = 64u64,
+    pub shard_count: u64 = 0u64,
+    pub max_restarts: u64 = 1u64,
+    pub restart_backoff_ms: u64 = 0u64,
+    pub stop_on_fatal: bool = true,
+    pub presence: Option<PresenceUpdate> = .None,
+}
+
+pub fn ShardSupervisorConfig.default() -> ShardSupervisorConfig { ShardSupervisorConfig {} }
+
+pub fn ShardSupervisorConfig.validate(c: ShardSupervisorConfig) -> Result<(), str> {
+    if c.max_shards == 0u64 || c.max_shards > 64u64 { return .Err("max_shards out of range") }
+    if c.shard_count > c.max_shards || c.shard_count > 64u64 { return .Err("shard_count exceeds max_shards") }
+    if c.max_restarts > 10u64 { return .Err("max_restarts out of range") }
+    if c.restart_backoff_ms > 60_000u64 { return .Err("restart_backoff_ms out of range") }
+    if c.presence is .Some(p) {
+        if presence_payload(p) is .Err(reason) { return .Err(reason) }
+    }
+    .Ok(())
+}
+
+/// Resolved shard count and session-start budget for one supervisor launch.
+@derive(Copy)
+pub struct ShardPlan {
+    pub count: u64 = 0u64,
+    pub recommended: u64 = 0u64,
+    pub limit: SessionStartLimit = SessionStartLimit {},
+}
+
+/// Validates a discovered shard count against the configured bound and the session budget.
+pub fn Discovery.plan(d: Discovery, config: ShardSupervisorConfig) -> Result<ShardPlan, str> {
+    if ShardSupervisorConfig.validate(config) is .Err(reason) { return .Err(reason) }
+    let count = if config.shard_count > 0u64 { config.shard_count } else { d.count }
+    if count == 0u64 || count > 64u64 || count > config.max_shards { return .Err("shard count exceeds configured bound") }
+    if config.shard_count > 0u64 && config.shard_count < d.count { return .Err("configured shard count below Discord recommendation") }
+    if d.limit.remaining < count { return .Err("insufficient session starts, refresh after ${d.limit.reset_after_ms} ms") }
+    .Ok(ShardPlan { count: count, recommended: d.count, limit: d.limit })
+}
+
+/// Parses a discovery payload and resolves it against `config`.
+pub fn Discovery.resolve(body: str, config: ShardSupervisorConfig) -> Result<ShardPlan, str> {
+    let d = match Discovery.parse(body) {
+        .Ok(v) => v,
+        .Err(reason) => return .Err(reason),
+    }
+    d.plan(config)
+}
+
+/// Whether a shard that already made `attempts` attempts may be launched again under a bounded
+/// policy: `attempts < max_attempts` and the shared budget still has a session.
+pub fn StartGate.may_retry_bounded(g: StartGate, attempts: u64, max_attempts: u64) -> bool {
+    attempts < max_attempts && g.remaining > 0u64
+}
+
+pub fn should_retry_bounded(report: RunReport, ready: bool, gate: StartGate, attempts: u64, max_attempts: u64) -> bool {
+    ready && report.retryable() && gate.may_retry_bounded(attempts, max_attempts)
+}
+
+pub fn gate_should_retry_bounded(gate: std.sync.Channel<StartGate>, report: RunReport, ready: bool, attempts: u64, max_attempts: u64) -> bool {
+    if !ready || !report.retryable() { return false }
+    let state = try { gate.recv()? } catch { std.sync.ChannelClosed {} => return false }
+    let ok = should_retry_bounded(report, ready, state, attempts, max_attempts)
+    if gate.send(move state).is_err() { return false }
+    ok
+}
+
+/// One supervised shard's final report. `attempts` counts the initial launch plus restarts.
+pub struct ShardReport {
+    pub shard_id: u64 = 0u64,
+    pub attempts: u64 = 0u64,
+    pub report: RunReport = RunReport {},
+}
+
+/// Aggregated single-process supervisor diagnostics. Per-shard reports stay independent; the
+/// aggregate counters are sums and the JSON form never includes transcripts or identifiers.
+pub struct ShardSupervisorReport {
+    pub ok: bool = false,
+    pub invalid: bool = false,
+    pub fatal: bool = false,
+    pub fatal_code: u16 = 0u16,
+    pub shard_count: u64 = 0u64,
+    pub completed: u64 = 0u64,
+    pub failed: u64 = 0u64,
+    pub restarts: u64 = 0u64,
+    pub shards: Vec<ShardReport> = [],
+    pub metrics: GatewayMetrics = GatewayMetrics {},
+    pub delivery: DeliveryMetrics = DeliveryMetrics {},
+    pub tasks: TaskMetrics = TaskMetrics {},
+    pub effect: EffectMetrics = EffectMetrics {},
+    pub background: BackgroundJobMetrics = BackgroundJobMetrics {},
+    pub presence: PresenceMetrics = PresenceMetrics {},
+    pub ack_latency: AckLatencyMetrics = AckLatencyMetrics {},
+    pub transcript: str = "",
+}
+
+pub fn ShardSupervisorReport.diagnostics_json(r: ShardSupervisorReport) -> str {
+    let out: str = std.text.with_capacity(1024u64)
+    out.push("{\"ok\":${if r.ok { "true" } else { "false" }}")
+    out.push(",\"invalid\":${if r.invalid { "true" } else { "false" }}")
+    out.push(",\"fatal\":${if r.fatal { "true" } else { "false" }}")
+    out.push(",\"fatal_code\":${r.fatal_code}")
+    out.push(",\"shard_count\":${r.shard_count},\"completed\":${r.completed},\"failed\":${r.failed},\"restarts\":${r.restarts}")
+    out.push(",\"gateway\":{\"connections\":${r.metrics.connections},\"ready\":${r.metrics.ready},\"acks\":${r.metrics.acks},\"resume_sent\":${r.metrics.resume_sent},\"resumed\":${r.metrics.resumed},\"interrupted\":${if r.metrics.interrupted { "true" } else { "false" }},\"recovered\":${if r.metrics.recovered { "true" } else { "false" }},\"recovery_acks\":${r.metrics.recovery_acks}}")
+    out.push(",\"delivery\":{\"acknowledgements_succeeded\":${r.delivery.acknowledgements_succeeded},\"acknowledgements_failed\":${r.delivery.acknowledgements_failed},\"deliveries_succeeded\":${r.delivery.deliveries_succeeded},\"deliveries_failed\":${r.delivery.deliveries_failed},\"rate_limited\":${r.delivery.rate_limited},\"queue_saturated\":${r.delivery.queue_saturated},\"expired_jobs\":${r.delivery.expired_jobs},\"duplicate_interactions\":${r.delivery.duplicate_interactions}}")
+    out.push(",\"tasks\":{\"due\":${r.tasks.due},\"enqueued\":${r.tasks.enqueued},\"skipped\":${r.tasks.skipped},\"saturated\":${r.tasks.saturated},\"cancelled\":${r.tasks.cancelled},\"finished\":${r.tasks.finished},\"timed_out\":${r.tasks.timed_out}}")
+    out.push(",\"effect\":{\"jobs_enqueued\":${r.effect.jobs_enqueued},\"jobs_completed\":${r.effect.jobs_completed},\"jobs_failed\":${r.effect.jobs_failed},\"jobs_timed_out\":${r.effect.jobs_timed_out},\"jobs_cancelled\":${r.effect.jobs_cancelled},\"queue_saturated\":${r.effect.queue_saturated},\"ack_deferred\":${r.effect.ack_deferred},\"ack_immediate\":${r.effect.ack_immediate},\"ack_failed\":${r.effect.ack_failed},\"authorization_denied\":${r.effect.authorization_denied},\"cooldown_denied\":${r.effect.cooldown_denied},\"ownership_denied\":${r.effect.ownership_denied},\"middleware_denied\":${r.effect.middleware_denied},\"rest_confirmed_success\":${r.effect.rest_confirmed_success},\"rest_confirmed_failure\":${r.effect.rest_confirmed_failure},\"rest_ambiguous\":${r.effect.rest_ambiguous},\"rest_not_sent\":${r.effect.rest_not_sent}}")
+    out.push(",\"background\":{\"scheduled\":${r.background.scheduled},\"started\":${r.background.started},\"completed\":${r.background.completed},\"skipped\":${r.background.skipped},\"failed\":${r.background.failed},\"ambiguous\":${r.background.ambiguous},\"cancelled\":${r.background.cancelled},\"timed_out\":${r.background.timed_out},\"saturated\":${r.background.saturated},\"coalesced\":${r.background.coalesced},\"persist_failed\":${r.background.persist_failed},\"restored\":${r.background.restored}}")
+    out.push(",\"presence\":${r.presence.json()}")
+    out.push(",\"ack_latency\":${r.ack_latency.json()}")
+    out.push(",\"shards\":[")
+    for i in 0..r.shards.len() {
+        if i > 0u64 { out.push(",") }
+        let s = r.shards[i].clone()
+        out.push("{\"shard_id\":${s.shard_id},\"attempts\":${s.attempts},\"report\":${s.report.diagnostics_json()}}")
+    }
+    out.push("]}")
+    out
+}

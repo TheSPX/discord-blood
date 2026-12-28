@@ -579,7 +579,10 @@ priv fn background_worker_loop(background_jobs: std.sync.Channel<BackgroundJobIn
 
 priv fn background_scheduler_loop(background_jobs: std.sync.Channel<BackgroundJobInvocation>, control: RunControl, stop: RunControl, ready: std.sync.Channel<u64>) needs { BackgroundScheduler, std.tasks.Tasks, std.sys.Clock } {
     let now0 = std.sys.Clock.now() / 1_000_000u64
-    let _ = BackgroundScheduler.restore(now0)
+    if BackgroundScheduler.restore(now0) is .Err(_) {
+        let _ = ready.try_send(0u64)
+        return
+    }
     let signaled = false
     while !control.is_stopping() && !stop.is_stopping() {
         let now_ms = std.sys.Clock.now() / 1_000_000u64

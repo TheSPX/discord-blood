@@ -1,0 +1,343 @@
+/// Presence updates and outbound Gateway pacing. Presence is non-critical: it is coalesced and
+/// paced, while heartbeats, IDENTIFY and RESUME are always sent immediately.
+namespace bdiscord;
+
+/// Discord Gateway outbound limits verified against the official Gateway documentation:
+/// 120 Gateway commands per connection per 60 seconds, and 5 presence updates per 20 seconds.
+pub const GATEWAY_SEND_LIMIT: u64 = 120u64;
+pub const GATEWAY_SEND_WINDOW_MS: u64 = 60_000u64;
+pub const PRESENCE_SEND_LIMIT: u64 = 5u64;
+pub const PRESENCE_SEND_WINDOW_MS: u64 = 20_000u64;
+
+/// One bot activity. Discord allows bots to set `name`, `state`, `type` and (for streaming)
+/// `url`. `kind` is the Discord activity type: 0 playing, 1 streaming, 2 listening, 3 watching,
+/// 4 custom, 5 competing.
+@derive(std.Eq, std.Show)
+pub struct PresenceActivity {
+    pub name: str = "",
+    pub state: str = "",
+    pub kind: u64 = 0u64,
+    pub url: str = "",
+}
+
+pub fn PresenceActivity.playing(name: str) -> PresenceActivity {
+    PresenceActivity { name: name.clone(), kind: 0u64 }
+}
+
+pub fn PresenceActivity.streaming(name: str, url: str) -> PresenceActivity {
+    PresenceActivity { name: name.clone(), kind: 1u64, url: url.clone() }
+}
+
+pub fn PresenceActivity.listening(name: str) -> PresenceActivity {
+    PresenceActivity { name: name.clone(), kind: 2u64 }
+}
+
+pub fn PresenceActivity.watching(name: str) -> PresenceActivity {
+    PresenceActivity { name: name.clone(), kind: 3u64 }
+}
+
+pub fn PresenceActivity.competing(name: str) -> PresenceActivity {
+    PresenceActivity { name: name.clone(), kind: 5u64 }
+}
+
+pub fn PresenceActivity.state(mut a: PresenceActivity, state: str) -> PresenceActivity {
+    a.state = state.clone()
+    a.clone()
+}
+
+/// Desired presence for one Gateway connection. `status` is online, idle, dnd or invisible.
+@derive(std.Eq, std.Show)
+pub struct PresenceUpdate {
+    pub status: str = "online",
+    pub activities: Vec<PresenceActivity> = [],
+    pub afk: bool = false,
+    pub since: Option<u64> = .None,
+}
+
+pub fn PresenceUpdate.online() -> PresenceUpdate { PresenceUpdate {} }
+
+pub fn PresenceUpdate.idle() -> PresenceUpdate { PresenceUpdate { status: "idle" } }
+
+pub fn PresenceUpdate.dnd() -> PresenceUpdate { PresenceUpdate { status: "dnd" } }
+
+pub fn PresenceUpdate.invisible() -> PresenceUpdate { PresenceUpdate { status: "invisible" } }
+
+pub fn PresenceUpdate.activity(mut p: PresenceUpdate, a: PresenceActivity) -> PresenceUpdate {
+    p.activities.push(a.clone())
+    p.clone()
+}
+
+pub fn PresenceUpdate.afk(mut p: PresenceUpdate, on: bool) -> PresenceUpdate {
+    p.afk = on
+    p.clone()
+}
+
+pub fn PresenceUpdate.since(mut p: PresenceUpdate, ms: u64) -> PresenceUpdate {
+    p.since = .Some(ms)
+    p.clone()
+}
+
+/// Validates and encodes an opcode 3 presence update. Bots may set at most one activity; a
+/// streaming activity requires a Twitch or YouTube URL. Invalid updates are rejected before any
+/// frame is sent.
+pub fn presence_payload(p: PresenceUpdate) -> Result<str, str> {
+    if p.status != "online" && p.status != "idle" && p.status != "dnd" && p.status != "invisible" {
+        return .Err("invalid presence status")
+    }
+    if p.activities.len() > 1u64 { return .Err("bots support at most one activity") }
+    let out: str = std.text.with_capacity(160u64)
+    out.push("{\"op\":3,\"d\":{\"since\":")
+    match p.since {
+        .Some(ms) => out.push("${ms}"),
+        .None => out.push("null"),
+    }
+    out.push(",\"activities\":[")
+    for i in 0..p.activities.len() {
+        let a = p.activities[i].clone()
+        if a.name.len() == 0u64 || std.text.char_count(a.name) > 128u64 { return .Err("invalid activity name") }
+        if std.text.char_count(a.state) > 128u64 { return .Err("invalid activity state") }
+        if a.kind > 5u64 { return .Err("invalid activity type") }
+        if a.kind == 1u64 {
+            if a.url.len() == 0u64 || std.text.char_count(a.url) > 512u64 { return .Err("invalid activity url") }
+            if !(a.url.starts_with("https://www.twitch.tv/") || a.url.starts_with("https://youtube.com/") || a.url.starts_with("https://www.youtube.com/")) {
+                return .Err("invalid activity url")
+            }
+        } else if a.url.len() > 0u64 {
+            return .Err("activity url requires streaming type")
+        }
+        if i > 0u64 { out.push(",") }
+        out.push("{\"name\":${json_string(a.name)},\"type\":${a.kind}")
+        if a.state.len() > 0u64 { out.push(",\"state\":${json_string(a.state)}") }
+        if a.url.len() > 0u64 { out.push(",\"url\":${json_string(a.url)}") }
+        out.push("}")
+    }
+    out.push("],\"status\":")
+    out.push(json_string(p.status))
+    out.push(",\"afk\":")
+    out.push(if p.afk { "true" } else { "false" })
+    out.push("}}")
+    .Ok(out)
+}
+
+/// Presence counters for one run. `critical` counts heartbeat/IDENTIFY/RESUME frames that were
+/// sent immediately and never delayed by presence pacing.
+@derive(Copy, std.Eq, std.Show)
+pub struct PresenceMetrics {
+    pub sent: u64 = 0u64,
+    pub dropped: u64 = 0u64,
+    pub coalesced: u64 = 0u64,
+    pub critical: u64 = 0u64,
+}
+
+pub fn PresenceMetrics.json(m: PresenceMetrics) -> str {
+    "{\"sent\":${m.sent},\"dropped\":${m.dropped},\"coalesced\":${m.coalesced},\"critical\":${m.critical}}"
+}
+
+/// Per-connection outbound pacing state. Critical frames are always allowed and counted against
+/// the 120/60s window; presence updates are coalesced to the latest pending update and are sent
+/// only when both the 120/60s and 5/20s windows allow it. Windows are per connection and reset on
+/// reconnect; cumulative counters survive reconnects.
+pub struct GatewayPacer {
+    pub max_events: u64 = GATEWAY_SEND_LIMIT,
+    pub event_window_ms: u64 = GATEWAY_SEND_WINDOW_MS,
+    pub max_presence: u64 = PRESENCE_SEND_LIMIT,
+    pub presence_window_ms: u64 = PRESENCE_SEND_WINDOW_MS,
+    pub event_window_start_ms: u64 = 0u64,
+    pub event_count: u64 = 0u64,
+    pub presence_window_start_ms: u64 = 0u64,
+    pub presence_count: u64 = 0u64,
+    pub pending: Option<str> = .None,
+    pub sent: u64 = 0u64,
+    pub dropped: u64 = 0u64,
+    pub coalesced: u64 = 0u64,
+    pub critical: u64 = 0u64,
+}
+
+pub fn GatewayPacer.new() -> GatewayPacer { GatewayPacer {} }
+
+priv fn pacer_sat_add(a: u64, b: u64) -> u64 {
+    if a > std.u64.MAX - b { std.u64.MAX } else { a + b }
+}
+
+/// Resets the per-connection rate windows. Pending presence and cumulative counters are kept.
+pub fn GatewayPacer.reset_connection(mut p: GatewayPacer, now_ms: u64) {
+    p.event_window_start_ms = now_ms
+    p.event_count = 0u64
+    p.presence_window_start_ms = now_ms
+    p.presence_count = 0u64
+}
+
+priv fn pacer_roll(mut p: GatewayPacer, now_ms: u64) {
+    if (p.event_window_start_ms == 0u64 && p.event_count == 0u64) || now_ms >= pacer_sat_add(p.event_window_start_ms, p.event_window_ms) {
+        p.event_window_start_ms = now_ms
+        p.event_count = 0u64
+    }
+    if (p.presence_window_start_ms == 0u64 && p.presence_count == 0u64) || now_ms >= pacer_sat_add(p.presence_window_start_ms, p.presence_window_ms) {
+        p.presence_window_start_ms = now_ms
+        p.presence_count = 0u64
+    }
+}
+
+/// Records a critical frame (heartbeat, IDENTIFY or RESUME). Critical frames are never blocked by
+/// pacing; they only consume the shared 120/60s window.
+pub fn GatewayPacer.record_critical(mut p: GatewayPacer, now_ms: u64) {
+    pacer_roll(mut p, now_ms)
+    p.event_count += 1u64
+    p.critical += 1u64
+}
+
+/// Queues a presence payload, coalescing to the latest pending update.
+pub fn GatewayPacer.queue_presence(mut p: GatewayPacer, payload: str, now_ms: u64) {
+    let _ = now_ms
+    if payload.len() == 0u64 {
+        p.dropped += 1u64
+        return
+    }
+    if p.pending is .Some(_) { p.coalesced += 1u64 }
+    p.pending = .Some(payload.clone())
+}
+
+priv fn pacer_presence_wait_ms(p: GatewayPacer, now_ms: u64) -> u64 {
+    let event_count = if (p.event_window_start_ms == 0u64 && p.event_count == 0u64) || now_ms >= pacer_sat_add(p.event_window_start_ms, p.event_window_ms) { 0u64 } else { p.event_count }
+    let presence_count = if (p.presence_window_start_ms == 0u64 && p.presence_count == 0u64) || now_ms >= pacer_sat_add(p.presence_window_start_ms, p.presence_window_ms) { 0u64 } else { p.presence_count }
+    let wait: u64 = 0u64
+    if event_count >= p.max_events {
+        let until = pacer_sat_add(p.event_window_start_ms, p.event_window_ms)
+        if until > now_ms && until - now_ms > wait { wait = until - now_ms }
+    }
+    if presence_count >= p.max_presence {
+        let until = pacer_sat_add(p.presence_window_start_ms, p.presence_window_ms)
+        if until > now_ms && until - now_ms > wait { wait = until - now_ms }
+    }
+    wait
+}
+
+/// Whether a pending presence update can be sent at `now_ms`.
+pub fn GatewayPacer.can_send_presence(p: GatewayPacer, now_ms: u64) -> bool {
+    p.pending is .Some(_) && pacer_presence_wait_ms(p, now_ms) == 0u64
+}
+
+/// Consumes the pending presence payload when both windows allow it. The caller must call
+/// [[GatewayPacer.note_sent]] after the transport accepts it or [[GatewayPacer.note_dropped]] if
+/// the send fails.
+pub fn GatewayPacer.take_presence(mut p: GatewayPacer, now_ms: u64) -> Option<str> {
+    let .Some(payload) = p.pending.clone() else { return .None }
+    if pacer_presence_wait_ms(p, now_ms) > 0u64 { return .None }
+    pacer_roll(mut p, now_ms)
+    p.event_count += 1u64
+    p.presence_count += 1u64
+    p.pending = .None
+    .Some(payload)
+}
+
+pub fn GatewayPacer.note_sent(mut p: GatewayPacer) {
+    p.sent += 1u64
+}
+
+pub fn GatewayPacer.note_dropped(mut p: GatewayPacer) {
+    p.dropped += 1u64
+}
+
+/// Next time (monotonic nanoseconds) the loop should wake to send a blocked presence update.
+pub fn GatewayPacer.next_wakeup_ns(p: GatewayPacer, now_ns: u64) -> Option<u64> {
+    if p.pending is .None { return .None }
+    let now_ms = now_ns / 1_000_000u64
+    let wait = pacer_presence_wait_ms(p, now_ms)
+    if wait == 0u64 { return .Some(pacer_sat_add(now_ns, 1_000_000u64)) }
+    .Some(pacer_sat_add(now_ns, wait * 1_000_000u64))
+}
+
+pub fn GatewayPacer.metrics(p: GatewayPacer) -> PresenceMetrics {
+    PresenceMetrics { sent: p.sent, dropped: p.dropped, coalesced: p.coalesced, critical: p.critical }
+}
+
+/// Bounds a presence send so a slow socket cannot delay the next heartbeat. The transport deadline
+/// is at most 500 ms away and never later than the next heartbeat deadline.
+pub fn presence_send_deadline(now_ns: u64, next_beat_ns: u64) -> u64 {
+    let cap = pacer_sat_add(now_ns, 500_000_000u64)
+    if next_beat_ns > now_ns && next_beat_ns < cap { next_beat_ns } else { cap }
+}
+
+pub fn GatewayPacer.diagnostics_json(p: GatewayPacer) -> str {
+    let out: str = std.text.with_capacity(192u64)
+    out.push("{\"sent\":${p.sent},\"dropped\":${p.dropped},\"coalesced\":${p.coalesced},\"critical\":${p.critical}")
+    out.push(",\"pending\":${if p.pending is .Some(_) { "true" } else { "false" }}")
+    out.push(",\"events\":${p.event_count},\"presence_events\":${p.presence_count}}")
+    out
+}
+
+/// Shared runtime presence queue state for [[GatewayPresence.Queue]].
+pub struct PresenceQueueState {
+    pub pending: Option<PresenceUpdate> = .None,
+    pub sent: u64 = 0u64,
+    pub dropped: u64 = 0u64,
+    pub coalesced: u64 = 0u64,
+}
+
+pub fn presence_queue_new() -> std.sync.Shared<std.sync.Mutex<PresenceQueueState>> {
+    std.sync.Shared.new_mutex<PresenceQueueState>(PresenceQueueState {})
+}
+
+/// Queues a runtime presence update. Invalid updates are dropped and counted. A newer update
+/// replaces an older pending one and increments `coalesced`.
+pub fn presence_queue_set(state: std.sync.Shared<std.sync.Mutex<PresenceQueueState>>, p: PresenceUpdate) -> bool {
+    if presence_payload(p).is_err() {
+        std.sync.Shared.with_mutex<PresenceQueueState, ()>(state, |mut s: PresenceQueueState| { s.dropped += 1u64 })
+        return false
+    }
+    std.sync.Shared.with_mutex<PresenceQueueState, bool>(state, |mut s: PresenceQueueState| -> bool {
+        if s.pending is .Some(_) { s.coalesced += 1u64 }
+        s.pending = .Some(p.clone())
+        true
+    })
+}
+
+pub fn presence_queue_pending(state: std.sync.Shared<std.sync.Mutex<PresenceQueueState>>) -> Option<PresenceUpdate> {
+    std.sync.Shared.with_mutex<PresenceQueueState, Option<PresenceUpdate>>(state, |mut s: PresenceQueueState| -> Option<PresenceUpdate> { s.pending.clone() })
+}
+
+pub fn presence_queue_metrics(state: std.sync.Shared<std.sync.Mutex<PresenceQueueState>>) -> PresenceMetrics {
+    std.sync.Shared.with_mutex<PresenceQueueState, PresenceMetrics>(state, |mut s: PresenceQueueState| -> PresenceMetrics {
+        PresenceMetrics { sent: s.sent, dropped: s.dropped, coalesced: s.coalesced, critical: 0u64 }
+    })
+}
+
+pub fn presence_queue_release(move state: std.sync.Shared<std.sync.Mutex<PresenceQueueState>>) {
+    std.sync.Shared.release_mutex<PresenceQueueState>(move state)
+}
+
+/// Optional runtime presence source for the Gateway loop. The default [[GatewayPresence.Noop]]
+/// layer is used by existing entry points; provide [[GatewayPresence.Queue]] to push updates from
+/// another task while a run is active.
+pub service GatewayPresence {
+    fn take() -> Option<PresenceUpdate>;
+    fn report_sent();
+    fn report_dropped();
+    fn report_coalesced();
+}
+
+pub layer GatewayPresence.Noop: GatewayPresence {
+    fn take() -> Option<PresenceUpdate> { .None }
+    fn report_sent() { }
+    fn report_dropped() { }
+    fn report_coalesced() { }
+}
+
+pub layer GatewayPresence.Queue(move state: std.sync.Shared<std.sync.Mutex<PresenceQueueState>>): GatewayPresence {
+    fn take() -> Option<PresenceUpdate> {
+        std.sync.Shared.with_mutex<PresenceQueueState, Option<PresenceUpdate>>(state, |mut s: PresenceQueueState| -> Option<PresenceUpdate> {
+            let out = s.pending.clone()
+            s.pending = .None
+            out
+        })
+    }
+    fn report_sent() {
+        std.sync.Shared.with_mutex<PresenceQueueState, ()>(state, |mut s: PresenceQueueState| { s.sent += 1u64 })
+    }
+    fn report_dropped() {
+        std.sync.Shared.with_mutex<PresenceQueueState, ()>(state, |mut s: PresenceQueueState| { s.dropped += 1u64 })
+    }
+    fn report_coalesced() {
+        std.sync.Shared.with_mutex<PresenceQueueState, ()>(state, |mut s: PresenceQueueState| { s.coalesced += 1u64 })
+    }
+}

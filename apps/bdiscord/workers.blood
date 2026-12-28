@@ -383,9 +383,8 @@ pub fn Client.run_report(bot: Client, token: str, seconds: u64, gate: std.sync.C
     bot.run_report_controlled(token,seconds,gate,control)
 }
 
-priv fn run_report_with_limits(bot: Client, token: str, seconds: u64, gate: std.sync.Channel<StartGate>, control: RunControl) -> RunReport needs {
-    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env,
-    std.sys.Stdio, http.HostLookup, http.Client, std.tasks.Tasks, RateLimits, HttpPoolMetrics
+priv fn run_report_with_limits_transport_presence(bot: Client, token: str, seconds: u64, gate: std.sync.Channel<StartGate>, control: RunControl) -> RunReport needs {
+    std.sys.Clock, std.sys.Env, std.sys.Stdio, http.Client, std.tasks.Tasks, RateLimits, GatewayTransport, GatewayPresence, HttpPoolMetrics
 } {
     if bot.shard_count == 0 || bot.shard_id >= bot.shard_count { return RunReport { invalid: true, transcript: "invalid shard configuration" } }
     if token.len() == 0 || seconds == 0 || seconds > 315_360_000 { return RunReport { invalid: true, transcript: "invalid token or duration" } }
@@ -393,11 +392,11 @@ priv fn run_report_with_limits(bot: Client, token: str, seconds: u64, gate: std.
     if bot.commands() is .Err(reason) { return RunReport { invalid: true, transcript: reason.clone() } }
     let urgent = std.sync.Channel.new<Delivery>(64)
     let jobs = std.sync.Channel.new<Delivery>(64)
-    let report: RunReport = provide { RunDelivery, GatewayTransport.Live, RunAckMetrics } {
+    let report: RunReport = provide { RunDelivery, RunAckMetrics } {
         let merged = scope {
             let sender = fork { deliveries_controlled(token,jobs,control) }
             let acker = fork { callbacks_measured(token,urgent,jobs) }
-            let outcome = listen_loop_controlled(bot,token,seconds,urgent,jobs,gate,control)
+            let outcome = listen_loop_controlled_presence(bot,token,seconds,urgent,jobs,gate,control)
             urgent.close()
             let acks = std.tasks.Task.join(move acker)
             if acks.is_err() { DeliveryCount.unfinished_acks(urgent.len()) }
@@ -418,6 +417,23 @@ priv fn run_report_with_limits(bot: Client, token: str, seconds: u64, gate: std.
     let _ = std.sync.Channel.into_vec(move urgent)
     let _ = std.sync.Channel.into_vec(move jobs)
     report
+}
+
+priv fn run_report_with_limits_transport(bot: Client, token: str, seconds: u64, gate: std.sync.Channel<StartGate>, control: RunControl) -> RunReport needs {
+    std.sys.Clock, std.sys.Env, std.sys.Stdio, http.Client, std.tasks.Tasks, RateLimits, GatewayTransport, HttpPoolMetrics
+} {
+    provide { GatewayPresence.Noop } {
+        run_report_with_limits_transport_presence(bot, token, seconds, gate, control)
+    }
+}
+
+priv fn run_report_with_limits(bot: Client, token: str, seconds: u64, gate: std.sync.Channel<StartGate>, control: RunControl) -> RunReport needs {
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env,
+    std.sys.Stdio, http.HostLookup, http.Client, std.tasks.Tasks, RateLimits, HttpPoolMetrics
+} {
+    provide { GatewayTransport.Live } {
+        run_report_with_limits_transport(bot, token, seconds, gate, control)
+    }
 }
 
 /// Like [[Client.run_report]], with a cooperative stop handle. On stop the Gateway loop exits
@@ -441,6 +457,34 @@ pub fn Client.run_report_controlled_shared(bot: Client, token: str, seconds: u64
 } {
     provide { HttpPoolMetrics.Noop } {
         run_report_with_limits(bot, token, seconds, gate, control)
+    }
+}
+
+/// Pure run with a caller-provided [[GatewayTransport]] and local rate limits. Useful for
+/// deterministic transports and single-process shard supervision.
+pub fn Client.run_report_controlled_with_transport(bot: Client, token: str, seconds: u64, gate: std.sync.Channel<StartGate>, control: RunControl) -> RunReport needs {
+    std.sys.Clock, std.sys.Env, std.sys.Stdio, http.Client, std.tasks.Tasks, GatewayTransport
+} {
+    provide { RunLimits, HttpPoolMetrics.Noop } {
+        run_report_with_limits_transport(bot, token, seconds, gate, control)
+    }
+}
+
+/// Pure run with caller-provided [[RateLimits]] and [[GatewayTransport]] services.
+pub fn Client.run_report_controlled_shared_with_transport(bot: Client, token: str, seconds: u64, gate: std.sync.Channel<StartGate>, control: RunControl) -> RunReport needs {
+    std.sys.Clock, std.sys.Env, std.sys.Stdio, http.Client, std.tasks.Tasks, RateLimits, GatewayTransport
+} {
+    provide { HttpPoolMetrics.Noop } {
+        run_report_with_limits_transport(bot, token, seconds, gate, control)
+    }
+}
+
+/// Pure run with caller-provided [[RateLimits]], [[GatewayTransport]] and [[GatewayPresence]].
+pub fn Client.run_report_controlled_shared_with_transport_presence(bot: Client, token: str, seconds: u64, gate: std.sync.Channel<StartGate>, control: RunControl) -> RunReport needs {
+    std.sys.Clock, std.sys.Env, std.sys.Stdio, http.Client, std.tasks.Tasks, RateLimits, GatewayTransport, GatewayPresence
+} {
+    provide { HttpPoolMetrics.Noop } {
+        run_report_with_limits_transport_presence(bot, token, seconds, gate, control)
     }
 }
 
@@ -471,12 +515,21 @@ pub fn Client.run_controlled_shared(bot: Client, token: str, seconds: u64, contr
 priv fn run_report_with_limits_effectful(bot: Client, token: str, seconds: u64, gate: std.sync.Channel<StartGate>, control: RunControl) -> RunReport needs {
     std.sys.Clock, std.sys.Env, std.sys.Stdio, http.Client, std.tasks.Tasks, RateLimits, AppHandlers, HandlerRuntime, GatewayTransport, BackgroundScheduler, HttpPoolMetrics
 } {
+    provide { GatewayPresence.Noop } {
+        run_report_with_limits_effectful_presence(bot, token, seconds, gate, control)
+    }
+}
+
+priv fn run_report_with_limits_effectful_presence(bot: Client, token: str, seconds: u64, gate: std.sync.Channel<StartGate>, control: RunControl) -> RunReport needs {
+    std.sys.Clock, std.sys.Env, std.sys.Stdio, http.Client, std.tasks.Tasks, RateLimits, AppHandlers, HandlerRuntime, GatewayTransport, GatewayPresence, BackgroundScheduler, HttpPoolMetrics
+} {
     if bot.shard_count == 0 || bot.shard_id >= bot.shard_count { return RunReport { invalid: true, transcript: "invalid shard configuration" } }
     if token.len() == 0 || seconds == 0 || seconds > 315_360_000 { return RunReport { invalid: true, transcript: "invalid token or duration" } }
     if bot.shutdown_grace_ms > 60_000u64 { return RunReport { invalid: true, transcript: "shutdown grace must be at most 60000 ms" } }
     if bot.commands() is .Err(reason) { return RunReport { invalid: true, transcript: reason.clone() } }
     if !HandlerRuntime.config_valid() { return RunReport { invalid: true, transcript: "invalid runtime configuration" } }
     let config = HandlerRuntime.config()
+    let run_scheduler = bot.shard_id == 0u64
     let urgent = std.sync.Channel.new<Delivery>(64)
     let jobs = std.sync.Channel.new<Delivery>(64)
     let effect_jobs = std.sync.Channel.new<EffectJob>(config.effect_queue_capacity)
@@ -511,18 +564,20 @@ priv fn run_report_with_limits_effectful(bot: Client, token: str, seconds: u64, 
                     callbacks_effectful_receiver(token, move local, jobs)
                 }
             }
-            let scheduler_loop = fork { background_scheduler_loop(background_jobs, control, scheduler_stop, scheduler_ready) }
+            let scheduler_loop = fork {
+                if run_scheduler { background_scheduler_loop(background_jobs, control, scheduler_stop, scheduler_ready) }
+            }
             let bw1 = fork {
-                if config.background_workers >= 1u64 { background_worker_loop(background_jobs, control) }
+                if run_scheduler && config.background_workers >= 1u64 { background_worker_loop(background_jobs, control) }
             }
             let bw2 = fork {
-                if config.background_workers >= 2u64 { background_worker_loop(background_jobs, control) }
+                if run_scheduler && config.background_workers >= 2u64 { background_worker_loop(background_jobs, control) }
             }
             let bw3 = fork {
-                if config.background_workers >= 3u64 { background_worker_loop(background_jobs, control) }
+                if run_scheduler && config.background_workers >= 3u64 { background_worker_loop(background_jobs, control) }
             }
             let bw4 = fork {
-                if config.background_workers >= 4u64 { background_worker_loop(background_jobs, control) }
+                if run_scheduler && config.background_workers >= 4u64 { background_worker_loop(background_jobs, control) }
             }
             let w1 = fork {
                 let local = effect_state.share()
@@ -555,9 +610,22 @@ priv fn run_report_with_limits_effectful(bot: Client, token: str, seconds: u64, 
                 effect_worker_loop(autocomplete_jobs, jobs, urgent, local, control, config)
                 std.sync.Shared.release_mutex<DispatchState>(move local)
             }
-            let _ = try { scheduler_ready.recv()? } catch { std.sync.ChannelClosed {} => 0u64 }
+            let scheduler_ok = true
+            if run_scheduler {
+                match scheduler_ready.recv_timeout(5_000_000_000u64) {
+                    .Ok(v) => if v != 1u64 { scheduler_ok = false },
+                    .Err(std.sync.RecvTimeoutError.Timeout) => { scheduler_ok = false },
+                    .Err(std.sync.RecvTimeoutError.Closed) => { scheduler_ok = false },
+                }
+            }
             scheduler_ready.close()
-            let outcome = listen_loop_effectful_controlled(bot, token, seconds, urgent, jobs, effect_jobs, autocomplete_jobs, effect_state, config, gate, control)
+            let outcome = if scheduler_ok {
+                listen_loop_effectful_controlled_presence(bot, token, seconds, urgent, jobs, effect_jobs, autocomplete_jobs, effect_state, config, gate, control)
+            } else if control.is_stopping() {
+                RunReport.stopped()
+            } else {
+                RunReport { invalid: true, transcript: "background scheduler failed to start\n" }
+            }
             scheduler_stop.stop()
             effect_jobs.close()
             autocomplete_jobs.close()
@@ -590,8 +658,8 @@ priv fn run_report_with_limits_effectful(bot: Client, token: str, seconds: u64, 
         let unfinished: UnfinishedWork = DeliveryCount.unfinished_snapshot()
         let effect_metrics: EffectMetrics = EffectCount.snapshot()
         let unfinished_effect: u64 = EffectCount.unfinished_snapshot()
-        let background_metrics: BackgroundJobMetrics = BackgroundScheduler.metrics()
-        let unfinished_background: u64 = background_jobs.len()
+        let background_metrics: BackgroundJobMetrics = if run_scheduler { BackgroundScheduler.metrics() } else { BackgroundJobMetrics {} }
+        let unfinished_background: u64 = if run_scheduler { background_jobs.len() } else { 0u64 }
         merged.delivery = delivery
         merged.unfinished_jobs = unfinished.jobs
         merged.unfinished_acks = unfinished.acks
@@ -647,6 +715,15 @@ pub fn Client.run_report_controlled_effectful_with_transport(bot: Client, token:
 } {
     provide { BackgroundScheduler.Noop, HttpPoolMetrics.Noop } {
         run_report_with_limits_effectful(bot, token, seconds, gate, control)
+    }
+}
+
+/// Effectful run with caller-provided [[GatewayPresence]] for runtime presence updates.
+pub fn Client.run_report_controlled_effectful_with_transport_presence(bot: Client, token: str, seconds: u64, gate: std.sync.Channel<StartGate>, control: RunControl) -> RunReport needs {
+    std.sys.Clock, std.sys.Env, std.sys.Stdio, http.Client, std.tasks.Tasks, RateLimits, AppHandlers, HandlerRuntime, GatewayTransport, GatewayPresence
+} {
+    provide { BackgroundScheduler.Noop, HttpPoolMetrics.Noop } {
+        run_report_with_limits_effectful_presence(bot, token, seconds, gate, control)
     }
 }
 

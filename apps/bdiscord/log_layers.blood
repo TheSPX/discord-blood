@@ -41,6 +41,10 @@ pub shareable service LogControl {
     /// Stops an asynchronous logger, drains queued records and waits for its worker. Synchronous
     /// layers have nothing to stop and return true.
     fn shutdown() -> bool { true }
+    /// Records currently queued in an asynchronous logger (0 for synchronous layers).
+    fn queued() -> u64 { 0u64 }
+    /// Configured queue capacity for an asynchronous logger (0 for synchronous layers).
+    fn capacity() -> u64 { 0u64 }
 }
 
 priv struct LogLayerState {
@@ -484,6 +488,12 @@ pub layer Log.AsyncFile(config: LogFileConfig): std.Log, LogControl, LogAsyncRun
             waited += 1u64
         }
         std.sync.Shared.with_mutex<LogAsyncState, bool>(state, |mut s: LogAsyncState| -> bool { s.done && s.last_error.len() == 0u64 })
+    }
+    fn queued() -> u64 {
+        std.sync.Shared.with_mutex<LogAsyncState, u64>(state, |mut s: LogAsyncState| -> u64 { s.items.len() })
+    }
+    fn capacity() -> u64 {
+        std.sync.Shared.with_mutex<LogAsyncState, u64>(state, |mut s: LogAsyncState| -> u64 { s.capacity })
     }
     fn worker_state() -> std.sync.Shared<std.sync.Mutex<LogAsyncState>> { state.share() }
 }

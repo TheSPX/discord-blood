@@ -1,0 +1,401 @@
+/// Single-process shard supervision. All shards share one IDENTIFY gate, one [[RateLimits]]
+/// service, one [[BackgroundScheduler]] (only shard zero ticks it), and one cooperative
+/// [[RunControl]]. Cross-process coordination is not provided.
+namespace bdiscord;
+
+/// Builds an independent [[Client]] for one shard. The default [[ShardClientFactory.Config]]
+/// layer builds a client from a [[ClientConfig]] and sets `shard_id`/`shard_count`; applications
+/// with per-shard routes, observers, collectors or scheduled tasks provide their own layer.
+pub service ShardClientFactory {
+    fn make(shard_id: u64, shard_count: u64) -> Client;
+}
+
+pub layer ShardClientFactory.Config(config: ClientConfig): ShardClientFactory {
+    fn make(shard_id: u64, shard_count: u64) -> Client {
+        let c = Client.new(config)
+        c.shard_id = shard_id
+        c.shard_count = shard_count
+        c
+    }
+}
+
+priv fn sup_merge_delivery(a: DeliveryMetrics, b: DeliveryMetrics) -> DeliveryMetrics {
+    DeliveryMetrics {
+        acknowledgements_succeeded: a.acknowledgements_succeeded + b.acknowledgements_succeeded,
+        acknowledgements_failed: a.acknowledgements_failed + b.acknowledgements_failed,
+        deliveries_succeeded: a.deliveries_succeeded + b.deliveries_succeeded,
+        deliveries_failed: a.deliveries_failed + b.deliveries_failed,
+        rate_limited: a.rate_limited + b.rate_limited,
+        queue_saturated: a.queue_saturated + b.queue_saturated,
+        expired_jobs: a.expired_jobs + b.expired_jobs,
+        duplicate_interactions: a.duplicate_interactions + b.duplicate_interactions,
+    }
+}
+
+priv fn sup_merge_tasks(a: TaskMetrics, b: TaskMetrics) -> TaskMetrics {
+    TaskMetrics {
+        due: a.due + b.due,
+        enqueued: a.enqueued + b.enqueued,
+        skipped: a.skipped + b.skipped,
+        saturated: a.saturated + b.saturated,
+        cancelled: a.cancelled + b.cancelled,
+        finished: a.finished + b.finished,
+        timed_out: a.timed_out + b.timed_out,
+    }
+}
+
+priv fn sup_merge_effect(a: EffectMetrics, b: EffectMetrics) -> EffectMetrics {
+    EffectMetrics {
+        jobs_enqueued: a.jobs_enqueued + b.jobs_enqueued,
+        jobs_completed: a.jobs_completed + b.jobs_completed,
+        jobs_failed: a.jobs_failed + b.jobs_failed,
+        jobs_timed_out: a.jobs_timed_out + b.jobs_timed_out,
+        jobs_cancelled: a.jobs_cancelled + b.jobs_cancelled,
+        queue_saturated: a.queue_saturated + b.queue_saturated,
+        ack_deferred: a.ack_deferred + b.ack_deferred,
+        ack_immediate: a.ack_immediate + b.ack_immediate,
+        ack_failed: a.ack_failed + b.ack_failed,
+        authorization_denied: a.authorization_denied + b.authorization_denied,
+        cooldown_denied: a.cooldown_denied + b.cooldown_denied,
+        ownership_denied: a.ownership_denied + b.ownership_denied,
+        middleware_denied: a.middleware_denied + b.middleware_denied,
+        rest_confirmed_success: a.rest_confirmed_success + b.rest_confirmed_success,
+        rest_confirmed_failure: a.rest_confirmed_failure + b.rest_confirmed_failure,
+        rest_ambiguous: a.rest_ambiguous + b.rest_ambiguous,
+        rest_not_sent: a.rest_not_sent + b.rest_not_sent,
+    }
+}
+
+priv fn sup_merge_background(a: BackgroundJobMetrics, b: BackgroundJobMetrics) -> BackgroundJobMetrics {
+    BackgroundJobMetrics {
+        scheduled: a.scheduled + b.scheduled,
+        started: a.started + b.started,
+        completed: a.completed + b.completed,
+        skipped: a.skipped + b.skipped,
+        failed: a.failed + b.failed,
+        ambiguous: a.ambiguous + b.ambiguous,
+        cancelled: a.cancelled + b.cancelled,
+        timed_out: a.timed_out + b.timed_out,
+        saturated: a.saturated + b.saturated,
+        coalesced: a.coalesced + b.coalesced,
+        persist_failed: a.persist_failed + b.persist_failed,
+        restored: a.restored + b.restored,
+    }
+}
+
+priv fn sup_merge_presence(a: PresenceMetrics, b: PresenceMetrics) -> PresenceMetrics {
+    PresenceMetrics {
+        sent: a.sent + b.sent,
+        dropped: a.dropped + b.dropped,
+        coalesced: a.coalesced + b.coalesced,
+        critical: a.critical + b.critical,
+    }
+}
+
+priv fn sup_merge_ack_latency(a: AckLatencyMetrics, b: AckLatencyMetrics) -> AckLatencyMetrics {
+    AckLatencyMetrics {
+        ack_attempts: a.ack_attempts + b.ack_attempts,
+        queue_wait_samples: a.queue_wait_samples + b.queue_wait_samples,
+        queue_wait_total_ns: a.queue_wait_total_ns + b.queue_wait_total_ns,
+        queue_wait_max_ns: if a.queue_wait_max_ns > b.queue_wait_max_ns { a.queue_wait_max_ns } else { b.queue_wait_max_ns },
+        queue_wait_le_10ms: a.queue_wait_le_10ms + b.queue_wait_le_10ms,
+        queue_wait_le_50ms: a.queue_wait_le_50ms + b.queue_wait_le_50ms,
+        queue_wait_le_100ms: a.queue_wait_le_100ms + b.queue_wait_le_100ms,
+        queue_wait_le_250ms: a.queue_wait_le_250ms + b.queue_wait_le_250ms,
+        queue_wait_le_500ms: a.queue_wait_le_500ms + b.queue_wait_le_500ms,
+        queue_wait_le_1000ms: a.queue_wait_le_1000ms + b.queue_wait_le_1000ms,
+        queue_wait_gt_1000ms: a.queue_wait_gt_1000ms + b.queue_wait_gt_1000ms,
+        http_samples: a.http_samples + b.http_samples,
+        http_total_ns: a.http_total_ns + b.http_total_ns,
+        http_max_ns: if a.http_max_ns > b.http_max_ns { a.http_max_ns } else { b.http_max_ns },
+        http_le_10ms: a.http_le_10ms + b.http_le_10ms,
+        http_le_50ms: a.http_le_50ms + b.http_le_50ms,
+        http_le_100ms: a.http_le_100ms + b.http_le_100ms,
+        http_le_250ms: a.http_le_250ms + b.http_le_250ms,
+        http_le_500ms: a.http_le_500ms + b.http_le_500ms,
+        http_le_1000ms: a.http_le_1000ms + b.http_le_1000ms,
+        http_gt_1000ms: a.http_gt_1000ms + b.http_gt_1000ms,
+        http_pool_available: a.http_pool_available || b.http_pool_available,
+        http_pool_dials: a.http_pool_dials + b.http_pool_dials,
+        http_pool_reuses: a.http_pool_reuses + b.http_pool_reuses,
+        http_pool_idle: a.http_pool_idle + b.http_pool_idle,
+        http_pool_active: a.http_pool_active + b.http_pool_active,
+    }
+}
+
+/// Sorts shard reports by shard id and aggregates their counters. Per-shard reports remain
+/// available in `shards`; aggregate counters are sums and booleans are combined conservatively.
+pub fn aggregate_shard_reports(mut shards: Vec<ShardReport>) -> ShardSupervisorReport {
+    let n = shards.len()
+    for i in 0..n {
+        let min = i
+        for j in i + 1u64..n {
+            if shards[j].shard_id < shards[min].shard_id { min = j }
+        }
+        if min != i {
+            let tmp = shards[i].clone()
+            shards[i] = shards[min].clone()
+            shards[min] = tmp
+        }
+    }
+    let out = ShardSupervisorReport { shard_count: n }
+    for s in shards.view_of() {
+        let r = s.report.clone()
+        if r.ok { out.completed += 1u64 } else { out.failed += 1u64 }
+        if s.attempts > 1u64 { out.restarts += s.attempts - 1u64 }
+        out.metrics = out.metrics.merge(r.metrics)
+        out.delivery = sup_merge_delivery(out.delivery, r.delivery)
+        out.tasks = sup_merge_tasks(out.tasks, r.tasks)
+        out.effect = sup_merge_effect(out.effect.clone(), r.effect.clone())
+        out.background = sup_merge_background(out.background.clone(), r.background.clone())
+        out.presence = sup_merge_presence(out.presence, r.presence)
+        out.ack_latency = sup_merge_ack_latency(out.ack_latency.clone(), r.ack_latency.clone())
+        out.fatal = out.fatal || r.fatal
+        if out.fatal_code == 0u16 && r.fatal_code != 0u16 { out.fatal_code = r.fatal_code }
+        out.invalid = out.invalid || r.invalid
+        out.transcript.push("shard ${s.shard_id}: ${r.transcript}")
+    }
+    out.ok = out.shard_count > 0u64 && out.failed == 0u64 && !out.invalid
+    out.shards = shards.clone()
+    out
+}
+
+priv fn sup_discover(token: str, config: ShardSupervisorConfig) -> Result<ShardPlan, str> needs { http.Client, std.sys.Clock } {
+    let call = RestRequest { token: token.clone(), method: "GET", path: "/gateway/bot", body: "" }
+    let reply = match rest_call(call) {
+        .Ok(r) => r,
+        .Err(_) => return .Err("gateway discovery unavailable"),
+    }
+    if reply.status != 200u16 { return .Err("gateway discovery HTTP ${reply.status}") }
+    Discovery.resolve(reply.body, config)
+}
+
+priv fn sup_validate_bot(bot: Client, token: str, seconds: u64) -> Result<(), str> {
+    if bot.intents == 0u64 { return .Err("intents must not be zero") }
+    if token.len() == 0u64 || seconds == 0u64 || seconds > 315_360_000u64 { return .Err("invalid token or duration") }
+    if bot.shutdown_grace_ms > 60_000u64 { return .Err("shutdown grace must be at most 60000 ms") }
+    if bot.commands() is .Err(reason) { return .Err(reason.clone()) }
+    .Ok(())
+}
+
+priv fn sup_sleep_or_stop(ms: u64, control: RunControl) -> bool needs { std.sys.Clock } {
+    let remaining = ms
+    while remaining > 0u64 {
+        if control.is_stopping() { return true }
+        let slice = if remaining > 50u64 { 50u64 } else { remaining }
+        std.time.sleep(std.time.millis(slice.to_i64()))
+        remaining -= slice
+    }
+    control.is_stopping()
+}
+
+priv fn run_shards_controlled_with_transport_core(bot: Client, token: str, seconds: u64, config: ShardSupervisorConfig, control: RunControl) -> ShardSupervisorReport needs {
+    std.sys.Clock, std.sys.Env, std.sys.Stdio, http.Client, std.tasks.Tasks, RateLimits, GatewayTransport, HttpPoolMetrics, ShardClientFactory
+} {
+    if ShardSupervisorConfig.validate(config) is .Err(reason) { return ShardSupervisorReport { invalid: true, transcript: reason } }
+    if sup_validate_bot(bot, token, seconds) is .Err(reason) { return ShardSupervisorReport { invalid: true, transcript: reason } }
+    let plan = match sup_discover(token, config) {
+        .Ok(p) => p,
+        .Err(reason) => return ShardSupervisorReport { invalid: true, transcript: reason },
+    }
+    let gate = std.sync.Channel.new<StartGate>(1)
+    let _ = gate.send(StartGate.new(plan.limit))
+    let max_attempts = config.max_restarts + 1u64
+    let collected: std.sync.Shared<std.sync.Mutex<Vec<ShardReport>>> = std.sync.Shared.new_mutex<Vec<ShardReport>>([])
+    scope {
+        let tasks: Vec<std.tasks.Task<(),std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(),std.tasks.NoError>>()
+        for i in 0..plan.count {
+            let task: std.tasks.Task<(),std.tasks.NoError> = fork {
+                let shard = ShardClientFactory.make(i, plan.count)
+                if config.presence is .Some(p) {
+                    if presence_payload(p.clone()) is .Ok(frame) { shard.presence = .Some(frame) }
+                }
+                let attempts = 1u64
+                let report: RunReport = run_report_with_limits_transport(shard, token, seconds, gate, control)
+                let done = report.ok
+                while !done && report.retryable() && !control.is_stopping() && attempts < max_attempts {
+                    let .Some(gen) = gate_generation(gate) else { break }
+                    let call = RestRequest { token: token.clone(), method: "GET", path: "/gateway/bot", body: "" }
+                    let .Ok(reply) = rest_call(call) else { break }
+                    if reply.status != 200u16 || !refresh_gate(gate, plan.count, reply.body, gen) { break }
+                    if !gate_should_retry_bounded(gate, report, true, attempts, max_attempts) { break }
+                    if config.restart_backoff_ms > 0u64 {
+                        if sup_sleep_or_stop(config.restart_backoff_ms, control) { break }
+                    }
+                    attempts += 1u64
+                    report = run_report_with_limits_transport(shard, token, seconds, gate, control)
+                    if report.ok { done = true }
+                }
+                if (report.fatal || report.invalid) && config.stop_on_fatal { let _ = control.stop() }
+                let local = collected.share()
+                std.sync.Shared.with_mutex<Vec<ShardReport>, ()>(local, |mut v: Vec<ShardReport>| {
+                    v.push(ShardReport { shard_id: i, attempts: attempts, report: report })
+                })
+                std.sync.Shared.release_mutex<Vec<ShardReport>>(move local)
+            }
+            tasks.push_linear(move task)
+        }
+        Vec.drain_with<std.tasks.Task<(),std.tasks.NoError>>(move tasks, |move task: std.tasks.Task<(),std.tasks.NoError>| {
+            let _ = std.tasks.Task.join<(),std.tasks.NoError>(move task)
+        })
+    }
+    let shards: Vec<ShardReport> = std.sync.Shared.with_mutex<Vec<ShardReport>, Vec<ShardReport>>(collected, |mut v: Vec<ShardReport>| -> Vec<ShardReport> { v.clone() })
+    std.sync.Shared.release_mutex<Vec<ShardReport>>(move collected)
+    let _ = std.sync.Channel.into_vec(move gate)
+    aggregate_shard_reports(mut shards)
+}
+
+/// Pure single-process shard supervisor with a caller-provided [[GatewayTransport]] and local
+/// rate limits. Provide [[RateLimits.Shared]] around the shared variant to coordinate REST
+/// rate-limit state across shards.
+pub fn Client.run_shards_controlled_with_transport(bot: Client, token: str, seconds: u64, config: ShardSupervisorConfig, control: RunControl) -> ShardSupervisorReport needs {
+    std.sys.Clock, std.sys.Env, std.sys.Stdio, http.Client, std.tasks.Tasks, GatewayTransport
+} {
+    provide { ShardClientFactory.Config(bot.to_config()), RunLimits, HttpPoolMetrics.Noop } {
+        run_shards_controlled_with_transport_core(bot, token, seconds, config, control)
+    }
+}
+
+/// Pure single-process shard supervisor with caller-provided [[RateLimits]] and
+/// [[GatewayTransport]] services.
+pub fn Client.run_shards_controlled_shared_with_transport(bot: Client, token: str, seconds: u64, config: ShardSupervisorConfig, control: RunControl) -> ShardSupervisorReport needs {
+    std.sys.Clock, std.sys.Env, std.sys.Stdio, http.Client, std.tasks.Tasks, RateLimits, GatewayTransport
+} {
+    provide { ShardClientFactory.Config(bot.to_config()), HttpPoolMetrics.Noop } {
+        run_shards_controlled_with_transport_core(bot, token, seconds, config, control)
+    }
+}
+
+/// Pure single-process shard supervisor using a caller-provided [[ShardClientFactory]].
+pub fn Client.run_shards_controlled_with_transport_factory(bot: Client, token: str, seconds: u64, config: ShardSupervisorConfig, control: RunControl) -> ShardSupervisorReport needs {
+    std.sys.Clock, std.sys.Env, std.sys.Stdio, http.Client, std.tasks.Tasks, GatewayTransport, ShardClientFactory
+} {
+    provide { RunLimits, HttpPoolMetrics.Noop } {
+        run_shards_controlled_with_transport_core(bot, token, seconds, config, control)
+    }
+}
+
+/// Pure single-process shard supervisor with caller-provided [[RateLimits]],
+/// [[GatewayTransport]] and [[ShardClientFactory]].
+pub fn Client.run_shards_controlled_shared_with_transport_factory(bot: Client, token: str, seconds: u64, config: ShardSupervisorConfig, control: RunControl) -> ShardSupervisorReport needs {
+    std.sys.Clock, std.sys.Env, std.sys.Stdio, http.Client, std.tasks.Tasks, RateLimits, GatewayTransport, ShardClientFactory
+} {
+    provide { HttpPoolMetrics.Noop } {
+        run_shards_controlled_with_transport_core(bot, token, seconds, config, control)
+    }
+}
+
+priv fn run_shards_controlled_effectful_with_transport_core(bot: Client, token: str, seconds: u64, config: ShardSupervisorConfig, control: RunControl) -> ShardSupervisorReport needs {
+    std.sys.Clock, std.sys.Env, std.sys.Stdio, http.Client, std.tasks.Tasks, RateLimits, AppHandlers, HandlerRuntime, GatewayTransport, BackgroundScheduler, HttpPoolMetrics, std.Log, ShardClientFactory
+} {
+    if ShardSupervisorConfig.validate(config) is .Err(reason) { return ShardSupervisorReport { invalid: true, transcript: reason } }
+    if sup_validate_bot(bot, token, seconds) is .Err(reason) { return ShardSupervisorReport { invalid: true, transcript: reason } }
+    if !HandlerRuntime.config_valid() { return ShardSupervisorReport { invalid: true, transcript: "invalid runtime configuration" } }
+    let base_config = HandlerRuntime.config()
+    let plan = match sup_discover(token, config) {
+        .Ok(p) => p,
+        .Err(reason) => return ShardSupervisorReport { invalid: true, transcript: reason },
+    }
+    let gate = std.sync.Channel.new<StartGate>(1)
+    let _ = gate.send(StartGate.new(plan.limit))
+    let max_attempts = config.max_restarts + 1u64
+    let collected: std.sync.Shared<std.sync.Mutex<Vec<ShardReport>>> = std.sync.Shared.new_mutex<Vec<ShardReport>>([])
+    scope {
+        let tasks: Vec<std.tasks.Task<(),std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(),std.tasks.NoError>>()
+        for i in 0..plan.count {
+            let task: std.tasks.Task<(),std.tasks.NoError> = fork {
+                let shard = ShardClientFactory.make(i, plan.count)
+                if config.presence is .Some(p) {
+                    if presence_payload(p.clone()) is .Ok(frame) { shard.presence = .Some(frame) }
+                }
+                let shard_config = RuntimeConfig {
+                    application_id: base_config.application_id.clone(),
+                    guild_id: base_config.guild_id.clone(),
+                    shard_id: i,
+                    shard_count: plan.count,
+                    intents: base_config.intents,
+                    prefix: base_config.prefix.clone(),
+                    log_level: base_config.log_level,
+                    effect_queue_capacity: base_config.effect_queue_capacity,
+                    effect_workers: base_config.effect_workers,
+                    ack_workers: base_config.ack_workers,
+                    effect_timeout_ms: base_config.effect_timeout_ms,
+                    autocomplete_timeout_ms: base_config.autocomplete_timeout_ms,
+                    background_queue_capacity: base_config.background_queue_capacity,
+                    background_workers: base_config.background_workers,
+                }
+                provide { HandlerRuntime.Live(token.clone(), shard_config) } {
+                    let attempts = 1u64
+                    let report: RunReport = run_report_with_limits_effectful(shard, token, seconds, gate, control)
+                    let done = report.ok
+                    while !done && report.retryable() && !control.is_stopping() && attempts < max_attempts {
+                        let .Some(gen) = gate_generation(gate) else { break }
+                        let call = RestRequest { token: token.clone(), method: "GET", path: "/gateway/bot", body: "" }
+                        let .Ok(reply) = rest_call(call) else { break }
+                        if reply.status != 200u16 || !refresh_gate(gate, plan.count, reply.body, gen) { break }
+                        if !gate_should_retry_bounded(gate, report, true, attempts, max_attempts) { break }
+                        if config.restart_backoff_ms > 0u64 {
+                            if sup_sleep_or_stop(config.restart_backoff_ms, control) { break }
+                        }
+                        attempts += 1u64
+                        report = run_report_with_limits_effectful(shard, token, seconds, gate, control)
+                        if report.ok { done = true }
+                    }
+                    if (report.fatal || report.invalid) && config.stop_on_fatal { let _ = control.stop() }
+                    let local = collected.share()
+                    std.sync.Shared.with_mutex<Vec<ShardReport>, ()>(local, |mut v: Vec<ShardReport>| {
+                        v.push(ShardReport { shard_id: i, attempts: attempts, report: report })
+                    })
+                    std.sync.Shared.release_mutex<Vec<ShardReport>>(move local)
+                }
+            }
+            tasks.push_linear(move task)
+        }
+        Vec.drain_with<std.tasks.Task<(),std.tasks.NoError>>(move tasks, |move task: std.tasks.Task<(),std.tasks.NoError>| {
+            let _ = std.tasks.Task.join<(),std.tasks.NoError>(move task)
+        })
+    }
+    let shards: Vec<ShardReport> = std.sync.Shared.with_mutex<Vec<ShardReport>, Vec<ShardReport>>(collected, |mut v: Vec<ShardReport>| -> Vec<ShardReport> { v.clone() })
+    std.sync.Shared.release_mutex<Vec<ShardReport>>(move collected)
+    let _ = std.sync.Channel.into_vec(move gate)
+    aggregate_shard_reports(mut shards)
+}
+
+/// Effectful single-process shard supervisor with caller-provided [[RateLimits]],
+/// [[GatewayTransport]] and [[AppHandlers]]. Background jobs are disabled.
+pub fn Client.run_shards_controlled_effectful_with_transport(bot: Client, token: str, seconds: u64, config: ShardSupervisorConfig, control: RunControl) -> ShardSupervisorReport needs {
+    std.sys.Clock, std.sys.Env, std.sys.Stdio, http.Client, std.tasks.Tasks, RateLimits, AppHandlers, HandlerRuntime, GatewayTransport, std.Log
+} {
+    provide { ShardClientFactory.Config(bot.to_config()), BackgroundScheduler.Noop, HttpPoolMetrics.Noop } {
+        run_shards_controlled_effectful_with_transport_core(bot, token, seconds, config, control)
+    }
+}
+
+/// Effectful single-process shard supervisor with caller-provided [[BackgroundScheduler]]. Only
+/// shard zero ticks the scheduler, preventing duplicated scheduled jobs across shards.
+pub fn Client.run_shards_controlled_effectful_jobs_with_transport(bot: Client, token: str, seconds: u64, config: ShardSupervisorConfig, control: RunControl) -> ShardSupervisorReport needs {
+    std.sys.Clock, std.sys.Env, std.sys.Stdio, http.Client, std.tasks.Tasks, RateLimits, AppHandlers, HandlerRuntime, GatewayTransport, BackgroundScheduler, std.Log
+} {
+    provide { ShardClientFactory.Config(bot.to_config()), HttpPoolMetrics.Noop } {
+        run_shards_controlled_effectful_with_transport_core(bot, token, seconds, config, control)
+    }
+}
+
+/// Effectful single-process shard supervisor using a caller-provided [[ShardClientFactory]].
+pub fn Client.run_shards_controlled_effectful_with_transport_factory(bot: Client, token: str, seconds: u64, config: ShardSupervisorConfig, control: RunControl) -> ShardSupervisorReport needs {
+    std.sys.Clock, std.sys.Env, std.sys.Stdio, http.Client, std.tasks.Tasks, RateLimits, AppHandlers, HandlerRuntime, GatewayTransport, std.Log, ShardClientFactory
+} {
+    provide { BackgroundScheduler.Noop, HttpPoolMetrics.Noop } {
+        run_shards_controlled_effectful_with_transport_core(bot, token, seconds, config, control)
+    }
+}
+
+/// Effectful single-process shard supervisor with caller-provided [[BackgroundScheduler]] and
+/// [[ShardClientFactory]]. Only shard zero ticks the scheduler.
+pub fn Client.run_shards_controlled_effectful_jobs_with_transport_factory(bot: Client, token: str, seconds: u64, config: ShardSupervisorConfig, control: RunControl) -> ShardSupervisorReport needs {
+    std.sys.Clock, std.sys.Env, std.sys.Stdio, http.Client, std.tasks.Tasks, RateLimits, AppHandlers, HandlerRuntime, GatewayTransport, BackgroundScheduler, std.Log, ShardClientFactory
+} {
+    provide { HttpPoolMetrics.Noop } {
+        run_shards_controlled_effectful_with_transport_core(bot, token, seconds, config, control)
+    }
+}

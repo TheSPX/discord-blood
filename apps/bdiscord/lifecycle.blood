@@ -68,6 +68,11 @@ pub fn ClientConfig.check(c: ClientConfig) -> ConfigReport {
     if c.shutdown_grace_ms > 60_000u64 {
         config_issue(mut report, "shutdown_grace_ms", "grace_too_large", "shutdown grace must be at most 60000 ms")
     }
+    if c.presence is .Some(p) {
+        if presence_payload(p) is .Err(message) {
+            config_issue(mut report, "presence", "invalid_presence", message)
+        }
+    }
     report
 }
 
@@ -85,6 +90,7 @@ pub fn Client.check(bot: Client) -> ConfigReport {
         application_id_env: bot.application_id_env.clone(),
         guild_id_env: bot.guild_id_env.clone(),
         shutdown_grace_ms: bot.shutdown_grace_ms,
+        presence: .None,
     }
     let report = ClientConfig.check(config)
     if bot.commands() is .Err(reason) {
