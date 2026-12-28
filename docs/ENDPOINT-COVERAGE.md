@@ -16,12 +16,12 @@ M2 adds no command deployment APIs. The recorded M1 correction remains in force:
 | `GET /users/@me` | New (M2) | `Rest.current_user`; bot token. |
 | `GET /users/{user.id}` | New (M2) | `Rest.user`; bot token. |
 | `PATCH /users/@me` | New (M2) | `Rest.modify_current_user`; username 2–32 chars, no `@`, `#`, `:`, triple-backtick or `discord`; avatar/banner data URI or empty to clear. |
-| `GET /users/@me/guilds` | New (M2) | `Rest.current_user_guilds`; OAuth2 `guilds` scope for user tokens; limit 1–200, `before`/`after` mutually exclusive, optional `shard` 0–63 and `with_counts`. |
-| `GET /users/@me/guilds/{guild.id}/member` | New (M2) | `Rest.current_user_guild_member`; OAuth2 `guilds.members.read` scope for user tokens. |
+| `GET /users/@me/guilds` | New (M2) | `Rest.current_user_guilds`; bot token or OAuth2 user token (`guilds` scope for OAuth2); limit 1–200, `before`/`after` mutually exclusive, optional `shard` 0–63 and `with_counts`. |
+| `GET /users/@me/guilds/{guild.id}/member` | New (M2) | `Rest.current_user_guild_member`; **OAuth2-only (user token)** with `guilds.members.read` scope; bot tokens normally receive 401/403. |
 | `DELETE /users/@me/guilds/{guild.id}` | New (M2) | `Rest.leave_guild`; destructive, no transport/5xx retry. |
 | `POST /users/@me/channels` (Create DM) | New (M2) | `Rest.create_dm`; recipient id required. |
 | `POST /users/@me/channels` (Create Group DM) | New (M2) | `Rest.create_group_dm`; access tokens are credentials and never shown; Discord limits active group DMs to 10. |
-| `GET /users/@me/connections` | New (M2) | `Rest.current_user_connections`; requires OAuth2 `connections` scope; bot tokens normally receive an authorization error. |
+| `GET /users/@me/connections` | New (M2) | `Rest.current_user_connections`; **OAuth2-only (user token)** with `connections` scope; bot tokens normally receive 401/403. |
 | `GET/PUT/DELETE /users/@me/applications/{application.id}/role-connection` | Deferred | Requires OAuth2 user token with `role_connections.write`; not a bot-token workflow. |
 
 ## Guilds, members, roles and search

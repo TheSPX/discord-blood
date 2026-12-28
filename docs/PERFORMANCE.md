@@ -7,7 +7,8 @@ This document records reproducible native Blood measurements for the SDK hot pat
 Raw results: [`docs/performance-baseline-0.16.0-m2-candidate.json`](performance-baseline-0.16.0-m2-candidate.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler --samples 10 --min-ms 200 --json`.
 
 - All 51 M1 benchmarks are preserved; no benchmark was removed or renamed. M2 adds no new benchmark entries, so the suite remains 51.
-- M2 candidate medians versus the M1 candidate: median delta **+8.86%** (6 faster, 45 slower), with host variance visible. Versus the M6 candidate the median delta is **-2.62%** (31 faster, 20 slower). No performance improvement is claimed.
+- Initial M2 candidate medians versus the M1 candidate: median delta **+8.86%** (6 faster, 45 slower), with host variance visible. Versus the M6 candidate the median delta is **-2.62%** (31 faster, 20 slower). No performance improvement is claimed.
+- Alternating baseline/candidate investigation (6 pairs, alternating order) produced pair medians from **-0.80% to +10.06%**; the 6-run per-benchmark median was **+2.58%** (15 faster, 36 slower). Dispatch benchmarks were slower while cache/state benchmarks were mixed, consistent with host/code-layout variance rather than a targeted hot-path change. No optimization was attempted.
 - Allocations are unchanged on all 51 benchmarks.
 - M2 changes are on new REST endpoint helpers, typed models, validation and shared typed helpers; existing benchmark paths were not rewritten. No authenticated live verification was performed in M2.
 

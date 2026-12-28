@@ -16,7 +16,7 @@
 - **Shared rate limits and retry safety:** typed shared helpers are `Rest.checked_shared`, `checked_reason_shared`, `checked_multipart_shared`, `checked_multipart_reason_shared`, `checked_json_shared` and `checked_json_reason_shared`. The REST layer retries only confirmed 429 responses; transport/5xx failures are never retried automatically.
 - **Recorded correction:** future command deployment APIs must default to read-only planning; destructive pruning/replacement require explicit opt-in. `SyncMode` is unchanged and no command deployment API was added in M2.
 - **Not included:** OAuth2 role connections, guild widget PNG, outgoing webhook events, Create Channel Invite `target_users_file` multipart, full application-command CRUD, authenticated live operations, publication, billing changes, unrelated PR merges or upstream Blood changes.
-- **Tests/benchmarks:** all 664 M1 tests remain present; 13 M2 tests bring the suite to 677. The 51 benchmarks are preserved. The standalone bot preserves 71 tests against the candidate. The independent consumer passed 6/6 tests.
+- **Tests/benchmarks:** all 664 M1 tests remain present; 13 M2 tests and 4 M2 follow-up tests bring the suite to 681. The 51 benchmarks are preserved. The standalone bot preserves 71 tests against the candidate. The independent consumer passed 6/6 tests.
 
 ## Migrating to 0.16.0 M1 (development checkpoint)
 
