@@ -2,6 +2,16 @@
 
 This document records reproducible native Blood measurements for the SDK hot paths. It is a baseline, not a cross-machine comparison. Re-run on the same machine and compiler before comparing changes.
 
+## 0.16.0 M4-M5.1 checkpoint (55 benchmarks; 51 preserved + 4 new)
+
+Raw results: [`docs/performance-baseline-0.16.0-m4-m5-candidate.json`](performance-baseline-0.16.0-m4-m5-candidate.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler --samples 10 --min-ms 200 --json`.
+
+- All 51 M3.1 benchmarks are preserved; no benchmark was removed or renamed. M4-M5.1 adds four benchmarks in `bdiscord-bench`: `bench_gateway_ingest_message`, `bench_gateway_event_parse_chunk`, `bench_collector_filter` and `bench_simulator_slash` (55 total).
+- New benchmark medians: `bench_gateway_ingest_message` **2,024.59 ns/iter** (8 allocs/iter; 560 heap bytes), `bench_gateway_event_parse_chunk` **1,850.78 ns/iter** (25 allocs/iter; 6,208 heap bytes), `bench_collector_filter` **15.07 ns/iter** (0 allocs/iter), `bench_simulator_slash` **1,148.96 ns/iter** (6 allocs/iter; 904 heap bytes).
+- M4-M5.1 candidate medians versus the M3.1 candidate on the 51 common benchmarks: median delta **+3.33%** (20 faster, 31 slower), with host variance visible. No performance improvement is claimed.
+- Allocations are unchanged on all 51 common benchmarks. Dispatch/component allocations remain unchanged (for example `bench_dispatch_slash_1` 6 allocs/904 bytes).
+- M4-M5.1 changes are on Gateway event parsing/cache, collector filtering, developer metadata/help and the offline simulator; existing benchmark paths were not rewritten. No authenticated live verification was performed in M4-M5.1.
+
 ## 0.16.0 M3.1 checkpoint (51 benchmarks preserved)
 
 Raw results: [`docs/performance-baseline-0.16.0-m3.1-candidate.json`](performance-baseline-0.16.0-m3.1-candidate.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler --samples 10 --min-ms 200 --json`.

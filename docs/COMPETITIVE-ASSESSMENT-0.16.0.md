@@ -272,3 +272,11 @@ The M0-M3.1 work is complete as an unpublished offline checkpoint. The following
 3. **Voice/DAVE spike:** prove libdave FFI and fake voice-server tests on one platform before promising cross-platform voice.
 4. **MCP read-only prototype:** reuse typed models and `ApiError` redaction; enforce guild allowlists and read-only defaults from day one.
 5. **Documentation site:** publish versioned guides and generated API reference; make offline examples and `try` workflows first-class.
+
+## Reconciliation after M4-M5.1 (2026-12-29)
+
+The original v0.16.0 roadmap (M4 Gateway/event coverage, M5 collectors and developer APIs, M5.1 offline command simulator, then M6/release preparation) was preserved and completed through M5.1 as an unpublished offline checkpoint. The competitive assessment's broader v0.16.0 proposal was reconciled as follows:
+
+- **Delivered in M4-M5.1:** typed Gateway event coverage/intents/cache (M4), collector and developer APIs (M5), and the offline `try`/`inspect`/`doctor` workflow with scripted scenarios and `simulator_main(app)` for independently compiled consumers (M5.1).
+- **Deferred from the assessment's v0.16.0 proposal:** generated API reference and docs-site foundation, Linux CI/live verification plan, packaging/checksums, MCP read-only prototype and RPC feasibility spike. These were not part of the original M4-M5.1 scope; packaging/checksums belong to M6/release preparation, while MCP/RPC remain later optional packages (v0.17-v0.18).
+- **Not added in this milestone:** voice/DAVE, RPC, MCP, brokers, cross-process coordination, authenticated Discord operations, publication, pushes, release tags, billing/security changes and upstream compiler changes.

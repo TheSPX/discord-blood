@@ -1,5 +1,32 @@
 # Testing
 
+## 0.16.0 M4-M5.1 offline checkpoint (Windows x86-64, Blood 0.0.25)
+
+Branch `develop/0.16.0` from M3.1 commit `d0cd738`. M4 adds Gateway event coverage/intents/cache, M5 improves collectors and developer APIs, and M5.1 adds the offline `try`/`inspect`/`doctor` simulator. No M6/release preparation, authenticated Discord operations, publication, push, release tags, billing/security changes or upstream Blood changes were performed. Gateway coverage is recorded in [GATEWAY-EVENT-COVERAGE.md](GATEWAY-EVENT-COVERAGE.md); the derive experiment is recorded in [DERIVE-COMMAND-EXPERIMENT.md](DERIVE-COMMAND-EXPERIMENT.md).
+
+| Check | Result |
+| --- | --- |
+| `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler` | `ok: check` |
+| `blood lint ...` (same packages) | `ok: 0 lint findings` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=707 executed=707 passed=707 failed=0 skipped=0 refused=0` (696 M3.1 baseline preserved + 4 M4 + 4 M5 + 3 M5.1) |
+| Benchmarks | 51 preserved + 4 new = **55**; raw candidate JSON in `docs/performance-baseline-0.16.0-m4-m5-candidate.json`; median delta **+3.33%** vs M3.1 candidate on the 51 common benchmarks (20 faster, 31 slower); allocations unchanged on all 51 common benchmarks |
+| CLI and showcase builds | `bdiscord 0.15.0`; `showcase --demo` exit 0 |
+| Offline simulator CLI | `bdiscord try ping --json`, `try echo --option text=hi --json`, `try confirm:1 --button --json`, `try --script-file ... --json`, `inspect --json`, `doctor --json` verified; no credential values printed |
+| Offline example | `examples/commands-tour` check/run exit 0 offline |
+| Independent consumer | Local candidate tag `v0.16.0-m5.1-candidate`: `blood check` ok; `blood lint` 0 findings; **8/8** native tests (4 dependency + 4 consumer); build ok; run exit 0; consumer `try ping --json` returned `consumer pong` through `simulator_main(consumer_app)` without dynamic route loading |
+| Standalone `blood-guild-bot` | Copy against candidate tag: `blood check` ok; `blood lint` 0 findings; **71/71** native tests; build ok (separate private repository, not modified) |
+| Derive experiment | Isolated temp package: custom struct and function `@deriver` emitted metadata functions; `1/1` test passed; conclusion documented in `docs/DERIVE-COMMAND-EXPERIMENT.md` |
+| Live verification | Not performed for M4-M5.1; no authenticated Discord operations |
+| Linux offline verification | Not possible in this environment; live Linux networking remains unverified |
+
+**M4 scope delivered:** typed Gateway event models/accessors for previously missing events, unknown-event capture, intent metadata/filtering, opcode 8 `GuildMembersRequest` payloads, bounded `GatewayCache` with `StreamState.cached_*` accessors and consistent invalidation, and `docs/GATEWAY-EVENT-COVERAGE.md`. Compression was investigated separately: `http.WsConn` has no documented zlib/zstd WebSocket compression support, so compression remains unsupported and is not advertised. Gateway reliability, heartbeat priority, RESUME, session budgets and rate limiting are unchanged.
+
+**M5 scope delivered:** collector guild/message filters, idle expiry, bounded reaction keys, cancellation helpers and multi-collector matching; `Confirmation` and `InteractionSession`; `Client.command_metadata_json`/`help_text`/`component_metadata_json`; `Client.command_spec_typed`/`CommandModule.command_spec_typed` with `CommandPolicy`. Collectors remain event-driven and do not block the Gateway or occupy handler workers.
+
+**M5.1 scope delivered:** `bdiscord try`/`inspect`/`doctor`, typed slash/button/select/modal simulation, permission/cooldown/script/REST outcome diagnostics, schema/plan inspection, credential-safe doctor output, and `simulator_main(app)` for independently compiled consumers. The CLI uses `simulator_demo_client` because dynamic route loading is unavailable; consumer apps pass their own route factory.
+
+**M4-M5.1 limitations:** no authenticated live verification; no Linux verification; no Gateway compression; no derive-based command declaration committed (feasible experiment only); no M6/release preparation, publication, push or release tags. The simulator is offline only and does not execute real REST requests; `--rest-status` classifies planned actions rather than performing them.
+
 ## 0.16.0 M3.1 correctness/reliability checkpoint (Windows x86-64, Blood 0.0.25)
 
 Branch `develop/0.16.0` from M3 commit `9db6b97`. M3.1 addresses the eight high-priority and four medium-priority assessment findings before M4. No M4 work, authenticated Discord operations, publication, push or upstream Blood changes were performed. Official command limits and component rules were rechecked against Discord documentation on 2026-12-28.
