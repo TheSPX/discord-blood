@@ -1,11 +1,17 @@
 namespace bdiscord;
 
-/// No response body or request token is stored on the error.
+/// No response body or request token is stored on the error. `message` is a bounded, sanitized
+/// top-level Discord message; `errors` holds flattened validation field errors; `truncated`
+/// records that a size, depth, field-count or text limit was applied.
+@derive(std.Eq)
 pub struct ApiError {
     pub kind: str,
     pub status: u16 = 0,
     pub code: u64 = 0,
     pub retry_ms: u64 = 0,
+    pub message: str = "",
+    pub errors: Vec<FieldError> = [],
+    pub truncated: bool = false,
 }
 
 pub fn ApiError.is_rate_limit(e: ApiError) -> bool { e.kind == "rate_limit" || e.status == 429u16 }
@@ -15,15 +21,253 @@ pub fn ApiError.is_server_error(e: ApiError) -> bool { e.status >= 500u16 && e.s
 pub fn ApiError.is_transport(e: ApiError) -> bool { e.status == 0u16 }
 pub fn ApiError.retry_after_ms(e: ApiError) -> u64 { e.retry_ms }
 
+/// A Discord user object. Only fields present in the payload are populated; absent fields keep
+/// their defaults.
+@derive(std.Eq)
+pub struct User {
+    pub id: str,
+    pub username: str = "",
+    pub discriminator: str = "",
+    pub global_name: str = "",
+    pub avatar: str = "",
+    pub bot: bool = false,
+    pub system: bool = false,
+    pub mfa_enabled: bool = false,
+    pub banner: str = "",
+    pub accent_color: u64 = 0u64,
+    pub locale: str = "",
+    pub verified: bool = false,
+    pub email: str = "",
+    pub flags: u64 = 0u64,
+    pub premium_type: u64 = 0u64,
+    pub public_flags: u64 = 0u64,
+    pub avatar_decoration_data: str = "",
+}
+
+pub fn User.parse(d: std.json.Value) -> Option<User> {
+    let id = json_str(d, "id")
+    if !valid_id(id) { return .None }
+    let decoration = if json_field(d, "avatar_decoration_data") is .Some(v) { v.encode() } else { "" }
+    .Some(User {
+        id: id,
+        username: json_str(d, "username"),
+        discriminator: json_str(d, "discriminator"),
+        global_name: json_str(d, "global_name"),
+        avatar: json_str(d, "avatar"),
+        bot: json_bool(d, "bot"),
+        system: json_bool(d, "system"),
+        mfa_enabled: json_bool(d, "mfa_enabled"),
+        banner: json_str(d, "banner"),
+        accent_color: strict_decimal(json_number(d, "accent_color")),
+        locale: json_str(d, "locale"),
+        verified: json_bool(d, "verified"),
+        email: json_str(d, "email"),
+        flags: strict_decimal(json_number(d, "flags")),
+        premium_type: strict_decimal(json_number(d, "premium_type")),
+        public_flags: strict_decimal(json_number(d, "public_flags")),
+        avatar_decoration_data: decoration,
+    })
+}
+
+impl std.Show for User {
+    fn show(x: User, mut s: str) {
+        s.push("User { id: ")
+        s.push(sanitize_terminal(x.id))
+        s.push(", username: ")
+        s.push(sanitize_terminal(x.username))
+        s.push(", global_name: ")
+        s.push(sanitize_terminal(x.global_name))
+        s.push(", bot: ${if x.bot { "true" } else { "false" }}, email: ")
+        if x.email.len() > 0u64 { s.push("<redacted>") }
+        s.push(" }")
+    }
+}
+
+/// A Discord application object. `verify_key` is the public interaction verification key, not a
+/// bot token.
+@derive(std.Eq, std.Show)
+pub struct Application {
+    pub id: str,
+    pub name: str = "",
+    pub description: str = "",
+    pub icon: str = "",
+    pub cover_image: str = "",
+    pub bot_public: bool = false,
+    pub bot_require_code_grant: bool = false,
+    pub owner_id: str = "",
+    pub owner: Option<User> = .None,
+    pub verify_key: str = "",
+    pub flags: u64 = 0u64,
+    pub approximate_guild_count: u64 = 0u64,
+    pub guild_id: str = "",
+    pub primary_skip_entrypoint: bool = false,
+}
+
+pub fn Application.parse(d: std.json.Value) -> Option<Application> {
+    let id = json_str(d, "id")
+    if !valid_id(id) { return .None }
+    let owner: Option<User> = if json_field(d, "owner") is .Some(o) { User.parse(o) } else { Option.None }
+    let owner_id = if json_str(d, "owner_id").len() > 0u64 {
+        json_str(d, "owner_id")
+    } else if owner is .Some(u) {
+        u.id.clone()
+    } else {
+        ""
+    }
+    .Some(Application {
+        id: id,
+        name: json_str(d, "name"),
+        description: json_str(d, "description"),
+        icon: json_str(d, "icon"),
+        cover_image: json_str(d, "cover_image"),
+        bot_public: json_bool(d, "bot_public"),
+        bot_require_code_grant: json_bool(d, "bot_require_code_grant"),
+        owner_id: owner_id,
+        owner: owner,
+        verify_key: json_str(d, "verify_key"),
+        flags: strict_decimal(json_number(d, "flags")),
+        approximate_guild_count: strict_decimal(json_number(d, "approximate_guild_count")),
+        guild_id: json_str(d, "guild_id"),
+        primary_skip_entrypoint: json_bool(d, "primary_skip_entrypoint"),
+    })
+}
+
+/// The three-color role gradient object introduced by Discord's role colors update.
+@derive(Copy, std.Eq, std.Show)
+pub struct RoleColors {
+    pub primary_color: u64 = 0u64,
+    pub secondary_color: u64 = 0u64,
+    pub tertiary_color: u64 = 0u64,
+}
+
+pub fn RoleColors.parse(d: std.json.Value) -> RoleColors {
+    RoleColors {
+        primary_color: strict_decimal(json_number(d, "primary_color")),
+        secondary_color: strict_decimal(json_number(d, "secondary_color")),
+        tertiary_color: strict_decimal(json_number(d, "tertiary_color")),
+    }
+}
+
+/// Resolved interaction data maps. `guild` supplies the guild context for member parsing.
+pub struct ResolvedData {
+    pub users: Vec<User> = [],
+    pub members: Vec<Member> = [],
+    pub channels: Vec<Channel> = [],
+    pub roles: Vec<Role> = [],
+    pub messages: Vec<Message> = [],
+    pub attachments: Vec<Attachment> = [],
+}
+
+impl std.Show for ResolvedData {
+    fn show(x: ResolvedData, mut s: str) {
+        s.push("ResolvedData { users: ${x.users.len()}, members: ${x.members.len()}, channels: ${x.channels.len()}, roles: ${x.roles.len()}, messages: ${x.messages.len()}, attachments: ${x.attachments.len()} }")
+    }
+}
+
+pub fn ResolvedData.parse(d: std.json.Value, guild: str) -> ResolvedData {
+    let out = ResolvedData {}
+    if json_field(d, "users") is .Some(obj) {
+        if obj is .Object { keys, values } {
+            for i in 0..keys.len() {
+                if User.parse(values.get(i).clone()) is .Some(u) { out.users.push(u) }
+            }
+        }
+    }
+    if json_field(d, "members") is .Some(obj) {
+        if obj is .Object { keys, values } {
+            for i in 0..keys.len() {
+                let key = keys.get(i).clone()
+                let value = values.get(i).clone()
+                if Member.parse(guild, value) is .Some(m) {
+                    out.members.push(m)
+                } else if valid_id(key) {
+                    out.members.push(Member {
+                        id: key,
+                        guild: guild.clone(),
+                        username: "",
+                        nick: json_str(value, "nick"),
+                        roles: json_str_list(value, "roles"),
+                        joined_at: json_str(value, "joined_at"),
+                        premium_since: json_str(value, "premium_since"),
+                        deaf: json_bool(value, "deaf"),
+                        mute: json_bool(value, "mute"),
+                        pending: json_bool(value, "pending"),
+                        communication_disabled_until: json_str(value, "communication_disabled_until"),
+                        avatar: json_str(value, "avatar"),
+                        flags: strict_decimal(json_number(value, "flags")),
+                        banner: json_str(value, "banner"),
+                        accent_color: strict_decimal(json_number(value, "accent_color")),
+                        avatar_decoration_data: if json_field(value, "avatar_decoration_data") is .Some(v) { v.encode() } else { "" },
+                    })
+                }
+            }
+        }
+    }
+    if json_field(d, "channels") is .Some(obj) {
+        if obj is .Object { keys, values } {
+            for i in 0..keys.len() {
+                if Channel.parse(values.get(i).clone()) is .Some(c) { out.channels.push(c) }
+            }
+        }
+    }
+    if json_field(d, "roles") is .Some(obj) {
+        if obj is .Object { keys, values } {
+            for i in 0..keys.len() {
+                if Role.parse(values.get(i).clone()) is .Some(role) {
+                    role.guild = guild.clone()
+                    out.roles.push(role)
+                }
+            }
+        }
+    }
+    if json_field(d, "messages") is .Some(obj) {
+        if obj is .Object { keys, values } {
+            for i in 0..keys.len() {
+                if Message.parse(values.get(i).clone()) is .Some(m) { out.messages.push(m) }
+            }
+        }
+    }
+    if json_field(d, "attachments") is .Some(obj) {
+        if obj is .Object { keys, values } {
+            for i in 0..keys.len() {
+                if Attachment.parse(values.get(i).clone()) is .Some(a) { out.attachments.push(a) }
+            }
+        }
+    }
+    out
+}
+
+/// One entry of Discord's paginated channel pins response: the pin timestamp and message.
+pub struct MessagePin {
+    pub pinned_at: str = "",
+    pub message: Option<Message> = .None,
+}
+
+impl std.Show for MessagePin {
+    fn show(x: MessagePin, mut s: str) {
+        s.push("MessagePin { pinned_at: ")
+        s.push(sanitize_terminal(x.pinned_at))
+        s.push(", message: ")
+        if x.message is .Some(m) { s.push(m.id) } else { s.push("<none>") }
+        s.push(" }")
+    }
+}
+
+pub fn MessagePin.parse(d: std.json.Value) -> Option<MessagePin> {
+    let pinned_at = json_str(d, "pinned_at")
+    if pinned_at.len() == 0u64 { return .None }
+    let .Some(raw_message) = json_field(d, "message") else { return .None }
+    let .Some(message) = Message.parse(raw_message) else { return .None }
+    .Some(MessagePin { pinned_at: pinned_at, message: .Some(message) })
+}
+
 pub fn Rest.checked(mut api: Rest, method: str, path: str, body: str) -> Result<RestReply,ApiError> needs { http.Client,std.sys.Clock } {
     let r = match api.request(method,path,body) {
         .Ok(r) => r,
         .Err(stage) => return .Err(ApiError {kind:stage}),
     }
     if r.status >= 200 && r.status < 300 { return .Ok(r) }
-    let code = if decode_json(r.body) is .Ok(d) { strict_decimal(json_number(d,"code")) } else { 0u64 }
-    let retry_ms = if r.status == 429u16 { rate_limit_wait_ms(r) } else { r.retry_after_ms }
-    .Err(ApiError {kind:if r.status == 429 { "rate_limit" } else { "http" },status:r.status,code:code,retry_ms:retry_ms})
+    .Err(api_error_from_reply(r))
 }
 
 /// Like [[Rest.checked]], with an optional audit-log reason sent as X-Audit-Log-Reason.
@@ -33,9 +277,7 @@ pub fn Rest.checked_reason(mut api: Rest, method: str, path: str, body: str, rea
         .Err(stage) => return .Err(ApiError {kind:stage}),
     }
     if r.status >= 200 && r.status < 300 { return .Ok(r) }
-    let code = if decode_json(r.body) is .Ok(d) { strict_decimal(json_number(d,"code")) } else { 0u64 }
-    let retry_ms = if r.status == 429u16 { rate_limit_wait_ms(r) } else { r.retry_after_ms }
-    .Err(ApiError {kind:if r.status == 429 { "rate_limit" } else { "http" },status:r.status,code:code,retry_ms:retry_ms})
+    .Err(api_error_from_reply(r))
 }
 
 pub struct Guild {
@@ -63,6 +305,18 @@ pub struct Guild {
     pub widget_enabled: bool = false,
     pub approximate_member_count: u64 = 0u64,
     pub approximate_presence_count: u64 = 0u64,
+    pub afk_channel: str = "",
+    pub afk_timeout: u64 = 0u64,
+    pub widget_channel: str = "",
+    pub premium_progress_bar_enabled: bool = false,
+    pub premium_subscription_count: u64 = 0u64,
+    pub max_video_channel_users: u64 = 0u64,
+    pub max_stage_video_channel_users: u64 = 0u64,
+    pub nsfw_level: u64 = 0u64,
+    pub safety_alerts_channel: str = "",
+    pub home_header: str = "",
+    pub application_id: str = "",
+    pub icon_hash: str = "",
 }
 /// One channel permission overwrite: `kind` is "0" for a role, "1" for a member.
 pub struct Overwrite { pub target: str, pub kind: str, pub allow: u64, pub deny: u64 }
@@ -92,6 +346,20 @@ pub struct Channel {
     pub last_message_id: str = "",
     pub default_forum_layout: u64 = 0u64,
     pub default_sort_order: u64 = 0u64,
+    pub default_reaction_emoji: str = "",
+    pub applied_tags: Vec<str> = [],
+    pub thread_metadata: Option<ThreadMetadata> = .None,
+    pub owner_id: str = "",
+    pub message_count: u64 = 0u64,
+    pub member_count: u64 = 0u64,
+    pub total_message_sent: u64 = 0u64,
+    pub last_pin_timestamp: str = "",
+    pub video_quality_mode: u64 = 0u64,
+    pub rtc_region: str = "",
+    pub permissions: str = "",
+    pub recipients: Vec<User> = [],
+    pub icon: str = "",
+    pub managed: bool = false,
 }
 @derive(std.Eq, std.Show)
 pub struct Member {
@@ -108,6 +376,10 @@ pub struct Member {
     pub communication_disabled_until: str = "",
     pub avatar: str = "",
     pub flags: u64 = 0u64,
+    pub avatar_decoration_data: str = "",
+    pub banner: str = "",
+    pub accent_color: u64 = 0u64,
+    pub user: Option<User> = .None,
 }
 pub struct Role {
     pub id: str,
@@ -123,6 +395,8 @@ pub struct Role {
     pub flags: u64 = 0u64,
     pub tags: str = "",
     pub guild: str = "",
+    pub colors: Option<RoleColors> = .None,
+    pub description: str = "",
 }
 @derive(std.Eq, std.Show)
 pub struct MessageReference {
@@ -268,6 +542,19 @@ pub struct Message {
     pub edited_timestamp: str = "",
     pub pinned: bool = false,
     pub referenced_message: str = "",
+    pub application_id: str = "",
+    pub interaction: str = "",
+    pub thread: Option<Channel> = .None,
+    pub components: str = "",
+    pub embeds: str = "",
+    pub mentions: Vec<User> = [],
+    pub mention_roles: Vec<str> = [],
+    pub mention_everyone: bool = false,
+    pub tts: bool = false,
+    pub nonce: str = "",
+    pub pinned_at: str = "",
+    pub call: str = "",
+    pub position: u64 = 0u64,
 }
 
 priv fn json_str_list(v: std.json.Value, key: str) -> Vec<str> {
@@ -276,6 +563,21 @@ priv fn json_str_list(v: std.json.Value, key: str) -> Vec<str> {
         if list is .List {items} {
             for i in 0..items.len() {
                 if items.get(i).clone() is .Str { value } { out.push(value.clone()) }
+            }
+        }
+    }
+    out
+}
+
+priv fn json_u64_list(v: std.json.Value, key: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if json_field(v,key) is .Some(list) {
+        if list is .List {items} {
+            for i in 0..items.len() {
+                let item = items.get(i).clone()
+                if item is .Number { value } {
+                    out.push(strict_decimal(value.text))
+                }
             }
         }
     }
@@ -309,6 +611,18 @@ pub fn Guild.parse(d: std.json.Value) -> Option<Guild> {
         widget_enabled:json_bool(d,"widget_enabled"),
         approximate_member_count:strict_decimal(json_number(d,"approximate_member_count")),
         approximate_presence_count:strict_decimal(json_number(d,"approximate_presence_count")),
+        afk_channel:json_str(d,"afk_channel_id"),
+        afk_timeout:strict_decimal(json_number(d,"afk_timeout")),
+        widget_channel:json_str(d,"widget_channel_id"),
+        premium_progress_bar_enabled:json_bool(d,"premium_progress_bar_enabled"),
+        premium_subscription_count:strict_decimal(json_number(d,"premium_subscription_count")),
+        max_video_channel_users:strict_decimal(json_number(d,"max_video_channel_users")),
+        max_stage_video_channel_users:strict_decimal(json_number(d,"max_stage_video_channel_users")),
+        nsfw_level:strict_decimal(json_number(d,"nsfw_level")),
+        safety_alerts_channel:json_str(d,"safety_alerts_channel_id"),
+        home_header:json_str(d,"home_header"),
+        application_id:json_str(d,"application_id"),
+        icon_hash:json_str(d,"icon_hash"),
     }
     if json_field(d,"roles") is .Some(list) {
         if list is .List {items} {
@@ -333,8 +647,13 @@ pub fn Role.has(r: Role, bit: u64) -> bool { has_permission(r.bits,bit) }
 pub fn Role.parse(d: std.json.Value) -> Option<Role> {
     let id = json_str(d,"id")
     if !valid_id(id) { return .None }
-    let color = if json_field(d,"colors") is .Some(colors) {
-        strict_decimal(json_number(colors,"primary_color"))
+    let colors: Option<RoleColors> = if json_field(d,"colors") is .Some(colors) {
+        Option.Some(RoleColors.parse(colors))
+    } else {
+        Option.None
+    }
+    let color = if colors is .Some(c) {
+        c.primary_color
     } else {
         strict_decimal(json_number(d,"color"))
     }
@@ -352,6 +671,8 @@ pub fn Role.parse(d: std.json.Value) -> Option<Role> {
         mentionable:json_bool(d,"mentionable"),
         flags:strict_decimal(json_number(d,"flags")),
         tags:tags,
+        colors:colors,
+        description:json_str(d,"description"),
     })
 }
 
@@ -359,6 +680,8 @@ pub fn Member.parse(guild: str,d: std.json.Value) -> Option<Member> {
     let .Some(user) = json_field(d,"user") else { return .None }
     let id = json_str(user,"id")
     if !valid_id(id) || !valid_id(guild) { return .None }
+    let parsed_user: Option<User> = User.parse(user)
+    let decoration = if json_field(d,"avatar_decoration_data") is .Some(v) { v.encode() } else { "" }
     let m = Member {
         id:id,
         guild:guild.clone(),
@@ -372,6 +695,10 @@ pub fn Member.parse(guild: str,d: std.json.Value) -> Option<Member> {
         communication_disabled_until:json_str(d,"communication_disabled_until"),
         avatar:json_str(d,"avatar"),
         flags:strict_decimal(json_number(d,"flags")),
+        avatar_decoration_data:decoration,
+        banner:json_str(d,"banner"),
+        accent_color:strict_decimal(json_number(d,"accent_color")),
+        user:parsed_user,
     }
     if json_field(d,"roles") is .Some(list) {
         if list is .List {items} {
@@ -411,6 +738,26 @@ pub fn Channel.parse(d: std.json.Value) -> Option<Channel> {
         last_message_id:json_str(d,"last_message_id"),
         default_forum_layout:strict_decimal(json_number(d,"default_forum_layout")),
         default_sort_order:strict_decimal(json_number(d,"default_sort_order")),
+        default_reaction_emoji: if json_field(d,"default_reaction_emoji") is .Some(v) { v.encode() } else { "" },
+        applied_tags:json_str_list(d,"applied_tags"),
+        owner_id:json_str(d,"owner_id"),
+        message_count:strict_decimal(json_number(d,"message_count")),
+        member_count:strict_decimal(json_number(d,"member_count")),
+        total_message_sent:strict_decimal(json_number(d,"total_message_sent")),
+        last_pin_timestamp:json_str(d,"last_pin_timestamp"),
+        video_quality_mode:strict_decimal(json_number(d,"video_quality_mode")),
+        rtc_region:json_str(d,"rtc_region"),
+        permissions:json_str(d,"permissions"),
+        icon:json_str(d,"icon"),
+        managed:json_bool(d,"managed"),
+    }
+    if json_field(d,"thread_metadata") is .Some(meta) { c.thread_metadata = .Some(ThreadMetadata.parse(meta)) }
+    if json_field(d,"recipients") is .Some(list) {
+        if list is .List {items} {
+            for i in 0..items.len() {
+                if User.parse(items.get(i).clone()) is .Some(u) { c.recipients.push(u) }
+            }
+        }
     }
     if json_field(d,"permission_overwrites") is .Some(list) {
         if list is .List {items} {
@@ -530,18 +877,31 @@ pub fn Message.parse(d: std.json.Value) -> Option<Message> {
         webhook_id:json_str(d,"webhook_id"),
         edited_timestamp:json_str(d,"edited_timestamp"),
         pinned:json_bool(d,"pinned"),
+        application_id:json_str(d,"application_id"),
+        interaction: if json_field(d,"interaction") is .Some(v) { v.encode() } else { "" },
+        components: if json_field(d,"components") is .Some(v) { v.encode() } else { "" },
+        embeds: if json_field(d,"embeds") is .Some(v) { v.encode() } else { "" },
+        mention_roles:json_str_list(d,"mention_roles"),
+        mention_everyone:json_bool(d,"mention_everyone"),
+        tts:json_bool(d,"tts"),
+        nonce:json_str(d,"nonce"),
+        pinned_at:json_str(d,"pinned_at"),
+        call: if json_field(d,"call") is .Some(v) { v.encode() } else { "" },
+        position:strict_decimal(json_number(d,"position")),
     }
+    if json_field(d,"mentions") is .Some(list) {
+        if list is .List {items} {
+            for i in 0..items.len() {
+                if User.parse(items.get(i).clone()) is .Some(u) { m.mentions.push(u) }
+            }
+        }
+    }
+    if json_field(d,"thread") is .Some(t) { m.thread = Channel.parse(t) }
     if d.get_view("poll") is .Some(p) { m.poll = Poll.parse(p) }
     if d.get_view("reactions") is .Some(list) {
         if list is .List {items} {
             for i in 0..items.len() {
-                let r = items.get(i)
-                let emoji = if r.get_view("emoji") is .Some(e) {
-                    let name = json_str(e,"name")
-                    let eid = json_str(e,"id")
-                    if eid.len() > 0u64 { "${name}:${eid}" } else { name }
-                } else { "" }
-                m.reactions.push(Reaction { emoji:emoji, count:strict_decimal(json_number(r,"count")), me:json_bool(r,"me") })
+                if Reaction.parse(items.get(i).clone()) is .Some(r) { m.reactions.push(r) }
             }
         }
     }

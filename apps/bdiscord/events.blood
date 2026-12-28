@@ -41,12 +41,65 @@ pub fn VoiceState.parse(d: std.json.Value) -> Option<VoiceState> {
 }
 
 @derive(std.Eq, std.Show)
+pub struct Activity {
+    pub kind: u64 = 0u64,
+    pub name: str = "",
+    pub url: str = "",
+    pub created_at: u64 = 0u64,
+    pub application_id: str = "",
+    pub details: str = "",
+    pub state: str = "",
+    pub emoji: str = "",
+    pub flags: u64 = 0u64,
+    pub buttons: Vec<str> = [],
+}
+
+pub fn Activity.parse(d: std.json.Value) -> Option<Activity> {
+    let name = json_str(d,"name")
+    if name.len() == 0u64 { return .None }
+    let emoji = if json_field(d,"emoji") is .Some(e) {
+        let ename = json_str(e,"name")
+        let eid = json_str(e,"id")
+        if eid.len() > 0u64 { "${ename}:${eid}" } else { ename }
+    } else { "" }
+    .Some(Activity {
+        kind:strict_decimal(json_number(d,"type")),
+        name:name,
+        url:json_str(d,"url"),
+        created_at:strict_decimal(json_number(d,"created_at")),
+        application_id:json_str(d,"application_id"),
+        details:json_str(d,"details"),
+        state:json_str(d,"state"),
+        emoji:emoji,
+        flags:strict_decimal(json_number(d,"flags")),
+        buttons:json_str_list(d,"buttons"),
+    })
+}
+
+@derive(std.Eq, std.Show)
+pub struct ClientStatus {
+    pub desktop: str = "",
+    pub mobile: str = "",
+    pub web: str = "",
+}
+
+pub fn ClientStatus.parse(d: std.json.Value) -> ClientStatus {
+    ClientStatus {
+        desktop:json_str(d,"desktop"),
+        mobile:json_str(d,"mobile"),
+        web:json_str(d,"web"),
+    }
+}
+
+@derive(std.Eq, std.Show)
 pub struct Presence {
     pub guild: str = "",
     pub user_id: str = "",
     pub status: str = "",
     pub activities: str = "",
     pub client_status: str = "",
+    pub activity_list: Vec<Activity> = [],
+    pub client: Option<ClientStatus> = .None,
 }
 
 pub fn Presence.parse(d: std.json.Value) -> Option<Presence> {
@@ -55,11 +108,20 @@ pub fn Presence.parse(d: std.json.Value) -> Option<Presence> {
     if !valid_id(user_id) { return .None }
     let activities = if json_field(d,"activities") is .Some(v) { v.encode() } else { "[]" }
     let client_status = if json_field(d,"client_status") is .Some(v) { v.encode() } else { "{}" }
-    .Some(Presence {
+    let p = Presence {
         guild:json_str(d,"guild_id"),
         user_id:user_id,
         status:json_str(d,"status"),
         activities:activities,
         client_status:client_status,
-    })
+    }
+    if json_field(d,"activities") is .Some(list) {
+        if list is .List {items} {
+            for i in 0..items.len() {
+                if Activity.parse(items.get(i).clone()) is .Some(a) { p.activity_list.push(a) }
+            }
+        }
+    }
+    if json_field(d,"client_status") is .Some(cs) { p.client = .Some(ClientStatus.parse(cs)) }
+    .Some(p)
 }

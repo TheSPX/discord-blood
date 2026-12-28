@@ -15,14 +15,31 @@ pub struct Invite {
     pub expires_at: str = "",
     pub approximate_member_count: u64 = 0u64,
     pub approximate_presence_count: u64 = 0u64,
+    pub kind: u64 = 0u64,
+    pub target_type: u64 = 0u64,
+    pub target_user: Option<User> = .None,
+    pub target_application: Option<Application> = .None,
+    pub guild_scheduled_event: Option<ScheduledEvent> = .None,
+    pub channel_name: str = "",
+    pub guild_name: str = "",
+    pub inviter: Option<User> = .None,
+    pub stage_instance: str = "",
+    pub flags: u64 = 0u64,
 }
 
 pub fn Invite.parse(d: std.json.Value) -> Option<Invite> {
     let code = json_str(d,"code")
     if code.len() == 0u64 { return .None }
     let guild = if json_field(d,"guild") is .Some(g) { json_str(g,"id") } else { "" }
+    let guild_name = if json_field(d,"guild") is .Some(g) { json_str(g,"name") } else { "" }
     let channel = if json_field(d,"channel") is .Some(c) { json_str(c,"id") } else { "" }
+    let channel_name = if json_field(d,"channel") is .Some(c) { json_str(c,"name") } else { "" }
     let inviter = if json_field(d,"inviter") is .Some(u) { json_str(u,"id") } else { "" }
+    let inviter_user: Option<User> = if json_field(d,"inviter") is .Some(u) { User.parse(u) } else { Option.None }
+    let target_user: Option<User> = if json_field(d,"target_user") is .Some(u) { User.parse(u) } else { Option.None }
+    let target_application: Option<Application> = if json_field(d,"target_application") is .Some(a) { Application.parse(a) } else { Option.None }
+    let event: Option<ScheduledEvent> = if json_field(d,"guild_scheduled_event") is .Some(e) { ScheduledEvent.parse(e) } else { Option.None }
+    let stage_instance = if json_field(d,"stage_instance") is .Some(v) { v.encode() } else { "" }
     .Some(Invite {
         code:code,
         guild:guild,
@@ -36,6 +53,16 @@ pub fn Invite.parse(d: std.json.Value) -> Option<Invite> {
         expires_at:json_str(d,"expires_at"),
         approximate_member_count:strict_decimal(json_number(d,"approximate_member_count")),
         approximate_presence_count:strict_decimal(json_number(d,"approximate_presence_count")),
+        kind:strict_decimal(json_number(d,"type")),
+        target_type:strict_decimal(json_number(d,"target_type")),
+        target_user:target_user,
+        target_application:target_application,
+        guild_scheduled_event:event,
+        channel_name:channel_name,
+        guild_name:guild_name,
+        inviter:inviter_user,
+        stage_instance:stage_instance,
+        flags:strict_decimal(json_number(d,"flags")),
     })
 }
 

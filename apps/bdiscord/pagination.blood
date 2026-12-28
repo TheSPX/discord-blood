@@ -1,0 +1,683 @@
+/// Reusable bounded cursor pagination for existing Discord list endpoints.
+/// Every page helper validates its cursor, rejects malformed or duplicate items, and refuses a
+/// cursor that did not make progress so a caller's loop cannot spin forever.
+namespace bdiscord;
+
+/// A generic cursor page. `next_cursor` is empty when there is no next page or when the cursor
+/// did not advance; use [[CursorPage.next]] to obtain a safe next cursor.
+@derive(std.Eq, std.Show)
+pub struct CursorPage<T: Discard> {
+    pub items: Vec<T> = [],
+    pub next_cursor: str = "",
+    pub has_more: bool = false,
+}
+
+pub fn CursorPage.next<T>(p: CursorPage<T>, requested: str) -> str {
+    if !p.has_more || p.next_cursor.len() == 0u64 || p.next_cursor == requested { return "" }
+    p.next_cursor.clone()
+}
+
+pub fn CursorPage.is_empty<T>(p: CursorPage<T>) -> bool { p.items.len() == 0u64 }
+
+/// A page of channel messages. The cursor is a snowflake message id; use `before` for older
+/// pages and `after` for newer pages.
+pub struct MessagePage {
+    pub items: Vec<Message> = [],
+    pub next_cursor: str = "",
+    pub has_more: bool = false,
+}
+
+impl std.Show for MessagePage {
+    fn show(x: MessagePage, mut s: str) {
+        s.push("MessagePage { items: ${x.items.len()}, next_cursor: ")
+        s.push(sanitize_terminal(x.next_cursor))
+        s.push(", has_more: ${if x.has_more { "true" } else { "false" }} }")
+    }
+}
+
+pub fn MessagePage.next(p: MessagePage, requested: str) -> str {
+    if !p.has_more || p.next_cursor.len() == 0u64 || p.next_cursor == requested { return "" }
+    p.next_cursor.clone()
+}
+
+pub fn MessagePage.is_empty(p: MessagePage) -> bool { p.items.len() == 0u64 }
+
+/// A page of archived public or private threads. The cursor is an ISO8601 archive timestamp.
+@derive(std.Eq, std.Show)
+pub struct ArchivedThreadsPage {
+    pub items: Vec<Thread> = [],
+    pub members: Vec<ThreadMember> = [],
+    pub next_cursor: str = "",
+    pub has_more: bool = false,
+}
+
+pub fn ArchivedThreadsPage.next(p: ArchivedThreadsPage, requested: str) -> str {
+    if !p.has_more || p.next_cursor.len() == 0u64 || p.next_cursor == requested { return "" }
+    p.next_cursor.clone()
+}
+
+/// A page of the current user's joined private archived threads. The cursor is a snowflake
+/// thread id, which is intentionally separate from the timestamp cursor used by
+/// [[ArchivedThreadsPage]].
+@derive(std.Eq, std.Show)
+pub struct JoinedPrivateArchivedThreadsPage {
+    pub items: Vec<Thread> = [],
+    pub members: Vec<ThreadMember> = [],
+    pub next_cursor: str = "",
+    pub has_more: bool = false,
+}
+
+pub fn JoinedPrivateArchivedThreadsPage.next(p: JoinedPrivateArchivedThreadsPage, requested: str) -> str {
+    if !p.has_more || p.next_cursor.len() == 0u64 || p.next_cursor == requested { return "" }
+    p.next_cursor.clone()
+}
+
+/// A page of Discord's paginated channel pins response. The cursor is an ISO8601 pin timestamp.
+pub struct PinPage {
+    pub items: Vec<MessagePin> = [],
+    pub next_cursor: str = "",
+    pub has_more: bool = false,
+}
+
+impl std.Show for PinPage {
+    fn show(x: PinPage, mut s: str) {
+        s.push("PinPage { items: ${x.items.len()}, next_cursor: ")
+        s.push(sanitize_terminal(x.next_cursor))
+        s.push(", has_more: ${if x.has_more { "true" } else { "false" }} }")
+    }
+}
+
+pub fn PinPage.next(p: PinPage, requested: str) -> str {
+    if !p.has_more || p.next_cursor.len() == 0u64 || p.next_cursor == requested { return "" }
+    p.next_cursor.clone()
+}
+
+/// A page of audit-log entries together with the related objects Discord returns for that page.
+@derive(std.Eq, std.Show)
+pub struct AuditLogPage {
+    pub entries: Vec<AuditEntry> = [],
+    pub users: Vec<str> = [],
+    pub webhooks: Vec<str> = [],
+    pub integrations: Vec<str> = [],
+    pub threads: Vec<str> = [],
+    pub scheduled_events: Vec<str> = [],
+    pub application_commands: Vec<str> = [],
+    pub auto_moderation_rules: Vec<str> = [],
+    pub guild_scheduled_events: Vec<str> = [],
+    pub next_cursor: str = "",
+    pub has_more: bool = false,
+}
+
+pub fn AuditLogPage.next(p: AuditLogPage, requested: str) -> str {
+    if !p.has_more || p.next_cursor.len() == 0u64 || p.next_cursor == requested { return "" }
+    p.next_cursor.clone()
+}
+
+pub fn AuditLogPage.is_empty(p: AuditLogPage) -> bool { p.entries.len() == 0u64 }
+
+priv fn page_parse_message(v: std.json.Value, ctx: str) -> Option<Message> { let _ = ctx; Message.parse(v) }
+priv fn page_message_id(m: Message) -> str { m.id.clone() }
+priv fn page_parse_member(v: std.json.Value, ctx: str) -> Option<Member> { Member.parse(ctx, v) }
+priv fn page_member_id(m: Member) -> str { m.id.clone() }
+priv fn page_parse_ban(v: std.json.Value, ctx: str) -> Option<Ban> { let _ = ctx; Ban.parse(v) }
+priv fn page_ban_id(b: Ban) -> str { b.user_id.clone() }
+priv fn page_parse_user(v: std.json.Value, ctx: str) -> Option<User> { let _ = ctx; User.parse(v) }
+priv fn page_user_id(u: User) -> str { u.id.clone() }
+priv fn page_parse_event_user(v: std.json.Value, ctx: str) -> Option<ScheduledEventUser> { ScheduledEventUser.parse(ctx, v) }
+priv fn page_event_user_id(u: ScheduledEventUser) -> str { u.user_id.clone() }
+priv fn page_parse_thread_member(v: std.json.Value, ctx: str) -> Option<ThreadMember> { let _ = ctx; ThreadMember.parse(v) }
+priv fn page_thread_member_id(m: ThreadMember) -> str { m.user_id.clone() }
+priv fn page_parse_entitlement(v: std.json.Value, ctx: str) -> Option<Entitlement> { let _ = ctx; Entitlement.parse(v) }
+priv fn page_entitlement_id(e: Entitlement) -> str { e.id.clone() }
+priv fn page_parse_subscription(v: std.json.Value, ctx: str) -> Option<Subscription> { let _ = ctx; Subscription.parse(v) }
+priv fn page_subscription_id(s: Subscription) -> str { s.id.clone() }
+
+priv fn json_bool_strict(v: std.json.Value, key: str) -> Option<bool> {
+    match v.get_view(key) {
+        Option.Some(x) => match x {
+            std.json.Value.Bool { value } => Option.Some(value),
+            _ => Option.None,
+        },
+        Option.None => Option.None,
+    }
+}
+
+priv fn parse_iso_timestamp(s: str) -> Option<std.time.Timestamp> {
+    let t: Option<std.time.Timestamp> = try {
+        .Some(std.time.parse_rfc3339(s)?)
+    } catch {
+        std.Malformed { .. } => .None
+    }
+    t
+}
+
+/// Parse a JSON array page, rejecting oversized pages, malformed items and duplicate ids.
+priv fn parse_cursor_page<T: std.Clone>(body: str, limit: u64, context: str, parse_item: fn(std.json.Value, str) -> Option<T>, id_of: fn(T) -> str) -> Result<CursorPage<T>, ApiError> {
+    if limit == 0u64 { return .Err(ApiError { kind: "validation" }) }
+    let .Ok(v) = decode_json(body) else { return .Err(ApiError { kind: "parse" }) }
+    let .List { items } = v else { return .Err(ApiError { kind: "parse" }) }
+    if items.len() > limit { return .Err(ApiError { kind: "parse" }) }
+    let out = CursorPage<T> {}
+    for i in 0..items.len() {
+        let .Some(item) = parse_item(items.get(i).clone(), context) else { return .Err(ApiError { kind: "parse" }) }
+        let id = id_of(item.clone())
+        if id.len() == 0u64 { return .Err(ApiError { kind: "parse" }) }
+        for j in 0..out.items.len() {
+            if id_of(out.items[j].clone()) == id { return .Err(ApiError { kind: "duplicate_item" }) }
+        }
+        out.items.push(item)
+    }
+    if out.items.len() > 0u64 {
+        let last = out.items[out.items.len() - 1u64].clone()
+        out.next_cursor = id_of(last)
+    }
+    out.has_more = out.items.len() == limit
+    .Ok(out)
+}
+
+/// Finish an `after` (ascending snowflake) page: every item must be newer than the requested
+/// cursor and the next cursor is the largest id in the page.
+priv fn finish_after_page<T: std.Clone>(page: CursorPage<T>, requested: str, id_of: fn(T) -> str) -> Result<CursorPage<T>, ApiError> {
+    if page.items.len() == 0u64 {
+        return .Ok(CursorPage<T> { items: page.items.clone(), next_cursor: "", has_more: false })
+    }
+    let max_id = id_of(page.items[0].clone())
+    if max_id.len() == 0u64 { return .Err(ApiError { kind: "parse" }) }
+    for i in 0..page.items.len() {
+        let id = id_of(page.items[i].clone())
+        if id.len() == 0u64 { return .Err(ApiError { kind: "parse" }) }
+        if requested.len() > 0u64 && strict_decimal(id) <= strict_decimal(requested) {
+            return .Err(ApiError { kind: "stalled_cursor" })
+        }
+        if strict_decimal(id) > strict_decimal(max_id) { max_id = id.clone() }
+    }
+    let next_cursor: str = if page.has_more { max_id.clone() } else { "" }
+    .Ok(CursorPage<T> { items: page.items.clone(), next_cursor: next_cursor, has_more: page.has_more })
+}
+
+/// Finish a `before` (descending snowflake) page: every item must be older than the requested
+/// cursor and the next cursor is the smallest id in the page.
+priv fn finish_before_page<T: std.Clone>(page: CursorPage<T>, requested: str, id_of: fn(T) -> str) -> Result<CursorPage<T>, ApiError> {
+    if page.items.len() == 0u64 {
+        return .Ok(CursorPage<T> { items: page.items.clone(), next_cursor: "", has_more: false })
+    }
+    let min_id = id_of(page.items[0].clone())
+    if min_id.len() == 0u64 { return .Err(ApiError { kind: "parse" }) }
+    for i in 0..page.items.len() {
+        let id = id_of(page.items[i].clone())
+        if id.len() == 0u64 { return .Err(ApiError { kind: "parse" }) }
+        if requested.len() > 0u64 && strict_decimal(id) >= strict_decimal(requested) {
+            return .Err(ApiError { kind: "stalled_cursor" })
+        }
+        if strict_decimal(id) < strict_decimal(min_id) { min_id = id.clone() }
+    }
+    let next_cursor: str = if page.has_more { min_id.clone() } else { "" }
+    .Ok(CursorPage<T> { items: page.items.clone(), next_cursor: next_cursor, has_more: page.has_more })
+}
+
+priv fn parse_thread_members_optional(v: std.json.Value) -> Result<Vec<ThreadMember>, ApiError> {
+    let members: Vec<ThreadMember> = []
+    match json_field(v, "members") {
+        Option.None => .Ok(members),
+        Option.Some(list) => {
+            let .List { items } = list else { return .Err(ApiError { kind: "parse" }) }
+            for i in 0..items.len() {
+                let .Some(m) = ThreadMember.parse(items.get(i).clone()) else { return .Err(ApiError { kind: "parse" }) }
+                members.push(m)
+            }
+            .Ok(members)
+        }
+    }
+}
+
+priv fn parse_archived_threads_response(body: str, limit: u64, before: str) -> Result<ArchivedThreadsPage, ApiError> {
+    let .Ok(v) = decode_json(body) else { return .Err(ApiError { kind: "parse" }) }
+    if !(v is .Object) { return .Err(ApiError { kind: "parse" }) }
+    let .Some(threads_v) = json_field(v, "threads") else { return .Err(ApiError { kind: "parse" }) }
+    let .List { items } = threads_v else { return .Err(ApiError { kind: "parse" }) }
+    if items.len() > limit { return .Err(ApiError { kind: "parse" }) }
+    let .Some(has_more) = json_bool_strict(v, "has_more") else { return .Err(ApiError { kind: "parse" }) }
+    let requested_ts: Option<std.time.Timestamp> = if before.len() > 0u64 { parse_iso_timestamp(before) } else { Option.None }
+    if before.len() > 0u64 && requested_ts is .None { return .Err(ApiError { kind: "validation" }) }
+    let threads: Vec<Thread> = []
+    let min_ts: Option<std.time.Timestamp> = .None
+    let min_ts_text: str = ""
+    for i in 0..items.len() {
+        let .Some(t) = Thread.parse(items.get(i).clone()) else { return .Err(ApiError { kind: "parse" }) }
+        for j in 0..threads.len() {
+            if threads[j].id == t.id { return .Err(ApiError { kind: "duplicate_item" }) }
+        }
+        let .Some(meta) = t.thread_metadata else { return .Err(ApiError { kind: "parse" }) }
+        let ts_text = meta.archive_timestamp.clone()
+        if ts_text.len() == 0u64 { return .Err(ApiError { kind: "parse" }) }
+        let .Some(ts) = parse_iso_timestamp(ts_text) else { return .Err(ApiError { kind: "parse" }) }
+        if requested_ts is .Some(req) {
+            if !(ts < req) { return .Err(ApiError { kind: "stalled_cursor" }) }
+        }
+        if min_ts is .None {
+            min_ts = .Some(ts)
+            min_ts_text = ts_text.clone()
+        } else if min_ts is .Some(current) {
+            if ts < current {
+                min_ts = .Some(ts)
+                min_ts_text = ts_text.clone()
+            }
+        }
+        threads.push(t)
+    }
+    let members = match parse_thread_members_optional(v) {
+        .Ok(m) => m,
+        .Err(e) => return .Err(e),
+    }
+    let next_cursor: str = if has_more {
+        if threads.len() == 0u64 || min_ts_text.len() == 0u64 { return .Err(ApiError { kind: "stalled_cursor" }) }
+        if before.len() > 0u64 && min_ts_text == before { return .Err(ApiError { kind: "stalled_cursor" }) }
+        min_ts_text
+    } else {
+        ""
+    }
+    .Ok(ArchivedThreadsPage { items: threads, members: members, next_cursor: next_cursor, has_more: has_more })
+}
+
+priv fn parse_joined_private_archived_threads_response(body: str, limit: u64, before: str) -> Result<JoinedPrivateArchivedThreadsPage, ApiError> {
+    let .Ok(v) = decode_json(body) else { return .Err(ApiError { kind: "parse" }) }
+    if !(v is .Object) { return .Err(ApiError { kind: "parse" }) }
+    let .Some(threads_v) = json_field(v, "threads") else { return .Err(ApiError { kind: "parse" }) }
+    let .List { items } = threads_v else { return .Err(ApiError { kind: "parse" }) }
+    if items.len() > limit { return .Err(ApiError { kind: "parse" }) }
+    let .Some(has_more) = json_bool_strict(v, "has_more") else { return .Err(ApiError { kind: "parse" }) }
+    let threads: Vec<Thread> = []
+    let min_id: str = ""
+    for i in 0..items.len() {
+        let .Some(t) = Thread.parse(items.get(i).clone()) else { return .Err(ApiError { kind: "parse" }) }
+        for j in 0..threads.len() {
+            if threads[j].id == t.id { return .Err(ApiError { kind: "duplicate_item" }) }
+        }
+        if before.len() > 0u64 && strict_decimal(t.id) >= strict_decimal(before) {
+            return .Err(ApiError { kind: "stalled_cursor" })
+        }
+        if min_id.len() == 0u64 || strict_decimal(t.id) < strict_decimal(min_id) { min_id = t.id.clone() }
+        threads.push(t)
+    }
+    let members = match parse_thread_members_optional(v) {
+        .Ok(m) => m,
+        .Err(e) => return .Err(e),
+    }
+    let next_cursor: str = if has_more {
+        if threads.len() == 0u64 || min_id.len() == 0u64 { return .Err(ApiError { kind: "stalled_cursor" }) }
+        if before.len() > 0u64 && min_id == before { return .Err(ApiError { kind: "stalled_cursor" }) }
+        min_id
+    } else {
+        ""
+    }
+    .Ok(JoinedPrivateArchivedThreadsPage { items: threads, members: members, next_cursor: next_cursor, has_more: has_more })
+}
+
+/// Parse Discord's paginated channel pins response without performing a request. The new pins
+/// endpoint remains a later-milestone endpoint; this parser keeps the response model ready.
+pub fn parse_pin_page(body: str, limit: u64, before: str) -> Result<PinPage, ApiError> {
+    if limit == 0u64 || limit > 50u64 { return .Err(ApiError { kind: "validation" }) }
+    let .Ok(v) = decode_json(body) else { return .Err(ApiError { kind: "parse" }) }
+    if !(v is .Object) { return .Err(ApiError { kind: "parse" }) }
+    let .Some(items_v) = json_field(v, "items") else { return .Err(ApiError { kind: "parse" }) }
+    let .List { items } = items_v else { return .Err(ApiError { kind: "parse" }) }
+    if items.len() > limit { return .Err(ApiError { kind: "parse" }) }
+    let .Some(has_more) = json_bool_strict(v, "has_more") else { return .Err(ApiError { kind: "parse" }) }
+    let requested_ts: Option<std.time.Timestamp> = if before.len() > 0u64 { parse_iso_timestamp(before) } else { Option.None }
+    if before.len() > 0u64 && requested_ts is .None { return .Err(ApiError { kind: "validation" }) }
+    let pins: Vec<MessagePin> = []
+    let min_ts: Option<std.time.Timestamp> = .None
+    let min_ts_text: str = ""
+    for i in 0..items.len() {
+        let .Some(pin) = MessagePin.parse(items.get(i).clone()) else { return .Err(ApiError { kind: "parse" }) }
+        let .Some(msg) = pin.message else { return .Err(ApiError { kind: "parse" }) }
+        for j in 0..pins.len() {
+            if pins[j].message is .Some(prev) {
+                if prev.id == msg.id { return .Err(ApiError { kind: "duplicate_item" }) }
+            }
+        }
+        let .Some(ts) = parse_iso_timestamp(pin.pinned_at) else { return .Err(ApiError { kind: "parse" }) }
+        if requested_ts is .Some(req) {
+            if !(ts < req) { return .Err(ApiError { kind: "stalled_cursor" }) }
+        }
+        if min_ts is .None {
+            min_ts = .Some(ts)
+            min_ts_text = pin.pinned_at.clone()
+        } else if min_ts is .Some(current) {
+            if ts < current {
+                min_ts = .Some(ts)
+                min_ts_text = pin.pinned_at.clone()
+            }
+        }
+        pins.push(pin)
+    }
+    let next_cursor: str = if has_more {
+        if pins.len() == 0u64 || min_ts_text.len() == 0u64 { return .Err(ApiError { kind: "stalled_cursor" }) }
+        if before.len() > 0u64 && min_ts_text == before { return .Err(ApiError { kind: "stalled_cursor" }) }
+        min_ts_text
+    } else {
+        ""
+    }
+    .Ok(PinPage { items: pins, next_cursor: next_cursor, has_more: has_more })
+}
+
+/// Fetch one page of channel messages. `before` and `after` are mutually exclusive snowflake
+/// cursors; with neither, the page is treated as the newest page and `next_cursor` is the
+/// oldest message id for the next `before` request.
+pub fn Rest.messages_page(mut api: Rest, channel: str, limit: u64, before: str, after: str) -> Result<MessagePage, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(channel) || limit == 0u64 || limit > 100u64 { return .Err(ApiError { kind: "validation" }) }
+    if before.len() > 0u64 && after.len() > 0u64 { return .Err(ApiError { kind: "validation" }) }
+    if before.len() > 0u64 && !valid_id(before) { return .Err(ApiError { kind: "validation" }) }
+    if after.len() > 0u64 && !valid_id(after) { return .Err(ApiError { kind: "validation" }) }
+    let path = std.text.with_capacity(160u64)
+    path.push("/channels/${channel}/messages?limit=${limit}")
+    if before.len() > 0u64 { path.push("&before=${before}") }
+    if after.len() > 0u64 { path.push("&after=${after}") }
+    let r = match api.checked("GET", path, "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let page = match parse_cursor_page<Message>(r.body, limit, "", page_parse_message, page_message_id) {
+        .Ok(p) => p,
+        .Err(e) => return .Err(e),
+    }
+    for i in 0..page.items.len() {
+        if page.items[i].channel != channel { return .Err(ApiError { kind: "parse" }) }
+    }
+    let finished = if after.len() > 0u64 {
+        finish_after_page<Message>(page, after, page_message_id)
+    } else {
+        finish_before_page<Message>(page, before, page_message_id)
+    }
+    let p = match finished {
+        .Ok(p) => p,
+        .Err(e) => return .Err(e),
+    }
+    .Ok(MessagePage { items: p.items, next_cursor: p.next_cursor, has_more: p.has_more })
+}
+
+/// Fetch one page of guild members using the `after` snowflake cursor.
+pub fn Guild.members_page(mut g: Guild, mut api: Rest, limit: u64, after: str) -> Result<CursorPage<Member>, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(g.id) || limit == 0u64 || limit > 1000u64 || (after.len() > 0u64 && !valid_id(after)) {
+        return .Err(ApiError { kind: "validation" })
+    }
+    let path = std.text.with_capacity(160u64)
+    path.push("/guilds/${g.id}/members?limit=${limit}")
+    if after.len() > 0u64 { path.push("&after=${after}") }
+    let r = match api.checked("GET", path, "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let page = match parse_cursor_page<Member>(r.body, limit, g.id, page_parse_member, page_member_id) {
+        .Ok(p) => p,
+        .Err(e) => return .Err(e),
+    }
+    finish_after_page<Member>(page, after, page_member_id)
+}
+
+/// Fetch one page of guild bans using the `before` snowflake cursor.
+pub fn Guild.bans_page(mut g: Guild, mut api: Rest, limit: u64, before: str) -> Result<CursorPage<Ban>, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(g.id) || limit == 0u64 || limit > 1000u64 || (before.len() > 0u64 && !valid_id(before)) {
+        return .Err(ApiError { kind: "validation" })
+    }
+    let path = std.text.with_capacity(160u64)
+    path.push("/guilds/${g.id}/bans?limit=${limit}")
+    if before.len() > 0u64 { path.push("&before=${before}") }
+    let r = match api.checked("GET", path, "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let page = match parse_cursor_page<Ban>(r.body, limit, "", page_parse_ban, page_ban_id) {
+        .Ok(p) => p,
+        .Err(e) => return .Err(e),
+    }
+    finish_before_page<Ban>(page, before, page_ban_id)
+}
+
+/// Fetch one page of users who reacted with `target.emoji`, using the `after` snowflake cursor.
+pub fn Rest.reaction_users_page(mut api: Rest, target: ReactionTarget, after: str, limit: u64) -> Result<CursorPage<User>, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(target.channel) || !valid_id(target.message) || target.emoji.len() == 0u64 || limit == 0u64 || limit > 100u64 || (after.len() > 0u64 && !valid_id(after)) {
+        return .Err(ApiError { kind: "validation" })
+    }
+    let path = std.text.with_capacity(220u64)
+    path.push("/channels/${target.channel}/messages/${target.message}/reactions/${percent_encode(target.emoji)}?limit=${limit}")
+    if after.len() > 0u64 { path.push("&after=${after}") }
+    let r = match api.checked("GET", path, "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let page = match parse_cursor_page<User>(r.body, limit, "", page_parse_user, page_user_id) {
+        .Ok(p) => p,
+        .Err(e) => return .Err(e),
+    }
+    finish_after_page<User>(page, after, page_user_id)
+}
+
+/// Fetch one page of poll voters for `answer_id`, using the `after` snowflake cursor.
+pub fn Rest.poll_voters_page(mut api: Rest, channel: str, message: str, answer_id: u64, after: str, limit: u64) -> Result<CursorPage<User>, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(channel) || !valid_id(message) || answer_id == 0u64 || limit == 0u64 || limit > 100u64 || (after.len() > 0u64 && !valid_id(after)) {
+        return .Err(ApiError { kind: "validation" })
+    }
+    let path = std.text.with_capacity(200u64)
+    path.push("/channels/${channel}/polls/${message}/answers/${answer_id}?limit=${limit}")
+    if after.len() > 0u64 { path.push("&after=${after}") }
+    let r = match api.checked("GET", path, "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let page = match parse_cursor_page<User>(r.body, limit, "", page_parse_user, page_user_id) {
+        .Ok(p) => p,
+        .Err(e) => return .Err(e),
+    }
+    finish_after_page<User>(page, after, page_user_id)
+}
+
+/// Fetch one page of users subscribed to a scheduled event. `before` and `after` are mutually
+/// exclusive snowflake cursors.
+pub fn ScheduledEvent.users_page(mut e: ScheduledEvent, mut api: Rest, limit: u64, with_member: bool, before: str, after: str) -> Result<CursorPage<ScheduledEventUser>, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(e.guild) || !valid_id(e.id) || limit == 0u64 || limit > 100u64 { return .Err(ApiError { kind: "validation" }) }
+    if before.len() > 0u64 && after.len() > 0u64 { return .Err(ApiError { kind: "validation" }) }
+    if before.len() > 0u64 && !valid_id(before) { return .Err(ApiError { kind: "validation" }) }
+    if after.len() > 0u64 && !valid_id(after) { return .Err(ApiError { kind: "validation" }) }
+    let path = std.text.with_capacity(220u64)
+    path.push("/guilds/${e.guild}/scheduled-events/${e.id}/users?limit=${limit}&with_member=${if with_member { "true" } else { "false" }}")
+    if before.len() > 0u64 { path.push("&before=${before}") }
+    if after.len() > 0u64 { path.push("&after=${after}") }
+    let r = match api.checked("GET", path, "") {
+        .Ok(r) => r,
+        .Err(err) => return .Err(err),
+    }
+    let page = match parse_cursor_page<ScheduledEventUser>(r.body, limit, e.guild, page_parse_event_user, page_event_user_id) {
+        .Ok(p) => p,
+        .Err(err) => return .Err(err),
+    }
+    if after.len() > 0u64 {
+        finish_after_page<ScheduledEventUser>(page, after, page_event_user_id)
+    } else {
+        finish_before_page<ScheduledEventUser>(page, before, page_event_user_id)
+    }
+}
+
+/// Fetch one page of thread members using the `after` snowflake cursor.
+pub fn Thread.members_page(mut t: Thread, mut api: Rest, limit: u64, after: str) -> Result<CursorPage<ThreadMember>, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(t.id) || limit == 0u64 || limit > 100u64 || (after.len() > 0u64 && !valid_id(after)) {
+        return .Err(ApiError { kind: "validation" })
+    }
+    let path = std.text.with_capacity(160u64)
+    path.push("/channels/${t.id}/thread-members?limit=${limit}")
+    if after.len() > 0u64 { path.push("&after=${after}") }
+    let r = match api.checked("GET", path, "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let page = match parse_cursor_page<ThreadMember>(r.body, limit, "", page_parse_thread_member, page_thread_member_id) {
+        .Ok(p) => p,
+        .Err(e) => return .Err(e),
+    }
+    finish_after_page<ThreadMember>(page, after, page_thread_member_id)
+}
+
+/// Fetch one page of application entitlements. `before` and `after` are mutually exclusive
+/// snowflake cursors.
+pub fn Rest.entitlements_page(mut api: Rest, app: str, options: EntitlementListOptions) -> Result<CursorPage<Entitlement>, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(app) || options.limit == 0u64 || options.limit > 100u64 { return .Err(ApiError { kind: "validation" }) }
+    if options.before.len() > 0u64 && options.after.len() > 0u64 { return .Err(ApiError { kind: "validation" }) }
+    if !mon_valid_optional_id(options.user_id) || !mon_valid_optional_id(options.before) || !mon_valid_optional_id(options.after) || !mon_valid_optional_id(options.guild_id) {
+        return .Err(ApiError { kind: "validation" })
+    }
+    if !mon_valid_id_list(options.sku_ids, 100u64) { return .Err(ApiError { kind: "validation" }) }
+    let path = std.text.with_capacity(192u64)
+    path.push("/applications/${app}/entitlements?limit=${options.limit}")
+    if options.user_id.len() > 0u64 { path.push("&user_id=${options.user_id}") }
+    if options.sku_ids.len() > 0u64 {
+        path.push("&sku_ids=")
+        for i in 0..options.sku_ids.len() {
+            if i > 0u64 { path.push(",") }
+            path.push(options.sku_ids[i])
+        }
+    }
+    if options.before.len() > 0u64 { path.push("&before=${options.before}") }
+    if options.after.len() > 0u64 { path.push("&after=${options.after}") }
+    if options.guild_id.len() > 0u64 { path.push("&guild_id=${options.guild_id}") }
+    if options.exclude_ended { path.push("&exclude_ended=true") }
+    if !options.exclude_deleted { path.push("&exclude_deleted=false") }
+    let r = match api.checked("GET", path, "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let page = match parse_cursor_page<Entitlement>(r.body, options.limit, "", page_parse_entitlement, page_entitlement_id) {
+        .Ok(p) => p,
+        .Err(e) => return .Err(e),
+    }
+    if options.after.len() > 0u64 {
+        finish_after_page<Entitlement>(page, options.after, page_entitlement_id)
+    } else {
+        finish_before_page<Entitlement>(page, options.before, page_entitlement_id)
+    }
+}
+
+/// Fetch one page of SKU subscriptions. `before` and `after` are mutually exclusive snowflake
+/// cursors.
+pub fn Rest.sku_subscriptions_page(mut api: Rest, sku: str, options: SubscriptionListOptions) -> Result<CursorPage<Subscription>, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(sku) || options.limit == 0u64 || options.limit > 100u64 { return .Err(ApiError { kind: "validation" }) }
+    if options.before.len() > 0u64 && options.after.len() > 0u64 { return .Err(ApiError { kind: "validation" }) }
+    if !mon_valid_optional_id(options.before) || !mon_valid_optional_id(options.after) || !mon_valid_optional_id(options.user_id) {
+        return .Err(ApiError { kind: "validation" })
+    }
+    let path = std.text.with_capacity(160u64)
+    path.push("/skus/${sku}/subscriptions?limit=${options.limit}")
+    if options.before.len() > 0u64 { path.push("&before=${options.before}") }
+    if options.after.len() > 0u64 { path.push("&after=${options.after}") }
+    if options.user_id.len() > 0u64 { path.push("&user_id=${options.user_id}") }
+    let r = match api.checked("GET", path, "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let page = match parse_cursor_page<Subscription>(r.body, options.limit, "", page_parse_subscription, page_subscription_id) {
+        .Ok(p) => p,
+        .Err(e) => return .Err(e),
+    }
+    if options.after.len() > 0u64 {
+        finish_after_page<Subscription>(page, options.after, page_subscription_id)
+    } else {
+        finish_before_page<Subscription>(page, options.before, page_subscription_id)
+    }
+}
+
+/// Fetch one page of guild audit-log entries with strict parsing and bounded cursor progress.
+/// `before` and `after` are mutually exclusive snowflake cursors.
+pub fn Rest.audit_log_page(mut api: Rest, guild: str, options: AuditOptions) -> Result<AuditLogPage, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(guild) || options.limit == 0u64 || options.limit > 100u64 { return .Err(ApiError { kind: "validation" }) }
+    if options.before.len() > 0u64 && options.after.len() > 0u64 { return .Err(ApiError { kind: "validation" }) }
+    if options.before.len() > 0u64 && !valid_id(options.before) { return .Err(ApiError { kind: "validation" }) }
+    if options.after.len() > 0u64 && !valid_id(options.after) { return .Err(ApiError { kind: "validation" }) }
+    if options.user_id.len() > 0u64 && !valid_id(options.user_id) { return .Err(ApiError { kind: "validation" }) }
+    let path = std.text.with_capacity(160u64)
+    path.push("/guilds/${guild}/audit-logs?limit=${options.limit}")
+    if options.before.len() > 0u64 { path.push("&before=${options.before}") }
+    if options.after.len() > 0u64 { path.push("&after=${options.after}") }
+    if options.action_type is .Some(v) { path.push("&action_type=${v}") }
+    if options.user_id.len() > 0u64 { path.push("&user_id=${options.user_id}") }
+    let r = match api.checked("GET", path, "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    let parsed_log = AuditLog.parse_strict(v)
+    let .Some(log_view) = parsed_log else { return .Err(ApiError { kind: "parse" }) }
+    let log: AuditLog = log_view.clone()
+    if log.entries.len() > options.limit { return .Err(ApiError { kind: "parse" }) }
+    let has_more = log.entries.len() == options.limit
+    let next_cursor: str = ""
+    if log.entries.len() > 0u64 {
+        let min_id: str = log.entries[0].clone().id.clone()
+        let max_id: str = log.entries[0].clone().id.clone()
+        for i in 0..log.entries.len() {
+            let id: str = log.entries[i].clone().id.clone()
+            if !valid_id(id) { return .Err(ApiError { kind: "parse" }) }
+            for j in 0..i {
+                if log.entries[j].clone().id == id { return .Err(ApiError { kind: "duplicate_item" }) }
+            }
+            if options.before.len() > 0u64 && strict_decimal(id) >= strict_decimal(options.before) {
+                return .Err(ApiError { kind: "stalled_cursor" })
+            }
+            if options.after.len() > 0u64 && strict_decimal(id) <= strict_decimal(options.after) {
+                return .Err(ApiError { kind: "stalled_cursor" })
+            }
+            if strict_decimal(id) < strict_decimal(min_id) { min_id = id.clone() }
+            if strict_decimal(id) > strict_decimal(max_id) { max_id = id.clone() }
+        }
+        if has_more {
+            if options.after.len() > 0u64 { next_cursor = max_id.clone() } else { next_cursor = min_id.clone() }
+        }
+    } else if has_more {
+        return .Err(ApiError { kind: "stalled_cursor" })
+    }
+    if has_more && next_cursor.len() == 0u64 { return .Err(ApiError { kind: "stalled_cursor" }) }
+    .Ok(AuditLogPage {
+        entries: log.entries.clone(),
+        users: log.users.clone(),
+        webhooks: log.webhooks.clone(),
+        integrations: log.integrations.clone(),
+        threads: log.threads.clone(),
+        scheduled_events: log.scheduled_events.clone(),
+        application_commands: log.application_commands.clone(),
+        auto_moderation_rules: log.auto_moderation_rules.clone(),
+        guild_scheduled_events: log.guild_scheduled_events.clone(),
+        next_cursor: next_cursor.clone(),
+        has_more: has_more,
+    })
+}
+
+/// Fetch one page of archived public or private threads. The cursor is an ISO8601 timestamp,
+/// matching Discord's archived-thread endpoint; snowflake cursors are rejected.
+pub fn Channel.archived_threads_page(mut c: Channel, mut api: Rest, kind: str, before: str, limit: u64) -> Result<ArchivedThreadsPage, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(c.id) || (kind != "public" && kind != "private") || limit == 0u64 || limit > 100u64 {
+        return .Err(ApiError { kind: "validation" })
+    }
+    if before.len() > 0u64 && parse_iso_timestamp(before) is .None { return .Err(ApiError { kind: "validation" }) }
+    let path = std.text.with_capacity(220u64)
+    path.push("/channels/${c.id}/threads/archived/${kind}?limit=${limit}")
+    if before.len() > 0u64 { path.push("&before=${percent_encode(before)}") }
+    let r = match api.checked("GET", path, "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    parse_archived_threads_response(r.body, limit, before)
+}
+
+/// Fetch one page of the current user's joined private archived threads. The cursor is a
+/// snowflake thread id, matching Discord's joined-private endpoint.
+pub fn Channel.joined_private_archived_threads_page(mut c: Channel, mut api: Rest, before: str, limit: u64) -> Result<JoinedPrivateArchivedThreadsPage, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(c.id) || limit == 0u64 || limit > 100u64 || (before.len() > 0u64 && !valid_id(before)) {
+        return .Err(ApiError { kind: "validation" })
+    }
+    let path = std.text.with_capacity(220u64)
+    path.push("/channels/${c.id}/users/@me/threads/archived/private?limit=${limit}")
+    if before.len() > 0u64 { path.push("&before=${before}") }
+    let r = match api.checked("GET", path, "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    parse_joined_private_archived_threads_response(r.body, limit, before)
+}

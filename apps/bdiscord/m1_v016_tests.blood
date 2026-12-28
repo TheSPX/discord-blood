@@ -1,0 +1,558 @@
+namespace bdiscord;
+
+// M1 regression tests: structured errors, bounded pagination and additive model expansion.
+
+priv fn m1_error_json() -> str {
+    r#"{"message":"Invalid Form Body","code":50035,"errors":{"embeds":{"0":{"title":{"_errors":[{"code":"BASE_TYPE_MAX_LENGTH","message":"Must be 256 or fewer in length."}]}},"_errors":[{"code":"BASE_TYPE_REQUIRED","message":"This field is required"}]},"content":{"_errors":[{"code":"BASE_TYPE_MAX_LENGTH","message":"Must be 2000 or fewer in length."}]}}}"#
+}
+
+priv fn m1_message_json(id: str, channel: str) -> str {
+    "{\"id\":\"${id}\",\"channel_id\":\"${channel}\",\"author\":{\"id\":\"3\"},\"content\":\"hi\",\"timestamp\":\"2026-01-01T00:00:00Z\"}"
+}
+
+priv fn m1_member_json(id: str, guild: str) -> str {
+    "{\"user\":{\"id\":\"${id}\",\"username\":\"u${id}\"},\"roles\":[],\"joined_at\":\"2026-01-01T00:00:00Z\"}"
+}
+
+priv fn m1_user_json(id: str) -> str {
+    "{\"id\":\"${id}\",\"username\":\"u${id}\",\"discriminator\":\"0\",\"global_name\":\"User ${id}\",\"avatar\":\"a\",\"bot\":false,\"public_flags\":64}"
+}
+
+priv fn m1_thread_json(id: str, archive_ts: str) -> str {
+    "{\"id\":\"${id}\",\"guild_id\":\"3\",\"parent_id\":\"2\",\"name\":\"Thread ${id}\",\"owner_id\":\"4\",\"type\":11,\"thread_metadata\":{\"archived\":true,\"locked\":false,\"auto_archive_duration\":1440,\"archive_timestamp\":\"${archive_ts}\"}}"
+}
+
+priv fn m1_thread_member_json(thread: str, user: str) -> str {
+    "{\"id\":\"${thread}\",\"user_id\":\"${user}\",\"join_timestamp\":\"2026-01-01T00:00:00Z\",\"flags\":1,\"guild_id\":\"3\"}"
+}
+
+priv fn m1_audit_json(ids: Vec<str>) -> str {
+    let entries = std.text.with_capacity(ids.len() * 64u64 + 64u64)
+    entries.push("[")
+    for i in 0..ids.len() {
+        if i > 0u64 { entries.push(",") }
+        entries.push("{\"id\":\"${ids[i]}\",\"action_type\":20,\"user_id\":\"2\",\"target_id\":\"3\",\"reason\":\"Cleanup\",\"created_at\":\"2026-01-01T00:00:00Z\"}")
+    }
+    entries.push("]")
+    "{\"audit_log_entries\":${entries},\"users\":[{\"id\":\"2\"}],\"webhooks\":[{\"id\":\"6\"}],\"integrations\":[{\"id\":\"7\"}],\"threads\":[{\"id\":\"8\"}],\"guild_scheduled_events\":[{\"id\":\"9\"}],\"application_commands\":[{\"id\":\"11\"}],\"auto_moderation_rules\":[{\"id\":\"12\"}]}"
+}
+
+test "m1v16 structured error parses nested validation fields and code names" {
+    let e = parse_api_error_body(400u16, m1_error_json(), 0u64)
+    assert e.kind == "http" && e.status == 400u16 && e.code == 50035u64
+    assert e.message == "Invalid Form Body"
+    assert e.code_name() == "invalid_form_body"
+    assert e.is_validation() && e.has_field_errors() && !e.truncated
+    assert e.errors.len() == 3u64
+    let title = e.field_error("embeds.0.title") ?? FieldError {}
+    assert title.code == "BASE_TYPE_MAX_LENGTH" && title.message == "Must be 256 or fewer in length."
+    let embeds = e.field_error("embeds") ?? FieldError {}
+    assert embeds.code == "BASE_TYPE_REQUIRED" && embeds.message == "This field is required"
+    let content = e.field_error("content") ?? FieldError {}
+    assert content.code == "BASE_TYPE_MAX_LENGTH"
+    assert e.field_error("missing") is .None
+    assert error_code_name(10003u64) == "unknown_channel" && error_code_name(999999u64) == "unknown"
+    assert ApiError { kind: "http", status: 401u16 }.is_auth()
+    assert ApiError { kind: "http", status: 403u16 }.is_permission()
+    assert ApiError { kind: "http", status: 409u16 }.is_conflict()
+    assert ApiError { kind: "http", status: 422u16 }.is_validation()
+    assert ApiError { kind: "validation" }.is_validation()
+    assert ApiError { kind: "http", status: 429u16, retry_ms: 250u64 }.is_rate_limit()
+    assert ApiError { kind: "http", status: 429u16, retry_ms: 250u64 }.retry_after_ms() == 250u64
+    assert ApiError { kind: "http", status: 404u16 }.is_not_found()
+    assert ApiError { kind: "http", status: 403u16 }.is_forbidden()
+    assert ApiError { kind: "http", status: 503u16 }.is_server_error()
+    assert ApiError { kind: "transport" }.is_transport()
+}
+
+test "m1v16 error parsing enforces body depth field and text limits" {
+    let huge = "{\"message\":\"${std.text.repeat("x", 70000u64)}\"}"
+    let big = parse_api_error_body(400u16, huge, 0u64)
+    assert big.truncated && big.message == "error response too large" && big.errors.len() == 0u64
+    assert !("${big}").contains("xxxx")
+
+    let nested = "{\"_errors\":[{\"code\":\"DEEP\",\"message\":\"deep\"}]}"
+    for _ in 0..10u64 { nested = "{\"a\":${nested}}" }
+    let deep = parse_api_error_body(400u16, "{\"message\":\"m\",\"errors\":${nested}}", 0u64)
+    assert deep.truncated && deep.errors.len() == 0u64
+
+    let many = std.text.with_capacity(4096u64)
+    many.push("{\"message\":\"m\",\"errors\":{\"_errors\":[")
+    for i in 0..70u64 {
+        if i > 0u64 { many.push(",") }
+        many.push("{\"code\":\"C${i}\",\"message\":\"m${i}\"}")
+    }
+    many.push("]}}")
+    let capped = parse_api_error_body(400u16, many, 0u64)
+    assert capped.truncated && capped.errors.len() == 64u64
+
+    let long_msg = parse_api_error_body(400u16, "{\"message\":\"${std.text.repeat("x", 600u64)}\"}", 0u64)
+    assert long_msg.truncated && std.text.char_count(long_msg.message) == 512u64
+
+    let long_key = std.text.repeat("k", 300u64)
+    let long_path = parse_api_error_body(400u16, "{\"message\":\"m\",\"errors\":{\"${long_key}\":{\"_errors\":[{\"code\":\"C\",\"message\":\"m\"}]}}}", 0u64)
+    assert long_path.truncated && std.text.char_count(long_path.errors[0].path) == 256u64
+
+    let long_code = std.text.repeat("C", 100u64)
+    let long_code_err = parse_api_error_body(400u16, "{\"message\":\"m\",\"errors\":{\"_errors\":[{\"code\":\"${long_code}\",\"message\":\"m\"}]}}", 0u64)
+    assert long_code_err.truncated && std.text.char_count(long_code_err.errors[0].code) == 64u64
+
+    let long_field_msg = parse_api_error_body(400u16, "{\"message\":\"m\",\"errors\":{\"_errors\":[{\"code\":\"C\",\"message\":\"${std.text.repeat("m", 600u64)}\"}]}}", 0u64)
+    assert long_field_msg.truncated && std.text.char_count(long_field_msg.errors[0].message) == 512u64
+
+    let malformed = parse_api_error_body(400u16, "not json", 0u64)
+    assert malformed.message == "malformed error response" && !malformed.truncated
+    let non_object = parse_api_error_body(400u16, "[]", 0u64)
+    assert non_object.message == "malformed error response"
+}
+
+test "m1v16 error parsing redacts credentials and sanitizes terminal text" {
+    let body = r#"{"message":"Bot secret-token failed; Bearer abc123; https://discord.com/api/webhooks/1/secret-webhook-token; token=topsecret; line\nbreak; Authorization: Bearer hidden","code":40001,"errors":{"_errors":[{"code":"C","message":"Bearer field-secret"}]}}"#
+    let e = parse_api_error_body(401u16, body, 0u64)
+    assert e.message.contains("[redacted]")
+    assert !e.message.contains("secret-token") && !e.message.contains("abc123")
+    assert !e.message.contains("secret-webhook-token") && !e.message.contains("topsecret")
+    assert !e.message.contains("hidden")
+    assert e.message.contains("line?break")
+    assert e.errors.len() == 1u64 && e.errors[0].message.contains("[redacted]") && !e.errors[0].message.contains("field-secret")
+    let shown = "${e}"
+    assert shown.contains("[redacted]") && !shown.contains("secret-token") && !shown.contains("field-secret")
+    let field = FieldError { path: "a\nb", code: "C", message: "m\nn" }
+    let field_shown = "${field}"
+    assert field_shown.contains("a?b") && field_shown.contains("m?n")
+}
+
+test "m1v16 Rest.checked and typed JSON helpers return structured errors" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/2/messages/9" }, 400, m1_error_json())
+        http.ClientStubCtrl.on_get("/api/v10/channels/2", 200, r#"{"id":"2","guild_id":"1","name":"general","type":0}"#)
+        http.ClientStubCtrl.on_get("/api/v10/channels/3", 200, "not json")
+        http.ClientStubCtrl.on_patch("/api/v10/channels/2", 200, "{}")
+        let api = Rest.new("stub")
+        let .Err(e) = api.message("2", "9") else { assert false; return }
+        assert e.status == 400u16 && e.code == 50035u64 && e.code_name() == "invalid_form_body"
+        assert e.message == "Invalid Form Body" && e.errors.len() == 3u64
+        assert e.field_error("embeds.0.title") is .Some(_)
+        let .Ok(v) = api.checked_json("GET", "/channels/2", "") else { assert false; return }
+        assert json_str(v, "id") == "2"
+        let .Err(parse_err) = api.checked_json("GET", "/channels/3", "") else { assert false; return }
+        assert parse_err.kind == "parse" && parse_err.status == 200u16 && parse_err.message == ""
+        let .Ok(_) = api.checked_json_reason("PATCH", "/channels/2", "{}", .Some("Audit")) else { assert false; return }
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[3].headers.get("x-audit-log-reason") == .Some("Audit")
+        assert api.checked_json("GET", "/channels/bad", "").is_err()
+    }
+}
+
+test "m1v16 message page paginates before and after with safe cursors" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/2/messages?limit=2" }, 200, "[${m1_message_json("20", "2")},${m1_message_json("10", "2")}]")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/2/messages?limit=2&before=10" }, 200, "[${m1_message_json("5", "2")}]")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/2/messages?limit=2&after=10" }, 200, "[${m1_message_json("30", "2")},${m1_message_json("20", "2")}]")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/2/messages?limit=2&after=30" }, 200, "[${m1_message_json("40", "2")}]")
+        let api = Rest.new("stub")
+        let .Ok(first) = api.messages_page("2", 2u64, "", "") else { assert false; return }
+        assert first.items.len() == 2u64 && first.next_cursor == "10" && first.has_more
+        assert MessagePage.next(first, "") == "10"
+        assert MessagePage.next(first, "10") == ""
+        assert !MessagePage.is_empty(first)
+        let .Ok(older) = api.messages_page("2", 2u64, "10", "") else { assert false; return }
+        assert older.items.len() == 1u64 && older.next_cursor == "" && !older.has_more
+        assert MessagePage.next(older, "10") == ""
+        let .Ok(newer) = api.messages_page("2", 2u64, "", "10") else { assert false; return }
+        assert newer.items.len() == 2u64 && newer.next_cursor == "30" && newer.has_more
+        let .Ok(last) = api.messages_page("2", 2u64, "", "30") else { assert false; return }
+        assert last.items.len() == 1u64 && last.next_cursor == "" && !last.has_more
+        assert api.messages_page("2", 0u64, "", "").is_err()
+        assert api.messages_page("2", 101u64, "", "").is_err()
+        assert api.messages_page("2", 2u64, "10", "10").is_err()
+        assert api.messages_page("2", 2u64, "bad", "").is_err()
+        assert api.messages_page("bad", 2u64, "", "").is_err()
+    }
+}
+
+test "m1v16 message page rejects repeated cursors duplicates malformed and wrong channels" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/2/messages?limit=2&before=10" }, 200, "[${m1_message_json("10", "2")},${m1_message_json("9", "2")}]")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/2/messages?limit=2&before=20" }, 200, "[${m1_message_json("9", "2")},${m1_message_json("9", "2")}]")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/2/messages?limit=2&before=30" }, 200, "not json")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/2/messages?limit=2&before=40" }, 200, "[${m1_message_json("9", "2")},${m1_message_json("8", "2")},${m1_message_json("7", "2")}]")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/2/messages?limit=2&before=50" }, 200, "[${m1_message_json("9", "99")}]")
+        let api = Rest.new("stub")
+        let .Err(stalled) = api.messages_page("2", 2u64, "10", "") else { assert false; return }
+        assert stalled.kind == "stalled_cursor"
+        let .Err(dup) = api.messages_page("2", 2u64, "20", "") else { assert false; return }
+        assert dup.kind == "duplicate_item"
+        let .Err(parse) = api.messages_page("2", 2u64, "30", "") else { assert false; return }
+        assert parse.kind == "parse"
+        let .Err(too_many) = api.messages_page("2", 2u64, "40", "") else { assert false; return }
+        assert too_many.kind == "parse"
+        let .Err(wrong_channel) = api.messages_page("2", 2u64, "50", "") else { assert false; return }
+        assert wrong_channel.kind == "parse"
+    }
+}
+
+test "m1v16 members and bans pages use snowflake cursors and reject stalls" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/guilds/1/members?limit=2" }, 200, "[${m1_member_json("2", "1")},${m1_member_json("3", "1")}]")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/guilds/1/members?limit=2&after=3" }, 200, "[${m1_member_json("4", "1")}]")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/guilds/1/members?limit=2&after=5" }, 200, "[${m1_member_json("5", "1")}]")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/guilds/1/bans?limit=2" }, 200, r#"[{"user":{"id":"9","username":"a"},"reason":"r"},{"user":{"id":"8","username":"b"}}]"#)
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/guilds/1/bans?limit=2&before=8" }, 200, r#"[{"user":{"id":"7","username":"c"}}]"#)
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/guilds/1/bans?limit=2&before=9" }, 200, r#"[{"user":{"id":"9","username":"a"}}]"#)
+        let api = Rest.new("stub")
+        let g = Guild { id: "1", name: "Guild", owner: "9" }
+        let .Ok(members) = g.members_page(mut api, 2u64, "") else { assert false; return }
+        assert members.items.len() == 2u64 && members.next_cursor == "3" && members.has_more
+        assert CursorPage.next(members, "") == "3"
+        assert CursorPage.next(members, "3") == ""
+        assert !CursorPage.is_empty(members)
+        let .Ok(more) = g.members_page(mut api, 2u64, "3") else { assert false; return }
+        assert more.items.len() == 1u64 && more.next_cursor == "" && !more.has_more
+        let .Err(stalled) = g.members_page(mut api, 2u64, "5") else { assert false; return }
+        assert stalled.kind == "stalled_cursor"
+        let .Ok(bans) = g.bans_page(mut api, 2u64, "") else { assert false; return }
+        assert bans.items.len() == 2u64 && bans.next_cursor == "8" && bans.has_more
+        let .Ok(older) = g.bans_page(mut api, 2u64, "8") else { assert false; return }
+        assert older.items.len() == 1u64 && older.next_cursor == "" && !older.has_more
+        let .Err(ban_stalled) = g.bans_page(mut api, 2u64, "9") else { assert false; return }
+        assert ban_stalled.kind == "stalled_cursor"
+        assert g.members_page(mut api, 0u64, "").is_err()
+        assert g.members_page(mut api, 1001u64, "").is_err()
+        assert g.bans_page(mut api, 2u64, "bad").is_err()
+    }
+}
+
+test "m1v16 reaction poll and thread member pages use after cursors" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/2/messages/9/reactions/fire?limit=2" }, 200, "[${m1_user_json("2")},${m1_user_json("3")}]")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/2/messages/9/reactions/fire?limit=2&after=3" }, 200, "[${m1_user_json("4")}]")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/2/messages/9/reactions/fire?limit=2&after=5" }, 200, "[${m1_user_json("5")}]")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/2/polls/9/answers/1?limit=2" }, 200, "[${m1_user_json("2")},${m1_user_json("3")}]")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/2/polls/9/answers/1?limit=2&after=3" }, 200, "[${m1_user_json("4")}]")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/10/thread-members?limit=2" }, 200, "[${m1_thread_member_json("10", "2")},${m1_thread_member_json("10", "3")}]")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/10/thread-members?limit=2&after=3" }, 200, "[${m1_thread_member_json("10", "4")}]")
+        let api = Rest.new("stub")
+        let target = ReactionTarget { channel: "2", message: "9", emoji: "fire" }
+        let .Ok(reacted) = api.reaction_users_page(target, "", 2u64) else { assert false; return }
+        assert reacted.items.len() == 2u64 && reacted.next_cursor == "3" && reacted.has_more
+        let .Ok(reacted_more) = api.reaction_users_page(target, "3", 2u64) else { assert false; return }
+        assert reacted_more.items.len() == 1u64 && reacted_more.next_cursor == "" && !reacted_more.has_more
+        let .Err(reacted_stalled) = api.reaction_users_page(target, "5", 2u64) else { assert false; return }
+        assert reacted_stalled.kind == "stalled_cursor"
+        let .Ok(voters) = api.poll_voters_page("2", "9", 1u64, "", 2u64) else { assert false; return }
+        assert voters.items.len() == 2u64 && voters.next_cursor == "3" && voters.has_more
+        let .Ok(voters_more) = api.poll_voters_page("2", "9", 1u64, "3", 2u64) else { assert false; return }
+        assert voters_more.items.len() == 1u64 && voters_more.next_cursor == "" && !voters_more.has_more
+        let t = Thread { id: "10", guild: "3", parent: "2", name: "Thread", owner: "4", kind: "public" }
+        let .Ok(members) = t.members_page(mut api, 2u64, "") else { assert false; return }
+        assert members.items.len() == 2u64 && members.next_cursor == "3" && members.has_more
+        let .Ok(members_more) = t.members_page(mut api, 2u64, "3") else { assert false; return }
+        assert members_more.items.len() == 1u64 && members_more.next_cursor == "" && !members_more.has_more
+        assert api.poll_voters_page("2", "9", 0u64, "", 2u64).is_err()
+        assert api.reaction_users_page(target, "bad", 2u64).is_err()
+        assert t.members_page(mut api, 2u64, "bad").is_err()
+    }
+}
+
+test "m1v16 scheduled event users page supports before and after cursors" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/guilds/1/scheduled-events/10/users?limit=2&with_member=false" }, 200, r#"[{"user":{"id":"2","username":"a"},"guild_id":"1"},{"user":{"id":"3","username":"b"},"guild_id":"1"}]"#)
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/guilds/1/scheduled-events/10/users?limit=2&with_member=false&before=2" }, 200, r#"[{"user":{"id":"1","username":"c"},"guild_id":"1"}]"#)
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/guilds/1/scheduled-events/10/users?limit=2&with_member=false&after=3" }, 200, r#"[{"user":{"id":"4","username":"d"},"guild_id":"1"}]"#)
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/guilds/1/scheduled-events/10/users?limit=2&with_member=false&before=3" }, 200, r#"[{"user":{"id":"3","username":"b"},"guild_id":"1"}]"#)
+        let api = Rest.new("stub")
+        let ev = ScheduledEvent { id: "10", guild: "1", name: "Event", status: 1u64 }
+        let .Ok(first) = ev.users_page(mut api, 2u64, false, "", "") else { assert false; return }
+        assert first.items.len() == 2u64 && first.next_cursor == "2" && first.has_more
+        let .Ok(older) = ev.users_page(mut api, 2u64, false, "2", "") else { assert false; return }
+        assert older.items.len() == 1u64 && older.next_cursor == "" && !older.has_more
+        let .Ok(newer) = ev.users_page(mut api, 2u64, false, "", "3") else { assert false; return }
+        assert newer.items.len() == 1u64 && newer.next_cursor == "" && !newer.has_more
+        let .Err(stalled) = ev.users_page(mut api, 2u64, false, "3", "") else { assert false; return }
+        assert stalled.kind == "stalled_cursor"
+        assert ev.users_page(mut api, 2u64, false, "2", "3").is_err()
+        assert ev.users_page(mut api, 0u64, false, "", "").is_err()
+    }
+}
+
+test "m1v16 entitlements and subscriptions pages support snowflake cursors" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/applications/1/entitlements?limit=2" }, 200, r#"[{"id":"2","sku_id":"5","application_id":"1"},{"id":"3","sku_id":"5","application_id":"1"}]"#)
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/applications/1/entitlements?limit=2&before=2" }, 200, r#"[{"id":"1","sku_id":"5","application_id":"1"}]"#)
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/applications/1/entitlements?limit=2&after=3" }, 200, r#"[{"id":"4","sku_id":"5","application_id":"1"}]"#)
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/skus/5/subscriptions?limit=2" }, 200, r#"[{"id":"2","user_id":"7","sku_ids":["5"]},{"id":"3","user_id":"8","sku_ids":["5"]}]"#)
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/skus/5/subscriptions?limit=2&before=2" }, 200, r#"[{"id":"1","user_id":"6","sku_ids":["5"]}]"#)
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/skus/5/subscriptions?limit=2&after=3" }, 200, r#"[{"id":"4","user_id":"9","sku_ids":["5"]}]"#)
+        let api = Rest.new("stub")
+        let .Ok(ents) = api.entitlements_page("1", EntitlementListOptions { limit: 2u64 }) else { assert false; return }
+        assert ents.items.len() == 2u64 && ents.next_cursor == "2" && ents.has_more
+        let .Ok(ents_older) = api.entitlements_page("1", EntitlementListOptions { limit: 2u64, before: "2" }) else { assert false; return }
+        assert ents_older.items.len() == 1u64 && ents_older.next_cursor == "" && !ents_older.has_more
+        let .Ok(ents_newer) = api.entitlements_page("1", EntitlementListOptions { limit: 2u64, after: "3" }) else { assert false; return }
+        assert ents_newer.items.len() == 1u64 && ents_newer.next_cursor == "" && !ents_newer.has_more
+        assert api.entitlements_page("1", EntitlementListOptions { limit: 2u64, before: "2", after: "3" }).is_err()
+        let .Ok(subs) = api.sku_subscriptions_page("5", SubscriptionListOptions { limit: 2u64 }) else { assert false; return }
+        assert subs.items.len() == 2u64 && subs.next_cursor == "2" && subs.has_more
+        let .Ok(subs_older) = api.sku_subscriptions_page("5", SubscriptionListOptions { limit: 2u64, before: "2" }) else { assert false; return }
+        assert subs_older.items.len() == 1u64 && subs_older.next_cursor == "" && !subs_older.has_more
+        let .Ok(subs_newer) = api.sku_subscriptions_page("5", SubscriptionListOptions { limit: 2u64, after: "3" }) else { assert false; return }
+        assert subs_newer.items.len() == 1u64 && subs_newer.next_cursor == "" && !subs_newer.has_more
+        assert api.sku_subscriptions_page("5", SubscriptionListOptions { limit: 2u64, before: "2", after: "3" }).is_err()
+    }
+}
+
+test "m1v16 audit log page parses related objects and enforces cursor progress" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/guilds/1/audit-logs?limit=2" }, 200, m1_audit_json(["10", "9"]))
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/guilds/1/audit-logs?limit=2&before=9" }, 200, m1_audit_json(["8"]))
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/guilds/1/audit-logs?limit=2&after=9" }, 200, m1_audit_json(["11", "10"]))
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/guilds/1/audit-logs?limit=2&before=10" }, 200, m1_audit_json(["10", "9"]))
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/guilds/1/audit-logs?limit=2&before=20" }, 200, m1_audit_json(["9", "9"]))
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/guilds/1/audit-logs?limit=2&before=30" }, 200, r#"{"audit_log_entries":[{"id":"9"}],"users":"bad"}"#)
+        let api = Rest.new("stub")
+        let .Ok(first) = api.audit_log_page("1", AuditOptions { limit: 2u64 }) else { assert false; return }
+        assert first.entries.len() == 2u64 && first.next_cursor == "9" && first.has_more
+        assert first.users.len() == 1u64 && first.users[0] == "2"
+        assert first.webhooks[0] == "6" && first.integrations[0] == "7" && first.threads[0] == "8"
+        assert first.scheduled_events[0] == "9" && first.guild_scheduled_events[0] == "9"
+        assert first.application_commands[0] == "11" && first.auto_moderation_rules[0] == "12"
+        assert AuditLogPage.next(first, "") == "9"
+        assert AuditLogPage.next(first, "9") == ""
+        assert !AuditLogPage.is_empty(first)
+        let .Ok(older) = api.audit_log_page("1", AuditOptions { limit: 2u64, before: "9" }) else { assert false; return }
+        assert older.entries.len() == 1u64 && older.next_cursor == "" && !older.has_more
+        let .Ok(newer) = api.audit_log_page("1", AuditOptions { limit: 2u64, after: "9" }) else { assert false; return }
+        assert newer.entries.len() == 2u64 && newer.next_cursor == "11" && newer.has_more
+        let .Err(stalled) = api.audit_log_page("1", AuditOptions { limit: 2u64, before: "10" }) else { assert false; return }
+        assert stalled.kind == "stalled_cursor"
+        let .Err(dup) = api.audit_log_page("1", AuditOptions { limit: 2u64, before: "20" }) else { assert false; return }
+        assert dup.kind == "duplicate_item"
+        let .Err(parse) = api.audit_log_page("1", AuditOptions { limit: 2u64, before: "30" }) else { assert false; return }
+        assert parse.kind == "parse"
+        assert api.audit_log_page("1", AuditOptions { limit: 2u64, before: "9", after: "8" }).is_err()
+        assert api.audit_log_page("1", AuditOptions { limit: 0u64 }).is_err()
+    }
+}
+
+test "m1v16 archived threads use timestamp cursors and joined private uses snowflake cursors" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        let encoded = percent_encode("2026-01-01T00:00:00Z")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/2/threads/archived/public?limit=2" }, 200, "{\"threads\":[${m1_thread_json("20", "2026-01-02T00:00:00Z")},${m1_thread_json("10", "2026-01-01T00:00:00Z")}],\"members\":[${m1_thread_member_json("20", "2")}],\"has_more\":true}")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/2/threads/archived/public?limit=2&before=${encoded}" }, 200, "{\"threads\":[${m1_thread_json("5", "2025-12-31T00:00:00Z")}],\"members\":[],\"has_more\":false}")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/2/threads/archived/private?limit=2&before=${encoded}" }, 200, "{\"threads\":[${m1_thread_json("10", "2026-01-01T00:00:00Z")}],\"has_more\":true}")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/2/users/@me/threads/archived/private?limit=2" }, 200, "{\"threads\":[${m1_thread_json("20", "2026-01-02T00:00:00Z")},${m1_thread_json("10", "2026-01-01T00:00:00Z")}],\"members\":[${m1_thread_member_json("20", "2")}],\"has_more\":true}")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/2/users/@me/threads/archived/private?limit=2&before=10" }, 200, "{\"threads\":[${m1_thread_json("5", "2025-12-31T00:00:00Z")}],\"members\":[],\"has_more\":false}")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/2/users/@me/threads/archived/private?limit=2&before=20" }, 200, "{\"threads\":[${m1_thread_json("20", "2026-01-02T00:00:00Z")}],\"has_more\":true}")
+        let api = Rest.new("stub")
+        let ch = Channel { id: "2", guild: "3", name: "general", kind: "0", parent: "" }
+        let .Ok(page) = ch.archived_threads_page(mut api, "public", "", 2u64) else { assert false; return }
+        assert page.items.len() == 2u64 && page.members.len() == 1u64 && page.members[0].user_id == "2"
+        assert page.next_cursor == "2026-01-01T00:00:00Z" && page.has_more
+        assert ArchivedThreadsPage.next(page, "") == "2026-01-01T00:00:00Z"
+        assert ArchivedThreadsPage.next(page, "2026-01-01T00:00:00Z") == ""
+        let .Ok(older) = ch.archived_threads_page(mut api, "public", "2026-01-01T00:00:00Z", 2u64) else { assert false; return }
+        assert older.items.len() == 1u64 && older.next_cursor == "" && !older.has_more
+        let .Err(stalled) = ch.archived_threads_page(mut api, "private", "2026-01-01T00:00:00Z", 2u64) else { assert false; return }
+        assert stalled.kind == "stalled_cursor"
+        assert ch.archived_threads_page(mut api, "public", "99", 2u64).is_err()
+        assert ch.archived_threads_page(mut api, "public", "not-a-time", 2u64).is_err()
+        assert ch.archived_threads_page(mut api, "other", "", 2u64).is_err()
+        let .Ok(joined) = ch.joined_private_archived_threads_page(mut api, "", 2u64) else { assert false; return }
+        assert joined.items.len() == 2u64 && joined.members.len() == 1u64 && joined.next_cursor == "10" && joined.has_more
+        assert JoinedPrivateArchivedThreadsPage.next(joined, "") == "10"
+        assert JoinedPrivateArchivedThreadsPage.next(joined, "10") == ""
+        let .Ok(joined_older) = ch.joined_private_archived_threads_page(mut api, "10", 2u64) else { assert false; return }
+        assert joined_older.items.len() == 1u64 && joined_older.next_cursor == "" && !joined_older.has_more
+        let .Err(joined_stalled) = ch.joined_private_archived_threads_page(mut api, "20", 2u64) else { assert false; return }
+        assert joined_stalled.kind == "stalled_cursor"
+        assert ch.joined_private_archived_threads_page(mut api, "2026-01-01T00:00:00Z", 2u64).is_err()
+    }
+}
+
+test "m1v16 archived threads reject malformed responses and duplicate threads" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/2/threads/archived/public?limit=2" }, 200, "{\"threads\":[${m1_thread_json("10", "2026-01-01T00:00:00Z")},${m1_thread_json("10", "2026-01-01T00:00:00Z")}],\"has_more\":true}")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/2/threads/archived/public?limit=2&before=2026-01-01T00:00:00Z" }, 200, "{\"threads\":[${m1_thread_json("10", "2026-01-01T00:00:00Z")}],\"has_more\":true}")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/2/threads/archived/public?limit=2&before=2025-12-31T00:00:00Z" }, 200, "{\"threads\":[],\"has_more\":true}")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/2/threads/archived/public?limit=2&before=2025-12-30T00:00:00Z" }, 200, "{\"threads\":[{\"id\":\"10\",\"guild_id\":\"3\",\"parent_id\":\"2\",\"name\":\"x\",\"owner_id\":\"4\",\"type\":11}],\"has_more\":false}")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/2/threads/archived/public?limit=2&before=2025-12-29T00:00:00Z" }, 200, "{\"threads\":[],\"has_more\":false}")
+        let api = Rest.new("stub")
+        let ch = Channel { id: "2", guild: "3", name: "general", kind: "0", parent: "" }
+        let .Err(dup) = ch.archived_threads_page(mut api, "public", "", 2u64) else { assert false; return }
+        assert dup.kind == "duplicate_item"
+        let .Err(stalled) = ch.archived_threads_page(mut api, "public", "2026-01-01T00:00:00Z", 2u64) else { assert false; return }
+        assert stalled.kind == "stalled_cursor"
+        let .Err(empty_more) = ch.archived_threads_page(mut api, "public", "2025-12-31T00:00:00Z", 2u64) else { assert false; return }
+        assert empty_more.kind == "stalled_cursor"
+        let .Err(missing_meta) = ch.archived_threads_page(mut api, "public", "2025-12-30T00:00:00Z", 2u64) else { assert false; return }
+        assert missing_meta.kind == "parse"
+        let .Ok(empty) = ch.archived_threads_page(mut api, "public", "2025-12-29T00:00:00Z", 2u64) else { assert false; return }
+        assert empty.items.len() == 0u64 && empty.next_cursor == "" && !empty.has_more
+    }
+}
+
+test "m1v16 pin page parser handles timestamp cursors and malformed responses" {
+    let body = "{\"items\":[{\"pinned_at\":\"2026-01-02T00:00:00Z\",\"message\":${m1_message_json("20", "2")}},{\"pinned_at\":\"2026-01-01T00:00:00Z\",\"message\":${m1_message_json("10", "2")}}],\"has_more\":true}"
+    let .Ok(page) = parse_pin_page(body, 2u64, "") else { assert false; return }
+    assert page.items.len() == 2u64 && page.next_cursor == "2026-01-01T00:00:00Z" && page.has_more
+    assert PinPage.next(page, "") == "2026-01-01T00:00:00Z"
+    assert PinPage.next(page, "2026-01-01T00:00:00Z") == ""
+    let .Err(stalled) = parse_pin_page(body, 2u64, "2026-01-02T00:00:00Z") else { assert false; return }
+    assert stalled.kind == "stalled_cursor"
+    let dup = "{\"items\":[{\"pinned_at\":\"2026-01-02T00:00:00Z\",\"message\":${m1_message_json("20", "2")}},{\"pinned_at\":\"2026-01-01T00:00:00Z\",\"message\":${m1_message_json("20", "2")}}],\"has_more\":true}"
+    let .Err(duplicate) = parse_pin_page(dup, 2u64, "") else { assert false; return }
+    assert duplicate.kind == "duplicate_item"
+    let .Err(malformed) = parse_pin_page("{\"items\":[]}", 2u64, "") else { assert false; return }
+    assert malformed.kind == "parse"
+    let .Err(invalid_before) = parse_pin_page(body, 2u64, "not-a-time") else { assert false; return }
+    assert invalid_before.kind == "validation"
+    assert parse_pin_page(body, 0u64, "").is_err()
+    assert parse_pin_page(body, 51u64, "").is_err()
+}
+
+test "m1v16 additive model expansion parses new fields without breaking old literals" {
+    let .Ok(u) = decode_json(r#"{"id":"2","username":"alice","discriminator":"0","global_name":"Alice","avatar":"a","bot":true,"system":false,"mfa_enabled":true,"banner":"b","accent_color":123,"locale":"en-US","verified":true,"email":"a@example.com","flags":64,"premium_type":2,"public_flags":128,"avatar_decoration_data":{"asset":"x"}}"#) else { assert false; return }
+    let .Some(user) = User.parse(u) else { assert false; return }
+    assert user.id == "2" && user.username == "alice" && user.global_name == "Alice" && user.bot && user.mfa_enabled
+    assert user.accent_color == 123u64 && user.locale == "en-US" && user.verified && user.email == "a@example.com"
+    assert user.flags == 64u64 && user.premium_type == 2u64 && user.public_flags == 128u64 && user.avatar_decoration_data.contains("asset")
+
+    let .Ok(a) = decode_json(r#"{"id":"5","name":"App","description":"d","icon":"i","cover_image":"c","bot_public":true,"bot_require_code_grant":false,"owner":{"id":"2","username":"alice"},"verify_key":"k","flags":8,"approximate_guild_count":3,"guild_id":"1","primary_skip_entrypoint":true}"#) else { assert false; return }
+    let .Some(app) = Application.parse(a) else { assert false; return }
+    assert app.id == "5" && app.name == "App" && app.bot_public && app.owner_id == "2" && app.owner is .Some(_)
+    assert app.verify_key == "k" && app.flags == 8u64 && app.approximate_guild_count == 3u64 && app.primary_skip_entrypoint
+
+    let .Ok(r) = decode_json(r#"{"id":"7","name":"Role","permissions":"0","position":2,"color":1,"colors":{"primary_color":11,"secondary_color":22,"tertiary_color":33},"description":"desc","flags":4}"#) else { assert false; return }
+    let .Some(role) = Role.parse(r) else { assert false; return }
+    assert role.color == 11u64 && role.description == "desc" && role.flags == 4u64
+    assert role.colors is .Some(_)
+    if role.colors is .Some(colors) { assert colors.primary_color == 11u64 && colors.secondary_color == 22u64 && colors.tertiary_color == 33u64 }
+
+    let .Ok(t) = decode_json(r#"{"id":"10","guild_id":"3","parent_id":"2","name":"Thread","owner_id":"4","type":11,"thread_metadata":{"archived":true,"locked":true,"auto_archive_duration":4320,"archive_timestamp":"2026-01-01T00:00:00Z","invitable":false,"create_timestamp":"2025-12-31T00:00:00Z"},"rate_limit_per_user":5,"flags":2,"total_message_sent":9,"last_message_id":"99"}"#) else { assert false; return }
+    let .Some(thread) = Thread.parse(t) else { assert false; return }
+    assert thread.archived && thread.locked && thread.auto_archive_duration == 4320u64
+    assert thread.rate_limit_per_user == 5u64 && thread.flags == 2u64 && thread.total_message_sent == 9u64 && thread.last_message_id == "99"
+    assert thread.thread_metadata is .Some(_)
+    if thread.thread_metadata is .Some(meta) {
+        assert meta.archive_timestamp == "2026-01-01T00:00:00Z" && !meta.invitable && meta.create_timestamp == "2025-12-31T00:00:00Z"
+    }
+
+    let .Ok(tm) = decode_json(r#"{"id":"10","user_id":"2","join_timestamp":"2026-01-01T00:00:00Z","flags":1,"guild_id":"3","member":{"user":{"id":"2","username":"alice"},"roles":["7"],"joined_at":"2026-01-01T00:00:00Z"},"presence":{"user":{"id":"2"},"status":"online","activities":[{"type":0,"name":"Game","details":"d","state":"s","emoji":{"name":"fire"},"buttons":["A"]}],"client_status":{"desktop":"online","mobile":"idle"}}}"#) else { assert false; return }
+    let .Some(member) = ThreadMember.parse(tm) else { assert false; return }
+    assert member.guild_id == "3" && member.member is .Some(_) && member.presence is .Some(_)
+    if member.presence is .Some(p) {
+        assert p.status == "online" && p.activity_list.len() == 1u64 && p.activity_list[0].name == "Game" && p.activity_list[0].emoji == "fire"
+        assert p.activity_list[0].buttons.len() == 1u64 && p.activity_list[0].buttons[0] == "A"
+        assert p.client is .Some(_)
+        if p.client is .Some(cs) { assert cs.desktop == "online" && cs.mobile == "idle" && cs.web == "" }
+    }
+
+    let .Ok(react) = decode_json(r#"{"emoji":{"id":"88","name":"fire","animated":true},"count":3,"me":true,"count_details":{"burst":1,"normal":2},"me_burst":true,"burst":true,"burst_colors":["red"]}"#) else { assert false; return }
+    let .Some(reaction) = Reaction.parse(react) else { assert false; return }
+    assert reaction.emoji == "fire:88" && reaction.count == 3u64 && reaction.me && reaction.me_burst && reaction.burst
+    assert reaction.emoji_id == "88" && reaction.emoji_name == "fire" && reaction.emoji_animated
+    assert reaction.burst_colors.len() == 1u64 && reaction.count_details.contains("burst")
+
+    let .Ok(poll_v) = decode_json(r#"{"question":{"text":"Q","emoji":{"name":"fire"}},"answers":[{"answer_id":1,"poll_media":{"text":"A"}}],"expiry":"2026-01-01T00:00:00Z","allow_multiselect":true,"layout_type":1,"duration":24,"results":{"is_finalized":true,"answer_counts":[{"id":1,"count":2,"me_voted":true}]}}"#) else { assert false; return }
+    let .Some(poll) = Poll.parse(poll_v) else { assert false; return }
+    assert poll.question == "Q" && poll.question_emoji == "fire" && poll.layout_type == 1u64 && poll.duration == 24u64 && poll.finalized
+    assert poll.answers.len() == 1u64 && poll.results.len() == 1u64 && poll.results[0].me_voted
+
+    let .Ok(inv_v) = decode_json(r#"{"code":"abc","type":0,"guild":{"id":"1","name":"Guild"},"channel":{"id":"2","name":"general"},"inviter":{"id":"3","username":"inv"},"target_type":1,"target_user":{"id":"4","username":"target"},"target_application":{"id":"5","name":"App"},"guild_scheduled_event":{"id":"6","guild_id":"1","name":"Event","status":1},"stage_instance":{"id":"7"},"flags":2,"uses":1,"max_uses":5,"max_age":60,"temporary":true,"created_at":"2026-01-01T00:00:00Z","expires_at":"2026-01-02T00:00:00Z","approximate_member_count":10,"approximate_presence_count":4}"#) else { assert false; return }
+    let .Some(inv) = Invite.parse(inv_v) else { assert false; return }
+    assert inv.code == "abc" && inv.guild == "1" && inv.guild_name == "Guild" && inv.channel == "2" && inv.channel_name == "general"
+    assert inv.inviter_id == "3" && inv.inviter is .Some(_) && inv.target_user is .Some(_) && inv.target_application is .Some(_)
+    assert inv.guild_scheduled_event is .Some(_) && inv.kind == 0u64 && inv.target_type == 1u64 && inv.flags == 2u64
+    assert inv.stage_instance.contains("7") && inv.uses == 1u64 && inv.max_uses == 5u64 && inv.temporary
+
+    let .Ok(ev_v) = decode_json(r#"{"id":"6","guild_id":"1","name":"Event","status":1,"recurrence_rule":{"start":"2026-01-01T00:00:00Z","end":"2026-02-01T00:00:00Z","frequency":2,"interval":1,"by_weekday":[1,3],"by_month":[1],"by_month_day":[2],"by_year_day":[3],"by_week":[4],"by_hour":[5],"by_minute":[6],"by_second":[7],"count":8},"creator":{"id":"2","username":"alice"}}"#) else { assert false; return }
+    let .Some(ev) = ScheduledEvent.parse(ev_v) else { assert false; return }
+    assert ev.recurrence is .Some(_) && ev.creator is .Some(_)
+    if ev.recurrence is .Some(rule) {
+        assert rule.frequency == 2u64 && rule.by_weekday.len() == 2u64 && rule.by_weekday[0] == 1u64 && rule.by_month[0] == 1u64
+        assert rule.by_month_day[0] == 2u64 && rule.by_year_day[0] == 3u64 && rule.by_week[0] == 4u64
+        assert rule.by_hour[0] == 5u64 && rule.by_minute[0] == 6u64 && rule.by_second[0] == 7u64 && rule.count == 8u64
+    }
+
+    let .Ok(preview_v) = decode_json(r#"{"id":"1","name":"Guild","emojis":[{"id":"8","name":"fire","animated":true}],"stickers":[{"id":"9","name":"wave","format_type":1}]}"#) else { assert false; return }
+    let .Some(preview) = GuildPreview.parse(preview_v) else { assert false; return }
+    assert preview.emoji_list.len() == 1u64 && preview.emoji_list[0].id == "8" && preview.emoji_list[0].animated
+    assert preview.stickers.len() == 1u64 && preview.stickers[0].id == "9" && preview.stickers[0].name == "wave"
+
+    let .Ok(att_v) = decode_json(r#"{"id":"4","filename":"voice.ogg","duration":1.5,"waveform":"AAAA","title":"Voice","clip_created_at":"2026-01-01T00:00:00Z"}"#) else { assert false; return }
+    let .Some(att) = Attachment.parse(att_v) else { assert false; return }
+    assert att.duration == "1.5" && att.waveform == "AAAA" && att.title == "Voice" && att.clip_created_at == "2026-01-01T00:00:00Z"
+
+    let .Ok(wh_v) = decode_json(r#"{"id":"7","type":1,"guild_id":"1","channel_id":"2","name":"Hook","avatar":"a","application_id":"5","token":"secret-token","source_guild":{"id":"1"},"source_channel":{"id":"2"},"user":{"id":"3","username":"bot"}}"#) else { assert false; return }
+    let .Some(wh) = WebhookInfo.parse(wh_v) else { assert false; return }
+    assert wh.id == "7" && wh.kind == 1u64 && wh.guild == "1" && wh.channel == "2" && wh.name == "Hook" && wh.token == "secret-token"
+    assert wh.source_guild_id == "1" && wh.source_channel_id == "2" && wh.user is .Some(_)
+    let wh_shown = "${wh}"
+    assert wh_shown.contains("<redacted>") && !wh_shown.contains("secret-token")
+
+    let .Ok(pin_v) = decode_json("{\"pinned_at\":\"2026-01-01T00:00:00Z\",\"message\":${m1_message_json("20", "2")}}") else { assert false; return }
+    let .Some(pin) = MessagePin.parse(pin_v) else { assert false; return }
+    assert pin.pinned_at == "2026-01-01T00:00:00Z" && pin.message is .Some(_)
+    let pin_shown = "${pin}"
+    assert pin_shown.contains("2026-01-01T00:00:00Z") && pin_shown.contains("20")
+
+    let .Ok(resolved_v) = decode_json(r#"{"users":{"2":{"id":"2","username":"alice"}},"members":{"2":{"nick":"Ali","roles":["7"],"joined_at":"2026-01-01T00:00:00Z"}},"channels":{"3":{"id":"3","guild_id":"1","name":"general","type":0}},"roles":{"7":{"id":"7","name":"Mod","permissions":"0","position":1}},"messages":{"9":{"id":"9","channel_id":"3","author":{"id":"2"},"content":"hi","timestamp":"2026"}},"attachments":{"4":{"id":"4","filename":"a.txt"}}}"#) else { assert false; return }
+    let resolved = ResolvedData.parse(resolved_v, "1")
+    assert resolved.users.len() == 1u64 && resolved.users[0].id == "2"
+    assert resolved.members.len() == 1u64 && resolved.members[0].id == "2" && resolved.members[0].nick == "Ali"
+    assert resolved.channels.len() == 1u64 && resolved.channels[0].id == "3"
+    assert resolved.roles.len() == 1u64 && resolved.roles[0].id == "7" && resolved.roles[0].guild == "1"
+    assert resolved.messages.len() == 1u64 && resolved.messages[0].id == "9"
+    assert resolved.attachments.len() == 1u64 && resolved.attachments[0].id == "4"
+    assert ("${resolved}").contains("users: 1")
+
+    let .Ok(msg_v) = decode_json(r#"{"id":"9","channel_id":"2","author":{"id":"3"},"content":"hi","timestamp":"2026","application_id":"5","interaction":{"id":"6"},"components":[{"type":1}],"embeds":[{"title":"T"}],"mentions":[{"id":"4","username":"u"}],"mention_roles":["7"],"mention_everyone":true,"tts":true,"nonce":"n","pinned_at":"2026-01-01T00:00:00Z","call":{"participants":[]},"position":2,"thread":{"id":"10","guild_id":"1","name":"Thread","type":11}}"#) else { assert false; return }
+    let .Some(msg) = Message.parse(msg_v) else { assert false; return }
+    assert msg.application_id == "5" && msg.interaction.contains("6") && msg.components.contains("type") && msg.embeds.contains("title")
+    assert msg.mentions.len() == 1u64 && msg.mentions[0].id == "4" && msg.mention_roles.len() == 1u64 && msg.mention_everyone && msg.tts
+    assert msg.nonce == "n" && msg.pinned_at == "2026-01-01T00:00:00Z" && msg.call.contains("participants") && msg.position == 2u64
+    assert msg.thread is .Some(_)
+    if msg.thread is .Some(th) { assert th.id == "10" && th.name == "Thread" }
+
+    let .Ok(guild_v) = decode_json(r#"{"id":"1","name":"Guild","owner_id":"9","afk_channel_id":"2","afk_timeout":300,"widget_channel_id":"3","premium_progress_bar_enabled":true,"premium_subscription_count":4,"max_video_channel_users":25,"max_stage_video_channel_users":50,"nsfw_level":1,"safety_alerts_channel_id":"4","home_header":"h","application_id":"5","icon_hash":"ih"}"#) else { assert false; return }
+    let .Some(guild) = Guild.parse(guild_v) else { assert false; return }
+    assert guild.afk_channel == "2" && guild.afk_timeout == 300u64 && guild.widget_channel == "3" && guild.premium_progress_bar_enabled
+    assert guild.premium_subscription_count == 4u64 && guild.max_video_channel_users == 25u64 && guild.max_stage_video_channel_users == 50u64
+    assert guild.nsfw_level == 1u64 && guild.safety_alerts_channel == "4" && guild.home_header == "h" && guild.application_id == "5" && guild.icon_hash == "ih"
+
+    let .Ok(ch_v) = decode_json(r#"{"id":"2","guild_id":"1","name":"general","type":0,"default_reaction_emoji":{"emoji_name":"fire"},"applied_tags":["7"],"owner_id":"9","message_count":3,"member_count":2,"total_message_sent":4,"last_pin_timestamp":"2026-01-01T00:00:00Z","video_quality_mode":1,"rtc_region":"us","permissions":"0","recipients":[{"id":"4","username":"u"}],"icon":"i","managed":true,"thread_metadata":{"archived":true,"auto_archive_duration":60}}"#) else { assert false; return }
+    let .Some(ch) = Channel.parse(ch_v) else { assert false; return }
+    assert ch.default_reaction_emoji.contains("fire") && ch.applied_tags.len() == 1u64 && ch.owner_id == "9"
+    assert ch.message_count == 3u64 && ch.member_count == 2u64 && ch.total_message_sent == 4u64 && ch.last_pin_timestamp == "2026-01-01T00:00:00Z"
+    assert ch.video_quality_mode == 1u64 && ch.rtc_region == "us" && ch.permissions == "0" && ch.recipients.len() == 1u64 && ch.icon == "i" && ch.managed
+    assert ch.thread_metadata is .Some(_)
+
+    let .Ok(member_v) = decode_json(r#"{"user":{"id":"2","username":"alice"},"nick":"Ali","roles":["7"],"joined_at":"2026-01-01T00:00:00Z","avatar":"a","flags":1,"avatar_decoration_data":{"asset":"x"},"banner":"b","accent_color":9}"#) else { assert false; return }
+    let .Some(member) = Member.parse("1", member_v) else { assert false; return }
+    assert member.id == "2" && member.username == "alice" && member.user is .Some(_) && member.avatar_decoration_data.contains("asset")
+    assert member.banner == "b" && member.accent_color == 9u64
+}
+
+test "m1v16 strict audit parsing rejects malformed related arrays" {
+    let .Ok(v) = decode_json(r#"{"audit_log_entries":[{"id":"10","action_type":20}],"users":[{"id":"2"}],"application_commands":[{"id":"11"}],"auto_moderation_rules":[{"id":"12"}],"guild_scheduled_events":[{"id":"9"}]}"#) else { assert false; return }
+    let .Some(log) = AuditLog.parse_strict(v) else { assert false; return }
+    assert log.entries.len() == 1u64 && log.users[0] == "2" && log.application_commands[0] == "11"
+    assert log.auto_moderation_rules[0] == "12" && log.guild_scheduled_events[0] == "9" && log.scheduled_events[0] == "9"
+    let .Ok(bad) = decode_json(r#"{"audit_log_entries":[{"id":"10"}],"users":[{"id":"bad"}]}"#) else { assert false; return }
+    assert AuditLog.parse_strict(bad) is .None
+    let .Ok(bad_entry) = decode_json(r#"{"audit_log_entries":[{"id":"bad"}]}"#) else { assert false; return }
+    assert AuditLog.parse_strict(bad_entry) is .None
+    let .Ok(not_object) = decode_json("[]") else { assert false; return }
+    assert AuditLog.parse_strict(not_object) is .None
+}

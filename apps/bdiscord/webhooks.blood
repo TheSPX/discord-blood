@@ -16,6 +16,57 @@ impl std.Show for Webhook {
     }
 }
 
+/// A full Discord webhook object. The token is optional and always redacted by Show.
+@derive(std.Eq)
+pub struct WebhookInfo {
+    pub id: str,
+    pub kind: u64 = 0u64,
+    pub guild: str = "",
+    pub channel: str = "",
+    pub name: str = "",
+    pub avatar: str = "",
+    pub application_id: str = "",
+    pub token: str = "",
+    pub source_guild_id: str = "",
+    pub source_channel_id: str = "",
+    pub user: Option<User> = .None,
+}
+
+impl std.Show for WebhookInfo {
+    fn show(x: WebhookInfo, mut s: str) {
+        s.push("WebhookInfo { id: ")
+        s.push(sanitize_terminal(x.id))
+        s.push(", kind: ${x.kind}, guild: ")
+        s.push(sanitize_terminal(x.guild))
+        s.push(", channel: ")
+        s.push(sanitize_terminal(x.channel))
+        s.push(", name: ")
+        s.push(sanitize_terminal(x.name))
+        s.push(", token: <redacted> }")
+    }
+}
+
+pub fn WebhookInfo.parse(d: std.json.Value) -> Option<WebhookInfo> {
+    let id = json_str(d,"id")
+    if !valid_id(id) { return .None }
+    let source_guild = if json_field(d,"source_guild") is .Some(g) { json_str(g,"id") } else { "" }
+    let source_channel = if json_field(d,"source_channel") is .Some(c) { json_str(c,"id") } else { "" }
+    let user: Option<User> = if json_field(d,"user") is .Some(u) { User.parse(u) } else { Option.None }
+    .Some(WebhookInfo {
+        id:id,
+        kind:strict_decimal(json_number(d,"type")),
+        guild:json_str(d,"guild_id"),
+        channel:json_str(d,"channel_id"),
+        name:json_str(d,"name"),
+        avatar:json_str(d,"avatar"),
+        application_id:json_str(d,"application_id"),
+        token:json_str(d,"token"),
+        source_guild_id:source_guild,
+        source_channel_id:source_channel,
+        user:user,
+    })
+}
+
 @derive(std.Eq, std.Show)
 pub struct WebhookOptions {
     pub username: str = "",

@@ -22,6 +22,10 @@ pub struct Attachment {
     pub width: u64 = 0u64,
     pub ephemeral: bool = false,
     pub flags: u64 = 0u64,
+    pub duration: str = "",
+    pub waveform: str = "",
+    pub title: str = "",
+    pub clip_created_at: str = "",
 }
 
 pub fn Attachment.parse(d: std.json.Value) -> Option<Attachment> {
@@ -39,6 +43,10 @@ pub fn Attachment.parse(d: std.json.Value) -> Option<Attachment> {
         width:strict_decimal(json_number(d,"width")),
         ephemeral:json_bool(d,"ephemeral"),
         flags:strict_decimal(json_number(d,"flags")),
+        duration:json_number(d,"duration"),
+        waveform:json_str(d,"waveform"),
+        title:json_str(d,"title"),
+        clip_created_at:json_str(d,"clip_created_at"),
     })
 }
 

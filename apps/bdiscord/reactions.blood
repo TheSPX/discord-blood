@@ -6,6 +6,38 @@ pub struct Reaction {
     pub emoji: str,
     pub count: u64,
     pub me: bool = false,
+    pub count_details: str = "",
+    pub me_burst: bool = false,
+    pub burst: bool = false,
+    pub burst_colors: Vec<str> = [],
+    pub emoji_id: str = "",
+    pub emoji_name: str = "",
+    pub emoji_animated: bool = false,
+}
+
+pub fn Reaction.parse(d: std.json.Value) -> Option<Reaction> {
+    let emoji_id = if json_field(d,"emoji") is .Some(e) { json_str(e,"id") } else { "" }
+    let emoji_name = if json_field(d,"emoji") is .Some(e) { json_str(e,"name") } else { "" }
+    let emoji_animated = if json_field(d,"emoji") is .Some(e) { json_bool(e,"animated") } else { false }
+    let emoji = if emoji_id.len() > 0u64 {
+        if emoji_name.len() > 0u64 { "${emoji_name}:${emoji_id}" } else { emoji_id.clone() }
+    } else {
+        emoji_name.clone()
+    }
+    if emoji.len() == 0u64 { return .None }
+    let count_details = if json_field(d,"count_details") is .Some(v) { v.encode() } else { "" }
+    .Some(Reaction {
+        emoji:emoji,
+        count:strict_decimal(json_number(d,"count")),
+        me:json_bool(d,"me"),
+        count_details:count_details,
+        me_burst:json_bool(d,"me_burst"),
+        burst:json_bool(d,"burst"),
+        burst_colors:json_str_list(d,"burst_colors"),
+        emoji_id:emoji_id,
+        emoji_name:emoji_name,
+        emoji_animated:emoji_animated,
+    })
 }
 
 @derive(std.Eq, std.Show)

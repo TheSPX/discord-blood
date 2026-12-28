@@ -1,5 +1,31 @@
 # Testing
 
+## 0.16.0 M1 offline checkpoint (Windows x86-64, Blood 0.0.25)
+
+Branch `develop/0.16.0` from published `v0.15.0-preview` commit `408c0fa`; M0 compatibility guardrails commit `e3450d2`; M1 changes on the same branch. M0 and M1 are offline checkpoints; no M2 work, authenticated Discord operations, publication, billing changes or unrelated PR merges were performed.
+
+| Check | Result |
+| --- | --- |
+| `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler` | `ok: check` |
+| `blood lint ...` (same packages) | `ok: 0 lint findings` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=664 executed=664 passed=664 failed=0 skipped=0 refused=0` (642 v0.15.0-preview baseline preserved + 6 M0 + 16 M1 tests) |
+| Benchmarks | 51 preserved; raw candidate JSON in `docs/performance-baseline-0.16.0-m1-candidate.json`; median delta **-8.70%** vs M6 candidate (42 faster, 9 slower); allocations unchanged on all 51 (one logging benchmark floating-point rounding difference) |
+| CLI and showcase builds | `bdiscord 0.15.0`; `showcase --demo` exit 0 |
+| Independent consumer | Local candidate tag `v0.16.0-m1-candidate`: 6 verified dependencies; `blood check` ok; `blood lint` 0 findings; `5/5` native tests (4 dependency + 1 consumer); build ok; run exit 0 |
+| Standalone `blood-guild-bot` | Copy against candidate tag: `blood check` ok; `blood lint` 0 findings; `71/71` native tests; build ok (separate private repository, not modified) |
+| Live verification | Not performed for M0/M1; no authenticated Discord operations |
+| Linux offline verification | Not possible in this environment; live Linux networking remains unverified |
+
+**M0 scope delivered:** compatibility regression guardrails in `apps/bdiscord/m0_v016_tests.blood` covering existing `ApiError` literals/helpers, `ClientConfig`/`Client` and handler signatures, model literals, diagnostics keys/redaction, module/check/middleware/plan/scheduler APIs and enum/lifecycle values.
+
+**M1 scope delivered:** `FieldError` and additive `ApiError` fields (`message`, `errors`, `truncated`); bounded credential-safe `parse_api_error_body`/`api_error_from_reply` with explicit body/depth/field/text limits and redaction; `Rest.checked_json`/`checked_json_reason`; generic `CursorPage<T: Discard>` verified on Blood 0.0.25; `MessagePage`, `ArchivedThreadsPage`, `JoinedPrivateArchivedThreadsPage`, `PinPage` and `AuditLogPage`; page helpers for existing endpoints (`Rest.messages_page`, `Guild.members_page`, `Guild.bans_page`, `Rest.reaction_users_page`, `Rest.poll_voters_page`, `ScheduledEvent.users_page`, `Thread.members_page`, `Rest.entitlements_page`, `Rest.sku_subscriptions_page`, `Rest.audit_log_page`, `Channel.archived_threads_page`, `Channel.joined_private_archived_threads_page`); additive model expansion (`User`, `Application`, `MessagePin`, `WebhookInfo`, `ResolvedData`, `Activity`, `ClientStatus`, `RoleColors`, `RecurrenceRule`, `ThreadMetadata` and defaulted fields on existing models); `AuditLog.parse_strict`.
+
+**M1 tests cover:** nested Discord validation errors and code names; body/depth/field/message/path/code limits and `truncated`; credential redaction and terminal sanitization in messages and Show; typed REST error/JSON helpers; before/after message pagination; repeated-cursor, duplicate-id, malformed, oversized and wrong-channel rejection; member/ban/reaction/poll/scheduled-event/thread-member/entitlement/subscription/audit-log pages; archived public/private timestamp cursors and joined-private snowflake cursors; malformed archived responses; pure pin-page parser; strict audit parsing; additive model parsing for all new models and fields; old literals remain valid.
+
+**M1 limitations:** no M2 endpoints (users/DM/search/new pins/webhooks/invites); `PinPage`/`parse_pin_page` model the paginated pins response but the new pins endpoint is not added; legacy `Channel.archived_threads` keeps its existing snowflake validation while the new `archived_threads_page` requires ISO8601 timestamps; model expansion covers selected fields only; no authenticated live operations or publication. **Recorded correction:** future command deployment APIs must default to read-only planning; destructive pruning/replacement require explicit opt-in. `SyncMode` is unchanged and no command deployment API was added in M1.
+
+**Benchmark note:** the 51-benchmark suite is preserved. Candidate medians versus the M6 candidate are median **-8.70%** (42 faster, 9 slower) with host variance visible; no performance improvement is claimed. Allocations are unchanged on all 51 benchmarks (the async/file logging benchmarks show only floating-point rounding differences). `bench_audit_parse` remains at 7 allocations and 1688 heap bytes per iteration after avoiding a duplicate scheduled-event vector clone; `bench_attachment_parse` remains at 0 allocations while parsing the added attachment fields.
+
 ## 0.15.0-preview (M6) release verification (Windows x86-64, Blood 0.0.25)
 
 Branch `develop/0.15.0` from M5 commit `5e70633`; M6 implementation commit `5a7cd3f`; annotated tag `v0.15.0-preview` published on the final merged tree. M6 offline verification and focused live verification were completed; no billing changes or unrelated Dependabot merges were performed.

@@ -2,6 +2,28 @@
 namespace bdiscord;
 
 @derive(std.Eq, std.Show)
+pub struct ThreadMetadata {
+    pub archived: bool = false,
+    pub auto_archive_duration: u64 = 1440u64,
+    pub archive_timestamp: str = "",
+    pub locked: bool = false,
+    pub invitable: bool = true,
+    pub create_timestamp: str = "",
+}
+
+pub fn ThreadMetadata.parse(d: std.json.Value) -> ThreadMetadata {
+    let dur = strict_decimal(json_number(d,"auto_archive_duration"))
+    ThreadMetadata {
+        archived: json_bool(d,"archived"),
+        auto_archive_duration: if dur > 0u64 { dur } else { 1440u64 },
+        archive_timestamp: json_str(d,"archive_timestamp"),
+        locked: json_bool(d,"locked"),
+        invitable: if d.get_view("invitable") is .Some(_) { json_bool(d,"invitable") } else { true },
+        create_timestamp: json_str(d,"create_timestamp"),
+    }
+}
+
+@derive(std.Eq, std.Show)
 pub struct Thread {
     pub id: str,
     pub guild: str,
@@ -15,6 +37,11 @@ pub struct Thread {
     pub applied_tags: Vec<str> = [],
     pub message_count: u64 = 0u64,
     pub member_count: u64 = 0u64,
+    pub thread_metadata: Option<ThreadMetadata> = .None,
+    pub rate_limit_per_user: u64 = 0u64,
+    pub flags: u64 = 0u64,
+    pub total_message_sent: u64 = 0u64,
+    pub last_message_id: str = "",
 }
 
 pub fn Thread.parse(d: std.json.Value) -> Option<Thread> {
@@ -29,12 +56,17 @@ pub fn Thread.parse(d: std.json.Value) -> Option<Thread> {
         name:json_str(d,"name"),
         owner:json_str(d,"owner_id"),
         kind:kind,
+        rate_limit_per_user:strict_decimal(json_number(d,"rate_limit_per_user")),
+        flags:strict_decimal(json_number(d,"flags")),
+        total_message_sent:strict_decimal(json_number(d,"total_message_sent")),
+        last_message_id:json_str(d,"last_message_id"),
     }
     if json_field(d,"thread_metadata") is .Some(meta) {
-        t.archived = json_bool(meta,"archived")
-        t.locked = json_bool(meta,"locked")
-        let dur = strict_decimal(json_number(meta,"auto_archive_duration"))
-        if dur > 0u64 { t.auto_archive_duration = dur }
+        let parsed = ThreadMetadata.parse(meta)
+        t.archived = parsed.archived
+        t.locked = parsed.locked
+        t.auto_archive_duration = parsed.auto_archive_duration
+        t.thread_metadata = .Some(parsed)
     }
     if json_field(d,"applied_tags") is .Some(list) {
         if list is .List {items} {

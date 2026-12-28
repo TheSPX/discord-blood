@@ -2,6 +2,15 @@
 
 This document records reproducible native Blood measurements for the SDK hot paths. It is a baseline, not a cross-machine comparison. Re-run on the same machine and compiler before comparing changes.
 
+## 0.16.0 M1 checkpoint (51 benchmarks preserved)
+
+Raw results: [`docs/performance-baseline-0.16.0-m1-candidate.json`](performance-baseline-0.16.0-m1-candidate.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler --samples 10 --min-ms 200 --json`.
+
+- All 51 M6 benchmarks are preserved; no benchmark was removed or renamed. M1 adds no new benchmark entries, so the suite remains 51.
+- M1 candidate medians versus the M6 candidate: median delta **-8.70%** (42 faster, 9 slower), with host variance visible. No performance improvement is claimed.
+- Allocations are unchanged on all 51 benchmarks; the async/file logging benchmarks show only floating-point rounding differences. `bench_audit_parse` remains at 7 allocations and 1688 heap bytes per iteration after avoiding a duplicate scheduled-event vector clone; its median moved from 276.88 ns to 352.10 ns (+27.16%) with the added model fields and host variance. `bench_attachment_parse` remains at 0 allocations and moved from 103.19 ns to 144.94 ns (+40.46%) while parsing the added attachment fields.
+- M1 changes are on bounded structured error parsing, reusable cursor pagination and additive model expansion; existing benchmark paths were not rewritten. No authenticated live verification was performed in M1.
+
 ## 0.15.0-preview M6 checkpoint (51 benchmarks preserved)
 
 Raw results: [`docs/performance-baseline-0.15.0-m6-candidate.json`](performance-baseline-0.15.0-m6-candidate.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler --samples 10 --min-ms 200 --json`.
