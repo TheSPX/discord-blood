@@ -12,11 +12,12 @@ interaction without a token, network request or Discord connection:
   builders;
 - deferred ephemeral replies and builder-based follow-ups.
 
-Run it from this directory after the M3 candidate tag exists:
+Run it offline from this directory (or from the repository root):
 
 ```sh
 blood run .
 ```
 
-The dependency points at the local M3 candidate tag `v0.16.0-m3-candidate`; replace it with the
-published release tag once the milestone is released.
+The dependency uses the workspace-relative `.Path { path: "../../apps/bdiscord" }` so the example
+checks and runs without a network fetch or a local-only Git tag. When the milestone is published,
+replace it with the published release tag if you want to run the example outside this repository.

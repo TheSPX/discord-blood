@@ -335,10 +335,15 @@ test "m3v16 command deployment defaults to read-only planning and requires expli
         http.ClientStubCtrl.clear_routes()
         http.ClientStubCtrl.clear_requests()
         http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/applications/1/guilds/2/commands?with_localizations=true" }, 200, remote)
-        http.ClientStubCtrl.on_put("/api/v10/applications/1/guilds/2/commands", 200, "[${m3_cmd_json("10", "keep", "Keep", 1u64)}]")
+        // Discord's bulk overwrite response returns every command in the new list. The test
+        // response includes all three local commands so remote IDs can be populated.
+        let bulk_response = "[${m3_cmd_json("10", "keep", "Keep", 1u64)},${m3_cmd_json("11", "change", "Changed", 1u64)},${m3_cmd_json("13", "new", "New", 1u64)}]"
+        http.ClientStubCtrl.on_put("/api/v10/applications/1/guilds/2/commands", 200, bulk_response)
         let .Ok(replaced) = bot.deploy_commands(mut api, "1", "2", CommandDeploymentConfig { mode: CommandDeploymentMode.Replace, apply: true, bulk_replace: true }) else { assert false; return }
         assert replaced.bulk_replace && replaced.bulk_replaced && !replaced.planned
         assert replaced.replaced.len() == 3u64 && replaced.written == 3u64
+        assert replaced.confirmed == 3u64 && replaced.attempted == 3u64 && replaced.unattempted == 0u64 && replaced.ok()
+        assert replaced.replaced[0].remote_id == "10" && replaced.replaced[1].remote_id == "11" && replaced.replaced[2].remote_id == "13"
         assert http.ClientStubCtrl.request_count() == 2u64
         let sent3 = http.ClientStubCtrl.requests()
         let .Json { data: put_data } = sent3[1].body else { assert false; return }
@@ -635,9 +640,15 @@ test "m3v16 modern components builders and raw validation" {
     assert pj.contains("\"type\":12,\"items\":[{\"media\":{\"url\":\"https://cdn.discordapp.com/embed/avatars/0.png\"},\"description\":\"One\",\"spoiler\":true}")
     assert pj.contains("\"type\":24,\"items\":[{\"label\":\"Details\",\"description\":\"More\",\"expanded\":true")
     assert pj.contains("\"type\":25,\"groups\":[")
-    assert message_data_valid(pj)
-    assert callback_data_valid(4, pj)
-    assert callback_data_valid(7, pj)
+    // Attachment references require matching attachment metadata; this builder-only payload has
+    // none, so validate a separate attachment-free V2 message here. Attachment references are
+    // covered in the M3.1 regression tests.
+    let v2_ok = PanelBuilder.new()
+    v2_ok.text("Attachment-free panel")
+    let .Ok(v2_json) = v2_ok.build_checked() else { assert false; return }
+    assert message_data_valid(v2_json)
+    assert callback_data_valid(4, v2_json)
+    assert callback_data_valid(7, v2_json)
 
     // Builder limits for new components.
     let bad_file = PanelBuilder.new()
