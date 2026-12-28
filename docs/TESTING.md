@@ -1,5 +1,26 @@
 # Testing
 
+## 0.15.0 M5 offline checkpoint (Windows x86-64, Blood 0.0.25)
+
+Branch `develop/0.15.0` from M4 commit `b927568`. M5 is an offline checkpoint; no authenticated live testing, publication, unrelated features or upstream compiler changes were performed.
+
+| Check | Result |
+| --- | --- |
+| `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler` | `ok: check` |
+| `blood lint ...` (same packages) | `ok: 0 lint findings` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=635 executed=635 passed=635 failed=0 skipped=0 refused=0` (617 M4 baseline preserved + 18 additive M5 tests) |
+| Benchmarks | 51 preserved; raw candidate JSON in `docs/performance-baseline-0.15.0-m5-candidate.json` |
+| Standalone `blood-guild-bot` | `63/63` native tests preserved (separate private repository) |
+| Live verification | Not performed for M5; the v0.14.0-preview guided live record remains historical |
+
+**Official documentation verified:** Discord Gateway sharding requirements (`GET /gateway/bot` shard count, `(guild_id >> 22) % num_shards`, 2500 guilds per shard, `max_concurrency` IDENTIFY buckets, 1000 IDENTIFY per 24h globally with RESUME excluded, reconnectable vs fatal close codes, 120 sends per 60s per connection, presence 5 per 20s and opcode 3 fields) were checked against the official Gateway and opcode documentation before implementation.
+
+**M5 scope delivered:** safe shard discovery with bounded shard counts (1..=64) and session-budget validation; single-process shard supervision with shared `StartGate`, shared ambient `RateLimits`, shared `BackgroundScheduler` (only shard zero ticks it) and shared cooperative `RunControl`; independent per-shard `GatewaySession` state and `RunReport`; aggregated `ShardSupervisorReport` diagnostics; bounded restart policy (`max_restarts`, `restart_backoff_ms`, `stop_on_fatal`); cooperative shutdown on fatal/invalid configuration; presence payload validation and opcode 3 encoding; `GatewayPacer` outbound pacing (5 presence per 20s and 120 sends per 60s per connection) with critical heartbeat/IDENTIFY/RESUME priority and presence send deadlines capped before the next heartbeat; runtime presence queue coalescing; shared rate-limit coordination across shards; shard-zero-only scheduled tasks and background jobs; scheduler restore-failure readiness handling and worker shutdown; bounded `Log.AsyncFile` queue diagnostics (`queued`/`capacity`) and non-blocking heartbeat verification.
+
+**M5 tests cover:** presence payload validation/encoding and invalid inputs; pacer send/presence windows, coalescing, critical-frame priority and send deadlines; initial presence sent after heartbeat priority; runtime presence queue coalescing; discovery/config bounds and session budget; multi-shard startup with independent state and aggregate diagnostics; multi-shard reconnect/RESUME with independent shard state; RESUME consuming no IDENTIFY permit; fatal close stopping all shards without retry; bounded transient retry and `max_restarts=0`; scheduled tasks only on shard zero; shared rate limits across concurrent shard tasks and suppression of scheduled side effects; effectful background jobs only on shard zero; scheduler readiness failure failing closed without connecting; scheduler shutdown stopping ticks; async logging bounded queue memory and heartbeat progress while the logger worker is blocked.
+
+**M5 limitations and cross-process boundaries:** all coordination is single-process only. Separate processes have independent IDENTIFY gates, rate-limit books, presence pacing and scheduler state; there is no cross-process lock, leader election, shared IDENTIFY budget or exactly-once scheduled-job guarantee. Persistent scheduler state may duplicate jobs across processes. Manual shard processes must coordinate IDENTIFY externally. `Client.to_config` does not copy routes, observers, collectors or scheduled tasks; use a custom `ShardClientFactory` layer when shards need them. Presence updates may be coalesced or dropped under saturation or reconnect. `Log.AsyncFile` still requires the caller to fork the worker and call `LogControl.shutdown()` before joining it; `flush()`/`shutdown()` remain explicit barriers and must not be called from Gateway/acknowledgement paths. No authenticated live verification or publication was performed.
+
 ## 0.15.0 M4 offline checkpoint (Windows x86-64, Blood 0.0.25)
 
 Branch `develop/0.15.0` from M3 follow-up commit `5f1b395`. M4 is an offline checkpoint; no live testing, publication, unrelated features or upstream compiler changes were performed.

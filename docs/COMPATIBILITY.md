@@ -18,6 +18,8 @@
 
 **v0.15.0 M4 development baseline:** M3 follow-up commit `5f1b395`, 610 native tests and 49 benchmarks. M4 keeps all 610 baseline tests and adds 7 additive tests (617 total) for bounded append logging, asynchronous logging, concurrency, saturation, rotation, filesystem failures and graceful shutdown; it adds 2 logging benchmarks (51 total). Public API changes are additive (`LogFileConfig.async_queue_capacity`, `LOG_ASYNC_QUEUE_LIMIT`, `LogAsyncState`, `LogAsyncRuntime`, `Log.AsyncFile`, `Log.async_file_worker`, `Log.async_file_drain`, `LogControl.shutdown`); existing `Log.File`/`Log.Stdio` APIs and credential redaction remain source-compatible. M4 is an unpublished offline checkpoint; no live testing or publication was performed.
 
+**v0.15.0 M5 development baseline:** M4 commit `b927568`, 617 native tests and 51 benchmarks. M5 keeps all 617 baseline tests and adds 18 additive tests (635 total) for shard discovery bounds, single-process supervision, independent shard state and aggregate diagnostics, reconnect/RESUME without an IDENTIFY permit, fatal-close cooperative shutdown, bounded retries, shared rate limits across shards, shard-zero-only scheduled tasks and background jobs, presence payload validation and pacing, heartbeat priority, scheduler readiness failure/shutdown, and bounded async logging without blocking heartbeats. The 51 existing benchmarks are preserved. Public API changes are additive (`ShardSupervisorConfig`, `ShardPlan`, `ShardReport`, `ShardSupervisorReport`, `Discovery.plan`/`resolve`, bounded retry helpers, `ShardClientFactory`, `Client.to_config`, supervisor run entry points, `PresenceActivity`, `PresenceUpdate`, `presence_payload`, `PresenceMetrics`, `GatewayPacer`, `GatewayPresence`, `presence_queue_*`, `ClientConfig.presence`, `Client.presence`, presence run entry points, `LogControl.queued`/`capacity`); existing APIs remain source-compatible. M5 is an unpublished offline checkpoint; no authenticated live testing or publication was performed. Cross-process coordination is not provided: separate processes have independent IDENTIFY gates, rate-limit books, presence pacing and scheduler state, and persistent scheduler state may duplicate jobs across processes.
+
 ## Rules for v0.13.0
 
 1. **Additive public API only.** Do not remove or rename existing public functions, structs, fields, constants or enum variants.
@@ -86,7 +88,7 @@ Blood 0.0.25 function pointers are neither `Shareable` nor `Portable`; they cann
 
 ## Verification
 
-- `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` - **578/578** passing for the 0.14.0-preview release with Blood 0.0.25 (507 v0.13.2 baseline tests preserved + 71 additive 0.14.0 tests); **617/617** passing for the unpublished v0.15.0 M4 development checkpoint (610 M3 follow-up baseline tests preserved + 7 additive M4 tests).
+- `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` - **578/578** passing for the 0.14.0-preview release with Blood 0.0.25 (507 v0.13.2 baseline tests preserved + 71 additive 0.14.0 tests); **635/635** passing for the unpublished v0.15.0 M5 development checkpoint (617 M4 baseline tests preserved + 18 additive M5 tests).
 - `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` - ok.
 - `blood lint apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` - 0 findings.
 - `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler` - 44 benchmarks (35 original + 6 effectful + 3 scheduler); see [PERFORMANCE.md](PERFORMANCE.md).

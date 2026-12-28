@@ -1,12 +1,12 @@
 # Discord Blood Roadmap
 
-> **Current status:** `v0.14.0-preview` is the current published pre-release, adding safe command sync, shared rate limits, effectful logging, durable state, effectful handlers, background jobs and effectful event routing. The unpublished `develop/0.15.0` line contains M1-M4 offline checkpoints (acknowledgement metrics, rate-limit reservations, append-only journal state backend and non-blocking structured logging); no v0.15.0 publication is made.
+> **Current status:** `v0.14.0-preview` is the current published pre-release, adding safe command sync, shared rate limits, effectful logging, durable state, effectful handlers, background jobs and effectful event routing. The unpublished `develop/0.15.0` line contains M1-M5 offline checkpoints (acknowledgement metrics, rate-limit reservations, append-only journal state backend, non-blocking structured logging and Gateway reliability/single-process sharding supervision); no v0.15.0 publication is made.
 
 ## Current release line
 
 | Version | Focus | Status |
 | --- | --- | --- |
-| `v0.15.0` (M1-M4) | Acknowledgement metrics, atomic rate-limit reservations, append-only journal state backend, non-blocking structured logging | Unpublished offline development checkpoint |
+| `v0.15.0` (M1-M5) | Acknowledgement metrics, atomic rate-limit reservations, append-only journal state backend, non-blocking structured logging, Gateway reliability and single-process sharding supervision | Unpublished offline development checkpoint |
 | `v0.14.0-preview` | Effectful runtime, durable state and background jobs | Published pre-release |
 | `v0.13.2-preview` | Blood 0.0.25 toolchain compatibility | Published pre-release |
 | `v0.13.1-preview` | Security and repository quality hotfix | Published pre-release |
@@ -18,7 +18,7 @@
 
 ## What is next
 
-The unpublished `develop/0.15.0` line has completed M1-M4 offline checkpoints: acknowledgement latency/pool metrics and deadline-aware acknowledgements, atomic rate-limit reservations with bounded pacing, an opt-in append-only journal state backend with checksums, snapshots, backups, recovery and advisory locking, and non-blocking structured logging with bounded append and an opt-in asynchronous file logger. No M5 work, authenticated live verification or v0.15.0 publication has been performed. The 0.14.0-preview release adds the effectful runtime, durable `StateBackend`, effectful logging, background jobs and effectful event routing while preserving the 507 v0.13.2 baseline tests and adding 71 tests (578 total). Focused offline and guided live verification completed on Windows x86-64 with Blood 0.0.25; Linux and GitHub Actions remain unverified because the existing GitHub Actions billing restriction is unresolved. The 0.13.2-preview and 0.13.1-preview live verification records remain in [LIVE-VERIFICATION.md](LIVE-VERIFICATION.md).
+The unpublished `develop/0.15.0` line has completed M1-M5 offline checkpoints: acknowledgement latency/pool metrics and deadline-aware acknowledgements, atomic rate-limit reservations with bounded pacing, an opt-in append-only journal state backend with checksums, snapshots, backups, recovery and advisory locking, non-blocking structured logging with bounded append and an opt-in asynchronous file logger, and Gateway reliability with single-process shard supervision, bounded restarts, cooperative shutdown, presence pacing, shared in-process rate limits and shard-zero-only scheduled work. Cross-process coordination is not provided. No authenticated live verification or v0.15.0 publication has been performed. The 0.14.0-preview release adds the effectful runtime, durable `StateBackend`, effectful logging, background jobs and effectful event routing while preserving the 507 v0.13.2 baseline tests and adding 71 tests (578 total). Focused offline and guided live verification completed on Windows x86-64 with Blood 0.0.25; Linux and GitHub Actions remain unverified because the existing GitHub Actions billing restriction is unresolved. The 0.13.2-preview and 0.13.1-preview live verification records remain in [LIVE-VERIFICATION.md](LIVE-VERIFICATION.md).
 
 ## Historical records
 

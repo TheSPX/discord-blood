@@ -2,6 +2,14 @@
 
 This document records reproducible native Blood measurements for the SDK hot paths. It is a baseline, not a cross-machine comparison. Re-run on the same machine and compiler before comparing changes.
 
+## 0.15.0 M5 checkpoint (51 benchmarks preserved)
+
+Raw results: [`docs/performance-baseline-0.15.0-m5-candidate.json`](performance-baseline-0.15.0-m5-candidate.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler --samples 10 --min-ms 200 --json`.
+
+- All 51 M4 benchmarks are preserved; no benchmark was removed or renamed. M5 adds no new benchmark entries, so the suite remains 51.
+- M5 candidate medians versus the M4 candidate: median delta **+2.91%** (15 faster, 36 slower), with host variance visible; allocations are unchanged on all 51 benchmarks (the async logging benchmark shows only a floating-point rounding difference). No performance improvement is claimed for M5.
+- M5 changes are on shard supervision, presence pacing, scheduler gating/readiness and logging queue diagnostics; the existing benchmark paths were not rewritten. No authenticated live verification was performed in M5.
+
 ## 0.15.0 M4 checkpoint (51 benchmarks; 49 preserved + 2 logging benchmarks)
 
 Raw results: [`docs/performance-baseline-0.15.0-m4-candidate.json`](performance-baseline-0.15.0-m4-candidate.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler --samples 10 --min-ms 200 --json`.
