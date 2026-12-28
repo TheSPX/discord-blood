@@ -1,5 +1,29 @@
 # Testing
 
+## 0.16.0 M2 offline checkpoint (Windows x86-64, Blood 0.0.25)
+
+Branch `develop/0.16.0` from M1 commit `0be4700`. M2 is an offline checkpoint; no M3 work, authenticated Discord operations, publication, billing changes or unrelated PR merges were performed. Endpoint status and permissions/intents/limitations are recorded in [ENDPOINT-COVERAGE.md](ENDPOINT-COVERAGE.md), verified against official Discord documentation on 2026-12-28.
+
+| Check | Result |
+| --- | --- |
+| `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler` | `ok: check` |
+| `blood lint ...` (same packages) | `ok: 0 lint findings` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=677 executed=677 passed=677 failed=0 skipped=0 refused=0` (664 M1 baseline preserved + 13 M2 tests) |
+| Benchmarks | 51 preserved; raw candidate JSON in `docs/performance-baseline-0.16.0-m2-candidate.json`; median delta **+8.86%** vs M1 candidate (6 faster, 45 slower) and **-2.62%** vs M6 candidate (31 faster, 20 slower); allocations unchanged on all 51 |
+| CLI and showcase builds | `bdiscord 0.15.0`; `showcase --demo` exit 0 |
+| Independent consumer | Local candidate tag `v0.16.0-m2-candidate`: 6 verified dependencies; `blood check` ok; `blood lint` 0 findings; `6/6` native tests (4 dependency + 2 consumer); build ok; run exit 0 |
+| Standalone `blood-guild-bot` | Copy against candidate tag: `blood check` ok; `blood lint` 0 findings; `71/71` native tests; build ok (separate private repository, not modified) |
+| Live verification | Not performed for M2; no authenticated Discord operations |
+| Linux offline verification | Not possible in this environment; live Linux networking remains unverified |
+
+**M2 scope delivered:** users/DMs (`current_user`, `user`, `modify_current_user`, `current_user_guilds`, `current_user_guild_member`, `leave_guild`, `create_dm`, `create_group_dm`, `current_user_connections`); guild message search with 202 indexing handling; guild extras (`guild_with_counts`, `set_channel_positions`, `guild_role`, role/member permissions, role member counts, `modify_current_member`, `add_guild_member`); voice regions and voice states; modern pins (`channel_pins_page`, `pin_message_modern`, `unpin_message_modern`), reaction `type` page, typed message send/edit and `MessageBuilder` nonce/tts/enforce_nonce; thread start options, forum thread options, `ThreadEdit.reason`, active threads with members, thread member `with_member` and pagination; typed webhook management/execution including token paths and Slack/GitHub endpoints; invite target users and typed delete/create fields; current application/edit/activity instance; shared typed REST helpers and multipart error handling.
+
+**M2 tests cover:** user lookup/modify validation and email redaction; current-user guild pagination, member lookup, leave guild and connections; DM/group-DM creation and token validation; guild message search filters, nested results, 202 indexing and malformed/validation errors; guild extras, role/member permissions, member counts, current-member edit and add-member 204/201; voice regions/states and edits; modern pin pagination, pin/unpin, reaction type pagination, typed message send/edit and nonce/tts/enforce_nonce; thread start/forum options, audit reason, active threads, thread member `with_member` and pagination; typed webhook management/execution, token redaction, no-Authorization token paths, Slack/GitHub payloads and validation; invite target users CSV/multipart/bulk/job status and typed delete/create; application current/edit/activity instance; additive channel/message model fields; shared typed helpers, multipart structured errors and destructive 500 no-retry behavior.
+
+**M2 limitations:** no command deployment APIs (future APIs must default to read-only planning; destructive pruning/replacement require explicit opt-in); OAuth2 role connections, guild widget PNG, outgoing webhook events, Create Channel Invite `target_users_file` multipart and full application-command CRUD remain deferred; no authenticated live operations or publication. The REST layer retries only confirmed 429 responses; transport/5xx failures are never retried automatically.
+
+**Benchmark note:** the 51-benchmark suite is preserved. M2 candidate medians versus the M1 candidate are median **+8.86%** (6 faster, 45 slower), with host variance visible; versus the M6 candidate the median is **-2.62%** (31 faster, 20 slower). Allocations are unchanged on all 51 benchmarks. No performance improvement is claimed.
+
 ## 0.16.0 M1 offline checkpoint (Windows x86-64, Blood 0.0.25)
 
 Branch `develop/0.16.0` from published `v0.15.0-preview` commit `408c0fa`; M0 compatibility guardrails commit `e3450d2`; M1 changes on the same branch. M0 and M1 are offline checkpoints; no M2 work, authenticated Discord operations, publication, billing changes or unrelated PR merges were performed.

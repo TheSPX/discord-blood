@@ -2,6 +2,15 @@
 
 This document records reproducible native Blood measurements for the SDK hot paths. It is a baseline, not a cross-machine comparison. Re-run on the same machine and compiler before comparing changes.
 
+## 0.16.0 M2 checkpoint (51 benchmarks preserved)
+
+Raw results: [`docs/performance-baseline-0.16.0-m2-candidate.json`](performance-baseline-0.16.0-m2-candidate.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler --samples 10 --min-ms 200 --json`.
+
+- All 51 M1 benchmarks are preserved; no benchmark was removed or renamed. M2 adds no new benchmark entries, so the suite remains 51.
+- M2 candidate medians versus the M1 candidate: median delta **+8.86%** (6 faster, 45 slower), with host variance visible. Versus the M6 candidate the median delta is **-2.62%** (31 faster, 20 slower). No performance improvement is claimed.
+- Allocations are unchanged on all 51 benchmarks.
+- M2 changes are on new REST endpoint helpers, typed models, validation and shared typed helpers; existing benchmark paths were not rewritten. No authenticated live verification was performed in M2.
+
 ## 0.16.0 M1 checkpoint (51 benchmarks preserved)
 
 Raw results: [`docs/performance-baseline-0.16.0-m1-candidate.json`](performance-baseline-0.16.0-m1-candidate.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler --samples 10 --min-ms 200 --json`.
