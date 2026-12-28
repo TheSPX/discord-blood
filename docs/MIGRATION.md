@@ -1,5 +1,15 @@
 # Migration guide
 
+## Migrating to 0.15.0 M4 (development checkpoint)
+
+0.15.0 M4 is additive for 0.15.0 M3 follow-up and 0.14.0-preview applications. Existing `Log.File`, `Log.Stdio`, `LogRecord.emit`, `Client.log_effectful` and pure logging APIs keep their signatures and behaviour; new public struct fields have defaults. Blood 0.0.25 is required. **Status:** unpublished offline checkpoint on `develop/0.15.0`; no live testing or publication was performed.
+
+- **Bounded append logging:** `Log.File` now appends to the active file instead of rewriting it, validates an existing file once, tracks the active size and rotates at `max_bytes`. Existing configuration and `LogControl` calls remain valid.
+- **Asynchronous file logger:** `Log.AsyncFile(config)` provides a bounded queue (`LogFileConfig.async_queue_capacity`, default 1024, max 65536) and a dedicated worker. Provide the layer, obtain the worker handle with `LogAsyncRuntime.worker_state()`, fork `Log.async_file_worker(state)` in the same scope, and call `LogControl.shutdown()` before joining the worker. `emit` never performs disk I/O; `flush()` and `shutdown()` are explicit barriers and must not be called from Gateway/acknowledgement paths. `LogControl.shutdown()` defaults to `true` for synchronous layers.
+- **M3 follow-up included:** stale journal writers return `StateError { kind: "stale" }`; compaction writes `<path>.meta` (`state_manifest_path`); backup recovery fails closed with `kind: "incomplete"` when the backup plus journal cannot cover the manifest snapshot sequence. The background scheduler startup handshake is also included.
+- **Tests/benchmarks:** all 610 M3 follow-up tests remain present; 7 M4 tests bring the suite to 617. The 49 existing benchmarks are preserved and 2 logging benchmarks are added (51 total). The standalone bot keeps 63 tests.
+- **Not included:** no live verification, publication, unrelated features or upstream compiler changes.
+
 ## Migrating to 0.15.0 M3 (development checkpoint)
 
 0.15.0 M3 is additive for 0.15.0 M2 and 0.14.0-preview applications. Existing `StateBackend` APIs and `StateBackend.File`/`Memory` behaviour are preserved; new public struct fields have defaults. Blood 0.0.25 is required. **Status:** unpublished offline checkpoint on `develop/0.15.0`; no authenticated live testing or publication was performed.

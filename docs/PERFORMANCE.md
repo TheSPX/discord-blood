@@ -2,6 +2,15 @@
 
 This document records reproducible native Blood measurements for the SDK hot paths. It is a baseline, not a cross-machine comparison. Re-run on the same machine and compiler before comparing changes.
 
+## 0.15.0 M4 checkpoint (51 benchmarks; 49 preserved + 2 logging benchmarks)
+
+Raw results: [`docs/performance-baseline-0.15.0-m4-candidate.json`](performance-baseline-0.15.0-m4-candidate.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler --samples 10 --min-ms 200 --json`.
+
+- The 49-benchmark M3 suite is preserved. M4 adds `bench_log_file_append` and `bench_log_async_emit_append` to `bdiscord-bench-effect` (51 total). Both run on `std.sys.MemFs` with one redacted JSON Lines record per iteration; the async benchmark enqueues and synchronously drains the record to measure the queue plus append path. MemFs isolates logging overhead and does not model real disk latency.
+- M4 benchmark medians: `bench_log_file_append` **47,124 ns/iter** (p95 74,000; 17.01 allocs/iter; 1,724 heap bytes/iter); `bench_log_async_emit_append` **38,290 ns/iter** (p95 67,577; 17.01 allocs/iter; 1,743 heap bytes/iter).
+- Manual real-disk logging probe (Windows x86-64 temp directory, 2,000 records, 3 runs, medians): synchronous `Log.File` append **136,476 ns/record**; asynchronous `Log.AsyncFile` emit **3,609 ns/record** (non-blocking enqueue); asynchronous flush **134,494 ns/record** end-to-end; single-record async flush latency **1,554,700 ns** (~1.55 ms); 2,001 records written, 0 dropped. The async worker performs file I/O outside the queue mutex, so emit latency does not include disk I/O.
+- Preserved 49 benchmarks: median delta -0.36% (30 faster, 19 slower) with host variance visible. Allocations are unchanged on 47 preserved benchmarks; the two journal benchmarks (`bench_state_journal_put`, `bench_state_journal_put_durable`) increased allocations because the M3 follow-up revalidates snapshot sequence/journal size under the operation lock and writes the manifest on compaction. No authenticated live verification was performed in M4.
+
 ## 0.15.0 M3 checkpoint (49 benchmarks; 46 preserved + 3 storage benchmarks)
 
 Raw results: [`docs/performance-baseline-0.15.0-m3-candidate.json`](performance-baseline-0.15.0-m3-candidate.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler --samples 10 --min-ms 200 --json`.

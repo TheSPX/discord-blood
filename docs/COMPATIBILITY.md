@@ -14,6 +14,10 @@
 
 **v0.15.0 M3 development baseline:** M2 commit `a254d76`, 598 native tests and 46 benchmarks. M3 keeps all 598 baseline tests, adds 1 additional M2 contention regression test and 9 additive M3 tests (608 total), and adds 3 storage benchmarks (49 total). Public API changes are additive (`StateBackend.Journal`, `StateBackendConfig.journal_*`, `HydrationReport` recovery fields, `STATE_JOURNAL_*`, `state_journal_path`, `state_backup_path`); existing `StateBackend` APIs and `StateBackend.File`/`Memory` behaviour remain source-compatible. M3 is an unpublished offline checkpoint; no M4 work, authenticated live testing or publication was performed.
 
+**v0.15.0 M3 follow-up baseline:** M3 commit `3a4fa13`, 608 native tests and 49 benchmarks. The follow-up keeps all 608 tests and adds 2 tests (610 total) for stale-writer rejection and backup-coverage failure; it adds `state_manifest_path` and the `stale`/`incomplete` error kinds, and stabilizes background scheduler startup without weakening assertions. No M4 work, authenticated live testing or publication was performed.
+
+**v0.15.0 M4 development baseline:** M3 follow-up commit `5f1b395`, 610 native tests and 49 benchmarks. M4 keeps all 610 baseline tests and adds 7 additive tests (617 total) for bounded append logging, asynchronous logging, concurrency, saturation, rotation, filesystem failures and graceful shutdown; it adds 2 logging benchmarks (51 total). Public API changes are additive (`LogFileConfig.async_queue_capacity`, `LOG_ASYNC_QUEUE_LIMIT`, `LogAsyncState`, `LogAsyncRuntime`, `Log.AsyncFile`, `Log.async_file_worker`, `Log.async_file_drain`, `LogControl.shutdown`); existing `Log.File`/`Log.Stdio` APIs and credential redaction remain source-compatible. M4 is an unpublished offline checkpoint; no live testing or publication was performed.
+
 ## Rules for v0.13.0
 
 1. **Additive public API only.** Do not remove or rename existing public functions, structs, fields, constants or enum variants.
@@ -82,7 +86,7 @@ Blood 0.0.25 function pointers are neither `Shareable` nor `Portable`; they cann
 
 ## Verification
 
-- `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` - **578/578** passing for the 0.14.0-preview release with Blood 0.0.25 (507 v0.13.2 baseline tests preserved + 71 additive 0.14.0 tests); **608/608** passing for the unpublished v0.15.0 M3 development checkpoint (598 M2 baseline tests preserved + 1 additional M2 contention regression test + 9 additive M3 tests).
+- `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` - **578/578** passing for the 0.14.0-preview release with Blood 0.0.25 (507 v0.13.2 baseline tests preserved + 71 additive 0.14.0 tests); **617/617** passing for the unpublished v0.15.0 M4 development checkpoint (610 M3 follow-up baseline tests preserved + 7 additive M4 tests).
 - `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` - ok.
 - `blood lint apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` - 0 findings.
 - `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler` - 44 benchmarks (35 original + 6 effectful + 3 scheduler); see [PERFORMANCE.md](PERFORMANCE.md).

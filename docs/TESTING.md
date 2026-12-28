@@ -1,5 +1,37 @@
 # Testing
 
+## 0.15.0 M4 offline checkpoint (Windows x86-64, Blood 0.0.25)
+
+Branch `develop/0.15.0` from M3 follow-up commit `5f1b395`. M4 is an offline checkpoint; no live testing, publication, unrelated features or upstream compiler changes were performed.
+
+| Check | Result |
+| --- | --- |
+| `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler` | `ok: check` |
+| `blood lint ...` (same packages) | `ok: 0 lint findings` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=617 executed=617 passed=617 failed=0 skipped=0 refused=0` (610 M3 follow-up baseline preserved + 7 additive M4 tests) |
+| Benchmarks | 51 total: 49 preserved + 2 logging benchmarks; raw candidate JSON in `docs/performance-baseline-0.15.0-m4-candidate.json` |
+| Standalone `blood-guild-bot` | `63/63` native tests preserved (separate private repository) |
+| Live verification | Not performed for M4; the v0.14.0-preview guided live record remains historical |
+
+**M4 scope delivered:** synchronous `Log.File` now uses bounded append instead of whole-file rewrite; opt-in `Log.AsyncFile(config)` with bounded queue (`async_queue_capacity`, default 1024, max 65536), dedicated `Log.async_file_worker`, `LogAsyncRuntime.worker_state()`, `LogControl.shutdown()` and `Log.async_file_drain`; non-blocking `emit` that only enqueues under a short mutex; worker file I/O outside the mutex; rotation, drop counters, flush barriers, graceful shutdown and filesystem-failure reporting; credential redaction and existing synchronous logging APIs preserved.
+
+**M4 tests cover:** sync append preserving existing valid content; async enqueue without disk I/O and redacted flush; concurrent async writers (4 x 20 records); queue saturation and shutdown drain; rotation and retained-file bounds; filesystem failure via `std.sys.Fs.Empty` and invalid config; queue-capacity validation. The M3 follow-up tests cover stale-writer rejection after another instance writes or compacts and backup recovery failing closed when the backup plus journal cannot cover the latest snapshot.
+
+**M4 limitations:** `Log.File` remains synchronous and must not be used on Gateway/acknowledgement paths; `Log.AsyncFile` requires the caller to fork the worker and call `LogControl.shutdown()` before joining it; `flush()`/`shutdown()` are explicit barriers and must not be called from Gateway/acknowledgement paths; no compression or cross-process log locking; no authenticated live verification or publication.
+
+## 0.15.0 M3 follow-up offline checkpoint (Windows x86-64, Blood 0.0.25)
+
+Branch `develop/0.15.0` from M3 commit `3a4fa13`. Two focused follow-up checks completed before M4.
+
+| Check | Result |
+| --- | --- |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=610 executed=610 passed=610 failed=0 skipped=0 refused=0` (608 M3 baseline preserved + 2 follow-up tests) |
+| Benchmarks | 49 preserved |
+| Stale writer check | Two separately hydrated journal instances: the stale instance returns `StateError { kind: "stale" }` after the other writes or compacts; a fresh instance sees both acknowledged records |
+| Backup coverage check | Backup recovery succeeds when the journal covers the manifest snapshot sequence; fails closed with `kind: "incomplete"` when it cannot, and when the manifest is missing |
+| Background scheduler stability | Scheduler loop signals readiness after its first tick; the timing-sensitive background-job starvation test passed 10/10 focused runs and 2/2 full-suite runs without weakening assertions |
+| Standalone `blood-guild-bot` | `63/63` native tests preserved |
+
 ## 0.15.0 M3 offline checkpoint (Windows x86-64, Blood 0.0.25)
 
 Branch `develop/0.15.0` from M2 commit `a254d76`, with merged `main` documentation corrections (`507f191`). M3 is an offline checkpoint; no M4 work, authenticated live testing or publication was performed.

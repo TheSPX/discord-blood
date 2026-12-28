@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.15.0 M4 (unpublished offline checkpoint)
+
+- **Bounded append logging:** synchronous `Log.File` now appends records to the active file instead of reading and rewriting the whole file; it tracks the active size, validates an existing file once, rotates at `max_bytes`, and preserves the existing `Log.File`/`LogControl` API and credential redaction.
+- **Opt-in asynchronous file logger:** added `Log.AsyncFile(config)` with a bounded queue (`LogFileConfig.async_queue_capacity`, default 1024, max 65536), dedicated worker `Log.async_file_worker`, worker handle service `LogAsyncRuntime`, `LogControl.shutdown()` (default true for synchronous layers), and `Log.async_file_drain` helper. `emit` only enqueues under a short mutex; the worker performs file I/O outside the mutex, so Gateway, acknowledgement and interaction paths never wait on logging disk I/O when `Log.AsyncFile` is provided. Rotation, drop counters, flush barriers, graceful shutdown and filesystem-failure reporting are implemented; `flush()`/`shutdown()` are explicit barriers and must not be called from Gateway/ack paths.
+- **Tests/benchmarks:** all 610 M3 follow-up tests remain present; 7 M4 tests bring the suite to 617. The 49 existing benchmarks are preserved and 2 logging benchmarks are added (51 total). Standalone bot keeps 63 tests.
+- **Status:** unpublished offline checkpoint on `develop/0.15.0`; no live testing, publication, unrelated features or upstream compiler changes.
+
+## 0.15.0 M3 follow-up (unpublished offline checkpoint)
+
+- **Stale writer rejection:** `StateBackend.Journal` now revalidates the snapshot sequence and journal size under the operation lock before every mutation and flush. A separately hydrated instance whose in-memory state is behind disk returns `StateError { kind: "stale" }` instead of overwriting newer state. Compaction writes a checksummed manifest (`<path>.meta`, `state_manifest_path`) recording the latest snapshot sequence; backup recovery fails closed with `kind: "incomplete"` when the retained backup plus journal cannot cover that sequence, so acknowledged records are not silently lost.
+- **Background scheduler startup:** the background scheduler loop signals readiness after its first tick and the effectful run waits for that signal before entering the Gateway loop, stabilizing the timing-sensitive background-job starvation test without weakening its assertions.
+- **Verification:** 610/610 native SDK tests (608 M3 baseline preserved + 2 follow-up tests); 49 benchmarks preserved; standalone bot 63/63.
+
 ## 0.15.0 M3 (unpublished offline checkpoint)
 
 - **Opt-in append-only journal:** added `StateBackend.Journal(config)` with checksummed CRC32 records, periodic snapshots, bounded journal size/record count, retained backups (`.bak`, `.bak.1`, ...) and v0.14.0 version-1 JSON migration. `StateBackendConfig` gained defaulted `journal_compact_records`, `journal_max_bytes`, `journal_backups` and `journal_sync`; `HydrationReport` gained `recovered`, `truncated_bytes`, `migrated`, `journal_records` and `backup_used`; added `STATE_JOURNAL_VERSION`, journal defaults/limits, `state_journal_path` and `state_backup_path`. Existing `StateBackend` APIs and `StateBackend.File`/`Memory` behaviour are preserved.
