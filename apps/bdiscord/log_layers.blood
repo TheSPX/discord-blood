@@ -53,6 +53,9 @@ pub shareable service LogControl {
     fn enqueued() -> u64 { 0u64 }
     /// Records dequeued and currently being processed by an asynchronous worker.
     fn in_flight() -> u64 { 0u64 }
+    /// Records rejected before enqueue (invalid config, oversized record, closed logger or full
+    /// queue). `dropped() == rejected() + failed()`.
+    fn rejected() -> u64 { 0u64 }
     /// Records that failed after being accepted (write/rotation failure); a subset of `dropped()`.
     fn failed() -> u64 { 0u64 }
 }
@@ -347,6 +350,7 @@ pub struct LogAsyncState {
     priv in_flight: u64 = 0u64,
     priv written: u64 = 0u64,
     priv dropped: u64 = 0u64,
+    priv rejected: u64 = 0u64,
     priv failed: u64 = 0u64,
     priv rotated: u64 = 0u64,
     priv last_error: str = "",
@@ -495,21 +499,25 @@ pub layer Log.AsyncFile(config: LogFileConfig): std.Log, LogControl, LogAsyncRun
             s.emitted += 1u64
             if LogFileConfig.validate(s.config) is .Err(_) {
                 s.dropped += 1u64
+                s.rejected += 1u64
                 s.last_error = "invalid config"
                 return
             }
             if line.len() > s.config.max_bytes {
                 s.dropped += 1u64
+                s.rejected += 1u64
                 s.last_error = "record too large"
                 return
             }
             if s.closed {
                 s.dropped += 1u64
+                s.rejected += 1u64
                 s.last_error = "closed"
                 return
             }
             if s.items.len() >= s.capacity {
                 s.dropped += 1u64
+                s.rejected += 1u64
                 return
             }
             s.items.push_back(line)
@@ -583,6 +591,9 @@ pub layer Log.AsyncFile(config: LogFileConfig): std.Log, LogControl, LogAsyncRun
     }
     fn in_flight() -> u64 {
         std.sync.Shared.with_mutex<LogAsyncState, u64>(state, |mut s: LogAsyncState| -> u64 { s.in_flight })
+    }
+    fn rejected() -> u64 {
+        std.sync.Shared.with_mutex<LogAsyncState, u64>(state, |mut s: LogAsyncState| -> u64 { s.rejected })
     }
     fn failed() -> u64 {
         std.sync.Shared.with_mutex<LogAsyncState, u64>(state, |mut s: LogAsyncState| -> u64 { s.failed })

@@ -646,7 +646,8 @@ test "effectful cooperative stop flushes async logs and reports unfinished work"
         assert report.unfinished_effect_jobs >= 1u64
         assert report.unfinished_effect_jobs + report.effect.jobs_cancelled == 5u64
         assert LogControl.queued() == 0u64 && LogControl.in_flight() == 0u64
-        assert LogControl.attempted() == LogControl.filtered() + LogControl.written() + LogControl.dropped() + LogControl.queued() + LogControl.in_flight()
+        assert LogControl.dropped() == LogControl.rejected() + LogControl.failed()
+        assert LogControl.attempted() == LogControl.filtered() + LogControl.written() + LogControl.rejected() + LogControl.failed() + LogControl.queued() + LogControl.in_flight()
         assert LogControl.enqueued() == LogControl.written() + LogControl.failed() + LogControl.queued() + LogControl.in_flight()
         let text = std.sys.Fs.read_text(log_path)?
         assert text.contains("slow") && text.contains("\"safe\"") && text.contains("\"ok\"")

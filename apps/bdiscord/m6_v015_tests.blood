@@ -175,14 +175,17 @@ test "m6v15 async log accounting preserves concurrent drops and all attempted re
                 let enqueued = LogControl.enqueued()
                 let written = LogControl.written()
                 let dropped = LogControl.dropped()
+                let rejected = LogControl.rejected()
                 let failed = LogControl.failed()
                 let queued = LogControl.queued()
                 let in_flight = LogControl.in_flight()
                 assert attempted == 1_002u64
                 assert filtered == 1u64
                 assert enqueued == written + failed + queued + in_flight
-                assert attempted == filtered + written + dropped + queued + in_flight
+                assert attempted == filtered + written + rejected + failed + queued + in_flight
+                assert dropped == rejected + failed
                 assert dropped > 0u64
+                assert rejected > 0u64
                 assert failed == 0u64
                 assert queued == 0u64 && in_flight == 0u64
                 let text = std.sys.Fs.read_text(path)?
