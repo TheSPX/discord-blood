@@ -76,7 +76,13 @@ pub struct ActivityInstance {
 
 pub fn ActivityInstance.parse(d: std.json.Value) -> Option<ActivityInstance> {
     if !(d is .Object) { return .None }
-    let location: Option<ActivityLocation> = if json_field(d, "location") is .Some(v) { ActivityLocation.parse(v) } else { Option.None }
+    let location: Option<ActivityLocation> = match json_field(d, "location") {
+        Option.None => Option.None,
+        Option.Some(v) => {
+            let .Some(loc) = ActivityLocation.parse(v) else { return .None }
+            Option.Some(loc)
+        }
+    }
     .Some(ActivityInstance {
         application_id: json_str(d, "application_id"),
         instance_id: json_str(d, "instance_id"),

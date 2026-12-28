@@ -140,8 +140,10 @@ pub struct InviteTargetUsersJobStatus {
 
 pub fn InviteTargetUsersJobStatus.parse(d: std.json.Value) -> Option<InviteTargetUsersJobStatus> {
     if !(d is .Object) { return .None }
+    let .Some(status_v) = json_field(d, "status") else { return .None }
+    let .Number { value: status_num } = status_v else { return .None }
     .Some(InviteTargetUsersJobStatus {
-        status: strict_decimal(json_number(d, "status")),
+        status: strict_decimal(status_num.text),
         total_users: strict_decimal(json_number(d, "total_users")),
         processed_users: strict_decimal(json_number(d, "processed_users")),
         created_at: json_str(d, "created_at"),

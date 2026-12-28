@@ -1,0 +1,124 @@
+namespace bdiscord;
+
+// M2 follow-up: negative, malformed-response, authorization and pagination-boundary tests.
+
+test "m2v16 follow-up malformed responses fail closed across M2 families" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/users/@me/guilds?limit=2" }, 200, "not json")
+        http.ClientStubCtrl.on_get("/api/v10/users/@me/guilds/1/member", 200, "not json")
+        http.ClientStubCtrl.on_get("/api/v10/users/@me/connections", 200, "not json")
+        http.ClientStubCtrl.on_post("/api/v10/users/@me/channels", 200, "not json")
+        http.ClientStubCtrl.on_get("/api/v10/guilds/1/roles/7", 200, "not json")
+        http.ClientStubCtrl.on_get("/api/v10/guilds/1/roles/member-counts", 200, "[]")
+        http.ClientStubCtrl.on_get("/api/v10/voice/regions", 200, "not json")
+        http.ClientStubCtrl.on_get("/api/v10/guilds/1/voice-states/@me", 200, "not json")
+        http.ClientStubCtrl.on_get("/api/v10/guilds/3/threads/active", 200, "not json")
+        http.ClientStubCtrl.on_get("/api/v10/webhooks/4", 200, "not json")
+        http.ClientStubCtrl.on_get("/api/v10/invites/abc/target-users/job-status", 200, "[]")
+        http.ClientStubCtrl.on_get("/api/v10/applications/@me", 200, "not json")
+        http.ClientStubCtrl.on_get("/api/v10/applications/5/activity-instances/inst-1", 200, "not json")
+        let api = Rest.new("stub")
+        let .Err(guilds_err) = api.current_user_guilds(CurrentUserGuildsOptions { limit: 2u64 }) else { assert false; return }
+        assert guilds_err.kind == "parse"
+        let .Err(member_err) = api.current_user_guild_member("1") else { assert false; return }
+        assert member_err.kind == "parse"
+        let .Err(conn_err) = api.current_user_connections() else { assert false; return }
+        assert conn_err.kind == "parse"
+        let .Err(dm_err) = api.create_dm("2") else { assert false; return }
+        assert dm_err.kind == "parse"
+        let .Err(role_err) = api.guild_role("1", "7") else { assert false; return }
+        assert role_err.kind == "parse"
+        let g = Guild { id: "1", name: "Guild", owner: "9" }
+        let .Err(counts_err) = g.role_member_counts(mut api) else { assert false; return }
+        assert counts_err.kind == "parse"
+        let .Err(regions_err) = api.voice_regions() else { assert false; return }
+        assert regions_err.kind == "parse"
+        let .Err(state_err) = api.current_user_voice_state("1") else { assert false; return }
+        assert state_err.kind == "parse"
+        let ch = Channel { id: "2", guild: "3", name: "general", kind: "0", parent: "" }
+        let .Err(active_err) = ch.active_threads_full(mut api) else { assert false; return }
+        assert active_err.kind == "parse"
+        let .Err(webhook_err) = api.webhook_info("4") else { assert false; return }
+        assert webhook_err.kind == "parse"
+        let .Err(job_err) = api.invite_target_users_job_status("abc") else { assert false; return }
+        assert job_err.kind == "parse"
+        let .Err(app_err) = api.current_application() else { assert false; return }
+        assert app_err.kind == "parse"
+        let .Err(instance_err) = api.application_activity_instance("5", "inst-1") else { assert false; return }
+        assert instance_err.kind == "parse"
+    }
+}
+
+test "m2v16 follow-up OAuth2-only endpoints surface structured authorization errors" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_get("/api/v10/users/@me/connections", 403, r#"{"message":"Missing OAuth2 scope","code":50013}"#)
+        http.ClientStubCtrl.on_get("/api/v10/users/@me/guilds/1/member", 403, r#"{"message":"Missing Access","code":50001}"#)
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/users/@me/guilds?limit=2" }, 401, r#"{"message":"401: Unauthorized","code":0}"#)
+        http.ClientStubCtrl.on_put("/api/v10/guilds/1/members/2", 403, r#"{"message":"Missing Access","code":50001}"#)
+        let api = Rest.new("stub")
+        let .Err(conn_err) = api.current_user_connections() else { assert false; return }
+        assert conn_err.is_forbidden() && conn_err.status == 403u16 && conn_err.code == 50013u64 && conn_err.message == "Missing OAuth2 scope"
+        let .Err(member_err) = api.current_user_guild_member("1") else { assert false; return }
+        assert member_err.is_forbidden() && member_err.code == 50001u64
+        let .Err(guilds_err) = api.current_user_guilds(CurrentUserGuildsOptions { limit: 2u64 }) else { assert false; return }
+        assert guilds_err.is_auth() && guilds_err.status == 401u16
+        let .Err(add_err) = api.add_guild_member("1", "2", AddGuildMember { access_token: "secret-token" }) else { assert false; return }
+        assert add_err.is_forbidden() && add_err.code == 50001u64
+        assert http.ClientStubCtrl.request_count() == 4u64
+    }
+}
+
+test "m2v16 follow-up pagination rejects duplicates stalls and malformed cursors" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/users/@me/guilds?limit=2" }, 200, "[{\"id\":\"2\"},{\"id\":\"2\"}]")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/users/@me/guilds?limit=2&before=2" }, 200, "[{\"id\":\"2\"}]")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/users/@me/guilds?limit=2&after=3" }, 200, "[{\"id\":\"3\"}]")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/2/messages/9/reactions/fire?limit=2&type=1" }, 200, "[${m2_user_json("2")},${m2_user_json("2")}]")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/2/messages/9/reactions/fire?limit=2&type=1&after=3" }, 200, "[${m2_user_json("3")}]")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/2/messages/pins?limit=2" }, 200, "{\"items\":[{\"pinned_at\":\"2026-01-02T00:00:00Z\",\"message\":${m2_message_json("20", "2")}},{\"pinned_at\":\"2026-01-01T00:00:00Z\",\"message\":${m2_message_json("10", "2")}}],\"has_more\":true}")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/2/messages/pins?limit=2&before=2026-01-02T00:00:00Z" }, 200, "{\"items\":[{\"pinned_at\":\"2026-01-02T00:00:00Z\",\"message\":${m2_message_json("20", "2")}}],\"has_more\":true}")
+        let api = Rest.new("stub")
+        let .Err(dup_guilds) = api.current_user_guilds(CurrentUserGuildsOptions { limit: 2u64 }) else { assert false; return }
+        assert dup_guilds.kind == "duplicate_item"
+        let .Err(stalled_before) = api.current_user_guilds(CurrentUserGuildsOptions { limit: 2u64, before: "2" }) else { assert false; return }
+        assert stalled_before.kind == "stalled_cursor"
+        let .Err(stalled_after) = api.current_user_guilds(CurrentUserGuildsOptions { limit: 2u64, after: "3" }) else { assert false; return }
+        assert stalled_after.kind == "stalled_cursor"
+        let target = ReactionTarget { channel: "2", message: "9", emoji: "fire" }
+        let .Err(dup_users) = api.reaction_users_page_type(target, "", 2u64, REACTION_BURST) else { assert false; return }
+        assert dup_users.kind == "duplicate_item"
+        let .Err(stalled_users) = api.reaction_users_page_type(target, "3", 2u64, REACTION_BURST) else { assert false; return }
+        assert stalled_users.kind == "stalled_cursor"
+        let .Ok(pins) = api.channel_pins_page("2", "", 2u64) else { assert false; return }
+        assert pins.next_cursor == "2026-01-01T00:00:00Z"
+        let .Err(stalled_pins) = api.channel_pins_page("2", "2026-01-02T00:00:00Z", 2u64) else { assert false; return }
+        assert stalled_pins.kind == "stalled_cursor"
+    }
+}
+
+test "m2v16 follow-up webhook invite and application malformed payloads stay bounded" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_get("/api/v10/channels/2/webhooks", 200, "[{\"id\":\"bad\"}]")
+        http.ClientStubCtrl.on_get("/api/v10/guilds/3/webhooks", 200, "not json")
+        http.ClientStubCtrl.on_get("/api/v10/invites/abc/target-users/job-status", 200, "{\"status\":\"bad\"}")
+        http.ClientStubCtrl.on_get("/api/v10/applications/5/activity-instances/inst-1", 200, "{\"application_id\":\"5\",\"location\":\"bad\"}")
+        http.ClientStubCtrl.on_get("/api/v10/webhooks/4/secret-token", 200, "{\"id\":\"4\",\"token\":\"secret-token\",\"url\":\"https://discord.com/api/webhooks/4/secret-token\"}")
+        let api = Rest.new("stub")
+        let .Err(channel_err) = api.channel_webhooks_info("2") else { assert false; return }
+        assert channel_err.kind == "parse"
+        let .Err(guild_err) = api.guild_webhooks_info("3") else { assert false; return }
+        assert guild_err.kind == "parse"
+        let .Err(job_err) = api.invite_target_users_job_status("abc") else { assert false; return }
+        assert job_err.kind == "parse"
+        let .Err(instance_err) = api.application_activity_instance("5", "inst-1") else { assert false; return }
+        assert instance_err.kind == "parse"
+        let .Ok(wh) = api.webhook_with_token("4", "secret-token") else { assert false; return }
+        let shown = "${wh}"
+        assert shown.contains("token: <redacted>") && !shown.contains("secret-token")
+        assert wh.url.contains("secret-token")
+    }
+}
