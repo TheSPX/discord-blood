@@ -463,16 +463,50 @@ pub struct PanelBuilder {
     pub accent: u64 = 0u64,
     pub spoiler: bool = false,
     pub ephemeral: bool = false,
-    pub components_count: u64 = 0u64,
+    /// When true, components are emitted at the top level without a Container wrapper.
+    pub top_level: bool = false,
+    /// Counts the Container itself plus every child component (Discord's 40-component limit).
+    pub components_count: u64 = 1u64,
     pub text_chars: u64 = 0u64,
     pub invalid: bool = false,
     pub reason: str = "",
 }
 
-/// A new, empty panel.
+/// A new, empty panel (one Container plus its children).
 pub fn PanelBuilder.new() -> PanelBuilder {
     PanelBuilder {}
 }
+
+/// A top-level Components V2 builder without a Container wrapper.
+pub fn PanelBuilder.new_top_level() -> PanelBuilder {
+    PanelBuilder { top_level: true, components_count: 0u64 }
+}
+
+/// Top-level Components V2 message builder without a Container wrapper.
+@derive(std.Eq, std.Show)
+pub struct V2Builder {
+    pub panel: PanelBuilder = PanelBuilder { top_level: true, components_count: 0u64 },
+}
+
+pub fn V2Builder.new() -> V2Builder { V2Builder {} }
+pub fn V2Builder.text(mut b: V2Builder, text: str) { b.panel.text(text) }
+pub fn V2Builder.separator(mut b: V2Builder, divider: bool, spacing: u64) { b.panel.separator(divider, spacing) }
+pub fn V2Builder.section(mut b: V2Builder, text: str, button_id: str, button_label: str) { b.panel.section(text, button_id, button_label) }
+pub fn V2Builder.section_texts(mut b: V2Builder, texts: Vec<str>, button_id: str, button_label: str) { b.panel.section_texts(texts, button_id, button_label) }
+pub fn V2Builder.section_thumbnail(mut b: V2Builder, text: str, url: str) { b.panel.section_thumbnail(text, url) }
+pub fn V2Builder.section_link(mut b: V2Builder, text: str, label: str, url: str) { b.panel.section_link(text, label, url) }
+pub fn V2Builder.section_thumbnail_spec(mut b: V2Builder, text: str, thumb: ThumbnailSpec) { b.panel.section_thumbnail_spec(text, thumb) }
+pub fn V2Builder.section_overflow(mut b: V2Builder, text: str, menu: OverflowMenuBuilder) { b.panel.section_overflow(text, menu) }
+pub fn V2Builder.action_row(mut b: V2Builder, row: RowBuilder) { b.panel.action_row(row) }
+pub fn V2Builder.gallery(mut b: V2Builder, urls: Vec<str>) { b.panel.gallery(urls) }
+pub fn V2Builder.gallery_items(mut b: V2Builder, items: Vec<MediaGalleryItem>) { b.panel.gallery_items(items) }
+pub fn V2Builder.file(mut b: V2Builder, url: str, spoiler: bool) { b.panel.file(url, spoiler) }
+pub fn V2Builder.collapsible(mut b: V2Builder, c: CollapsibleBuilder) { b.panel.collapsible(c) }
+pub fn V2Builder.ephemeral(mut b: V2Builder, on: bool) { b.panel.ephemeral(on) }
+pub fn V2Builder.build(b: V2Builder) -> Result<str, str> { b.panel.build() }
+pub fn V2Builder.build_checked(b: V2Builder) -> Result<str, str> { b.panel.build_checked() }
+pub fn V2Builder.reply(b: V2Builder) -> Reply { b.panel.reply() }
+pub fn V2Builder.update(b: V2Builder) -> Reply { b.panel.update() }
 
 /// Sets the container accent colour (`0xRRGGBB`).
 pub fn PanelBuilder.accent(mut p: PanelBuilder, rgb: u64) {
@@ -519,6 +553,32 @@ pub fn PanelBuilder.section(mut p: PanelBuilder, text: str, button_id: str, butt
     p.parts.push(s)
     p.components_count += 3u64
     p.text_chars += text_chars(text)
+}
+
+/// Adds a section with 1..=3 text displays and a primary button accessory.
+pub fn PanelBuilder.section_texts(mut p: PanelBuilder, texts: Vec<str>, button_id: str, button_label: str) {
+    if p.invalid { return }
+    if texts.len() == 0u64 || texts.len() > 3u64 || !valid_custom_id(button_id) || text_chars(button_label) == 0u64 || text_chars(button_label) > BUTTON_LABEL_MAX {
+        p.invalid = true
+        p.reason = "invalid section or button"
+        return
+    }
+    let total: u64 = 0u64
+    for t in texts.view_of() {
+        let n = text_chars(t)
+        if n == 0u64 || n > TEXT_DISPLAY_MAX { p.invalid = true; p.reason = "invalid section text"; return }
+        total += n
+    }
+    let s: str = std.text.with_capacity(total + button_id.len() + button_label.len() + 192u64)
+    s.push("{\"type\":9,\"components\":[")
+    for i in 0..texts.len() {
+        if i > 0u64 { s.push(",") }
+        s.push("{\"type\":10,\"content\":${json_string(texts[i])}}")
+    }
+    s.push("],\"accessory\":{\"type\":2,\"style\":1,\"label\":${json_string(button_label)},\"custom_id\":${json_string(button_id)}}}")
+    p.parts.push(s)
+    p.components_count += 2u64 + texts.len()
+    p.text_chars += total
 }
 
 /// Adds a section whose accessory is a thumbnail image.
@@ -693,9 +753,18 @@ pub fn PanelBuilder.collapsible(mut p: PanelBuilder, c: CollapsibleBuilder) {
 priv fn panel_components(p: PanelBuilder, strict_text: bool) -> Result<str, str> {
     if p.invalid { return .Err(p.reason.clone()) }
     if p.parts.len() == 0u64 { return .Err("panel is empty") }
-    if p.components_count > 40u64 { return .Err("panel exceeds 40 components") }
+    if p.components_count > COMPONENTS_V2_MAX { return .Err("panel exceeds 40 components") }
     if strict_text && p.text_chars > TEXT_DISPLAY_MAX { return .Err("panel text exceeds 4000 characters") }
     let out: str = std.text.with_capacity(256u64)
+    if p.top_level {
+        out.push("[")
+        for i in 0..p.parts.len() {
+            if i > 0u64 { out.push(",") }
+            out.push(p.parts[i])
+        }
+        out.push("]")
+        return .Ok(out)
+    }
     out.push("[{\"type\":17")
     if p.accent != 0u64 { out.push(",\"accent_color\":${p.accent}") }
     if p.spoiler { out.push(",\"spoiler\":true") }
@@ -1464,7 +1533,10 @@ pub fn MessageBuilder.panel(mut m: MessageBuilder, p: PanelBuilder) {
         return
     }
     match panel_components(p, true) {
-        .Ok(json) => m.panel = json,
+        .Ok(json) => {
+            m.panel = json
+            if p.ephemeral { m.ephemeral = true }
+        },
         .Err(reason) => {
             m.invalid = true
             m.reason = reason.clone()
@@ -2034,6 +2106,53 @@ priv fn plain_option_json(o: SelectOption) -> Result<str, str> {
     .Ok(out)
 }
 
+/// Limits and disabled state for a select menu.
+@derive(Copy, std.Eq, std.Show)
+pub struct SelectMenuConfig {
+    pub min_values: u64 = 1u64,
+    pub max_values: u64 = 1u64,
+    pub disabled: bool = false,
+}
+
+priv fn select_config_valid(c: SelectMenuConfig, max_options: u64) -> bool {
+    c.max_values >= 1u64 && c.max_values <= 25u64 && c.min_values <= c.max_values && c.max_values <= max_options
+}
+
+priv fn select_config_fields(c: SelectMenuConfig) -> str {
+    let out: str = std.text.with_capacity(64u64)
+    if c.min_values != 1u64 || c.max_values != 1u64 {
+        out.push(",\"min_values\":${c.min_values},\"max_values\":${c.max_values}")
+    }
+    if c.disabled { out.push(",\"disabled\":true") }
+    out
+}
+
+/// Adds a string select with full options and explicit min/max/disabled controls.
+pub fn RowBuilder.select_options_config(mut r: RowBuilder, id: str, placeholder: str, options: Vec<SelectOption>, config: SelectMenuConfig) {
+    if r.invalid { return }
+    if r.has_select || r.parts.len() > 0u64 || !valid_custom_id(id) || options.len() == 0u64 || options.len() > SELECT_OPTIONS_MAX || text_chars(placeholder) > 150u64 || !select_config_valid(config, options.len()) {
+        r.invalid = true
+        r.reason = "invalid select menu"
+        return
+    }
+    let m: str = std.text.with_capacity(options.len() * 96u64 + 160u64)
+    m.push("{\"type\":3,\"custom_id\":${json_string(id)}")
+    if text_chars(placeholder) > 0u64 { m.push(",\"placeholder\":${json_string(placeholder)}") }
+    m.push(select_config_fields(config))
+    m.push(",\"options\":[")
+    for i in 0..options.len() {
+        let item = match select_option_json(options[i].clone()) {
+            .Ok(j) => j,
+            .Err(reason) => { r.invalid = true; r.reason = reason.clone(); return },
+        }
+        if i > 0u64 { m.push(",") }
+        m.push(item)
+    }
+    m.push("]}")
+    r.parts.push(m)
+    r.has_select = true
+}
+
 /// Adds a string select with full options, descriptions, emoji, defaults and min/max values.
 pub fn RowBuilder.select_options(mut r: RowBuilder, id: str, placeholder: str, options: Vec<SelectOption>, min_values: u64, max_values: u64) {
     if r.invalid { return }
@@ -2098,6 +2217,49 @@ pub fn RowBuilder.channel_select(mut r: RowBuilder, id: str, placeholder: str, c
     select_menu_kind(mut r, 8u64, id, placeholder, channel_types)
 }
 
+priv fn select_menu_kind_config(mut r: RowBuilder, kind: u64, id: str, placeholder: str, channel_types: Vec<u64>, config: SelectMenuConfig) {
+    if r.invalid { return }
+    if r.has_select || r.parts.len() > 0u64 || !valid_custom_id(id) || text_chars(placeholder) > 150u64 || !select_config_valid(config, 25u64) {
+        r.invalid = true
+        r.reason = "invalid select menu"
+        return
+    }
+    for t in channel_types.view_of() {
+        if t > 16u64 { r.invalid = true; r.reason = "invalid channel type"; return }
+    }
+    let m: str = std.text.with_capacity(id.len() + placeholder.len() + 160u64)
+    m.push("{\"type\":${kind},\"custom_id\":${json_string(id)}")
+    if text_chars(placeholder) > 0u64 { m.push(",\"placeholder\":${json_string(placeholder)}") }
+    m.push(select_config_fields(config))
+    if channel_types.len() > 0u64 {
+        m.push(",\"channel_types\":[")
+        for i in 0..channel_types.len() {
+            if i > 0u64 { m.push(",") }
+            m.push("${channel_types[i]}")
+        }
+        m.push("]")
+    }
+    m.push("}")
+    r.parts.push(m)
+    r.has_select = true
+}
+
+pub fn RowBuilder.user_select_config(mut r: RowBuilder, id: str, placeholder: str, config: SelectMenuConfig) {
+    select_menu_kind_config(mut r, 5u64, id, placeholder, [], config)
+}
+
+pub fn RowBuilder.role_select_config(mut r: RowBuilder, id: str, placeholder: str, config: SelectMenuConfig) {
+    select_menu_kind_config(mut r, 6u64, id, placeholder, [], config)
+}
+
+pub fn RowBuilder.mentionable_select_config(mut r: RowBuilder, id: str, placeholder: str, config: SelectMenuConfig) {
+    select_menu_kind_config(mut r, 7u64, id, placeholder, [], config)
+}
+
+pub fn RowBuilder.channel_select_config(mut r: RowBuilder, id: str, placeholder: str, channel_types: Vec<u64>, config: SelectMenuConfig) {
+    select_menu_kind_config(mut r, 8u64, id, placeholder, channel_types, config)
+}
+
 pub fn RowBuilder.button_emoji(mut r: RowBuilder, id: str, label: str, style: u64, emoji: str, disabled: bool) {
     if r.invalid { return }
     if r.has_select || r.parts.len() >= ROW_COMPONENTS_MAX || !valid_custom_id(id) || text_chars(label) == 0u64 || text_chars(label) > BUTTON_LABEL_MAX || style < 1u64 || style > 4u64 {
@@ -2115,6 +2277,36 @@ pub fn RowBuilder.button_emoji(mut r: RowBuilder, id: str, label: str, style: u6
     if disabled { b.push(",\"disabled\":true") }
     b.push("}")
     r.parts.push(b)
+}
+
+/// Adds an emoji-only button (no label).
+pub fn RowBuilder.button_emoji_only(mut r: RowBuilder, id: str, style: u64, emoji: str, disabled: bool) {
+    if r.invalid { return }
+    if r.has_select || r.parts.len() >= ROW_COMPONENTS_MAX || !valid_custom_id(id) || style < 1u64 || style > 4u64 || emoji.len() == 0u64 {
+        r.invalid = true
+        r.reason = "invalid button or action row is full"
+        return
+    }
+    let e = match emoji_json(emoji) {
+        .Ok(j) => j,
+        .Err(reason) => { r.invalid = true; r.reason = reason.clone(); return },
+    }
+    let b: str = std.text.with_capacity(id.len() + e.len() + 128u64)
+    b.push("{\"type\":2,\"style\":${style},\"custom_id\":${json_string(id)},\"emoji\":${e}")
+    if disabled { b.push(",\"disabled\":true") }
+    b.push("}")
+    r.parts.push(b)
+}
+
+/// Adds a premium button (style 6) that opens the SKU purchase flow.
+pub fn RowBuilder.premium(mut r: RowBuilder, sku_id: str) {
+    if r.invalid { return }
+    if r.has_select || r.parts.len() >= ROW_COMPONENTS_MAX || !valid_id(sku_id) {
+        r.invalid = true
+        r.reason = "invalid premium button or action row is full"
+        return
+    }
+    r.parts.push("{\"type\":2,\"style\":6,\"sku_id\":${json_string(sku_id)}}")
 }
 
 pub fn RowBuilder.link_emoji(mut r: RowBuilder, label: str, url: str, emoji: str) {
@@ -2660,6 +2852,39 @@ pub fn CollapsibleBuilder.section_link(mut c: CollapsibleBuilder, text: str, lab
     let s: str = std.text.with_capacity(text.len() + label.len() + url.len() + 160u64)
     s.push("{\"type\":9,\"components\":[{\"type\":10,\"content\":${json_string(text)}}],\"accessory\":{\"type\":2,\"style\":5,\"label\":${json_string(label)},\"url\":${json_string(url)}}}")
     collapsible_push(mut c, s, 3u64, text_chars(text))
+}
+
+pub fn CollapsibleBuilder.section_thumbnail_spec(mut c: CollapsibleBuilder, text: str, thumb: ThumbnailSpec) {
+    if c.invalid { return }
+    if text_chars(text) == 0u64 || text_chars(text) > TEXT_DISPLAY_MAX {
+        c.invalid = true
+        c.reason = "invalid section text"
+        return
+    }
+    let accessory = match thumbnail_json(thumb) {
+        .Ok(j) => j,
+        .Err(reason) => { c.invalid = true; c.reason = reason.clone(); return },
+    }
+    let s: str = std.text.with_capacity(text.len() + accessory.len() + 96u64)
+    s.push("{\"type\":9,\"components\":[{\"type\":10,\"content\":${json_string(text)}}],\"accessory\":${accessory}}")
+    collapsible_push(mut c, s, 3u64, text_chars(text))
+}
+
+pub fn CollapsibleBuilder.section_overflow(mut c: CollapsibleBuilder, text: str, menu: OverflowMenuBuilder) {
+    if c.invalid { return }
+    if text_chars(text) == 0u64 || text_chars(text) > TEXT_DISPLAY_MAX {
+        c.invalid = true
+        c.reason = "invalid section text"
+        return
+    }
+    let item_count = menu.item_count
+    let accessory = match menu.build() {
+        .Ok(j) => j,
+        .Err(reason) => { c.invalid = true; c.reason = reason.clone(); return },
+    }
+    let s: str = std.text.with_capacity(text.len() + accessory.len() + 96u64)
+    s.push("{\"type\":9,\"components\":[{\"type\":10,\"content\":${json_string(text)}}],\"accessory\":${accessory}}")
+    collapsible_push(mut c, s, 3u64 + item_count, text_chars(text))
 }
 
 pub fn CollapsibleBuilder.gallery(mut c: CollapsibleBuilder, urls: Vec<str>) {

@@ -2,15 +2,63 @@
 /// and edits. Builders validate their own inputs; these checks protect raw JSON payloads too.
 namespace bdiscord;
 
-@derive(Copy)
+/// Message flags accepted on message create/edit payloads: SUPPRESS_EMBEDS (4), EPHEMERAL (64),
+/// SUPPRESS_NOTIFICATIONS (4096), IS_VOICE_MESSAGE (8192) and IS_COMPONENTS_V2 (32768).
+priv const MESSAGE_FLAGS_ALLOWED: u64 = 4u64 | 64u64 | 4096u64 | 8192u64 | 32_768u64;
+
+@derive(std.Eq, std.Show)
 priv struct ComponentStats {
     pub count: u64 = 0u64,
     pub text_chars: u64 = 0u64,
+    pub ids: Vec<u64> = [],
+    pub custom_ids: Vec<str> = [],
+    pub attachments: Vec<str> = [],
 }
 
 priv fn cv_bump(mut stats: ComponentStats) -> bool {
     stats.count += 1u64
     stats.count <= COMPONENTS_V2_MAX
+}
+
+priv fn cv_register_id(mut stats: ComponentStats, v: std.json.Value) -> bool {
+    match json_field(v, "id") {
+        Option.None => true,
+        Option.Some(x) => {
+            if x is .Null { return true }
+            let id = strict_decimal(json_number(v, "id"))
+            for prev in stats.ids.view_of() {
+                if prev == id { return false }
+            }
+            stats.ids.push(id)
+            true
+        },
+    }
+}
+
+priv fn cv_register_custom_id(mut stats: ComponentStats, v: std.json.Value) -> bool {
+    match json_field(v, "custom_id") {
+        Option.None => true,
+        Option.Some(x) => {
+            if x is .Null { return true }
+            if !(x is .Str) { return false }
+            let cid = json_str(v, "custom_id")
+            if cid.len() == 0u64 { return true }
+            for prev in stats.custom_ids.view_of() {
+                if prev == cid { return false }
+            }
+            stats.custom_ids.push(cid)
+            true
+        },
+    }
+}
+
+priv fn cv_attachment_ref(url: str, stats: ComponentStats) -> bool {
+    if !url.starts_with("attachment://") { return true }
+    let name = url[13..url.len()]
+    for a in stats.attachments.view_of() {
+        if a == name { return true }
+    }
+    false
 }
 
 priv fn cv_uint_value(v: std.json.Value, key: str) -> Option<u64> {
@@ -110,20 +158,25 @@ priv fn cv_emoji(v: std.json.Value, key: str) -> bool {
     }
 }
 
-priv fn cv_media(v: std.json.Value, key: str, attachment_only: bool) -> bool {
+priv fn cv_media(v: std.json.Value, key: str, attachment_only: bool, stats: ComponentStats) -> bool {
     let .Some(media) = json_field(v, key) else { return false }
     if !(media is .Object) { return false }
     let .Some(url_v) = json_field(media, "url") else { return false }
     if !(url_v is .Str) { return false }
     let url = json_str(media, "url")
-    if attachment_only { valid_attachment_url(url) } else { valid_media_url(url) }
+    if attachment_only {
+        if !valid_attachment_url(url) { return false }
+    } else {
+        if !valid_media_url(url) { return false }
+    }
+    cv_attachment_ref(url, stats)
 }
 
 priv fn cv_id(v: std.json.Value) -> bool {
     cv_opt_uint(v, "id", 0u64, 4_294_967_295u64)
 }
 
-priv fn cv_button(v: std.json.Value) -> bool {
+priv fn cv_button(v: std.json.Value, mut stats: ComponentStats) -> bool {
     if !cv_req_uint(v, "style", 1u64, 6u64) { return false }
     if !cv_opt_str(v, "label", 1u64, BUTTON_LABEL_MAX) { return false }
     if !cv_emoji(v, "emoji") { return false }
@@ -142,11 +195,13 @@ priv fn cv_button(v: std.json.Value) -> bool {
     if !cv_absent(v, "url") || !cv_absent(v, "sku_id") { return false }
     let .Some(cid) = json_field(v, "custom_id") else { return false }
     if !(cid is .Str) { return false }
-    valid_custom_id(json_str(v, "custom_id"))
+    if !valid_custom_id(json_str(v, "custom_id")) { return false }
+    cv_register_custom_id(mut stats, v)
 }
 
-priv fn cv_select(v: std.json.Value, kind: u64) -> bool {
+priv fn cv_select(v: std.json.Value, kind: u64, mut stats: ComponentStats) -> bool {
     if !cv_req_str(v, "custom_id", 1u64, CUSTOM_ID_MAX) { return false }
+    if !cv_register_custom_id(mut stats, v) { return false }
     if !cv_opt_str(v, "placeholder", 0u64, 150u64) { return false }
     if !cv_opt_uint(v, "min_values", 0u64, 25u64) { return false }
     if !cv_opt_uint(v, "max_values", 1u64, 25u64) { return false }
@@ -192,30 +247,30 @@ priv fn cv_text_display(v: std.json.Value, mut stats: ComponentStats) -> bool {
     stats.text_chars <= TEXT_DISPLAY_MAX
 }
 
-priv fn cv_thumbnail(v: std.json.Value) -> bool {
-    if !cv_media(v, "media", false) { return false }
+priv fn cv_thumbnail(v: std.json.Value, stats: ComponentStats) -> bool {
+    if !cv_media(v, "media", false, stats) { return false }
     if !cv_opt_str(v, "description", 0u64, THUMBNAIL_DESCRIPTION_MAX) { return false }
     if !cv_bool(v, "spoiler") { return false }
     if !cv_opt_uint(v, "size", 0u64, 4u64) { return false }
     true
 }
 
-priv fn cv_media_gallery(v: std.json.Value) -> bool {
+priv fn cv_media_gallery(v: std.json.Value, stats: ComponentStats) -> bool {
     let .Some(items_v) = json_field(v, "items") else { return false }
     let .List { items } = items_v else { return false }
     if items.len() == 0u64 || items.len() > GALLERY_ITEMS_MAX { return false }
     for i in 0..items.len() {
         let item = items.get(i).clone()
         if !(item is .Object) { return false }
-        if !cv_media(item, "media", false) { return false }
+        if !cv_media(item, "media", false, stats) { return false }
         if !cv_opt_str(item, "description", 0u64, THUMBNAIL_DESCRIPTION_MAX) { return false }
         if !cv_bool(item, "spoiler") { return false }
     }
     true
 }
 
-priv fn cv_file(v: std.json.Value) -> bool {
-    if !cv_media(v, "file", true) { return false }
+priv fn cv_file(v: std.json.Value, stats: ComponentStats) -> bool {
+    if !cv_media(v, "file", true, stats) { return false }
     if !cv_bool(v, "spoiler") { return false }
     true
 }
@@ -226,7 +281,7 @@ priv fn cv_separator(v: std.json.Value) -> bool {
     true
 }
 
-priv fn cv_menu_action_item(v: std.json.Value) -> bool {
+priv fn cv_menu_action_item(v: std.json.Value, mut stats: ComponentStats) -> bool {
     if !cv_req_str(v, "label", 1u64, MENU_ACTION_ITEM_LABEL_MAX) { return false }
     if !cv_opt_uint(v, "style", 1u64, 3u64) { return false }
     let style = if json_field(v, "style") is .Some(_) { strict_decimal(json_number(v, "style")) } else { 1u64 }
@@ -239,7 +294,8 @@ priv fn cv_menu_action_item(v: std.json.Value) -> bool {
     if !cv_absent(v, "url") { return false }
     let .Some(cid) = json_field(v, "custom_id") else { return false }
     if !(cid is .Str) { return false }
-    valid_custom_id(json_str(v, "custom_id"))
+    if !valid_custom_id(json_str(v, "custom_id")) { return false }
+    cv_register_custom_id(mut stats, v)
 }
 
 priv fn cv_overflow(v: std.json.Value, mut stats: ComponentStats) -> bool {
@@ -261,7 +317,7 @@ priv fn cv_overflow(v: std.json.Value, mut stats: ComponentStats) -> bool {
             if !(item is .Object) { return false }
             if strict_decimal(json_number(item, "type")) != COMPONENT_MENU_ACTION_ITEM { return false }
             if !cv_bump(mut stats) { return false }
-            if !cv_menu_action_item(item) { return false }
+            if !cv_menu_action_item(item, mut stats) { return false }
         }
     }
     true
@@ -282,7 +338,7 @@ priv fn cv_action_row(v: std.json.Value, v2: bool, mut stats: ComponentStats) ->
         if items.len() != 1u64 { return false }
         let child = items.get(0).clone()
         let ct = strict_decimal(json_number(child, "type"))
-        if !cv_select(child, ct) { return false }
+        if !cv_select(child, ct, mut stats) { return false }
         if v2 { if !cv_bump(mut stats) { return false } }
         return true
     }
@@ -291,7 +347,7 @@ priv fn cv_action_row(v: std.json.Value, v2: bool, mut stats: ComponentStats) ->
         if !(child is .Object) { return false }
         let ct = strict_decimal(json_number(child, "type"))
         if ct == 2u64 {
-            if !cv_button(child) { return false }
+            if !cv_button(child, mut stats) { return false }
             if v2 { if !cv_bump(mut stats) { return false } }
         } else if ct == 25u64 && v2 {
             if !cv_bump(mut stats) { return false }
@@ -318,8 +374,8 @@ priv fn cv_section(v: std.json.Value, mut stats: ComponentStats) -> bool {
     if !(acc is .Object) { return false }
     let at = strict_decimal(json_number(acc, "type"))
     if !cv_bump(mut stats) { return false }
-    if at == 2u64 { return cv_button(acc) }
-    if at == 11u64 { return cv_thumbnail(acc) }
+    if at == 2u64 { return cv_button(acc, mut stats) }
+    if at == 11u64 { return cv_thumbnail(acc, stats) }
     if at == 25u64 { return cv_overflow(acc, mut stats) }
     false
 }
@@ -364,20 +420,19 @@ priv fn cv_component(v: std.json.Value, context: str, depth: u64, mut stats: Com
     let t = strict_decimal(ttext)
     if "${t}" != ttext || t == 0u64 { return false }
     if !cv_id(v) { return false }
-    if t != COMPONENT_CONTAINER {
-        if !cv_bump(mut stats) { return false }
-    }
+    if !cv_register_id(mut stats, v) { return false }
+    if !cv_bump(mut stats) { return false }
     if t == 1u64 {
         if context != "top" && context != "container" && context != "collapsible" { return false }
         return cv_action_row(v, true, mut stats)
     }
     if t == 2u64 {
         if context != "action_row" && context != "accessory" { return false }
-        return cv_button(v)
+        return cv_button(v, mut stats)
     }
     if t == 3u64 || t == 5u64 || t == 6u64 || t == 7u64 || t == 8u64 {
         if context != "action_row" { return false }
-        return cv_select(v, t)
+        return cv_select(v, t, mut stats)
     }
     if t == 9u64 {
         if context != "top" && context != "container" && context != "collapsible" { return false }
@@ -389,15 +444,15 @@ priv fn cv_component(v: std.json.Value, context: str, depth: u64, mut stats: Com
     }
     if t == 11u64 {
         if context != "accessory" { return false }
-        return cv_thumbnail(v)
+        return cv_thumbnail(v, stats)
     }
     if t == 12u64 {
         if context != "top" && context != "container" && context != "collapsible" { return false }
-        return cv_media_gallery(v)
+        return cv_media_gallery(v, stats)
     }
     if t == 13u64 {
         if context != "top" && context != "container" && context != "collapsible" { return false }
-        return cv_file(v)
+        return cv_file(v, stats)
     }
     if t == 14u64 {
         if context != "top" && context != "container" && context != "collapsible" { return false }
@@ -417,7 +472,7 @@ priv fn cv_component(v: std.json.Value, context: str, depth: u64, mut stats: Com
     }
     if t == 26u64 {
         if context != "overflow" { return false }
-        return cv_menu_action_item(v)
+        return cv_menu_action_item(v, mut stats)
     }
     false
 }
@@ -435,12 +490,11 @@ priv fn cv_legacy_components(v: std.json.Value) -> bool {
     true
 }
 
-/// Validate a raw components array for either Components V2 (`v2 = true`) or legacy messages.
-pub fn components_valid(components: std.json.Value, v2: bool) -> bool {
+priv fn components_valid_with_attachments(components: std.json.Value, v2: bool, attachments: Vec<str>) -> bool {
     if v2 {
         let .List { items } = components else { return false }
         if items.len() == 0u64 { return false }
-        let stats = ComponentStats {}
+        let stats = ComponentStats { attachments: attachments.clone() }
         for i in 0..items.len() {
             if !cv_component(items.get(i).clone(), "top", 0u64, mut stats) { return false }
         }
@@ -450,12 +504,214 @@ pub fn components_valid(components: std.json.Value, v2: bool) -> bool {
     }
 }
 
+/// Validate a raw components array for either Components V2 (`v2 = true`) or legacy messages.
+/// Attachment references are checked by [[message_value_valid]] where the attachment list is
+/// available; this standalone helper rejects `attachment://` references because it has no
+/// attachment context.
+pub fn components_valid(components: std.json.Value, v2: bool) -> bool {
+    components_valid_with_attachments(components, v2, [])
+}
+
+priv fn cv_attachments(v: std.json.Value, mut stats: ComponentStats) -> bool {
+    match json_field(v, "attachments") {
+        Option.None => true,
+        Option.Some(x) => {
+            if x is .Null { return true }
+            let .List { items } = x else { return false }
+            if items.len() > 10u64 { return false }
+            let ids: Vec<str> = []
+            for i in 0..items.len() {
+                let item = items.get(i).clone()
+                if !(item is .Object) { return false }
+                let .Some(id_v) = json_field(item, "id") else { return false }
+                let id_text = match id_v {
+                    std.json.Value.Str { value } => {
+                        if !valid_id(value) { return false }
+                        value.clone()
+                    },
+                    std.json.Value.Number { value } => {
+                        let n = strict_decimal(value.text)
+                        if "${n}" != value.text { return false }
+                        value.text.clone()
+                    },
+                    _ => return false,
+                }
+                for prev in ids.view_of() {
+                    if prev == id_text { return false }
+                }
+                ids.push(id_text)
+                if json_field(item, "filename") is .Some(f) {
+                    if !(f is .Str) { return false }
+                    let name = json_str(item, "filename")
+                    let n = std.text.char_count(name)
+                    if n == 0u64 || n > 1024u64 { return false }
+                    stats.attachments.push(name)
+                }
+                if !cv_opt_str(item, "description", 0u64, 1024u64) { return false }
+                if !cv_bool(item, "is_spoiler") { return false }
+            }
+            true
+        },
+    }
+}
+
+priv fn cv_embed_chars(v: std.json.Value) -> u64 {
+    let total: u64 = std.text.char_count(json_str(v, "title")) + std.text.char_count(json_str(v, "description"))
+    if json_field(v, "footer") is .Some(f) { if f is .Object { total += std.text.char_count(json_str(f, "text")) } }
+    if json_field(v, "author") is .Some(a) { if a is .Object { total += std.text.char_count(json_str(a, "name")) } }
+    if json_field(v, "fields") is .Some(fs) {
+        if fs is .List { let .List { items } = fs else { return total }
+            for i in 0..items.len() {
+                let f = items.get(i).clone()
+                total += std.text.char_count(json_str(f, "name")) + std.text.char_count(json_str(f, "value"))
+            }
+        }
+    }
+    total
+}
+
+priv fn cv_embed(v: std.json.Value) -> bool {
+    if !(v is .Object) { return false }
+    if !cv_opt_str(v, "title", 0u64, EMBED_TITLE_MAX) { return false }
+    if !cv_opt_str(v, "description", 0u64, EMBED_DESCRIPTION_MAX) { return false }
+    if json_field(v, "url") is .Some(u) {
+        if !(u is .Null) && (!(u is .Str) || !valid_url(json_str(v, "url"))) { return false }
+    }
+    if !cv_opt_uint(v, "color", 0u64, 16_777_215u64) { return false }
+    if json_field(v, "footer") is .Some(f) {
+        if !(f is .Null) {
+            if !(f is .Object) { return false }
+            if !cv_req_str(f, "text", 1u64, EMBED_FOOTER_MAX) { return false }
+        }
+    }
+    if json_field(v, "author") is .Some(a) {
+        if !(a is .Null) {
+            if !(a is .Object) { return false }
+            if !cv_req_str(a, "name", 1u64, EMBED_TITLE_MAX) { return false }
+            if json_field(a, "url") is .Some(u) {
+                if !(u is .Null) && (!(u is .Str) || !valid_url(json_str(a, "url"))) { return false }
+            }
+        }
+    }
+    for key in ["image", "thumbnail"] {
+        if json_field(v, key) is .Some(m) {
+            if !(m is .Null) {
+                if !(m is .Object) { return false }
+                if !cv_req_url(m, "url", URL_MAX) { return false }
+            }
+        }
+    }
+    if json_field(v, "fields") is .Some(fs) {
+        if !(fs is .Null) {
+            let .List { items } = fs else { return false }
+            if items.len() > EMBED_FIELDS_MAX { return false }
+            for i in 0..items.len() {
+                let f = items.get(i).clone()
+                if !(f is .Object) { return false }
+                if !cv_req_str(f, "name", 1u64, EMBED_FIELD_NAME_MAX) { return false }
+                if !cv_req_str(f, "value", 1u64, EMBED_FIELD_VALUE_MAX) { return false }
+                if !cv_bool(f, "inline") { return false }
+            }
+        }
+    }
+    cv_embed_chars(v) <= EMBED_TOTAL_MAX
+}
+
+priv fn cv_poll(v: std.json.Value) -> bool {
+    if v is .Null { return true }
+    if !(v is .Object) { return false }
+    let .Some(q) = json_field(v, "question") else { return false }
+    if !(q is .Object) || !cv_req_str(q, "text", 1u64, 300u64) { return false }
+    let .Some(ans) = json_field(v, "answers") else { return false }
+    let .List { items } = ans else { return false }
+    if items.len() < 2u64 || items.len() > 10u64 { return false }
+    for i in 0..items.len() {
+        let a = items.get(i).clone()
+        if !(a is .Object) { return false }
+        let .Some(pm) = json_field(a, "poll_media") else { return false }
+        if !(pm is .Object) { return false }
+        let has_text = json_field(pm, "text") is .Some(t) && t is .Str && std.text.char_count(json_str(pm, "text")) > 0u64 && std.text.char_count(json_str(pm, "text")) <= 55u64
+        let has_emoji = json_field(pm, "emoji") is .Some(e) && e is .Object
+        if !has_text && !has_emoji { return false }
+        if json_field(pm, "text") is .Some(t) {
+            if !(t is .Str) || std.text.char_count(json_str(pm, "text")) > 55u64 { return false }
+        }
+        if !cv_emoji(pm, "emoji") { return false }
+    }
+    if !cv_opt_uint(v, "duration", 1u64, 768u64) { return false }
+    if !cv_bool(v, "allow_multiselect") || !cv_bool(v, "layout_type") { return false }
+    if json_field(v, "layout_type") is .Some(lt) {
+        if !(lt is .Null) {
+            if !(lt is .Number) { return false }
+            let n = strict_decimal(json_number(v, "layout_type"))
+            if n < 1u64 || n > 2u64 { return false }
+        }
+    }
+    true
+}
+
+priv fn cv_message_reference(v: std.json.Value) -> bool {
+    if v is .Null { return true }
+    if !(v is .Object) { return false }
+    if !cv_req_str(v, "message_id", 1u64, 20u64) || !valid_id(json_str(v, "message_id")) { return false }
+    for key in ["channel_id", "guild_id"] {
+        if json_field(v, key) is .Some(x) {
+            if !(x is .Null) && (!(x is .Str) || !valid_id(json_str(v, key))) { return false }
+        }
+    }
+    if !cv_opt_uint(v, "type", 0u64, 1u64) { return false }
+    if !cv_bool(v, "fail_if_not_exists") { return false }
+    true
+}
+
+priv fn cv_stickers(v: std.json.Value) -> bool {
+    if v is .Null { return true }
+    let .List { items } = v else { return false }
+    if items.len() > 3u64 { return false }
+    for i in 0..items.len() {
+        let item = items.get(i).clone()
+        let .Str { value } = item else { return false }
+        if !valid_id(value) { return false }
+    }
+    true
+}
+
+priv fn cv_allowed_mentions(am: std.json.Value) -> bool {
+    if !(am is .Object) { return false }
+    if json_field(am, "parse") is .Some(p) {
+        let .List { items } = p else { return false }
+        let seen: Vec<str> = []
+        for i in 0..items.len() {
+            let item = items.get(i).clone()
+            let .Str { value } = item else { return false }
+            if value != "users" && value != "roles" && value != "everyone" { return false }
+            for prev in seen.view_of() { if prev == value { return false } }
+            seen.push(value)
+        }
+    }
+    for key in ["users", "roles"] {
+        if json_field(am, key) is .Some(u) {
+            let .List { items } = u else { return false }
+            if items.len() > 100u64 { return false }
+            for i in 0..items.len() {
+                let item = items.get(i).clone()
+                let .Str { value } = item else { return false }
+                if !valid_id(value) { return false }
+            }
+        }
+    }
+    cv_bool(am, "replied_user")
+}
+
 /// Validate a decoded message payload object, including Components V2/legacy component rules and
 /// incompatible combinations (V2 with content, embeds, poll or stickers).
 pub fn message_value_valid(v: std.json.Value) -> bool {
     if !(v is .Object) { return false }
     let .Some(flags) = cv_uint_value(v, "flags") else { return false }
+    if (flags & MESSAGE_FLAGS_ALLOWED) != flags { return false }
     let v2 = (flags & COMPONENTS_V2_FLAG) != 0u64
+    let stats = ComponentStats {}
+    if !cv_attachments(v, mut stats) { return false }
     match v.get_view("content") {
         Option.None => (),
         Option.Some(c) => match c {
@@ -472,63 +728,57 @@ pub fn message_value_valid(v: std.json.Value) -> bool {
         Option.Some(e) => match e {
             std.json.Value.List { items } => {
                 if items.len() > 10u64 { return false }
+                let total_chars: u64 = 0u64
                 for i in 0..items.len() {
-                    if !(items.get(i) is .Object) { return false }
+                    let item = items.get(i).clone()
+                    if !cv_embed(item) { return false }
+                    total_chars += cv_embed_chars(item)
                 }
+                if total_chars > EMBED_TOTAL_MAX { return false }
                 if v2 && items.len() > 0u64 { return false }
             },
             _ => return false,
         },
     }
+    match v.get_view("poll") {
+        Option.None => (),
+        Option.Some(p) => {
+            if v2 {
+                if !(p is .Null) { return false }
+            } else {
+                if !cv_poll(p) { return false }
+            }
+        },
+    }
+    match v.get_view("stickers") {
+        Option.None => (),
+        Option.Some(s) => {
+            if v2 {
+                match s {
+                    std.json.Value.Null => (),
+                    std.json.Value.List { items } => if items.len() > 0u64 { return false },
+                    _ => return false,
+                }
+            } else {
+                if !cv_stickers(s) { return false }
+            }
+        },
+    }
+    if json_field(v, "message_reference") is .Some(ref) {
+        if !cv_message_reference(ref) { return false }
+    }
     if v2 {
-        match v.get_view("poll") {
-            Option.None => (),
-            Option.Some(p) => if !(p is .Null) { return false },
-        }
-        match v.get_view("stickers") {
-            Option.None => (),
-            Option.Some(s) => match s {
-                std.json.Value.Null => (),
-                std.json.Value.List { items } => if items.len() > 0u64 { return false },
-                _ => return false,
-            },
-        }
         let .Some(comps) = json_field(v, "components") else { return false }
-        if !components_valid(comps, true) { return false }
+        if !components_valid_with_attachments(comps, true, stats.attachments) { return false }
     } else {
         if json_field(v, "components") is .Some(comps) {
-            if !components_valid(comps, false) { return false }
+            if !components_valid_with_attachments(comps, false, stats.attachments) { return false }
         }
     }
     match v.get_view("allowed_mentions") {
         Option.None => (),
         Option.Some(am) => {
-            if !(am is .Object) { return false }
-            if json_field(am, "parse") is .Some(p) {
-                let .List { items } = p else { return false }
-                for i in 0..items.len() {
-                    let item = items.get(i).clone()
-                    let .Str { value } = item else { return false }
-                    if value != "users" && value != "roles" && value != "everyone" { return false }
-                }
-            }
-            if json_field(am, "users") is .Some(u) {
-                let .List { items } = u else { return false }
-                for i in 0..items.len() {
-                    let item = items.get(i).clone()
-                    let .Str { value } = item else { return false }
-                    if !valid_id(value) { return false }
-                }
-            }
-            if json_field(am, "roles") is .Some(r) {
-                let .List { items } = r else { return false }
-                for i in 0..items.len() {
-                    let item = items.get(i).clone()
-                    let .Str { value } = item else { return false }
-                    if !valid_id(value) { return false }
-                }
-            }
-            if !cv_bool(am, "replied_user") { return false }
+            if !cv_allowed_mentions(am) { return false }
         },
     }
     if !cv_bool(v, "tts") || !cv_bool(v, "enforce_nonce") { return false }
