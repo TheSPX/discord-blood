@@ -76,11 +76,12 @@ Blood 0.0.25 function pointers are neither `Shareable` nor `Portable`; they cann
 
 ## Verification
 
-- `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` - **507/507** passing for the 0.13.2-preview release with Blood 0.0.25 (492 v0.13.0-preview baseline tests preserved + 15 security regression tests).
+- `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` - **578/578** passing for the 0.14.0-preview release with Blood 0.0.25 (507 v0.13.2 baseline tests preserved + 71 additive 0.14.0 tests).
 - `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` - ok.
 - `blood lint apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` - 0 findings.
-- `blood bench apps/bdiscord-bench` - 35 benchmarks; see [PERFORMANCE.md](PERFORMANCE.md).
+- `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler` - 44 benchmarks (35 original + 6 effectful + 3 scheduler); see [PERFORMANCE.md](PERFORMANCE.md).
 - Fresh consumer install from the published tag with Blood 0.0.25, both builds, package integrity and example checks are recorded in [TESTING.md](TESTING.md).
+- Guided live verification: **completed** for v0.14.0-preview; 18 interactions, 0 failed, 0 expired; measured bot-side receipt-to-callback latency median 420 ms, p95 941 ms; estimated end-to-end median 298 ms, p95 804 ms (estimate, not a direct client-side measurement); modal follow-up fix retested. See [LIVE-VERIFICATION.md](LIVE-VERIFICATION.md) and [TESTING.md](TESTING.md).
 - Focused live verification: **completed** for v0.13.2-preview; 5-minute Gateway stability, controlled RESUME and representative slash command, button, select menu and modal interactions; see [LIVE-VERIFICATION.md](LIVE-VERIFICATION.md) and [TESTING.md](TESTING.md).
 - Focused live verification (0.13.1-preview): **completed** for v0.13.1-preview; 15-minute Gateway stability, controlled RESUME, component authorization, module permission checks, ownership, middleware and autocomplete; see [LIVE-VERIFICATION.md](LIVE-VERIFICATION.md) and [TESTING.md](TESTING.md).
 - Live 60-minute soak: **completed** for v0.13.0-preview; Gateway/delivery/tasks/RESUME passed, but p95 callback request-start latency was **718 ms** versus the original **500 ms** target. See [LIVE-VERIFICATION.md](LIVE-VERIFICATION.md) and [TESTING.md](TESTING.md).
