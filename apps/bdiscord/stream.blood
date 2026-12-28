@@ -1,4 +1,4 @@
-﻿namespace bdiscord;
+namespace bdiscord;
 
 /// A fixed author/channel scope prevents a collector from mixing conversations.
 @derive(std.Eq, std.Show)
@@ -7,6 +7,12 @@ pub struct Collector {
     pub author: str,
     pub until_ms: u64,
     pub limit: u64,
+    /// Optional guild filter; empty matches any guild.
+    pub guild: str = "",
+    /// Optional idle timeout in milliseconds; 0 disables idle expiry.
+    pub idle_ms: u64 = 0u64,
+    /// Last accepted event time in milliseconds; 0 before the first accepted event.
+    pub last_ms: u64 = 0u64,
     /// Empty kind collects messages. Components require an exact custom id and source message.
     /// `modal` collects modal submissions by custom id; `source_message`/`origin_id` are optional filters.
     pub kind: str = "",
@@ -27,22 +33,41 @@ pub struct Collector {
 pub struct CollectorScope {
     pub channel: str,
     pub author: str,
+    pub guild: str = "",
 }
 
 /// Build a collector for messages (`kind` ""), a button/select custom id, or a modal custom id.
 pub fn Collector.new(kind: str, key: str, scope: CollectorScope, until_ms: u64, limit: u64) -> Collector {
-    Collector { kind: kind.clone(), custom_id: key.clone(), channel: scope.channel.clone(), author: scope.author.clone(), until_ms: until_ms, limit: limit }
+    Collector { kind: kind.clone(), custom_id: key.clone(), channel: scope.channel.clone(), author: scope.author.clone(), guild: scope.guild.clone(), until_ms: until_ms, limit: limit }
 }
 
 /// A message collector scoped to one author and channel.
 pub fn Collector.messages(scope: CollectorScope, until_ms: u64, limit: u64) -> Collector {
-    Collector { channel: scope.channel.clone(), author: scope.author.clone(), until_ms: until_ms, limit: limit }
+    Collector { channel: scope.channel.clone(), author: scope.author.clone(), guild: scope.guild.clone(), until_ms: until_ms, limit: limit }
 }
 
 /// A reaction collector for one message and emoji, scoped to one author and channel.
 /// Set `include_remove` to also collect MESSAGE_REACTION_REMOVE events.
 pub fn Collector.reaction(scope: CollectorScope, message: str, emoji: str, until_ms: u64, limit: u64) -> Collector {
-    Collector { kind:"reaction", channel:scope.channel.clone(), author:scope.author.clone(), message_id:message.clone(), emoji:emoji.clone(), until_ms:until_ms, limit:limit }
+    Collector { kind:"reaction", channel:scope.channel.clone(), author:scope.author.clone(), guild:scope.guild.clone(), message_id:message.clone(), emoji:emoji.clone(), until_ms:until_ms, limit:limit }
+}
+
+/// Set an idle timeout (milliseconds) that expires the collector after inactivity.
+pub fn Collector.idle(mut c: Collector, ms: u64) -> Collector {
+    c.idle_ms = ms
+    c.clone()
+}
+
+/// Restrict a collector to one guild.
+pub fn Collector.guild(mut c: Collector, guild: str) -> Collector {
+    c.guild = guild.clone()
+    c.clone()
+}
+
+/// Restrict a message collector to one message id.
+pub fn Collector.message(mut c: Collector, message: str) -> Collector {
+    c.message_id = message.clone()
+    c.clone()
 }
 
 /// Maximum collectors registered on one client.
@@ -53,17 +78,27 @@ pub const MAX_COLLECTORS: u64 = 256u64;
 pub fn Client.collect(mut bot: Client, c: Collector) -> bool {
     if bot.collectors.len() >= MAX_COLLECTORS { return false }
     if !valid_id(c.channel) || !valid_id(c.author) || c.until_ms == 0u64 || c.limit == 0u64 || c.limit > 100u64 { return false }
+    if c.guild.len() > 0u64 && !valid_id(c.guild) { return false }
+    if c.idle_ms > 86_400_000u64 { return false }
     if c.kind != "" && c.kind != "button" && c.kind != "select" && c.kind != "modal" && c.kind != "reaction" { return false }
     if c.kind == "reaction" {
         if !valid_id(c.message_id) || c.emoji.len() == 0u64 || std.text.char_count(c.emoji) > 100u64 { return false }
     } else if c.kind != "" && (c.custom_id.len() == 0u64 || std.text.char_count(c.custom_id) > 100u64) { return false }
     if (c.kind == "button" || c.kind == "select") && !valid_id(c.source_message) { return false }
+    if c.kind == "" && c.message_id.len() > 0u64 && !valid_id(c.message_id) { return false }
     bot.collectors.push(c.clone())
     true
 }
 
-/// Whether this collector accepts nothing more: cancelled, complete or past its deadline.
-pub fn Collector.ended(c: Collector, now: u64) -> bool { c.cancelled || c.complete || now >= c.until_ms }
+priv fn collector_sat_add(a: u64, b: u64) -> u64 {
+    if a > std.u64.MAX - b { std.u64.MAX } else { a + b }
+}
+
+/// Whether this collector accepts nothing more: cancelled, complete, past its deadline or idle.
+pub fn Collector.ended(c: Collector, now: u64) -> bool {
+    if c.cancelled || c.complete || now >= c.until_ms { return true }
+    c.idle_ms > 0u64 && c.last_ms > 0u64 && now >= collector_sat_add(c.last_ms, c.idle_ms)
+}
 
 /// Explicit cancellation: the collector accepts nothing more and releases its retained data.
 pub fn Collector.cancel(mut c: Collector) {
@@ -74,7 +109,8 @@ pub fn Collector.cancel(mut c: Collector) {
 }
 
 pub fn Collector.accept(mut c: Collector,e: Event,now: u64) -> bool {
-    if c.cancelled || c.complete || now >= c.until_ms || c.limit > 100 { return false }
+    if c.ended(now) || c.limit > 100 { return false }
+    if c.guild.len() > 0u64 && e.guild != c.guild { return false }
     if c.kind == "reaction" {
         if c.texts.len() >= c.limit { return false }
         if e.kind != "MESSAGE_REACTION_ADD" && e.kind != "MESSAGE_REACTION_REMOVE" { return false }
@@ -89,16 +125,21 @@ pub fn Collector.accept(mut c: Collector,e: Event,now: u64) -> bool {
                 break true
             }
         } else { false }
-        if !found { c.keys.push(key.clone()) }
+        if !found {
+            if c.keys.len() >= c.limit { return false }
+            c.keys.push(key.clone())
+        }
         if e.kind == "MESSAGE_REACTION_REMOVE" && !c.include_remove { return false }
         c.ids.push(e.id.clone())
         c.texts.push(truncate_chars(e.text, 2000))
+        c.last_ms = now
         if c.texts.len() >= c.limit { c.complete = true }
         return true
     }
     if c.ids.len() >= c.limit { return false }
     if c.kind.len() == 0 {
         if e.kind != "MESSAGE_CREATE" && e.kind != "prefix" { return false }
+        if c.message_id.len() > 0u64 && e.id != c.message_id { return false }
     } else if c.kind == "modal" {
         if e.kind != "modal" || c.custom_id.len() == 0 || c.custom_id != e.name { return false }
         if c.source_message.len() > 0u64 && c.source_message != e.source_message { return false }
@@ -116,6 +157,7 @@ pub fn Collector.accept(mut c: Collector,e: Event,now: u64) -> bool {
     } else {
         c.texts.push(truncate_chars(if c.kind == "button" { e.name.clone() } else { e.text.clone() },2000))
     }
+    c.last_ms = now
     if c.ids.len() >= c.limit { c.complete = true }
     true
 }
@@ -128,6 +170,27 @@ pub fn Collector.accept(mut c: Collector,e: Event,now: u64) -> bool {
 pub fn StreamState.session_ready(mut state: StreamState) -> bool {
     state.ready_count += 1u64
     state.ready_count > 1u64
+}
+
+/// Explicitly cancels one registered collector by index and releases its retained data.
+pub fn StreamState.cancel_collector(mut state: StreamState, index: u64) -> bool {
+    if index >= state.collectors.len() { return false }
+    if state.collectors[index].cancelled { return false }
+    state.collectors[index].cancel()
+    true
+}
+
+/// Cancels all collectors matching `kind` and `custom_id` (empty custom_id matches any).
+pub fn StreamState.cancel_collectors(mut state: StreamState, kind: str, custom_id: str) -> u64 {
+    let count: u64 = 0u64
+    for i in 0..state.collectors.len() {
+        if state.collectors[i].cancelled { continue }
+        if kind.len() > 0u64 && state.collectors[i].kind != kind { continue }
+        if custom_id.len() > 0u64 && state.collectors[i].custom_id != custom_id { continue }
+        state.collectors[i].cancel()
+        count += 1u64
+    }
+    count
 }
 
 /// Cancels and releases every collector (used when a session ends or reconnects).
@@ -241,8 +304,11 @@ pub fn StreamState.ingest(mut state: StreamState,t: str,d: std.json.Value,prefix
         let accepted = c.accept(e,now)
         state.collectors[i] = c
         if accepted {
-            e.collected = state.collectors[i].texts.clone()
-            e.collection_complete = state.collectors[i].complete
+            e.collector_matches += 1u64
+            if e.collector_matches == 1u64 {
+                e.collected = state.collectors[i].texts.clone()
+                e.collection_complete = state.collectors[i].complete
+            }
         }
     }
     e.guild_name = state.names.get("g:${e.guild}",now) ?? ""

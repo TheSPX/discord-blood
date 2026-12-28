@@ -217,6 +217,34 @@ pub fn CommandModule.command_spec(mut m: CommandModule, spec: ApplicationCommand
     .Ok(())
 }
 
+/// Register a typed CHAT_INPUT spec directly on this module with route-level policy.
+pub fn CommandModule.command_spec_typed(mut m: CommandModule, spec: ApplicationCommandSpec, policy: CommandPolicy, handler: fn(CommandContext, StateStore) -> Result<Reply, CommandError>) -> Result<(),str> {
+    if spec.kind != COMMAND_TYPE_CHAT_INPUT { m.invalid = true; return .Err("command_spec_typed requires CHAT_INPUT") }
+    if policy.cooldown.ms > 86_400_000u64 || (policy.cooldown.scope != "user" && policy.cooldown.scope != "channel" && policy.cooldown.scope != "guild") {
+        m.invalid = true
+        return .Err("invalid cooldown")
+    }
+    let schema = match spec.build() {
+        .Ok(data) => data,
+        .Err(reason) => { m.invalid = true; return .Err(reason) },
+    }
+    m.routes.push(Route {
+        kind: "slash",
+        key: spec.name.clone(),
+        description: spec.description.clone(),
+        permission: strict_decimal(spec.default_member_permissions),
+        schema: schema,
+        spec: .Some(spec.clone()),
+        handle: unavailable_event,
+        typed: .Some(handler),
+        checks: policy.checks.clone(),
+        middleware: policy.middleware.clone(),
+        cooldown: policy.cooldown.clone(),
+        ack: policy.ack,
+    })
+    .Ok(())
+}
+
 /// Register a typed USER or MESSAGE context menu spec directly on this module.
 pub fn CommandModule.context_menu_spec(mut m: CommandModule, spec: ApplicationCommandSpec, handler: fn(Event) -> Reply) -> Result<(),str> {
     if spec.kind != COMMAND_TYPE_USER && spec.kind != COMMAND_TYPE_MESSAGE { m.invalid = true; return .Err("context_menu_spec requires USER or MESSAGE") }

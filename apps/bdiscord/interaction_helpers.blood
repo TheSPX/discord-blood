@@ -1,0 +1,88 @@
+/// Confirmation and interaction-session helpers built on the existing reply/component model.
+namespace bdiscord;
+
+/// A two-button confirmation prompt. The caller still authorizes the click; `confirmed` and
+/// `cancelled` only compare the custom id and event kind.
+@derive(std.Eq, std.Show)
+pub struct Confirmation {
+    pub title: str = "",
+    pub prompt: str = "",
+    pub confirm_id: str = "confirm",
+    pub cancel_id: str = "cancel",
+    pub confirm_label: str = "Confirm",
+    pub cancel_label: str = "Cancel",
+    pub ephemeral: bool = false,
+}
+
+pub fn Confirmation.new(title: str, prompt: str) -> Confirmation {
+    Confirmation { title: title.clone(), prompt: prompt.clone() }
+}
+
+pub fn Confirmation.ids(mut c: Confirmation, confirm_id: str, cancel_id: str) -> Confirmation {
+    c.confirm_id = confirm_id.clone()
+    c.cancel_id = cancel_id.clone()
+    c.clone()
+}
+
+pub fn Confirmation.labels(mut c: Confirmation, confirm_label: str, cancel_label: str) -> Confirmation {
+    c.confirm_label = confirm_label.clone()
+    c.cancel_label = cancel_label.clone()
+    c.clone()
+}
+
+pub fn Confirmation.ephemeral(mut c: Confirmation, on: bool) -> Confirmation {
+    c.ephemeral = on
+    c.clone()
+}
+
+pub fn Confirmation.reply(c: Confirmation) -> Result<Reply, str> {
+    if std.text.char_count(c.title) == 0u64 || std.text.char_count(c.title) > EMBED_TITLE_MAX { return .Err("invalid confirmation title") }
+    if std.text.char_count(c.prompt) == 0u64 || std.text.char_count(c.prompt) > EMBED_DESCRIPTION_MAX { return .Err("invalid confirmation prompt") }
+    if !valid_custom_id(c.confirm_id) || !valid_custom_id(c.cancel_id) || c.confirm_id == c.cancel_id { return .Err("invalid confirmation ids") }
+    if std.text.char_count(c.confirm_label) == 0u64 || std.text.char_count(c.confirm_label) > BUTTON_LABEL_MAX || std.text.char_count(c.cancel_label) == 0u64 || std.text.char_count(c.cancel_label) > BUTTON_LABEL_MAX { return .Err("invalid confirmation labels") }
+    let embed = EmbedBuilder.new()
+    embed.title(c.title)
+    embed.description(c.prompt)
+    let .Ok(embed_json) = embed.build() else { return .Err("invalid confirmation embed") }
+    let row = RowBuilder.new()
+    row.button(c.confirm_id, c.confirm_label, 3u64)
+    row.button(c.cancel_id, c.cancel_label, 4u64)
+    let .Ok(row_json) = row.build() else { return .Err("invalid confirmation row") }
+    let flags = if c.ephemeral { ",\"flags\":64" } else { "" }
+    .Ok(Reply { kind: 4, data: "{\"allowed_mentions\":{\"parse\":[]}${flags},\"embeds\":[${embed_json}],\"components\":[${row_json}]}" })
+}
+
+pub fn Confirmation.confirmed(c: Confirmation, e: Event) -> bool {
+    e.kind == "button" && e.name == c.confirm_id
+}
+
+pub fn Confirmation.cancelled(c: Confirmation, e: Event) -> bool {
+    e.kind == "button" && e.name == c.cancel_id
+}
+
+/// Binds an interaction session to one user, guild and channel with an absolute expiry.
+@derive(std.Eq, std.Show)
+pub struct InteractionSession {
+    pub id: str = "",
+    pub user: str = "",
+    pub guild: str = "",
+    pub channel: str = "",
+    pub expires_ms: u64 = 0u64,
+}
+
+pub fn InteractionSession.new(id: str, user: str, scope: InteractionScope, ttl_ms: u64, now_ms: u64) -> Result<InteractionSession, str> {
+    if !valid_id(id) || !valid_id(user) || !valid_id(scope.channel) { return .Err("invalid interaction session ids") }
+    if scope.guild.len() > 0u64 && !valid_id(scope.guild) { return .Err("invalid interaction session guild") }
+    if ttl_ms == 0u64 || ttl_ms > 900_000u64 { return .Err("invalid interaction session ttl") }
+    let expires = if now_ms > std.u64.MAX - ttl_ms { std.u64.MAX } else { now_ms + ttl_ms }
+    .Ok(InteractionSession { id: id.clone(), user: user.clone(), guild: scope.guild.clone(), channel: scope.channel.clone(), expires_ms: expires })
+}
+
+pub fn InteractionSession.expired(s: InteractionSession, now_ms: u64) -> bool {
+    now_ms >= s.expires_ms
+}
+
+pub fn InteractionSession.matches(s: InteractionSession, e: Event, now_ms: u64) -> bool {
+    if s.expired(now_ms) { return false }
+    e.user_id == s.user && e.guild == s.guild && e.channel == s.channel
+}

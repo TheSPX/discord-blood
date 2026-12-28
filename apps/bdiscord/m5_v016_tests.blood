@@ -1,0 +1,167 @@
+﻿namespace bdiscord;
+
+// M5: collector ergonomics, interaction helpers, developer metadata and typed command specs.
+// M5.1: offline simulator, inspect and doctor diagnostics.
+
+priv fn m5v16_typed_ok(c: CommandContext, s: StateStore) -> Result<Reply, CommandError> {
+    let _ = s.len()
+    .Ok(reply("typed ${c.command}"))
+}
+
+priv fn m5v16_typed_action(c: CommandContext, s: StateStore) -> Result<Reply, CommandError> {
+    let _ = s.len()
+    let r = reply("acted ${c.command}")
+    r.action("POST", "/api/v10/channels/2/messages", "{}")
+    r.followup("later")
+    .Ok(r)
+}
+
+priv fn m5v16_button(c: ComponentContext, s: StateStore) -> Result<Reply, CommandError> {
+    let _ = s.len()
+    .Ok(ephemeral("clicked ${c.event.name}"))
+}
+
+priv fn m5v16_sim_client() -> Client {
+    let bot = Client {}
+    let ok = ApplicationCommandSpec.new(COMMAND_TYPE_CHAT_INPUT, "ok", "Typed ok")
+    let _ = bot.command_spec_typed(ok, CommandPolicy {}, m5v16_typed_ok)
+    let act = ApplicationCommandSpec.new(COMMAND_TYPE_CHAT_INPUT, "act", "Typed action")
+    let _ = bot.command_spec_typed(act, CommandPolicy {}, m5v16_typed_action)
+    let locked = ApplicationCommandSpec.new(COMMAND_TYPE_CHAT_INPUT, "locked", "Needs permission")
+    locked.permission(8192u64)
+    let _ = bot.command_spec_typed(locked, CommandPolicy {}, m5v16_typed_ok)
+    let cool = ApplicationCommandSpec.new(COMMAND_TYPE_CHAT_INPUT, "cool", "Cooldown")
+    let _ = bot.command_spec_typed(cool, CommandPolicy { cooldown: Cooldown { ms: 1000u64, scope: "user" } }, m5v16_typed_ok)
+    let _ = bot.component_route(ComponentRoute.new("button", "go:{id}", m5v16_button))
+    bot
+}
+
+test "m5v16 collector guild message idle filters and cancellation" {
+    let scope = CollectorScope { channel: "2", author: "3", guild: "1" }
+    let c = Collector.messages(scope, 100u64, 2u64)
+    c.message("10")
+    c.idle(20u64)
+    assert c.guild == "1" && c.message_id == "10" && c.idle_ms == 20u64
+    assert !c.accept(Event { kind: "MESSAGE_CREATE", id: "10", channel: "2", user_id: "3", guild: "9", text: "wrong guild" }, 1u64)
+    assert !c.accept(Event { kind: "MESSAGE_CREATE", id: "11", channel: "2", user_id: "3", guild: "1", text: "wrong message" }, 1u64)
+    assert c.accept(Event { kind: "MESSAGE_CREATE", id: "10", channel: "2", user_id: "3", guild: "1", text: "ok" }, 1u64)
+    assert c.last_ms == 1u64 && c.texts[0] == "ok"
+    assert !c.ended(20u64) && c.ended(21u64)
+    assert !c.accept(Event { kind: "MESSAGE_CREATE", id: "10", channel: "2", user_id: "3", guild: "1", text: "late" }, 21u64)
+
+    let bot = Client {}
+    let idle_ok = Collector.messages(scope, 100u64, 1u64)
+    idle_ok.idle(20u64)
+    assert bot.collect(idle_ok)
+    let idle_bad = Collector.messages(scope, 100u64, 1u64)
+    idle_bad.idle(86_400_001u64)
+    assert !bot.collect(idle_bad)
+    assert !bot.collect(Collector.messages(CollectorScope { channel: "2", author: "3", guild: "bad" }, 100u64, 1u64))
+    let bad_msg = Collector.messages(scope, 100u64, 1u64)
+    bad_msg.message("bad")
+    assert !bot.collect(bad_msg)
+
+    let state = StreamState {}
+    let g1 = Collector.messages(scope, 100u64, 2u64)
+    g1.guild("1")
+    state.collectors.push(g1)
+    let g2 = Collector.messages(scope, 100u64, 2u64)
+    g2.guild("1")
+    state.collectors.push(g2)
+    let .Ok(d) = decode_json(r#"{"id":"10","channel_id":"2","guild_id":"1","author":{"id":"3"},"content":"hi","timestamp":"2026"}"#) else { assert false; return }
+    let .Some(e) = state.ingest("MESSAGE_CREATE", d, "!", 1u64) else { assert false; return }
+    assert e.collector_matches == 2u64 && e.collected.len() == 1u64 && e.collected[0] == "hi"
+    assert state.collectors[0].texts.len() == 1u64 && state.collectors[1].texts.len() == 1u64
+    assert state.cancel_collector(0u64) && !state.cancel_collector(0u64) && !state.cancel_collector(9u64)
+    assert state.collectors[0].cancelled && state.collectors[0].texts.len() == 0u64
+    assert state.cancel_collectors("", "") == 1u64
+    assert state.collectors[1].cancelled && state.collectors[1].texts.len() == 0u64
+    state.collectors.push(Collector.messages(scope, 100u64, 2u64))
+    state.cancel_all()
+    assert state.collectors[2].cancelled
+}
+
+test "m5v16 collectors match buttons and ignore unrelated guilds" {
+    let scope = CollectorScope { channel: "2", author: "3", guild: "1" }
+    let state = StreamState {}
+    let button_collector = Collector.new("button", "go", scope, 100u64, 1u64)
+    button_collector.source_message = "10"
+    state.collectors.push(button_collector)
+    state.collectors.push(Collector.messages(scope, 100u64, 1u64))
+    let .Ok(btn) = decode_json(r#"{"id":"5","type":3,"data":{"custom_id":"go","component_type":2},"channel_id":"2","guild_id":"1","member":{"user":{"id":"3"}},"message":{"id":"10","interaction_metadata":{"id":"20"}}}"#) else { assert false; return }
+    let .Some(e) = state.ingest("INTERACTION_CREATE", btn, "!", 1u64) else { assert false; return }
+    assert e.kind == "button" && e.source_message == "10" && e.origin_id == "20"
+    assert e.collector_matches == 1u64 && state.collectors[0].complete && state.collectors[1].ids.len() == 0u64
+    let .Ok(other) = decode_json(r#"{"id":"6","type":3,"data":{"custom_id":"go","component_type":2},"channel_id":"2","guild_id":"9","member":{"user":{"id":"3"}},"message":{"id":"10"}}"#) else { assert false; return }
+    let .Some(e2) = state.ingest("INTERACTION_CREATE", other, "!", 2u64) else { assert false; return }
+    assert e2.collector_matches == 0u64
+}
+
+test "m5v16 confirmation and interaction session helpers" {
+    let c = Confirmation.new("Delete", "Are you sure?")
+    c.ids("yes", "no")
+    c.labels("Yes", "No")
+    c.ephemeral(true)
+    let .Ok(r) = c.reply() else { assert false; return }
+    assert r.kind == 4u64 && r.data.contains("\"flags\":64") && r.data.contains("\"title\":\"Delete\"")
+    assert r.data.contains("\"custom_id\":\"yes\"") && r.data.contains("\"custom_id\":\"no\"")
+    assert c.confirmed(Event { kind: "button", name: "yes" })
+    assert !c.confirmed(Event { kind: "button", name: "no" })
+    assert c.cancelled(Event { kind: "button", name: "no" })
+    assert !c.cancelled(Event { kind: "select", name: "no" })
+    assert Confirmation.new("", "prompt").reply().is_err()
+    assert Confirmation.new("Title", "").reply().is_err()
+    let same = Confirmation.new("Title", "prompt")
+    same.ids("same", "same")
+    assert same.reply().is_err()
+    let bad_id = Confirmation.new("Title", "prompt")
+    bad_id.ids("", "no")
+    assert bad_id.reply().is_err()
+    let bad_label = Confirmation.new("Title", "prompt")
+    bad_label.labels("", "No")
+    assert bad_label.reply().is_err()
+
+    let scope = InteractionScope { guild: "1", channel: "2" }
+    let .Ok(s) = InteractionSession.new("100", "200", scope, 5000u64, 1000u64) else { assert false; return }
+    assert s.expires_ms == 6000u64 && !s.expired(5999u64) && s.expired(6000u64)
+    assert s.matches(Event { user_id: "200", guild: "1", channel: "2" }, 2000u64)
+    assert !s.matches(Event { user_id: "201", guild: "1", channel: "2" }, 2000u64)
+    assert !s.matches(Event { user_id: "200", guild: "9", channel: "2" }, 2000u64)
+    assert !s.matches(Event { user_id: "200", guild: "1", channel: "2" }, 6000u64)
+    assert InteractionSession.new("bad", "200", scope, 5000u64, 1000u64).is_err()
+    assert InteractionSession.new("100", "200", scope, 0u64, 1000u64).is_err()
+    assert InteractionSession.new("100", "200", scope, 900_001u64, 1000u64).is_err()
+}
+
+test "m5v16 developer metadata help and typed spec registration" {
+    let bot = m5v16_sim_client()
+    let help = bot.help_text()
+    assert help.contains("/ok - Typed ok") && help.contains("/locked - Needs permission [permission 8192]")
+    assert help.contains("/cool - Cooldown [cooldown 1000 ms user]")
+    let meta = bot.command_metadata_json()
+    assert meta.contains("\"name\":\"ok\"") && meta.contains("\"typed\":true") && meta.contains("\"cooldown_ms\":1000")
+    assert meta.contains("\"permission\":8192")
+    let comp = bot.component_metadata_json()
+    assert comp.contains("\"kind\":\"button\"") && comp.contains("\"pattern\":\"go:{id}\"")
+
+    let dup = ApplicationCommandSpec.new(COMMAND_TYPE_CHAT_INPUT, "ok", "Duplicate")
+    assert bot.command_spec_typed(dup, CommandPolicy {}, m5v16_typed_ok).is_err()
+    let menu = ApplicationCommandSpec.new(COMMAND_TYPE_USER, "User", "")
+    assert bot.command_spec_typed(menu, CommandPolicy {}, m5v16_typed_ok).is_err()
+    let bad_cd = ApplicationCommandSpec.new(COMMAND_TYPE_CHAT_INPUT, "badcd", "Bad")
+    assert bot.command_spec_typed(bad_cd, CommandPolicy { cooldown: Cooldown { ms: 1000u64, scope: "global" } }, m5v16_typed_ok).is_err()
+    let too_long = ApplicationCommandSpec.new(COMMAND_TYPE_CHAT_INPUT, "toolong", "Bad")
+    assert bot.command_spec_typed(too_long, CommandPolicy { cooldown: Cooldown { ms: 86_400_001u64, scope: "user" } }, m5v16_typed_ok).is_err()
+
+    let m = CommandModule.new("typed")
+    let spec = ApplicationCommandSpec.new(COMMAND_TYPE_CHAT_INPUT, "modcmd", "Module command")
+    assert m.command_spec_typed(spec, CommandPolicy { cooldown: Cooldown { ms: 50u64, scope: "channel" } }, m5v16_typed_ok).is_ok()
+    let mounted = Client {}
+    assert mounted.mount(m).is_ok()
+    assert mounted.help_text().contains("/modcmd - Module command")
+    let bad_module = CommandModule.new("badtyped")
+    assert bad_module.command_spec_typed(ApplicationCommandSpec.new(COMMAND_TYPE_MESSAGE, "Msg", ""), CommandPolicy {}, m5v16_typed_ok).is_err()
+    let bad_mount = Client {}
+    assert bad_mount.mount(bad_module).is_err()
+}
+
