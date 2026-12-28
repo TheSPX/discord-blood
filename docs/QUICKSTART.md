@@ -1,6 +1,6 @@
-# Quickstart (v0.15.0-preview release candidate)
+# Quickstart (v0.15.0-preview)
 
-This guide shows the smallest useful Discord Blood bot and the main 0.14/0.15 developer-experience features. Install the package first with [INSTALL.md](INSTALL.md). Blood 0.0.25 is required. `v0.15.0-preview` is an offline release candidate (local tag; not yet published); `v0.14.0-preview` remains the current published pre-release.
+This guide shows the smallest useful Discord Blood bot and the main 0.14/0.15 developer-experience features. Install the package first with [INSTALL.md](INSTALL.md). Blood 0.0.25 is required. `v0.15.0-preview` is the current published pre-release; `v0.14.0-preview` is the previous published pre-release.
 
 ## 1. Minimal bot
 
@@ -205,5 +205,5 @@ provide {
 - `DispatchState` uses a bounded try-lock; contended dispatch returns `Busy. Try again shortly.` instead of deadlocking. Slow handlers should use `Reply.defer_plan`.
 - No arbitrary background callbacks or forced task termination.
 - No voice/DAVE, OAuth2 command permissions, HTTP interaction signature verification, or TLS/crypto audit.
-- v0.15.0-preview is an offline release candidate: no authenticated live verification or publication was performed; Linux offline verification was not possible in this environment and live Linux networking remains unverified.
+- v0.15.0-preview is published after offline and focused live verification; the measured live REST median latency reduction was 29.7% (v0.14.0 median 276.5 ms vs v0.15.0 median 194.5 ms, n=40 each), while the 500 ms p95 target is not claimed achieved. Linux offline verification was not possible in this environment and live Linux networking remains unverified.
 - Live verification is a separate, explicitly authorized step; see [LIVE-VERIFICATION.md](LIVE-VERIFICATION.md).

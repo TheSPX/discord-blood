@@ -15,4 +15,4 @@ blood build --dev dx_tour.main -o dx-tour
 
 The program prints the dispatched command reply, application-permission check, component reply, redacted log JSON, client description and diagnostics JSON, then exits 0.
 
-The manifest targets the `v0.15.0-preview` release-candidate tag (local tag; not yet published). See [docs/INSTALL.md](../../docs/INSTALL.md) for the full installation steps.
+The manifest targets the published `v0.15.0-preview` tag. See [docs/INSTALL.md](../../docs/INSTALL.md) for the full installation steps.

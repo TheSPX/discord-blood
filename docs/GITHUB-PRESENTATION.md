@@ -1,6 +1,6 @@
 # GitHub repository presentation
 
-This document records the GitHub-facing presentation prepared for the `v0.13.1-preview` hotfix. The README redesign, documentation organization and community templates are part of the hotfix; the repository description and topics were applied in GitHub repository settings during publication. The `v0.13.2-preview` toolchain compatibility release, the `v0.14.0-preview` release and the `v0.15.0-preview` release candidate reuse the same presentation with updated version, test-count and toolchain references.
+This document records the GitHub-facing presentation prepared for the `v0.13.1-preview` hotfix. The README redesign, documentation organization and community templates are part of the hotfix; the repository description and topics were applied in GitHub repository settings during publication. The `v0.13.2-preview` toolchain compatibility release, the `v0.14.0-preview` release and the `v0.15.0-preview` release reuse the same presentation with updated version, test-count and toolchain references.
 
 ## Repository description
 
@@ -53,4 +53,4 @@ Historical release notes remain separate files in `docs/`.
 - [x] Tag and publish `v0.13.1-preview` after approval; source and Windows archives and `SHA256SUMS` are published with the release.
 - [x] Tag and publish `v0.13.2-preview` after approval; source and Windows archives and `SHA256SUMS` are published with the release.
 - [x] Tag and publish `v0.14.0-preview` after approval; source and Windows archives and `SHA256SUMS` are published with the release.
-- [ ] Publish `v0.15.0-preview` after approval; the local annotated tag, source and Windows archives and `SHA256SUMS` are prepared as an offline release candidate and have not been pushed or published.
+- [x] Tag and publish `v0.15.0-preview` after approval; source and Windows archives and `SHA256SUMS` are published with the release.

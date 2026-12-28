@@ -1,6 +1,6 @@
 # Live verification checklist - Gateway stability and guided interactions
 
-> **v0.15.0-preview release candidate:** focused live verification completed on Windows x86-64 with Blood 0.0.25; see [LIVE-VERIFICATION-0.15.0.md](LIVE-VERIFICATION-0.15.0.md) for the controlled v0.14.0/v0.15.0 comparison, sample sizes, limitations and cleanup. The local tag has not been published; publication is pending final approval. The v0.14.0-preview record below remains historical.
+> **v0.15.0-preview:** focused live verification completed on Windows x86-64 with Blood 0.0.25; see [LIVE-VERIFICATION-0.15.0.md](LIVE-VERIFICATION-0.15.0.md) for the controlled v0.14.0/v0.15.0 comparison, sample sizes, limitations and cleanup. The measured live REST median latency reduction was 29.7% (v0.14.0 median 276.5 ms vs v0.15.0 median 194.5 ms, n=40 each); the 500 ms p95 target is not claimed achieved. The v0.14.0-preview record below remains historical.
 
 ## v0.14.0-preview final guided live verification (recorded results)
 

@@ -2,7 +2,7 @@
 
 This guide installs the `bdiscord` library from the repository tag into a new Blood project. It does not clone the development workspace and does not use workspace or local-path dependencies.
 
-> **Release tag:** `v0.15.0-preview` is the release candidate (local annotated tag on `develop/0.15.0`; **not yet published**; publication pending final approval). `v0.14.0-preview` remains the current published pre-release; `v0.13.2-preview` is the previous published pre-release (Blood 0.0.25 toolchain compatibility). See [QUICKSTART.md](QUICKSTART.md) for the feature tour, [CHANGELOG.md](../CHANGELOG.md) for the 0.15.0 changes, [release notes](release-notes-0.15.0-preview.md) and [live verification record](LIVE-VERIFICATION-0.15.0.md) for verification results and known limitations.
+> **Release tag:** `v0.15.0-preview` is the current published pre-release (annotated tag on the final merged tree). `v0.14.0-preview` is the previous published pre-release; `v0.13.2-preview` is the earlier published pre-release (Blood 0.0.25 toolchain compatibility). See [QUICKSTART.md](QUICKSTART.md) for the feature tour, [CHANGELOG.md](../CHANGELOG.md) for the 0.15.0 changes, [release notes](release-notes-0.15.0-preview.md) and [live verification record](LIVE-VERIFICATION-0.15.0.md) for verification results and known limitations.
 
 ## Requirements
 
@@ -61,7 +61,7 @@ Notes:
 - The exact `Grant` lines are always the ones printed by `blood pkg add --dry-run` for the selected tag.
 - `http.ClientFetch` remains supported and is used by the minimal example. For lower interaction latency, provide `http.Client.Live` or `http.Client.Reactor` instead; `HttpPoolMetrics.Reactor` can record connection dials/reuses when paired with `http.Client.Reactor`. The 500 ms p95 target is a measurement objective, not a guarantee.
 - On POSIX, private state/journal/log files are tightened to owner-only permissions (`0600`); Windows has no POSIX mode bits and the helpers are no-ops there. See [SECURITY.md](../SECURITY.md) and [API.md](API.md) for application permissions, credential redaction and storage file permissions.
-- The `v0.15.0-preview` tag is a local release candidate until publication; if the GitHub tag is not yet available, install the current published `v0.14.0-preview` tag instead.
+- The `v0.15.0-preview` tag is published on GitHub; `v0.14.0-preview` remains available as the previous published pre-release.
 
 Pin the resolved commit and content hashes:
 

@@ -8,7 +8,7 @@ Raw results: [`docs/performance-baseline-0.15.0-m6-candidate.json`](performance-
 
 - All 51 M5 benchmarks are preserved; no benchmark was removed or renamed. M6 adds no new benchmark entries, so the suite remains 51.
 - Final M6 candidate medians versus the M5 candidate: median delta **+6.10%** (17 faster, 34 slower), with host variance and the added logging accounting work visible; allocations are unchanged on all 51 benchmarks. No performance improvement is claimed for M6.
-- M6 changes are on application-permission parsing/checks, credential-key redaction, private file permission helpers, async logging accounting and the standalone bot's composition; the existing benchmark paths were not rewritten. Focused live verification was completed for v0.15.0-preview; see [LIVE-VERIFICATION-0.15.0.md](LIVE-VERIFICATION-0.15.0.md).
+- M6 changes are on application-permission parsing/checks, credential-key redaction, private file permission helpers, async logging accounting and the standalone bot's composition; the existing benchmark paths were not rewritten. Focused live verification was completed for v0.15.0-preview; the live REST comparison measured a **29.7% median latency reduction** (v0.14.0 n=40 median 276.5 ms vs v0.15.0 n=40 median 194.5 ms), consistent with connection reuse. The sample is small and the 500 ms p95 target is not claimed achieved. See [LIVE-VERIFICATION-0.15.0.md](LIVE-VERIFICATION-0.15.0.md).
 
 ## 0.15.0 M5 checkpoint (51 benchmarks preserved)
 

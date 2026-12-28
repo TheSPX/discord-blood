@@ -1,8 +1,8 @@
-# API reference (v0.15.0-preview release candidate; M1-M6 development)
+# API reference (v0.15.0-preview; M1-M6)
 
-> **Packaging note:** the SDK is the `bdiscord` library package in `apps/bdiscord`; the `bdiscord` executable is built from the separate `apps/bdiscord-cli` package. Independent projects install the library with `blood pkg add github:ayoubboto/discord-blood@v0.15.0-preview --path apps/bdiscord`; see [Installation](INSTALL.md). The public `bdiscord` namespace and API are additive from 0.12.1. Blood 0.0.25 is required. See [QUICKSTART.md](QUICKSTART.md) for runnable examples. **Status:** `v0.15.0-preview` is an offline release candidate on `develop/0.15.0` with a local annotated tag; it is **not published**. `v0.14.0-preview` remains the current published pre-release. Focused offline and guided live verification completed for v0.14.0-preview on Windows x86-64; v0.15.0 has offline verification only. Linux and GitHub Actions remain unverified because the existing billing restriction is unresolved.
+> **Packaging note:** the SDK is the `bdiscord` library package in `apps/bdiscord`; the `bdiscord` executable is built from the separate `apps/bdiscord-cli` package. Independent projects install the library with `blood pkg add github:ayoubboto/discord-blood@v0.15.0-preview --path apps/bdiscord`; see [Installation](INSTALL.md). The public `bdiscord` namespace and API are additive from 0.12.1. Blood 0.0.25 is required. See [QUICKSTART.md](QUICKSTART.md) for runnable examples. **Status:** `v0.15.0-preview` is the current published pre-release. Windows x86-64 offline verification and focused live verification completed; the measured live REST median latency reduction was 29.7% (v0.14.0 median 276.5 ms vs v0.15.0 median 194.5 ms, n=40 each), while the 500 ms p95 target is not claimed achieved. Linux and GitHub Actions remain unverified because the existing billing restriction is unresolved.
 
-## 0.15.0 M6 additions (release candidate)
+## 0.15.0 M6 additions
 
 All additions are additive; existing public APIs and the 635 M5 baseline tests are preserved.
 
@@ -881,7 +881,7 @@ Known limitations:
 - `pkg/tls` is unaudited.
 - The WebSocket close handshake is unverified: `http.WsConn.close` returns no status, so a graceful run records only that a 1000 close frame was requested.
 - The current suite passes **642/642** native tests on Windows x86-64 (635 M5 baseline tests preserved + 7 additive M6 tests). Discord text limits count Unicode characters; explicit byte budgets (`TextForm`/`Event.required_text` input, upload filenames, URLs and truncation) remain bytes.
-- v0.15.0-preview is an offline release candidate only: no authenticated live verification, publication, audited TLS/crypto, HTTP interaction signature verification, OAuth2 command permissions or voice/DAVE support is claimed. Linux offline verification was not possible in this environment; live Linux networking remains unverified.
+- v0.15.0-preview is published after offline and focused live verification: the measured live REST median latency reduction was 29.7% (v0.14.0 median 276.5 ms vs v0.15.0 median 194.5 ms, n=40 each), while the 500 ms p95 target is not claimed achieved. No audited TLS/crypto, HTTP interaction signature verification, OAuth2 command permissions or voice/DAVE support is claimed. Linux offline verification was not possible in this environment; live Linux networking remains unverified.
 
 ## Historical verification records
 

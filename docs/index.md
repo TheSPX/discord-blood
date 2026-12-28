@@ -1,10 +1,10 @@
 # Discord Blood SDK
 
-**v0.15.0-preview release candidate - Reliability, Application Permissions and Private Storage**
+**v0.15.0-preview - Reliability, Application Permissions and Private Storage**
 
 [Overview](../README.md) · [Install](INSTALL.md) · [Quickstart](QUICKSTART.md) · [API](API.md) · [Architecture](ARCHITECTURE.md) · [Compatibility](COMPATIBILITY.md) · [Roadmap](ROADMAP.md) · [Upgrade](MIGRATION.md) · [Tests](TESTING.md) · [Performance](PERFORMANCE.md) · [Live verification](LIVE-VERIFICATION.md) · [History](history/README.md) · [Security](../SECURITY.md) · [Contributing](../CONTRIBUTING.md) · [Changelog](../CHANGELOG.md)
 
-> **Status:** `v0.15.0-preview` is a release candidate on `develop/0.15.0` with a local annotated tag; it is **not published** and publication is pending final approval. `v0.14.0-preview` remains the current published pre-release. Windows x86-64 offline verification and focused live verification completed with Blood 0.0.25; Linux offline verification was not possible in this environment and live Linux networking remains unverified. See the [project overview](../README.md), [0.15.0 release notes](release-notes-0.15.0-preview.md) and [live verification record](LIVE-VERIFICATION-0.15.0.md).
+> **Status:** `v0.15.0-preview` is the current published pre-release. Windows x86-64 offline verification and focused live verification completed with Blood 0.0.25; the measured live REST median latency reduction was 29.7% (v0.14.0 median 276.5 ms vs v0.15.0 median 194.5 ms, n=40 each), while the 500 ms p95 target is not claimed achieved. Linux offline verification was not possible in this environment and live Linux networking remains unverified. See the [project overview](../README.md), [0.15.0 release notes](release-notes-0.15.0-preview.md) and [live verification record](LIVE-VERIFICATION-0.15.0.md).
 
 ## Choose a starting point
 
@@ -21,7 +21,7 @@
 | Understand the module layout | [Architecture](ARCHITECTURE.md) |
 | Upgrade an existing application | [Migration](MIGRATION.md) |
 | Review the 0.13.0 release | [0.13.0-preview notes](release-notes-0.13.0-preview.md) |
-| Review the 0.15.0 release candidate | [Changelog](../CHANGELOG.md) - [0.15.0-preview release notes](release-notes-0.15.0-preview.md) |
+| Review the 0.15.0 release | [Changelog](../CHANGELOG.md) - [0.15.0-preview release notes](release-notes-0.15.0-preview.md) |
 | Review the 0.14.0 release | [Changelog](../CHANGELOG.md) - [0.14.0-preview release notes](release-notes-0.14.0-preview.md) |
 | Review the 0.13.2 toolchain changes | [Changelog](../CHANGELOG.md) - [0.13.2-preview release notes](release-notes-0.13.2-preview.md) |
 | Review the 0.13.1 hotfix changes | [0.13.1-preview release notes](release-notes-0.13.1-preview.md) |
