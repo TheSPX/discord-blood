@@ -154,3 +154,53 @@ pub fn bench_state_journal_put_durable(mut b: std.perf.Bencher) -> u64 {
         bench_state_journal_body(mut b, "/bdiscord-bench-state-journal-durable.json", true)
     }
 }
+priv fn bench_log_file_body(mut b: std.perf.Bencher, path: str) -> u64 needs { std.sys.Fs, std.sys.Clock } {
+    let cfg = bdiscord.LogFileConfig {
+        path: path.clone(),
+        max_bytes: 1_048_576u64,
+        max_files: 2u64,
+        min_level: bdiscord.LogLevel.Info,
+        async_queue_capacity: 1024u64,
+    }
+    provide { bdiscord.Log.File(cfg) } {
+        let acc: u64 = 0u64
+        while b.step() {
+            std.Log.info("bench", [])
+            acc = acc.wrapping_add(1u64)
+        }
+        let _ = bdiscord.LogControl.flush()
+        acc
+    }
+}
+
+pub fn bench_log_file_append(mut b: std.perf.Bencher) -> u64 {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        bench_log_file_body(mut b, "/bdiscord-bench-log-file.jsonl")
+    }
+}
+
+priv fn bench_log_async_body(mut b: std.perf.Bencher, path: str) -> u64 needs { std.sys.Fs, std.sys.Clock } {
+    let cfg = bdiscord.LogFileConfig {
+        path: path.clone(),
+        max_bytes: 1_048_576u64,
+        max_files: 2u64,
+        min_level: bdiscord.LogLevel.Info,
+        async_queue_capacity: 1024u64,
+    }
+    provide { bdiscord.Log.AsyncFile(cfg) } {
+        let acc: u64 = 0u64
+        while b.step() {
+            std.Log.info("bench", [])
+            let state = bdiscord.LogAsyncRuntime.worker_state()
+            let drained = bdiscord.Log.async_file_drain(state)
+            acc = acc.wrapping_add(drained)
+        }
+        acc
+    }
+}
+
+pub fn bench_log_async_emit_append(mut b: std.perf.Bencher) -> u64 {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        bench_log_async_body(mut b, "/bdiscord-bench-log-async.jsonl")
+    }
+}
