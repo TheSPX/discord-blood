@@ -1,5 +1,5 @@
-/// Offline tour of the 0.13.0 developer-experience additions. No token, network request or
-/// Discord connection is used. It is a small SDK example, not a functional bot.
+/// Offline tour of the developer-experience additions (0.13 through 0.15). No token, network
+/// request or Discord connection is used. It is a small SDK example, not a functional bot.
 namespace dx_tour;
 
 priv fn echo(ctx: bdiscord.CommandContext, state: bdiscord.StateStore) -> Result<bdiscord.Reply, bdiscord.CommandError> {
@@ -49,9 +49,12 @@ pub fn main() -> u8 {
         let command = bdiscord.Event {
             kind: "slash", name: "echo", user_id: "2", guild: "7",
             keys: ["name"], values: ["Blood"],
+            app_permissions: bdiscord.PERM_SEND_MESSAGES,
         }
         let .Some(reply) = bot.dispatch_at(mut state, command, 0u64) else { return 1u8 }
         std.sys.Stdio.eprintln("command: ${reply.data}")
+        let app_ok = bdiscord.Check.app_permission_all(bdiscord.PERM_SEND_MESSAGES).evaluate(command)
+        std.sys.Stdio.eprintln("app_permission: ${app_ok}")
 
         let click = bdiscord.Event {
             kind: "button", name: "tour:2:42", user_id: "2", guild: "7",
@@ -64,7 +67,7 @@ pub fn main() -> u8 {
             level: bdiscord.LogLevel.Info,
             target: "tour",
             message: "caller message is not auto-sanitized",
-            fields: [("token", "secret-token"), ("safe", "ok")],
+            fields: [("token", "secret-token"), ("passphrase", "secret-passphrase"), ("safe", "ok")],
         }
         std.sys.Stdio.eprintln("log: ${record.redacted().json()}")
         std.sys.Stdio.eprintln("describe: ${bot.describe()}")

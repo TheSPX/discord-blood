@@ -1,5 +1,31 @@
 # Testing
 
+## 0.15.0-preview release candidate (M6) offline checkpoint (Windows x86-64, Blood 0.0.25)
+
+Branch `develop/0.15.0` from M5 commit `5e70633`; M6 implementation commit `5a7cd3f`; local annotated tag `v0.15.0-preview` created (not pushed or published). M6 is an offline release-candidate checkpoint; no authenticated live testing, publication, billing changes or unrelated Dependabot merges were performed.
+
+| Check | Result |
+| --- | --- |
+| `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler` | `ok: check` |
+| `blood lint ...` (same packages) | `ok: 0 lint findings` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=640 executed=640 passed=640 failed=0 skipped=0 refused=0` (635 M5 baseline preserved + 5 additive M6 tests) |
+| Benchmarks | 51 preserved; raw candidate JSON in `docs/performance-baseline-0.15.0-m6-candidate.json`; median delta -0.39% vs M5 candidate (28 faster, 23 slower), allocations unchanged |
+| CLI and showcase builds | `bdiscord 0.15.0`; `showcase --demo` exit 0 |
+| Standalone `blood-guild-bot` | `blood check` ok; `blood lint` 0 findings; `70/70` native tests (63 preserved + 7 M6 tests); build ok (separate private repository) |
+| Linux offline verification | Not possible in this environment: WSL is not installed and no Docker or Linux host is available. Live Linux networking remains unverified. |
+| Live verification | Not performed for v0.15.0-preview; the v0.14.0-preview guided live record remains historical |
+| Source and Windows archives | Fresh extraction verified: source archive `blood check` ok, `blood lint` 0 findings, `640/640` tests, both builds (`bdiscord 0.15.0`, `showcase --demo` exit 0); Windows archive `bdiscord.exe --version` -> `bdiscord 0.15.0` and `showcase.exe --demo` exit 0; source zip contains `workspace.blood` and `file_security.blood`; SHA-256 checksums verified |
+
+**Official documentation verified:** Discord interaction `app_permissions`, application command `default_member_permissions`, permission bitfields and application command permissions were checked against the official Discord documentation before implementing M6 application-permission parsing and checks.
+
+**M6 scope delivered:** `parse_permission_bits`, `app_permissions`, `default_member_permissions` and `has_app_permission`; `Event.app_permissions`/`Event.app_has_permission`; `Check.app_permission_all`/`Check.app_permission_any` evaluated separately from member permissions; `SlashCall.app_permissions`; expanded credential-key redaction (`passphrase`, `certificate`, `private`, `mnemonic`, `recovery`, `verifier`, `assertion`, exact `pin`/`otp`/`totp`/`jwt`/`nonce`/`csrf`/`xsrf`/`seed`/`pkce`); `file_security.blood` with `PRIVATE_FILE_MODE` (`0600`), `private_file_mode_supported`, `secure_file_mode` and `secure_existing_file`; private POSIX modes applied to log/state/journal/manifest/backup files with fail-closed `permission failed` handling; standalone bot composition of `http.Client.Reactor` + `HttpPoolMetrics.Reactor`, `StateBackend.Journal`, `Log.AsyncFile` with worker/shutdown/join, and `RateLimits.Shared`, plus `BOT_LOG_ASYNC_QUEUE_CAPACITY` validation.
+
+**M6 tests cover:** application-permission parsing and checks separate from member permissions, Administrator implication, missing/malformed/overflowing fields failing closed, `default_member_permissions` parsing; expanded credential-key redaction; pooled local HTTP keep-alive connection reuse (`dials=1`, `reuses=1`); private POSIX file modes for state/journal/log files where supported; standalone bot config validation, journal persistence across restarts, async file logging drain/redaction, shared rate limits across runtime scopes, credential redaction and private file modes.
+
+**M6 security review:** reviewed credential isolation, redaction, storage file permissions and failure handling. The token remains environment-only and is not written to files or logs; interaction tokens remain in memory; `LogRecord.redacted()` covers the expanded key set while caller-provided `message` text remains unsanitized; private state/journal/manifest/backup/log files are tightened to owner-only POSIX permissions and permission failures fail closed; Windows has no POSIX mode bits and the helpers are no-ops there. No audited TLS/crypto, HTTP interaction signature verification, OAuth2 command permissions or voice/DAVE support is claimed.
+
+**M6 limitations and boundaries:** the 64-shard bound (`max_shards` 1..=64), shard-zero-only scheduling/background jobs and single-process-only coordination remain. Separate processes have independent IDENTIFY gates, rate-limit books, presence pacing and scheduler state; there is no cross-process lock, leader election, shared IDENTIFY budget or exactly-once scheduled-job guarantee. Persistent scheduler state may duplicate jobs across processes. Manual shard processes must coordinate IDENTIFY externally. `Log.AsyncFile` still requires the caller to fork the worker and call `LogControl.shutdown()` before joining it; `flush()`/`shutdown()` remain explicit barriers and must not be called from Gateway/acknowledgement paths. No authenticated live verification or publication was performed for v0.15.0-preview.
+
 ## 0.15.0 M5 offline checkpoint (Windows x86-64, Blood 0.0.25)
 
 Branch `develop/0.15.0` from M4 commit `b927568`. M5 is an offline checkpoint; no authenticated live testing, publication, unrelated features or upstream compiler changes were performed.

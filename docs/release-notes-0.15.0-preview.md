@@ -1,0 +1,105 @@
+# Discord Blood v0.15.0-preview - Reliability, Application Permissions and Private Storage
+
+> **Status:** offline release candidate on `develop/0.15.0` with local annotated tag `v0.15.0-preview`; **not published**. `v0.14.0-preview` remains the current published pre-release. Windows x86-64 offline verification completed with Blood 0.0.25; Linux offline verification was not possible in this environment (no WSL, Docker or Linux host) and live Linux networking remains unverified. No authenticated Discord operations, publication, billing changes or unrelated Dependabot merges were performed. See [Verification](#verification), [Security review](#security-review) and [Known limitations](#known-limitations).
+
+Discord Blood is a Discord SDK and bot CLI written entirely in Blood. Version 0.15.0-preview is an additive release candidate on top of `v0.14.0-preview` that completes the M1-M6 reliability, security and platform-compatibility work. Existing public APIs remain available. Blood 0.0.25 is required.
+
+## Highlights
+
+- **M1 - Acknowledgement metrics and deadline-aware acknowledgements:** `AckLatencyMetrics`, `RunReport.ack_latency`, `HttpPoolSnapshot`, `HttpPoolMetrics` (`Noop`/`Reactor`) and `Client.run_report_controlled_effectful_with_pool_metrics`. Acknowledgement callbacks wait for a known rate-limit cooldown only when it fits the remaining interaction deadline, cap the single HTTP attempt to the remaining budget, never retry ambiguous/rejected callbacks and suppress duplicate deferred acknowledgements with a claim gate.
+- **M2 - Atomic rate-limit reservations:** `RateBook.reserve`/`complete`/`complete_ambiguous`/`cancel`, `RateLimits.reserve`/`complete`/`complete_ambiguous`/`cancel`, `rate_limit_acquire`, bounded per-bucket capacity and in-flight reservations, per-book global pacing (default 50 requests/second), out-of-order response reconciliation with bucket epochs, and opt-in `RuntimeConfig.ack_workers` (default 1, range 1..=4).
+- **M3 - Append-only journal state backend:** `StateBackend.Journal(config)` with checksummed CRC32 snapshot/journal records, periodic compaction, bounded journal size/record count, retained backups, v0.14.0 version-1 JSON migration, interrupted-compaction/truncated-tail/backup recovery, fail-closed corruption handling, advisory per-operation locking via `std.sys.Fs.try_lock_path`, checksummed manifest (`<path>.meta`), stale-writer rejection and explicit `journal_sync` atomic-vs-durable semantics.
+- **M4 - Bounded append and asynchronous logging:** `Log.File` appends instead of rewriting the whole file; `Log.AsyncFile(config)` enqueues redacted records into a bounded queue (`LogFileConfig.async_queue_capacity`, default 1024, max 65536) and a dedicated `Log.async_file_worker` performs file I/O outside the mutex. `LogControl.flush()`/`shutdown()` are explicit barriers; queue saturation drops records without blocking Gateway heartbeats.
+- **M5 - Gateway reliability and single-process sharding supervision:** `ShardSupervisorConfig` (bounded `max_shards` 1..=64, `shard_count` 0 = discover, `max_restarts` 0..=10, `restart_backoff_ms` 0..=60000, `stop_on_fatal`), `Discovery.plan`/`resolve`, bounded retry helpers, `ShardClientFactory`, `Client.to_config`, single-process supervisor entry points, independent per-shard `GatewaySession` state and `RunReport`, aggregate `ShardSupervisorReport` diagnostics, presence payload validation and `GatewayPacer` outbound pacing (5 presence per 20s and 120 sends per 60s per connection), shared in-process rate limits, shard-zero-only scheduled tasks and background jobs, scheduler readiness failure handling, and `LogControl.queued()`/`capacity()` diagnostics.
+- **M6 - Application permissions, credential redaction and private storage:** `parse_permission_bits`, `app_permissions`, `default_member_permissions` and `has_app_permission`; `Event.app_permissions`/`Event.app_has_permission`; `Check.app_permission_all`/`Check.app_permission_any` evaluated separately from member permissions; `SlashCall.app_permissions`; expanded credential-key redaction; `file_security.blood` with `PRIVATE_FILE_MODE` (`0600`), `private_file_mode_supported`, `secure_file_mode` and `secure_existing_file`; owner-only POSIX permissions for state/journal/manifest/backup/log files with fail-closed `permission failed` handling.
+
+## Standalone bot migration
+
+The separate `blood-guild-bot` project (kept outside the SDK repository) migrated to the `v0.15.0-preview` release candidate and now composes the M1-M6 services together in its live path:
+
+1. **Pooled transport:** `http.Client.Reactor` + `HttpPoolMetrics.Reactor` with `Client.run_report_controlled_effectful_with_pool_metrics`.
+2. **Journal state:** `StateBackend.Journal` with the default compaction, size, backup and sync settings.
+3. **Asynchronous logging:** `Log.AsyncFile` with a forked `Log.async_file_worker`, deferred `LogControl.shutdown()` and worker join, and validated `BOT_LOG_ASYNC_QUEUE_CAPACITY` (1..=65536, default 1024).
+4. **Shared rate limits:** `RateLimits.Shared` shared across preflight and runtime.
+5. **Application permissions and private storage:** application-permission checks separate from member permissions, expanded credential redaction and owner-only POSIX file modes where supported.
+
+The bot preserves its 63 tests and adds 7 M6 tests (70 total). See the bot repository's `docs/VERIFICATION.md`, `docs/LIMITATIONS.md` and `docs/SECURITY.md`.
+
+## Verification
+
+| Check | Result |
+| --- | --- |
+| `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler` | `ok: check` |
+| `blood lint ...` (same packages) | `ok: 0 lint findings` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=640 executed=640 passed=640 failed=0 skipped=0 refused=0` (635 M5 baseline preserved + 5 additive M6 tests) |
+| CLI and showcase builds | `bdiscord 0.15.0`; `showcase --demo` exit 0 |
+| Benchmarks | 51 preserved; raw candidate JSON in `docs/performance-baseline-0.15.0-m6-candidate.json`; median delta -0.39% vs M5 candidate (28 faster, 23 slower), allocations unchanged |
+| Standalone bot | `blood check` ok; `blood lint` 0 findings; `70/70` native tests (63 preserved + 7 M6 tests); build ok |
+| Linux offline verification | Not possible in this environment (WSL not installed; no Docker or Linux host); live Linux networking remains unverified |
+| Live verification | Not performed for v0.15.0-preview; the v0.14.0-preview guided live record remains historical |
+| Release archives | Local source and Windows archives prepared with `SHA256SUMS` and `PACKAGE-README.txt`; fresh extraction verified (source archive check ok, lint 0 findings, 640/640 tests, both builds; Windows archive `bdiscord 0.15.0` and `showcase --demo` exit 0); SHA-256 checksums verified |
+
+### M6 SDK tests
+
+- Application permissions parse and check separately from member permissions, including Administrator implication and missing/malformed/overflowing fields failing closed; `default_member_permissions` parsing.
+- Expanded credential-key redaction covers the additional secret keys while preserving safe keys.
+- Pooled reactor reuses one local keep-alive connection (`dials=1`, `reuses=1`).
+- Private storage files use owner-only permissions where supported.
+- Journal and log files are created with private permissions where supported.
+
+### M6 standalone bot tests
+
+- Config validates async log queue capacity and journal defaults.
+- Pooled transport reuses one local keep-alive connection.
+- Journal state persists and reloads across restarts.
+- Async file logging drains and redacts with the configured queue capacity.
+- Shared rate limits coordinate across runtime scopes.
+- Credential redaction covers additional secret keys.
+- Private storage files use owner-only permissions where supported.
+
+## Security review
+
+M6 reviewed credential isolation, redaction, storage file permissions and failure handling:
+
+- The bot token remains environment-only and is not written to files or logs by the SDK; interaction tokens remain in memory.
+- `LogRecord.redacted()` now also redacts field keys containing `passphrase`, `certificate`, `private`, `mnemonic`, `recovery`, `verifier`, `assertion`, and exact keys `pin`, `otp`, `totp`, `jwt`, `nonce`, `csrf`, `xsrf`, `seed` and `pkce`. Caller-provided `message` text remains unsanitized.
+- On POSIX, private state, journal, manifest, backup and log files are tightened to `0600`; permission failures fail closed (`permission failed`) instead of continuing with a world-readable file. Windows has no POSIX mode bits and the helpers are no-ops there.
+- Application permissions are parsed separately from member permissions and fail closed on missing, malformed, negative or overflowing bitfields. Administrator in `app_permissions` implies every application permission.
+- No audited TLS/crypto, HTTP interaction signature verification, OAuth2 command permissions or voice/DAVE support is claimed.
+
+## Sharding and coordination boundaries
+
+- The supervisor accepts at most **64 shards** (`ShardSupervisorConfig.max_shards` 1..=64); discovery rejects counts outside that bound and explicit counts below Discord's recommendation.
+- Background scheduling and background workers run **only on shard zero**; reminders and scheduled tasks remain shard-zero-only, preventing duplicated scheduled jobs and repeated side effects inside one process.
+- All coordination is **single-process only**. Separate processes have independent IDENTIFY gates, rate-limit books, presence pacing and scheduler state. There is no cross-process lock, leader election, shared IDENTIFY budget or exactly-once scheduled-job guarantee. Persistent scheduler state may duplicate jobs across processes. Manual shard processes must coordinate IDENTIFY externally.
+
+## Performance
+
+The 51 benchmarks are preserved. Raw M6 candidate results: [`docs/performance-baseline-0.15.0-m6-candidate.json`](performance-baseline-0.15.0-m6-candidate.json). M6 candidate medians versus the M5 candidate: median delta **-0.39%** (28 faster, 23 slower), allocations unchanged on all 51 benchmarks. M6 changes are on application-permission parsing/checks, credential redaction, private file permission helpers and the standalone bot composition; the existing benchmark paths were not rewritten. No performance improvement is claimed.
+
+## Release artifacts
+
+Prepared locally in the release-candidate directory (not published):
+
+- `discord-blood-0.15.0-preview-source.tar.gz` - source tree (no binaries, credentials or local stores).
+- `discord-blood-0.15.0-preview-source.zip` - source tree in zip form.
+- `discord-blood-0.15.0-preview-windows-x86_64.zip` - Windows x86-64 binaries (`bdiscord.exe`, `showcase.exe`), source workspace, docs, examples, licenses and `PACKAGE-README.txt`.
+- `SHA256SUMS` / `SHA256SUMS.txt` - SHA-256 checksums for the archives.
+
+Verify checksums from the directory containing `SHA256SUMS`:
+
+- PowerShell: `Get-FileHash <file> -Algorithm SHA256`
+- Linux/macOS: `sha256sum -c SHA256SUMS`
+
+## Known limitations
+
+- **Offline release candidate:** no authenticated live verification or publication was performed for v0.15.0-preview. Linux offline verification was not possible in this environment; live Linux networking remains unverified. GitHub Actions remains blocked by the existing billing restriction.
+- **TLS/crypto:** Blood's `pkg/tls` is unaudited. Use an isolated development application and guild; do not use production credentials or administrator grants.
+- **No HTTP interaction signature verification, OAuth2 command permissions or voice/DAVE support** is claimed.
+- **Private file modes:** POSIX `0600` tightening is a no-op on Windows; no cross-process state or log lock is provided.
+- **Durable state:** `StateBackend.File` is single-file, single-owner; `StateBackend.Journal` uses advisory per-operation locking and does not provide a lifetime lock or cross-process ownership guarantee. No SQL backend is implemented or claimed.
+- **Background jobs:** optional persistence stores job specs/schedule state only; crash recovery may skip or repeat an occurrence and **exactly-once execution is not claimed**. Cancellation is cooperative; forced termination is not supported.
+- **Logging:** `Log.File` writes synchronously and must not be used on Gateway/acknowledgement paths; use `Log.AsyncFile` with a forked worker and shutdown/join. `flush()`/`shutdown()` are explicit barriers and must not be called from Gateway/acknowledgement paths. Caller-provided `message` text is not automatically sanitized.
+- **Sharding:** the 64-shard bound, shard-zero-only scheduling and single-process-only coordination limitations apply; cross-process coordination is not provided.
+- **Immediate acknowledgement:** a modal cannot be opened after a deferred acknowledgement; use `AckStrategy.Immediate` only for fast reply/modal handlers. `HandlerRuntime.Live` blocks mutating REST methods during immediate handler execution before callback confirmation, but durable `StateBackend` writes and direct `http.Client` calls made outside `HandlerRuntime` are not gated.
+- **Not included:** no authenticated Discord operations, publication, billing changes, unrelated Dependabot merges, audited TLS/crypto, HTTP signature verification, OAuth2 command permissions or voice/DAVE support.

@@ -1,10 +1,10 @@
 # Discord Blood SDK
 
-**v0.14.0-preview - Effectful Runtime, Durable State and Background Jobs**
+**v0.15.0-preview release candidate - Reliability, Application Permissions and Private Storage**
 
 [Overview](../README.md) · [Install](INSTALL.md) · [Quickstart](QUICKSTART.md) · [API](API.md) · [Architecture](ARCHITECTURE.md) · [Compatibility](COMPATIBILITY.md) · [Roadmap](ROADMAP.md) · [Upgrade](MIGRATION.md) · [Tests](TESTING.md) · [Performance](PERFORMANCE.md) · [Live verification](LIVE-VERIFICATION.md) · [History](history/README.md) · [Security](../SECURITY.md) · [Contributing](../CONTRIBUTING.md) · [Changelog](../CHANGELOG.md)
 
-> **Status:** `v0.14.0-preview` is the current published pre-release. Focused offline and guided live verification completed on Windows x86-64; Linux and GitHub Actions remain unverified because the existing billing restriction is unresolved. See the [project overview](../README.md) and [0.14.0 release notes](release-notes-0.14.0-preview.md).
+> **Status:** `v0.15.0-preview` is an offline release candidate on `develop/0.15.0` with a local annotated tag; it is **not published**. `v0.14.0-preview` remains the current published pre-release. Windows x86-64 offline verification completed with Blood 0.0.25; Linux offline verification was not possible in this environment and live Linux networking remains unverified. See the [project overview](../README.md) and [0.15.0 release notes](release-notes-0.15.0-preview.md).
 
 ## Choose a starting point
 
@@ -12,8 +12,8 @@
 | --- | --- |
 | Read the project overview | [README](../README.md) |
 | Install the SDK in an independent project | [Installation](INSTALL.md) |
-| Learn the 0.13 SDK features | [Quickstart](QUICKSTART.md) |
-| Try the 0.13 features offline | [Developer-experience tour](../examples/dx-tour/main.blood) |
+| Learn the SDK features | [Quickstart](QUICKSTART.md) |
+| Try the SDK features offline | [Developer-experience tour](../examples/dx-tour/main.blood) |
 | Review live soak requirements | [Live verification checklist](LIVE-VERIFICATION.md) |
 | Try a complete bot without credentials | [Community notice board](WORKSHOP.md) |
 | Read the implementation | [Workshop source](../apps/hello/workshop.blood) |
@@ -21,6 +21,7 @@
 | Understand the module layout | [Architecture](ARCHITECTURE.md) |
 | Upgrade an existing application | [Migration](MIGRATION.md) |
 | Review the 0.13.0 release | [0.13.0-preview notes](release-notes-0.13.0-preview.md) |
+| Review the 0.15.0 release candidate | [Changelog](../CHANGELOG.md) - [0.15.0-preview release notes](release-notes-0.15.0-preview.md) |
 | Review the 0.14.0 release | [Changelog](../CHANGELOG.md) - [0.14.0-preview release notes](release-notes-0.14.0-preview.md) |
 | Review the 0.13.2 toolchain changes | [Changelog](../CHANGELOG.md) - [0.13.2-preview release notes](release-notes-0.13.2-preview.md) |
 | Review the 0.13.1 hotfix changes | [0.13.1-preview release notes](release-notes-0.13.1-preview.md) |

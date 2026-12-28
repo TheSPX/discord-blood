@@ -4,11 +4,14 @@
 
 | Version | Status |
 | --- | --- |
+| `v0.15.0-preview` | Offline release candidate (local tag; not published): application permissions, credential redaction, private storage file permissions and M1-M6 reliability work |
 | `v0.14.0-preview` | Current published pre-release (effectful runtime, durable state and background jobs) |
 | `v0.13.2-preview` | Previous published pre-release (Blood 0.0.25 toolchain compatibility) |
 | `v0.13.1-preview` | Earlier published pre-release |
 | `v0.13.0-preview` | Earlier published pre-release |
 | Older previews | Unsupported |
+
+The 0.15.0-preview release candidate is built on the unpublished `develop/0.15.0` line from `v0.14.0-preview`. It preserves all 635 M5 tests and adds 5 M6 tests (640 total) for application-permission parsing/checks, expanded credential-key redaction, private POSIX storage file permissions and pooled local HTTP connection reuse; it preserves all 51 benchmarks. The standalone bot preserves 63 tests and adds 7 M6 tests (70 total). It requires Blood 0.0.25. Public API changes are additive. It is **not published**; no authenticated live verification was performed.
 
 The 0.14.0-preview release is built on the published `v0.13.2-preview` pre-release. It keeps all 507 baseline tests and adds 71 additive tests (578 total) for safe command sync, shared rate limits, effectful logging, durable state, effectful handlers, background jobs and effectful event routing. It requires Blood 0.0.25. Public API changes are additive.
 
@@ -27,6 +30,8 @@ Do not test against production credentials, production guilds or real moderation
 
 ## Security verification
 
+- The v0.15.0-preview release candidate is offline-verified on Windows x86-64 with Blood 0.0.25: `blood check` ok, `blood lint` 0 findings, **640/640** native SDK tests passing (635 M5 baseline preserved + 5 additive M6 tests), 51 benchmarks preserved, both builds, and standalone bot `blood check` ok, `blood lint` 0 findings, **70/70** native tests (63 preserved + 7 M6 tests). Linux offline verification was not possible in this environment (no WSL, Docker or Linux host); live Linux networking remains unverified. No authenticated live verification or publication was performed for v0.15.0-preview.
+- **M6 security review:** reviewed credential isolation, redaction, storage file permissions and failure handling. The token remains environment-only and is not written to files or logs; interaction tokens remain in memory; `LogRecord.redacted()` covers the expanded key set while caller-provided `message` text remains unsanitized; private state/journal/manifest/backup/log files are tightened to owner-only POSIX permissions (`0600`) and permission failures fail closed (`permission failed`); Windows has no POSIX mode bits and the helpers are no-ops there. Application permissions are parsed separately from member permissions and fail closed on missing/malformed/negative/overflowing bitfields. No audited TLS/crypto, HTTP interaction signature verification, OAuth2 command permissions or voice/DAVE support is claimed.
 - The 0.14.0-preview release is verified on Windows x86-64 with Blood 0.0.25: `blood check` ok, `blood lint` 0 findings, **578/578** native tests passing, 44 benchmarks, both builds, fresh consumer installation and guided live verification. The 0.13.2-preview live verification record remains historical.
 - The 0.13.2-preview toolchain compatibility release is verified on Windows x86-64 with Blood 0.0.25: `blood check` ok, `blood lint` 0 findings, **507/507** native tests passing, 35 benchmarks, both builds, fresh consumer installation and focused live verification. The 0.13.1-preview live verification record remains historical.
 - The 0.13.1 hotfix is offline-verified and focused live-verified on Windows x86-64 with Blood 0.0.24: `blood check` ok, `blood lint` 0 findings, and **507/507** native tests passing (492 v0.13.0-preview baseline tests preserved + 15 security regression tests).
@@ -42,13 +47,15 @@ Do not test against production credentials, production guilds or real moderation
 - The token is sent only in the `Authorization: Bot <token>` header and Gateway IDENTIFY/RESUME frames over TLS. It is not included in interaction callback or webhook-token execution requests.
 - `Webhook` and `GroupDmRecipient` Show output redacts tokens; `FileUpload` Show output excludes uploaded bytes; `RestReply` Show output redacts the response body and sanitizes the bucket. Read `RestReply.body` explicitly when needed and do not log it.
 - Interaction tokens stay in worker job paths in memory. `Delivery` is not printable, and `RunReport.diagnostics_json` contains counters/classifications only.
-- `LogRecord.redacted()` replaces values for credential-like field keys (`token`, `secret`, `authorization`, `password`, `passwd`, `pwd`, `cookie`, `url`, `credential`, `key`, `session`, `bearer`, `signature`, `webhook`, `oauth`, `auth` exact/underscore forms, `authentication`). **Caller-provided `message` text is not automatically sanitized**; keep secrets out of `message`. SDK-emitted messages never include tokens.
+- `LogRecord.redacted()` replaces values for credential-like field keys (`token`, `secret`, `authorization`, `password`, `passwd`, `pwd`, `cookie`, `url`, `credential`, `key`, `session`, `bearer`, `signature`, `webhook`, `oauth`, `auth` exact/underscore forms, `authentication`, plus `passphrase`, `certificate`, `private`, `mnemonic`, `recovery`, `verifier`, `assertion`, exact `pin`, `otp`, `totp`, `jwt`, `nonce`, `csrf`, `xsrf`, `seed`, `pkce`). **Caller-provided `message` text is not automatically sanitized**; keep secrets out of `message`. SDK-emitted messages never include tokens.
+- On POSIX, private state, journal, manifest, backup and log files are tightened to owner-only permissions (`0600`) through `file_security.blood`; permission failures fail closed (`permission failed`). Windows has no POSIX mode bits and the helpers are no-ops there. `Log.AsyncFile` still requires the caller to fork the worker and call `LogControl.shutdown()` before joining it.
 - Raw payload helpers (`Reply.followup_data`, `Reply.edit_original_data`, `DeferredPlan.edit_data`, `Rest.request`, `Rest.request_multipart`, etc.) are the caller's responsibility. Built-in message builders disable automatic mentions with `allowed_mentions: {"parse": []}`; raw payloads must do the same when needed.
 - Do not commit `.env` files, tokens, private server/channel IDs, personal filesystem paths, unsanitized logs or local stores. Use the GitHub noreply address for commit author email when possible.
 
 ## Authorization and input validation
 
 - Permission checks fail closed: a missing or malformed `member.permissions` reads as 0. Administrator (`1 << 3`) implies every permission.
+- Application permissions (`app_permissions`) are parsed separately from member permissions into `Event.app_permissions`; missing, malformed, negative or overflowing bitfields fail closed as 0. `Check.app_permission_all`/`Check.app_permission_any` and `Event.app_has_permission` evaluate the application's computed permissions; Administrator in `app_permissions` implies every application permission. `default_member_permissions` parsing returns 0 for null/missing/malformed command fields.
 - `/purge`, `/role`, `/channel` and `/thread` require Manage Messages, Manage Roles, Manage Channels and Create Public Threads respectively at runtime and at registration (`default_member_permissions`).
 - Parameterized `ComponentRoute` handlers enforce `require_permission`, route `Check`s, module and route guards, module and route middleware, module failure handlers and `owner_param` before the handler runs. Exact component routes registered with `Client.on` or `CommandModule.component` rely on module guards or handler checks.
 - Autocomplete evaluates the parent slash command's permission, guards, `Check`s and middleware before the autocomplete route.
@@ -60,7 +67,8 @@ Do not test against production credentials, production guilds or real moderation
 
 ## Dependency and release integrity
 
-- Blood 0.0.25 is required for `v0.14.0-preview` and `v0.13.2-preview`; `v0.13.1-preview` used Blood 0.0.24. The workspace uses official `.Blood` packages pinned in `package.lock`; the historical `vendor/blood-6e78ffe/` snapshot is preserved for reference and attribution and is not part of the workspace build.
+- Blood 0.0.25 is required for `v0.15.0-preview`, `v0.14.0-preview` and `v0.13.2-preview`; `v0.13.1-preview` used Blood 0.0.24. The workspace uses official `.Blood` packages pinned in `package.lock`; the historical `vendor/blood-6e78ffe/` snapshot is preserved for reference and attribution and is not part of the workspace build.
+- The `v0.15.0-preview` tag is a local annotated release-candidate tag until publication; release-candidate archives and `SHA256SUMS` are prepared locally and verified before publication.
 - The SDK, examples and tests are Blood-native and require no external language runtime.
 - Source archives exclude binaries, credentials and local stores. Windows packages contain the compiled `bdiscord.exe` and `showcase.exe` binaries, source workspace, documentation, examples and licenses.
 - Release artifacts are published with `SHA256SUMS`. Verify checksums before use:
@@ -71,7 +79,8 @@ Do not test against production credentials, production guilds or real moderation
 
 - **TLS/crypto are unaudited:** Blood's `pkg/tls` is pre-alpha. Use an isolated development application and a private guild; do not use production credentials or administrator grants.
 - No HTTP interaction signature verification, OAuth2 command permissions or voice/DAVE support is claimed.
-- Live verification is Windows x86-64 only; live Linux networking is unverified. GitHub Actions is not currently running for this repository.
+- Live verification is Windows x86-64 only; live Linux networking is unverified. GitHub Actions is not currently running for this repository. v0.15.0-preview has offline verification only; Linux offline verification was not possible in this environment.
+- Shard coordination is single-process only: the supervisor accepts at most 64 shards, background scheduling/background workers run only on shard zero, and separate processes have independent IDENTIFY gates, rate-limit books, presence pacing and scheduler state (no cross-process lock, leader election, shared IDENTIFY budget or exactly-once scheduled jobs).
 - Caller-provided log messages and raw payloads are not automatically sanitized or mention-limited.
 - The 0.14.0-preview guided live run covered Gateway stability, representative authorized interactions, deferred REST-backed ticket flows and the modal follow-up fix; destructive moderation and a successful live warning against a real member were not performed live (stub tests cover them; warning persistence/audit used test data and restart). Unauthorized/permission-denial, autocomplete and module authorization checks were last live-verified for 0.13.1-preview. The 0.13.2-preview and 0.13.1-preview live verification records remain historical.
 - Live permission denial was verified in a temporary DM with the authorized user during 0.13.1 verification because the test guild owner has administrator permissions; no roles were changed. The 0.13.2 DM test message was deleted; the DM channel retains pre-existing unrelated messages and could not be deleted by the bot. Live mid-run per-task cancellation was not verified.

@@ -1,5 +1,7 @@
 # Live verification checklist - Gateway stability and guided interactions
 
+> **v0.15.0-preview release candidate:** offline verification only. No authenticated live verification was performed for v0.15.0-preview, and the local tag has not been published. The v0.14.0-preview record below remains historical.
+
 ## v0.14.0-preview final guided live verification (recorded results)
 
 **Status: COMPLETED on Windows x86-64 with Blood 0.0.25.** The final 10-15 minute guided session used the dedicated test application and the previously authorized test category. The standalone `blood-guild-bot` repository remains private and separate from the SDK repository. No production credentials, roles, permissions, existing channels or existing commands were modified.

@@ -1,6 +1,17 @@
-# API reference (v0.14.0-preview plus v0.15.0 M1/M2/M3/M4/M5 development)
+# API reference (v0.15.0-preview release candidate; M1-M6 development)
 
-> **Packaging note:** the SDK is the `bdiscord` library package in `apps/bdiscord`; the `bdiscord` executable is built from the separate `apps/bdiscord-cli` package. Independent projects install the library with `blood pkg add github:ayoubboto/discord-blood@v0.14.0-preview --path apps/bdiscord`; see [Installation](INSTALL.md). The public `bdiscord` namespace and API are additive from 0.12.1. Blood 0.0.25 is required. See [QUICKSTART.md](QUICKSTART.md) for runnable examples. **Status:** v0.14.0-preview is published as a GitHub pre-release; v0.15.0 M1, M2, M3, M4 and M5 are unpublished offline checkpoints on `develop/0.15.0`. Focused offline and guided live verification completed for v0.14.0-preview on Windows x86-64. Linux and GitHub Actions remain unverified because the existing billing restriction is unresolved.
+> **Packaging note:** the SDK is the `bdiscord` library package in `apps/bdiscord`; the `bdiscord` executable is built from the separate `apps/bdiscord-cli` package. Independent projects install the library with `blood pkg add github:ayoubboto/discord-blood@v0.15.0-preview --path apps/bdiscord`; see [Installation](INSTALL.md). The public `bdiscord` namespace and API are additive from 0.12.1. Blood 0.0.25 is required. See [QUICKSTART.md](QUICKSTART.md) for runnable examples. **Status:** `v0.15.0-preview` is an offline release candidate on `develop/0.15.0` with a local annotated tag; it is **not published**. `v0.14.0-preview` remains the current published pre-release. Focused offline and guided live verification completed for v0.14.0-preview on Windows x86-64; v0.15.0 has offline verification only. Linux and GitHub Actions remain unverified because the existing billing restriction is unresolved.
+
+## 0.15.0 M6 additions (release candidate)
+
+All additions are additive; existing public APIs and the 635 M5 baseline tests are preserved.
+
+- **Application permissions:** `parse_permission_bits(text)`, `app_permissions(d)`, `default_member_permissions(d)` and `has_app_permission(permissions, bit)` in `permissions.blood`; `Event.app_permissions` parsed from interaction `app_permissions` and `Event.app_has_permission(bit)`; `Check.app_permission_all(mask)` and `Check.app_permission_any(mask)`; `SlashCall.app_permissions`. Application permissions are evaluated separately from the invoking member's `permissions`. Missing, malformed, negative and overflowing bitfields fail closed as 0; Administrator in `app_permissions` implies every application permission. `default_member_permissions` returns 0 for null/missing/malformed command fields; inspect the JSON field directly when an explicit `"0"` restriction must be distinguished from an absent field.
+- **Credential redaction:** `LogRecord.redacted()` now also redacts field keys containing `passphrase`, `certificate`, `private`, `mnemonic`, `recovery`, `verifier`, `assertion`, and exact keys `pin`, `otp`, `totp`, `jwt`, `nonce`, `csrf`, `xsrf`, `seed` and `pkce`. Caller-provided `message` text remains unsanitized.
+- **Private storage file permissions:** `file_security.blood` exposes `PRIVATE_FILE_MODE` (`0o600`), `private_file_mode_supported()`, `secure_file_mode(fd)` and `secure_existing_file(path)`. On POSIX, `Log.File`/`Log.AsyncFile` and `StateBackend.File`/`StateBackend.Journal` tighten created and existing state, journal, manifest, backup and log files to owner-only permissions; permission failures fail closed with `permission failed` instead of continuing with a world-readable file. Windows has no POSIX mode bits, so the helpers are no-ops there.
+- **Standalone bot M6 composition:** the separate `blood-guild-bot` project composes `http.Client.Reactor` + `HttpPoolMetrics.Reactor`, `StateBackend.Journal`, `Log.AsyncFile` with a forked worker and shutdown/join, and `RateLimits.Shared` together in its live path. Its configuration adds `BOT_LOG_ASYNC_QUEUE_CAPACITY` (1..=65536, default 1024) and `log_file_config`/`state_backend_config` helpers. The SDK remains general-purpose; no bot-specific APIs were added.
+- **Sharding and coordination boundaries:** the supervisor accepts at most 64 shards (`ShardSupervisorConfig.max_shards` 1..=64); discovery rejects counts outside that bound and explicit counts below Discord's recommendation. Background scheduling and background workers run only on shard zero; reminders and scheduled tasks remain shard-zero-only. All coordination is single-process only: separate processes have independent IDENTIFY gates, rate-limit books, presence pacing and scheduler state, with no cross-process lock, leader election, shared IDENTIFY budget or exactly-once scheduled-job guarantee. Persistent scheduler state may duplicate jobs across processes; manual shard processes must coordinate IDENTIFY externally.
+- **M6 limitations:** POSIX mode tightening is a no-op on Windows; no cross-process state/log lock is provided; no audited TLS/crypto, HTTP interaction signature verification, OAuth2 command permissions or voice/DAVE support is claimed. No authenticated live verification or publication was performed for v0.15.0-preview.
 
 ## 0.15.0 M5 additions
 
@@ -754,6 +765,9 @@ A callback and its later edit have separate outcomes. If the work queue fills af
 ## Permissions (`permissions.blood`)
 - `PERM_ADMINISTRATOR`, `PERM_MANAGE_CHANNELS`, `PERM_MANAGE_MESSAGES`, `PERM_MANAGE_ROLES`
 - `has_permission(bits, bit)`, `member_permissions(d)`, `valid_id(id)`, `required_permission(name)`, `command_allowed(name, bits)`
+- `parse_permission_bits(text)`, `app_permissions(d)`, `default_member_permissions(d)`, `has_app_permission(permissions, bit)`
+- `Event.app_permissions`, `Event.app_has_permission(bit)`, `Check.app_permission_all(mask)`, `Check.app_permission_any(mask)`, `SlashCall.app_permissions`
+- `PRIVATE_FILE_MODE`, `private_file_mode_supported()`, `secure_file_mode(fd)`, `secure_existing_file(path)` (`file_security.blood`)
 
 Channel overwrite resolution (`models.blood`): `Channel.permissions_for(c, g, m)` follows Discord's
 algorithm — guild base permissions (`@everyone` role, member roles, owner Administrator), then the
@@ -865,7 +879,8 @@ Known limitations:
   data on `StreamState.sweep` but keep their entry.
 - `pkg/tls` is unaudited.
 - The WebSocket close handshake is unverified: `http.WsConn.close` returns no status, so a graceful run records only that a 1000 close frame was requested.
-- The current suite passes **635/635** native tests on Windows x86-64 (617 M4 baseline tests preserved + 18 additive M5 tests). Discord text limits count Unicode characters; explicit byte budgets (`TextForm`/`Event.required_text` input, upload filenames, URLs and truncation) remain bytes.
+- The current suite passes **640/640** native tests on Windows x86-64 (635 M5 baseline tests preserved + 5 additive M6 tests). Discord text limits count Unicode characters; explicit byte budgets (`TextForm`/`Event.required_text` input, upload filenames, URLs and truncation) remain bytes.
+- v0.15.0-preview is an offline release candidate only: no authenticated live verification, publication, audited TLS/crypto, HTTP interaction signature verification, OAuth2 command permissions or voice/DAVE support is claimed. Linux offline verification was not possible in this environment; live Linux networking remains unverified.
 
 ## Historical verification records
 

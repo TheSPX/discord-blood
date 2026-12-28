@@ -12,8 +12,8 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-yellow.svg?style=flat-square" alt="License: MIT"></a>
   <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.25"><img src="docs/assets/badges/blood-0.0.25.svg" alt="Blood 0.0.25"></a>
-  <a href="CHANGELOG.md"><img src="docs/assets/badges/version-v0.14.0-preview.svg" alt="Version v0.14.0-preview"></a>
-  <a href="docs/TESTING.md"><img src="https://img.shields.io/badge/native%20tests-578%20passing-brightgreen.svg?style=flat-square" alt="578 native tests passing"></a>
+  <a href="CHANGELOG.md"><img src="docs/assets/badges/version-v0.15.0-preview.svg" alt="Version v0.15.0-preview"></a>
+  <a href="docs/TESTING.md"><img src="https://img.shields.io/badge/native%20tests-640%20passing-brightgreen.svg?style=flat-square" alt="640 native tests passing"></a>
   <a href="docs/TESTING.md"><img src="https://img.shields.io/badge/verified-Windows%20x86--64-lightgrey.svg?style=flat-square" alt="Verified on Windows x86-64"></a>
 </p>
 
@@ -31,7 +31,7 @@
 </p>
 
 > [!NOTE]
-> **Release status:** `v0.14.0-preview` is the current published pre-release, adding safe command sync, shared rate limits, effectful logging, durable state, effectful handlers, background jobs and effectful event routing. It preserves all 576 M6 tests and adds 2 M7 tests (578 total). Focused offline and guided live verification completed on Windows x86-64 with Blood 0.0.25; Linux and GitHub Actions remain unverified because the existing GitHub Actions billing restriction is unresolved. See the [0.14.0 release notes](docs/release-notes-0.14.0-preview.md) for verification results and known limitations.
+> **Release status:** `v0.15.0-preview` is an offline release candidate on `develop/0.15.0` with a local annotated tag; it is **not published**. `v0.14.0-preview` remains the current published pre-release. The 0.15.0 candidate adds acknowledgement metrics, atomic rate-limit reservations, an append-only journal state backend, non-blocking structured logging, single-process shard supervision, application permissions, broader credential redaction and private storage file permissions. It preserves all 635 M5 tests and adds 5 M6 tests (640 total); the standalone bot preserves 63 tests and adds 7 M6 tests (70 total); all 51 benchmarks are preserved. Windows x86-64 offline verification completed with Blood 0.0.25; Linux offline verification was not possible in this environment and live Linux networking remains unverified. See the [0.15.0 release notes](docs/release-notes-0.15.0-preview.md) for verification results and known limitations.
 
 Discord Blood is a Blood-native SDK for building Discord bots and tools. It provides typed slash commands, Components V2 panels, modals, collectors, REST and Gateway clients, bounded workers, structured logging, scheduled tasks and management/moderation helpers — with deterministic offline tests and no external language runtime.
 
@@ -49,9 +49,10 @@ Discord Blood is a Blood-native SDK for building Discord bots and tools. It prov
 | **Commands & interactions** | Slash commands, context menus, autocomplete, buttons, selects, modals, parameterized component routes, checks, middleware, cooldowns and deferred plans. |
 | **Messages & components** | Classic embeds and cards, Components V2 panels, action rows, modals, collectors, message builders, attachments and multipart uploads. |
 | **Guild management** | Channels, threads, forums, roles, members, permissions, overwrites, invites, scheduled events, audit logs, AutoModeration, guild settings, entitlements and subscriptions. |
-| **Runtime** | Bounded worker queues, in-memory `StateStore`, declarative scheduled tasks, structured logging with credential-key redaction, diagnostics and cooperative stop. |
-| **Safety & limits** | Redacted `RestReply` Show output with sanitized bucket, terminal sanitization, REST path and webhook-token validation, bounded caches/collectors and zeroed cleared state rows. |
-| **Tooling** | `bdiscord` CLI, offline showcase demos, native benchmarks and 578 deterministic Blood-native tests. |
+| **Runtime** | Bounded worker queues, in-memory `StateStore`, durable `StateBackend` (memory, file and checksummed journal), declarative scheduled tasks, bounded/async structured logging with expanded credential-key redaction, diagnostics and cooperative stop. |
+| **Reliability** | Pooled HTTP transport metrics, atomic rate-limit reservations, shared in-process rate limits, single-process shard supervision with bounded restarts, presence pacing and shard-zero-only scheduled work. |
+| **Safety & limits** | Application-permission parsing/checks separate from member permissions, owner-only POSIX permissions for private state/journal/log files, redacted `RestReply` Show output with sanitized bucket, terminal sanitization, REST path and webhook-token validation, bounded caches/collectors and zeroed cleared state rows. |
+| **Tooling** | `bdiscord` CLI, offline showcase demos, native benchmarks and 640 deterministic Blood-native tests. |
 
 ## Requirements
 
@@ -70,13 +71,13 @@ Create a Blood project and add the `bdiscord` library from the repository tag:
 ```sh
 blood new mybot
 cd mybot
-blood pkg add github:ayoubboto/discord-blood@v0.14.0-preview --path apps/bdiscord --dry-run
+blood pkg add github:ayoubboto/discord-blood@v0.15.0-preview --path apps/bdiscord --dry-run
 ```
 
 Paste the printed `Grant` lines into `package.blood`, then install and lock:
 
 ```sh
-blood pkg add github:ayoubboto/discord-blood@v0.14.0-preview --path apps/bdiscord
+blood pkg add github:ayoubboto/discord-blood@v0.15.0-preview --path apps/bdiscord
 blood pkg lock
 ```
 
@@ -87,14 +88,14 @@ Dep {
     name: "bdiscord"
     source: .Git {
         url: "https://github.com/ayoubboto/discord-blood.git"
-        tag: "v0.14.0-preview"
+        tag: "v0.15.0-preview"
         path: "apps/bdiscord"
     }
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
 }
 ```
 
-> `v0.14.0-preview` is the current published pre-release; `v0.13.2-preview` is the previous published pre-release. See [docs/INSTALL.md](docs/INSTALL.md) for the full manifest, grants and troubleshooting.
+> `v0.15.0-preview` is the offline release candidate (local tag; not yet published); `v0.14.0-preview` remains the current published pre-release and `v0.13.2-preview` is the previous published pre-release. See [docs/INSTALL.md](docs/INSTALL.md) for the full manifest, grants and troubleshooting.
 
 ### Build the workspace and CLI
 
@@ -183,7 +184,7 @@ DISCORD_BOT_TOKEN=offline-placeholder ./bdiscord slash echo --option hello
 | [Studio guide](docs/STUDIO.md) | [Migration](docs/MIGRATION.md) | [Support](SUPPORT.md) |
 | [Workshop](docs/WORKSHOP.md) | [Live verification](docs/LIVE-VERIFICATION.md) | [Testing](docs/TESTING.md) |
 | [Documentation index](docs/index.md) | [Roadmap](docs/ROADMAP.md) · [History](docs/history/README.md) | [Performance](docs/PERFORMANCE.md) |
-| [Changelog](CHANGELOG.md) | [0.14.0 release notes](docs/release-notes-0.14.0-preview.md) | [License](LICENSE) |
+| [Changelog](CHANGELOG.md) | [0.15.0 release notes](docs/release-notes-0.15.0-preview.md) | [License](LICENSE) |
 
 ## Repository layout
 
@@ -201,10 +202,12 @@ DISCORD_BOT_TOKEN=offline-placeholder ./bdiscord slash echo --option hello
 ## Security and limitations
 
 - The bot token is read from the process environment and is sent only in the `Authorization` header and Gateway IDENTIFY/RESUME frames over TLS. The SDK does not write it to files or logs.
-- `LogRecord.redacted()` redacts credential-like field keys, but caller-provided `message` text and raw payload helpers are the caller's responsibility. `RestReply` Show output redacts the response body and sanitizes the bucket.
+- `LogRecord.redacted()` redacts credential-like field keys (including the M6 additions), but caller-provided `message` text and raw payload helpers are the caller's responsibility. `RestReply` Show output redacts the response body and sanitizes the bucket.
+- On POSIX, private state/journal/manifest/backup/log files are tightened to owner-only permissions (`0600`) and permission failures fail closed; Windows has no POSIX mode bits and the helpers are no-ops there.
+- Application permissions (`app_permissions`) are parsed and checked separately from member `permissions`; missing or malformed bitfields fail closed.
 - Blood's `pkg/tls` implementation is unaudited. Use an isolated development application and guild; do not use production credentials, administrator grants or real moderation data in tests.
 - No HTTP interaction signature verification, OAuth2 command permissions, voice/DAVE support or live Linux networking verification is claimed.
-- The 0.14.0-preview release is verified by the offline checks and final guided live verification recorded in [docs/TESTING.md](docs/TESTING.md) and [docs/LIVE-VERIFICATION.md](docs/LIVE-VERIFICATION.md). Destructive moderation was not performed live; Linux networking and GitHub Actions remain unverified because the existing billing restriction is unresolved; TLS/crypto remain unaudited. See [SECURITY.md](SECURITY.md) for limitations.
+- v0.15.0-preview is an offline release candidate: no authenticated live verification or publication was performed. The 0.14.0-preview release remains verified by the offline checks and final guided live verification recorded in [docs/TESTING.md](docs/TESTING.md) and [docs/LIVE-VERIFICATION.md](docs/LIVE-VERIFICATION.md). Linux offline verification was not possible in this environment; Linux networking and GitHub Actions remain unverified because the existing billing restriction is unresolved; TLS/crypto remain unaudited. See [SECURITY.md](SECURITY.md) for limitations.
 
 ## Contributing
 
