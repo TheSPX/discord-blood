@@ -1,6 +1,17 @@
-# API reference (v0.14.0-preview plus v0.15.0 M1/M2 development)
+# API reference (v0.14.0-preview plus v0.15.0 M1/M2/M3 development)
 
-> **Packaging note:** the SDK is the `bdiscord` library package in `apps/bdiscord`; the `bdiscord` executable is built from the separate `apps/bdiscord-cli` package. Independent projects install the library with `blood pkg add github:ayoubboto/discord-blood@v0.14.0-preview --path apps/bdiscord`; see [Installation](INSTALL.md). The public `bdiscord` namespace and API are additive from 0.12.1. Blood 0.0.25 is required. See [QUICKSTART.md](QUICKSTART.md) for runnable examples. **Status:** v0.14.0-preview is published as a GitHub pre-release; v0.15.0 M1 and M2 are unpublished offline checkpoints on `develop/0.15.0`. Focused offline and guided live verification completed for v0.14.0-preview on Windows x86-64. Linux and GitHub Actions remain unverified because the existing billing restriction is unresolved.
+> **Packaging note:** the SDK is the `bdiscord` library package in `apps/bdiscord`; the `bdiscord` executable is built from the separate `apps/bdiscord-cli` package. Independent projects install the library with `blood pkg add github:ayoubboto/discord-blood@v0.14.0-preview --path apps/bdiscord`; see [Installation](INSTALL.md). The public `bdiscord` namespace and API are additive from 0.12.1. Blood 0.0.25 is required. See [QUICKSTART.md](QUICKSTART.md) for runnable examples. **Status:** v0.14.0-preview is published as a GitHub pre-release; v0.15.0 M1, M2 and M3 are unpublished offline checkpoints on `develop/0.15.0`. Focused offline and guided live verification completed for v0.14.0-preview on Windows x86-64. Linux and GitHub Actions remain unverified because the existing billing restriction is unresolved.
+
+## 0.15.0 M3 additions
+
+All additions are additive; existing public APIs and the 598 M2 baseline tests are preserved.
+
+- **Opt-in journal backend:** `StateBackend.Journal(config)` (needs `std.sys.Fs`) stores a checksummed snapshot at `config.path`, appends checksummed records to `<path>.journal`, compacts periodically into a new snapshot, rotates backups at `<path>.bak`, `<path>.bak.1`, ... and migrates a v0.14.0 version-1 JSON file at `config.path` on hydrate after retaining a backup. `state_journal_path(base)` and `state_backup_path(base, index)` expose the derived paths.
+- **Configuration:** `StateBackendConfig` gained defaulted `journal_compact_records` (default 64, 1..=100000), `journal_max_bytes` (default 1 MiB, 256..=64 MiB), `journal_backups` (default 2, 1..=8) and `journal_sync` (default true). Constants: `STATE_JOURNAL_VERSION` (2), `STATE_JOURNAL_DEFAULT_COMPACT_RECORDS`, `STATE_JOURNAL_DEFAULT_MAX_BYTES`, `STATE_JOURNAL_DEFAULT_BACKUPS`, `STATE_JOURNAL_MAX_COMPACT_RECORDS`, `STATE_JOURNAL_MAX_BACKUPS`.
+- **Hydration diagnostics:** `HydrationReport` gained defaulted `recovered`, `truncated_bytes`, `migrated`, `journal_records` and `backup_used`.
+- **Recovery:** interrupted compaction (stale journal records after a snapshot), truncated trailing records, missing primary snapshots with retained backups and v1 migration are recovered; complete corrupt records, checksum mismatches, sequence gaps and incompatible versions fail closed. A trailing incomplete record is treated as an interrupted unacknowledged append and truncated.
+- **Locking and durability:** each hydrate/mutating operation takes an advisory exclusive lock via `std.sys.Fs.try_lock_path`; contention returns `StateError { kind: "locked" }`. The lock is per-operation and advisory; it does not claim lifetime ownership or guarantees beyond Blood's filesystem locking. With `journal_sync = true`, appends and snapshot/backup writes flush with `SyncMode.Stable`; with `journal_sync = false`, writes use atomic rename/append without `fsync` and are not power-loss durable. Snapshot/backup replacement is atomic via rename; journal appends are serialized under the advisory lock.
+- **M3 limitations:** no SQL backend, no cross-process lock beyond Blood's advisory lock, no lifetime lock, no authenticated live verification and no publication.
 
 ## 0.15.0 M2 additions
 
@@ -832,7 +843,7 @@ Known limitations:
   data on `StreamState.sweep` but keep their entry.
 - `pkg/tls` is unaudited.
 - The WebSocket close handshake is unverified: `http.WsConn.close` returns no status, so a graceful run records only that a 1000 close frame was requested.
-- The current suite passes **578/578** native tests on Windows x86-64 (507 v0.13.2 baseline tests preserved + 71 additive 0.14.0 tests). Discord text limits count Unicode characters; explicit byte budgets (`TextForm`/`Event.required_text` input, upload filenames, URLs and truncation) remain bytes.
+- The current suite passes **608/608** native tests on Windows x86-64 (598 M2 baseline tests preserved + 1 additional M2 contention regression test + 9 additive M3 tests). Discord text limits count Unicode characters; explicit byte budgets (`TextForm`/`Event.required_text` input, upload filenames, URLs and truncation) remain bytes.
 
 ## Historical verification records
 

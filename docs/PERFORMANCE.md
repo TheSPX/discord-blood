@@ -2,6 +2,15 @@
 
 This document records reproducible native Blood measurements for the SDK hot paths. It is a baseline, not a cross-machine comparison. Re-run on the same machine and compiler before comparing changes.
 
+## 0.15.0 M3 checkpoint (49 benchmarks; 46 preserved + 3 storage benchmarks)
+
+Raw results: [`docs/performance-baseline-0.15.0-m3-candidate.json`](performance-baseline-0.15.0-m3-candidate.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler --samples 10 --min-ms 200 --json`.
+
+- The 46-benchmark M2 suite is preserved. M3 adds `bench_state_file_put`, `bench_state_journal_put` and `bench_state_journal_put_durable` to `bdiscord-bench-effect` (49 total). The new benchmarks run on `std.sys.MemFs` with a 128-entry state and update one key per iteration; MemFs isolates storage-algorithm overhead and does not model real `fsync` latency.
+- M3 benchmark medians: `bench_state_file_put` **40,870 ns/iter** (p95 61,645; 83.00 allocs/iter; 5,672 heap bytes/iter); `bench_state_journal_put` **130,514 ns/iter** (p95 201,717; 46.26 allocs/iter; 3,762 heap bytes/iter); `bench_state_journal_put_durable` **118,913 ns/iter** (p95 206,023; 47.27 allocs/iter; 3,892 heap bytes/iter). On MemFs the journal path is slower than whole-file rewrite for this small state because each append takes an advisory lock and opens/closes the journal; no improvement is claimed for the MemFs benchmark.
+- Manual real-disk comparison (Windows x86-64 temp directory, 128-entry state, 200 updates, 3 runs, medians): `StateBackend.File` whole-file rewrite **787,747 ns/op**; `StateBackend.Journal` with `journal_sync = false` **305,573 ns/op**; `StateBackend.Journal` with `journal_sync = true` **3,966,997 ns/op**. The atomic journal avoids rewriting the whole snapshot; the durable journal pays the `SyncMode.Stable` flush cost per append. This is a single-host probe, not a cross-machine claim.
+- Preserved 46 benchmarks: allocations are unchanged; median delta +1.33% (22 faster, 24 slower) with host variance visible. No authenticated live verification was performed in M3.
+
 ## 0.15.0 M2 checkpoint (46 benchmarks; 44 preserved + 2 reservation benchmarks)
 
 Raw results: [`docs/performance-baseline-0.15.0-m2-candidate.json`](performance-baseline-0.15.0-m2-candidate.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler --samples 10 --min-ms 200 --json`.

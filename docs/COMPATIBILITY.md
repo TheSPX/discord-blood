@@ -12,6 +12,8 @@
 
 **v0.15.0 M2 development baseline:** M1 commit `ea89b29`, 588 native tests and 44 benchmarks. M2 keeps all 588 baseline tests and adds 10 additive tests (598 total) for atomic reservations, out-of-order responses, ambiguous completion, pre-send cancellation, bounded global pacing, book isolation, header parsing, credential-free diagnostics, shared REST waiting and concurrent acknowledgement workers. Public API changes are additive (`RateBucket`, `RateInFlight`, `RateReservation`, `RateLimits.reserve`/`complete`/`complete_ambiguous`/`cancel`, `rate_limit_acquire`, `RestReply.limit`/`scope`, `RateLimit.limit`/`scope`, `RuntimeConfig.ack_workers`); existing `RateLimits.wait`/`observe`, `Rest` APIs and effectful entry points remain source-compatible, and `ack_workers` defaults to 1. M2 adds 2 reservation benchmarks (46 total) and is an unpublished offline checkpoint; no M3 work, authenticated live testing or publication was performed.
 
+**v0.15.0 M3 development baseline:** M2 commit `a254d76`, 598 native tests and 46 benchmarks. M3 keeps all 598 baseline tests, adds 1 additional M2 contention regression test and 9 additive M3 tests (608 total), and adds 3 storage benchmarks (49 total). Public API changes are additive (`StateBackend.Journal`, `StateBackendConfig.journal_*`, `HydrationReport` recovery fields, `STATE_JOURNAL_*`, `state_journal_path`, `state_backup_path`); existing `StateBackend` APIs and `StateBackend.File`/`Memory` behaviour remain source-compatible. M3 is an unpublished offline checkpoint; no M4 work, authenticated live testing or publication was performed.
+
 ## Rules for v0.13.0
 
 1. **Additive public API only.** Do not remove or rename existing public functions, structs, fields, constants or enum variants.
@@ -80,7 +82,7 @@ Blood 0.0.25 function pointers are neither `Shareable` nor `Portable`; they cann
 
 ## Verification
 
-- `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` - **578/578** passing for the 0.14.0-preview release with Blood 0.0.25 (507 v0.13.2 baseline tests preserved + 71 additive 0.14.0 tests).
+- `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` - **578/578** passing for the 0.14.0-preview release with Blood 0.0.25 (507 v0.13.2 baseline tests preserved + 71 additive 0.14.0 tests); **608/608** passing for the unpublished v0.15.0 M3 development checkpoint (598 M2 baseline tests preserved + 1 additional M2 contention regression test + 9 additive M3 tests).
 - `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` - ok.
 - `blood lint apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` - 0 findings.
 - `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler` - 44 benchmarks (35 original + 6 effectful + 3 scheduler); see [PERFORMANCE.md](PERFORMANCE.md).

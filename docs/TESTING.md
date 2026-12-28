@@ -1,5 +1,25 @@
 # Testing
 
+## 0.15.0 M3 offline checkpoint (Windows x86-64, Blood 0.0.25)
+
+Branch `develop/0.15.0` from M2 commit `a254d76`, with merged `main` documentation corrections (`507f191`). M3 is an offline checkpoint; no M4 work, authenticated live testing or publication was performed.
+
+| Check | Result |
+| --- | --- |
+| `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler` | `ok: check` |
+| `blood lint ...` (same packages) | `ok: 0 lint findings` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=608 executed=608 passed=608 failed=0 skipped=0 refused=0` (598 M2 baseline preserved + 1 additional M2 contention regression test + 9 M3 tests) |
+| Benchmarks | 49 total: 46 preserved (35 original + 6 effectful + 3 scheduler + 2 reservation) + 3 storage benchmarks; raw candidate JSON in `docs/performance-baseline-0.15.0-m3-candidate.json` |
+| Standalone `blood-guild-bot` | `63/63` native tests preserved (separate private repository) |
+| Cross-process lock verification | Separate helper process held the advisory lock; `StateBackend.Journal.hydrate` returned `locked`; after release hydrate succeeded (`locked=true child_ok=true after_ok=true`) |
+| Live verification | Not performed for M3; the v0.14.0-preview guided live record remains historical |
+
+**M3 scope delivered:** opt-in `StateBackend.Journal(config)` with checksummed CRC32 snapshot/journal records, periodic snapshots, bounded journal size/record count, retained backups, v0.14.0 version-1 JSON migration, interrupted-compaction/truncated-tail/backup recovery, fail-closed corruption handling, advisory per-operation locking via `std.sys.Fs.try_lock_path`, and explicit `journal_sync` atomic-vs-durable semantics. Existing `StateBackend` APIs and `StateBackend.File`/`Memory` behaviour are preserved.
+
+**M3 tests cover:** checksummed journal persistence and restart recovery; put/put_if_absent/take/increment/remove/prune/clear replay; periodic compaction and backup rotation; interrupted compaction with stale records plus new records; truncated trailing records; complete corrupt records fail closed; v0.14.0 JSON migration with backup; incompatible snapshot and journal versions; corrupt snapshot checksum; capacity bounds (entries, key, value, total, journal bytes); failed append leaves memory unchanged; concurrent writes serialize; advisory lock contention returns `locked`; backup recovery when primary snapshot is missing; atomic (`journal_sync=false`) restart persistence; config validation. The additional M2 contention test covers four concurrent workers competing for an interaction bucket with exactly one remaining request, ambiguous completion not refunding, and bot-book isolation.
+
+**M3 limitations:** the advisory lock is held per operation, not for the lifetime of the backend; it coordinates cooperating processes using the same backend and does not claim guarantees beyond Blood's filesystem advisory locking. `journal_sync=false` is atomic but not power-loss durable. No SQL backend, no cross-process lock beyond Blood's advisory lock, no authenticated live verification and no publication.
+
 ## 0.15.0 M2 offline checkpoint (Windows x86-64, Blood 0.0.25)
 
 Branch `develop/0.15.0` from M1 commit `ea89b29`. M2 is an offline checkpoint; no M3 work, authenticated live testing or publication was performed.

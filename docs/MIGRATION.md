@@ -1,5 +1,15 @@
 # Migration guide
 
+## Migrating to 0.15.0 M3 (development checkpoint)
+
+0.15.0 M3 is additive for 0.15.0 M2 and 0.14.0-preview applications. Existing `StateBackend` APIs and `StateBackend.File`/`Memory` behaviour are preserved; new public struct fields have defaults. Blood 0.0.25 is required. **Status:** unpublished offline checkpoint on `develop/0.15.0`; no authenticated live testing or publication was performed.
+
+- **Opt-in journal:** use `StateBackend.Journal(config)` instead of `StateBackend.File(config)` to store a checksummed snapshot at `config.path` plus an append-only `<path>.journal`, periodic snapshots and retained backups. `StateBackendConfig` gained `journal_compact_records`, `journal_max_bytes`, `journal_backups` and `journal_sync` with defaults.
+- **Migration from v0.14.0 JSON:** a version-1 JSON file at `config.path` is detected and migrated on hydrate after a backup is retained; the snapshot is upgraded to version 2 and the journal starts empty. A v1 snapshot with a non-empty journal fails closed.
+- **Recovery and locking:** interrupted compaction, truncated trailing records, missing primary snapshots with retained backups and v1 migration are recovered. Complete corrupt records, checksum mismatches, sequence gaps and incompatible versions fail closed. Each hydrate/mutating operation takes an advisory exclusive lock via `std.sys.Fs.try_lock_path`; contention returns `StateError { kind: "locked" }`. The lock is per-operation and advisory, not a lifetime lock. With `journal_sync = true` (default), appends and snapshot/backup writes flush with `SyncMode.Stable`; with `journal_sync = false`, writes use atomic rename/append without `fsync` and are not power-loss durable.
+- **Tests/benchmarks:** all 598 M2 baseline tests remain present; 1 additional M2 contention regression test and 9 M3 tests bring the suite to 608. The 46 existing benchmarks are preserved and 3 storage benchmarks are added (49 total). The standalone bot keeps 63 tests.
+- **Not included:** no SQL backend, no cross-process lock beyond Blood's advisory lock, no authenticated live verification, no publication.
+
 ## Migrating to 0.15.0 M2 (development checkpoint)
 
 0.15.0 M2 is additive for 0.15.0 M1 and 0.14.0-preview applications. Existing `RateLimits.wait`/`observe`, `Rest` APIs, pure handlers and effectful entry points keep working; new public struct fields have defaults. Blood 0.0.25 is required. **Status:** unpublished offline checkpoint on `develop/0.15.0`; no M3 work, authenticated live testing or publication was performed.

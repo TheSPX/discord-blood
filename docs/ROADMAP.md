@@ -1,11 +1,12 @@
 # Discord Blood Roadmap
 
-> **Current status:** `v0.14.0-preview` is the current published pre-release, adding safe command sync, shared rate limits, effectful logging, durable state, effectful handlers, background jobs and effectful event routing. No v0.15.0 work is included in this documentation correction.
+> **Current status:** `v0.14.0-preview` is the current published pre-release, adding safe command sync, shared rate limits, effectful logging, durable state, effectful handlers, background jobs and effectful event routing. The unpublished `develop/0.15.0` line contains M1-M3 offline checkpoints (acknowledgement metrics, rate-limit reservations and append-only journal state backend); no v0.15.0 publication is made.
 
 ## Current release line
 
 | Version | Focus | Status |
 | --- | --- | --- |
+| `v0.15.0` (M1-M3) | Acknowledgement metrics, atomic rate-limit reservations, append-only journal state backend | Unpublished offline development checkpoint |
 | `v0.14.0-preview` | Effectful runtime, durable state and background jobs | Published pre-release |
 | `v0.13.2-preview` | Blood 0.0.25 toolchain compatibility | Published pre-release |
 | `v0.13.1-preview` | Security and repository quality hotfix | Published pre-release |
@@ -17,7 +18,7 @@
 
 ## What is next
 
-No v0.15.0 work is included in this documentation correction. The 0.14.0-preview release adds the effectful runtime, durable `StateBackend`, effectful logging, background jobs and effectful event routing while preserving the 507 v0.13.2 baseline tests and adding 71 tests (578 total). Focused offline and guided live verification completed on Windows x86-64 with Blood 0.0.25; Linux and GitHub Actions remain unverified because the existing GitHub Actions billing restriction is unresolved. The 0.13.2-preview and 0.13.1-preview live verification records remain in [LIVE-VERIFICATION.md](LIVE-VERIFICATION.md).
+The unpublished `develop/0.15.0` line has completed M1-M3 offline checkpoints: acknowledgement latency/pool metrics and deadline-aware acknowledgements, atomic rate-limit reservations with bounded pacing, and an opt-in append-only journal state backend with checksums, snapshots, backups, recovery and advisory locking. No M4 work, authenticated live verification or v0.15.0 publication has been performed. The 0.14.0-preview release adds the effectful runtime, durable `StateBackend`, effectful logging, background jobs and effectful event routing while preserving the 507 v0.13.2 baseline tests and adding 71 tests (578 total). Focused offline and guided live verification completed on Windows x86-64 with Blood 0.0.25; Linux and GitHub Actions remain unverified because the existing GitHub Actions billing restriction is unresolved. The 0.13.2-preview and 0.13.1-preview live verification records remain in [LIVE-VERIFICATION.md](LIVE-VERIFICATION.md).
 
 ## Historical records
 
