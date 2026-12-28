@@ -482,6 +482,7 @@ priv fn run_report_with_limits_effectful(bot: Client, token: str, seconds: u64, 
     let effect_jobs = std.sync.Channel.new<EffectJob>(config.effect_queue_capacity)
     let autocomplete_jobs = std.sync.Channel.new<EffectJob>(16u64)
     let background_jobs = std.sync.Channel.new<BackgroundJobInvocation>(config.background_queue_capacity)
+    let scheduler_ready = std.sync.Channel.new<u64>(1)
     let scheduler_stop = RunControl.new()
     let effect_state = std.sync.Shared.new_mutex<DispatchState>(DispatchState.new())
     let report: RunReport = provide { RunDelivery, RunEffect, RunAckMetrics } {
@@ -510,7 +511,7 @@ priv fn run_report_with_limits_effectful(bot: Client, token: str, seconds: u64, 
                     callbacks_effectful_receiver(token, move local, jobs)
                 }
             }
-            let scheduler_loop = fork { background_scheduler_loop(background_jobs, control, scheduler_stop) }
+            let scheduler_loop = fork { background_scheduler_loop(background_jobs, control, scheduler_stop, scheduler_ready) }
             let bw1 = fork {
                 if config.background_workers >= 1u64 { background_worker_loop(background_jobs, control) }
             }
@@ -554,6 +555,8 @@ priv fn run_report_with_limits_effectful(bot: Client, token: str, seconds: u64, 
                 effect_worker_loop(autocomplete_jobs, jobs, urgent, local, control, config)
                 std.sync.Shared.release_mutex<DispatchState>(move local)
             }
+            let _ = try { scheduler_ready.recv()? } catch { std.sync.ChannelClosed {} => 0u64 }
+            scheduler_ready.close()
             let outcome = listen_loop_effectful_controlled(bot, token, seconds, urgent, jobs, effect_jobs, autocomplete_jobs, effect_state, config, gate, control)
             scheduler_stop.stop()
             effect_jobs.close()
@@ -605,6 +608,7 @@ priv fn run_report_with_limits_effectful(bot: Client, token: str, seconds: u64, 
     let _ = std.sync.Channel.into_vec(move effect_jobs)
     let _ = std.sync.Channel.into_vec(move autocomplete_jobs)
     let _ = std.sync.Channel.into_vec(move background_jobs)
+    let _ = std.sync.Channel.into_vec(move scheduler_ready)
     std.sync.Shared.release_mutex<DispatchState>(move effect_state)
     let hm = HandlerRuntime.metrics()
     report.effect.rest_confirmed_success = hm.rest_confirmed_success

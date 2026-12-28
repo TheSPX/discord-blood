@@ -9,6 +9,7 @@ priv fn m3v15_cleanup(base: str) needs { std.sys.Fs } {
     let paths: Vec<str> = [
         base.clone(),
         state_journal_path(base),
+        state_manifest_path(base),
         state_backup_path(base, 1u64),
         state_backup_path(base, 2u64),
         state_backup_path(base, 3u64),
@@ -134,6 +135,8 @@ test "journal compacts periodically and retains backups" {
             assert t1.contains("\"seq\":4") && t2.contains("\"seq\":2")
             let stext = std.sys.Fs.read_text(base)?
             assert stext.contains("\"seq\":6")
+            let mtext = std.sys.Fs.read_text(state_manifest_path(base))?
+            assert mtext.contains("\"snapshot_seq\":6")
             let jtext = std.sys.Fs.read_text(state_journal_path(base))?
             assert jtext.contains("\"seq\":7")
         }
@@ -380,6 +383,102 @@ test "journal recovers from retained backup when primary snapshot is missing" {
             assert StateBackend.get("a", 0u64) == .Ok(.Some("1"))
             assert StateBackend.get("d", 0u64) == .Ok(.Some("4"))
             assert std.sys.Fs.exists(base)?
+        }
+        m3v15_cleanup(base)
+    }
+}
+
+test "journal rejects stale writers after another instance writes or compacts" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let base = m3v15_base("stale")
+        m3v15_cleanup(base)
+        let cfg = m3v15_cfg(base)
+        provide { StateBackend.Journal(cfg.clone()) } {
+            let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+            assert StateBackend.put("a", "1", 0u64, 0u64).is_ok()
+            provide { StateBackend.Journal(cfg.clone()) } {
+                let .Ok(h) = StateBackend.hydrate(0u64) else { assert false; return }
+                assert h.entries == 1u64
+                assert StateBackend.put("b", "2", 0u64, 0u64).is_ok()
+            }
+            let stale = StateBackend.put("c", "3", 0u64, 0u64)
+            match stale {
+                .Err(e) => assert e.kind == "stale",
+                .Ok(_) => assert false,
+            }
+            let stale_flush = StateBackend.flush()
+            match stale_flush {
+                .Err(e) => assert e.kind == "stale",
+                .Ok(_) => assert false,
+            }
+            assert StateBackend.get("a", 0u64) == .Ok(.Some("1"))
+            assert StateBackend.get("b", 0u64) == .Ok(.None)
+        }
+        provide { StateBackend.Journal(cfg.clone()) } {
+            let .Ok(h) = StateBackend.hydrate(0u64) else { assert false; return }
+            assert h.entries == 2u64
+            assert StateBackend.get("a", 0u64) == .Ok(.Some("1"))
+            assert StateBackend.get("b", 0u64) == .Ok(.Some("2"))
+            assert StateBackend.get("c", 0u64) == .Ok(.None)
+        }
+        m3v15_cleanup(base)
+        let cfg2 = StateBackendConfig {
+            path: base.clone(),
+            max_entries: 32u64,
+            max_key_bytes: 32u64,
+            max_value_bytes: 128u64,
+            max_total_bytes: 4096u64,
+            journal_compact_records: 1u64,
+            journal_max_bytes: 4096u64,
+            journal_backups: 2u64,
+            journal_sync: true,
+        }
+        provide { StateBackend.Journal(cfg2.clone()) } {
+            let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+            assert StateBackend.put("a", "1", 0u64, 0u64).is_ok()
+            provide { StateBackend.Journal(cfg2.clone()) } {
+                let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+                assert StateBackend.put("b", "2", 0u64, 0u64).is_ok()
+            }
+            let stale = StateBackend.put("c", "3", 0u64, 0u64)
+            match stale {
+                .Err(e) => assert e.kind == "stale",
+                .Ok(_) => assert false,
+            }
+        }
+        provide { StateBackend.Journal(cfg2) } {
+            let .Ok(h) = StateBackend.hydrate(0u64) else { assert false; return }
+            assert h.entries == 2u64
+            assert StateBackend.get("b", 0u64) == .Ok(.Some("2"))
+        }
+        m3v15_cleanup(base)
+    }
+}
+
+test "journal backup recovery fails closed when backup does not cover latest snapshot" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let base = m3v15_base("backup-gap")
+        m3v15_cleanup(base)
+        let cfg = m3v15_cfg(base)
+        provide { StateBackend.Journal(cfg.clone()) } {
+            let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
+            assert StateBackend.put("a", "1", 0u64, 0u64).is_ok()
+            assert StateBackend.put("b", "2", 0u64, 0u64).is_ok()
+            assert StateBackend.flush().is_ok()
+            assert StateBackend.put("c", "3", 0u64, 0u64).is_ok()
+            assert StateBackend.put("d", "4", 0u64, 0u64).is_ok()
+            assert StateBackend.flush().is_ok()
+        }
+        std.sys.Fs.remove(base)?
+        provide { StateBackend.Journal(cfg.clone()) } {
+            let .Err(e) = StateBackend.hydrate(0u64) else { assert false; return }
+            assert e.kind == "incomplete"
+            assert StateBackend.put("x", "1", 0u64, 0u64).is_err()
+        }
+        std.sys.Fs.remove(state_manifest_path(base))?
+        provide { StateBackend.Journal(cfg) } {
+            let .Err(e) = StateBackend.hydrate(0u64) else { assert false; return }
+            assert e.kind == "incomplete"
         }
         m3v15_cleanup(base)
     }

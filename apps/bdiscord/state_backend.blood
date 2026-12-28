@@ -65,6 +65,9 @@ pub fn state_backup_path(base: str, index: u64) -> str {
     if index <= 1u64 { "${base}.bak" } else { "${base}.bak.${index - 1u64}" }
 }
 
+/// Derived path of the journal manifest recording the latest snapshot sequence.
+pub fn state_manifest_path(base: str) -> str { "${base}.meta" }
+
 @derive(std.Eq, std.Show)
 pub struct StateError {
     pub kind: str = "",
@@ -126,6 +129,7 @@ priv struct StateData {
     pub failed_detail: str = "",
     pub bytes: u64 = 0u64,
     pub seq: u64 = 0u64,
+    pub snapshot_seq: u64 = 0u64,
     pub journal_records: u64 = 0u64,
     pub journal_bytes: u64 = 0u64,
     pub snapshot_present: bool = false,
@@ -647,6 +651,99 @@ priv fn sb_journal_record_prune(seq: u64, now_ms: u64) -> str {
     sb_frame("{\"v\":${STATE_JOURNAL_VERSION},\"seq\":${seq},\"op\":\"prune\",\"now_ms\":${now_ms}}")
 }
 
+priv fn sb_journal_manifest_text(snapshot_seq: u64) -> str {
+    sb_frame("{\"version\":${STATE_JOURNAL_VERSION},\"snapshot_seq\":${snapshot_seq}}")
+}
+
+priv fn sb_journal_write_manifest(config: StateBackendConfig, snapshot_seq: u64) -> Result<(), StateError> needs { std.sys.Fs } {
+    sb_write_file_mode(config, state_manifest_path(config.path), sb_journal_manifest_text(snapshot_seq))
+}
+
+priv fn sb_journal_read_manifest(config: StateBackendConfig) -> Result<Option<u64>, StateError> needs { std.sys.Fs } {
+    let path = state_manifest_path(config.path)
+    if !sb_fs_exists(path) { return .Ok(.None) }
+    let read: Result<str, StateError> = try { .Ok(std.sys.Fs.read_text(path)?) } catch {
+        std.sys.IoError { .. } => .Err(sb_error("io", "manifest read failed")),
+        std.Malformed { .. } => .Err(sb_error("corrupt", "malformed manifest")),
+    }
+    let .Ok(text) = read else {
+        let e = match read { .Err(err) => err, .Ok(_) => sb_error("corrupt", "malformed manifest") }
+        return .Err(e)
+    }
+    let nl = std.text.find_byte_in(text, 0u64, text.len(), 10u8)
+    if nl == text.len() || nl + 1u64 != text.len() { return .Err(sb_error("corrupt", "malformed manifest")) }
+    let line: str = text[0u64..nl].clone()
+    let payload = match sb_unframe_line(line) {
+        .Ok(p) => p,
+        .Err(e) => return .Err(e),
+    }
+    let v = match decode_json(payload) {
+        .Ok(value) => value,
+        .Err(_) => return .Err(sb_error("corrupt", "malformed manifest")),
+    }
+    if !(v is .Object) { return .Err(sb_error("corrupt", "manifest is not an object")) }
+    let .Object { keys, values } = v else { return .Err(sb_error("corrupt", "manifest is not an object")) }
+    let has_version = false
+    let has_seq = false
+    for i in 0..keys.len() {
+        let k = keys.get(i).clone()
+        if k == "version" { has_version = true }
+        else if k == "snapshot_seq" { has_seq = true }
+        else { return .Err(sb_error("corrupt", "unknown manifest field")) }
+    }
+    if !has_version || !has_seq { return .Err(sb_error("corrupt", "missing manifest field")) }
+    let raw_version = json_number(v, "version")
+    let version = strict_decimal(raw_version)
+    if raw_version != "${version}" { return .Err(sb_error("corrupt", "invalid manifest version")) }
+    if version != STATE_JOURNAL_VERSION { return .Err(sb_error("incompatible_version", "unsupported journal manifest version")) }
+    let raw_seq = json_number(v, "snapshot_seq")
+    let seq = strict_decimal(raw_seq)
+    if raw_seq != "${seq}" { return .Err(sb_error("corrupt", "invalid manifest seq")) }
+    .Ok(.Some(seq))
+}
+
+priv fn sb_journal_snapshot_seq(path: str) -> Result<Option<u64>, StateError> needs { std.sys.Fs } {
+    if !sb_fs_exists(path) { return .Ok(.None) }
+    let opened: Result<std.os.Fd, StateError> = try { .Ok(std.sys.Fs.open(path, .Read)?) } catch { std.sys.IoError { .. } => .Err(sb_error("io", "open failed")) }
+    let fd = match opened { .Ok(f) => f, .Err(e) => return .Err(e) }
+    let buf = std.bytes.Bytes.new()
+    let read = try { std.sys.Fs.read_at(fd, 0u64, 256u64, mut buf)?; true } catch { std.sys.IoError { .. } => false }
+    std.sys.Fs.close_quiet(move fd)
+    if !read { return .Err(sb_error("io", "snapshot read failed")) }
+    let text = try { std.bytes.Bytes.into_str(move buf)? } catch { std.Malformed { .. } => return .Err(sb_error("corrupt", "malformed snapshot")) }
+    let marker = "\"seq\":"
+    let at = text.find_sub_in(0u64, text.len(), marker) ?? text.len()
+    if at == text.len() { return .Err(sb_error("corrupt", "snapshot missing seq")) }
+    let start = at + marker.len()
+    let end = start
+    while end < text.len() && text.byte(end) >= 48u8 && text.byte(end) <= 57u8 { end += 1u64 }
+    if end == start { return .Err(sb_error("corrupt", "invalid snapshot seq")) }
+    let digits: str = text[start..end].clone()
+    let seq = strict_decimal(digits)
+    if "${seq}" != digits { return .Err(sb_error("corrupt", "invalid snapshot seq")) }
+    .Ok(.Some(seq))
+}
+
+priv fn sb_journal_revalidate(d: StateData, config: StateBackendConfig) -> Result<(), StateError> needs { std.sys.Fs } {
+    let snap_seq = match sb_journal_snapshot_seq(config.path) {
+        .Ok(s) => s,
+        .Err(e) => return .Err(e),
+    }
+    if d.snapshot_present {
+        let .Some(seq) = snap_seq else { return .Err(sb_error("stale", "snapshot removed by another writer")) }
+        if seq != d.snapshot_seq { return .Err(sb_error("stale", "snapshot changed by another writer")) }
+    } else {
+        if snap_seq is .Some(_) { return .Err(sb_error("stale", "snapshot created by another writer")) }
+    }
+    let jpath = state_journal_path(config.path)
+    let jlen: u64 = if sb_fs_exists(jpath) {
+        let st = try { std.sys.Fs.stat(jpath)? } catch { std.sys.IoError { .. } => return .Err(sb_error("io", "journal stat failed")) }
+        st.len
+    } else { 0u64 }
+    if jlen != d.journal_bytes { return .Err(sb_error("stale", "journal changed by another writer")) }
+    .Ok(())
+}
+
 priv fn sb_write_file_mode(config: StateBackendConfig, path: str, body: str) -> Result<(), StateError> needs { std.sys.Fs } {
     let wrote = try {
         if config.journal_sync {
@@ -744,10 +841,12 @@ priv fn sb_journal_compact(mut d: StateData, config: StateBackendConfig) -> Resu
         if sb_journal_backup_current(config, current) is .Err(e) { return .Err(e) }
     }
     if sb_write_file_mode(config, config.path, snapshot) is .Err(e) { return .Err(e) }
+    if sb_journal_write_manifest(config, d.seq) is .Err(e) { return .Err(e) }
     if sb_write_file_mode(config, state_journal_path(config.path), "") is .Err(e) { return .Err(e) }
     d.journal_records = 0u64
     d.journal_bytes = 0u64
     d.snapshot_present = true
+    d.snapshot_seq = d.seq
     d.journal_present = true
     .Ok(())
 }
@@ -866,6 +965,10 @@ priv fn sb_journal_hydrate_disk(config: StateBackendConfig, now_ms: u64) -> Resu
     let recovered = false
     let journal_path = state_journal_path(config.path)
     let journal_present = sb_fs_exists(journal_path)
+    let manifest_seq: Option<u64> = match sb_journal_read_manifest(config) {
+        .Ok(m) => m,
+        .Err(e) => return .Err(e),
+    }
     if sb_fs_exists(config.path) {
         let read: Result<str, StateError> = try { .Ok(std.sys.Fs.read_text(config.path)?) } catch {
             std.sys.IoError { .. } => .Err(sb_error("io", "read failed")),
@@ -896,6 +999,7 @@ priv fn sb_journal_hydrate_disk(config: StateBackendConfig, now_ms: u64) -> Resu
             if sb_journal_backup_current(config, text) is .Err(e) { return .Err(e) }
             let snapshot = sb_snapshot_text(parsed.entries, 0u64)
             if sb_write_file_mode(config, config.path, snapshot) is .Err(e) { return .Err(e) }
+            if sb_journal_write_manifest(config, 0u64) is .Err(e) { return .Err(e) }
             if sb_write_file_mode(config, journal_path, "") is .Err(e) { return .Err(e) }
             let data = StateData {
                 entries: parsed.entries.clone(),
@@ -903,6 +1007,7 @@ priv fn sb_journal_hydrate_disk(config: StateBackendConfig, now_ms: u64) -> Resu
                 healthy: true,
                 bytes: sb_serialize(parsed.entries).len(),
                 seq: 0u64,
+                snapshot_seq: 0u64,
                 journal_records: 0u64,
                 journal_bytes: 0u64,
                 snapshot_present: true,
@@ -928,6 +1033,9 @@ priv fn sb_journal_hydrate_disk(config: StateBackendConfig, now_ms: u64) -> Resu
         base_entries = parsed.entries
         base_seq = parsed.seq
         snapshot_present = true
+        if manifest_seq is .Some(m) && base_seq < m {
+            return .Err(sb_error("incomplete", "snapshot older than manifest"))
+        }
     } else {
         let found = false
         let backup_error: Option<StateError> = .None
@@ -975,6 +1083,9 @@ priv fn sb_journal_hydrate_disk(config: StateBackendConfig, now_ms: u64) -> Resu
         if !found {
             if backup_error is .Some(e) { return .Err(e) }
         }
+        if backup_used && manifest_seq is .None {
+            return .Err(sb_error("incomplete", "manifest missing for backup recovery"))
+        }
     }
     let replay = match sb_journal_read(journal_path, config, now_ms, base_seq, base_entries) {
         .Ok(r) => r,
@@ -991,12 +1102,20 @@ priv fn sb_journal_hydrate_disk(config: StateBackendConfig, now_ms: u64) -> Resu
         recovered = true
     }
     if replay_stale { recovered = true }
+    let required_seq: Option<u64> = match manifest_seq {
+        .Some(m) => if backup_used && base_seq > m { .Some(base_seq) } else { .Some(m) },
+        .None => .None,
+    }
+    if required_seq is .Some(req) && replay_last_seq < req {
+        return .Err(sb_error("incomplete", "backup does not cover latest snapshot"))
+    }
     let data = StateData {
         entries: replay.entries,
         hydrated: true,
         healthy: true,
         bytes: 0u64,
         seq: replay_last_seq,
+        snapshot_seq: base_seq,
         journal_records: replay_records,
         journal_bytes: replay_bytes,
         snapshot_present: snapshot_present,
@@ -1022,6 +1141,7 @@ priv fn sb_journal_hydrate_disk(config: StateBackendConfig, now_ms: u64) -> Resu
 }
 
 priv fn sb_journal_put_locked(mut d: StateData, config: StateBackendConfig, key: str, value: str, now_ms: u64, ttl_ms: u64) -> Result<(), StateError> needs { std.sys.Fs } {
+    if sb_journal_revalidate(d, config) is .Err(e) { return .Err(e) }
     if sb_validate_key(config, key) is .Err(e) { return .Err(e) }
     if sb_validate_value(config, value) is .Err(e) { return .Err(e) }
     if sb_journal_prune_expired_locked(mut d, config, now_ms) is .Err(e) { return .Err(e) }
@@ -1043,6 +1163,7 @@ priv fn sb_journal_put_locked(mut d: StateData, config: StateBackendConfig, key:
 }
 
 priv fn sb_journal_put_if_absent_locked(mut d: StateData, config: StateBackendConfig, key: str, value: str, now_ms: u64, ttl_ms: u64) -> Result<bool, StateError> needs { std.sys.Fs } {
+    if sb_journal_revalidate(d, config) is .Err(e) { return .Err(e) }
     if sb_validate_key(config, key) is .Err(e) { return .Err(e) }
     if sb_validate_value(config, value) is .Err(e) { return .Err(e) }
     if sb_journal_prune_expired_locked(mut d, config, now_ms) is .Err(e) { return .Err(e) }
@@ -1063,6 +1184,7 @@ priv fn sb_journal_put_if_absent_locked(mut d: StateData, config: StateBackendCo
 }
 
 priv fn sb_journal_take_locked(mut d: StateData, config: StateBackendConfig, key: str, now_ms: u64) -> Result<Option<str>, StateError> needs { std.sys.Fs } {
+    if sb_journal_revalidate(d, config) is .Err(e) { return .Err(e) }
     if sb_validate_key(config, key) is .Err(e) { return .Err(e) }
     let old = d.entries.lookup(key)
     let .Some(entry) = old else { return .Ok(.None) }
@@ -1079,6 +1201,7 @@ priv fn sb_journal_take_locked(mut d: StateData, config: StateBackendConfig, key
 }
 
 priv fn sb_journal_increment_locked(mut d: StateData, config: StateBackendConfig, key: str, now_ms: u64, delta: u64, ttl_ms: u64) -> Result<u64, StateError> needs { std.sys.Fs } {
+    if sb_journal_revalidate(d, config) is .Err(e) { return .Err(e) }
     if sb_validate_key(config, key) is .Err(e) { return .Err(e) }
     if sb_journal_prune_expired_locked(mut d, config, now_ms) is .Err(e) { return .Err(e) }
     let old = d.entries.lookup(key)
@@ -1103,6 +1226,7 @@ priv fn sb_journal_increment_locked(mut d: StateData, config: StateBackendConfig
 }
 
 priv fn sb_journal_remove_locked(mut d: StateData, config: StateBackendConfig, key: str) -> Result<bool, StateError> needs { std.sys.Fs } {
+    if sb_journal_revalidate(d, config) is .Err(e) { return .Err(e) }
     if sb_validate_key(config, key) is .Err(e) { return .Err(e) }
     let old = d.entries.lookup(key)
     let .Some(entry) = old else { return .Ok(false) }
@@ -1118,6 +1242,7 @@ priv fn sb_journal_remove_locked(mut d: StateData, config: StateBackendConfig, k
 }
 
 priv fn sb_journal_prune_locked(mut d: StateData, config: StateBackendConfig, now_ms: u64) -> Result<u64, StateError> needs { std.sys.Fs } {
+    if sb_journal_revalidate(d, config) is .Err(e) { return .Err(e) }
     let (keys, removed_len) = sb_journal_expired(d, now_ms)
     if keys.len() == 0u64 { return .Ok(0u64) }
     let old_n = d.entries.len()
@@ -1131,6 +1256,7 @@ priv fn sb_journal_prune_locked(mut d: StateData, config: StateBackendConfig, no
 }
 
 priv fn sb_journal_clear_locked(mut d: StateData, config: StateBackendConfig) -> Result<(), StateError> needs { std.sys.Fs } {
+    if sb_journal_revalidate(d, config) is .Err(e) { return .Err(e) }
     if d.entries.len() == 0u64 { return .Ok(()) }
     let new_bytes = sb_serialize(Map.new<str, StateEntry>()).len()
     let next_seq = d.seq + 1u64
@@ -1142,6 +1268,7 @@ priv fn sb_journal_clear_locked(mut d: StateData, config: StateBackendConfig) ->
 
 priv fn sb_journal_flush_locked(mut d: StateData, config: StateBackendConfig) -> Result<(), StateError> needs { std.sys.Fs } {
     if sb_require(d) is .Err(e) { return .Err(e) }
+    if sb_journal_revalidate(d, config) is .Err(e) { return .Err(e) }
     if d.journal_records > 0u64 || !d.snapshot_present {
         return sb_journal_compact(mut d, config)
     }
