@@ -50,7 +50,7 @@ pub fn bench_rest_result_show(mut b: std.perf.Bencher) -> u64 {
 }
 
 pub fn bench_state_backend_memory_get(mut b: std.perf.Bencher) -> u64 {
-    let cfg = bdiscord.StateBackendConfig { max_entries: 32u64, max_key_bytes: 32u64, max_value_bytes: 128u64, max_total_bytes: 4096u64 }
+    let cfg = bdiscord.StateBackendConfig { max_entries: 32u64, max_key_bytes: 32u64, max_value_bytes: 128u64, max_total_bytes: 65536u64 }
     provide { bdiscord.StateBackend.Memory(cfg) } {
         let .Ok(_) = bdiscord.StateBackend.hydrate(0u64) else { return 0u64 }
         let .Ok(_) = bdiscord.StateBackend.put("key", "value", 0u64, 0u64) else { return 0u64 }
@@ -63,7 +63,7 @@ pub fn bench_state_backend_memory_get(mut b: std.perf.Bencher) -> u64 {
 }
 
 pub fn bench_state_backend_memory_put(mut b: std.perf.Bencher) -> u64 {
-    let cfg = bdiscord.StateBackendConfig { max_entries: 32u64, max_key_bytes: 32u64, max_value_bytes: 128u64, max_total_bytes: 4096u64 }
+    let cfg = bdiscord.StateBackendConfig { max_entries: 32u64, max_key_bytes: 32u64, max_value_bytes: 128u64, max_total_bytes: 65536u64 }
     provide { bdiscord.StateBackend.Memory(cfg) } {
         let .Ok(_) = bdiscord.StateBackend.hydrate(0u64) else { return 0u64 }
         let acc: u64 = 0u64
@@ -71,5 +71,86 @@ pub fn bench_state_backend_memory_put(mut b: std.perf.Bencher) -> u64 {
             if bdiscord.StateBackend.put("key", "value", 0u64, 0u64) is .Ok(_) { acc = acc.wrapping_add(1u64) }
         }
         acc
+    }
+}
+
+priv fn bench_state_cleanup(base: str) needs { std.sys.Fs } {
+    let paths: Vec<str> = [
+        base.clone(),
+        bdiscord.state_journal_path(base),
+        bdiscord.state_backup_path(base, 1u64),
+        bdiscord.state_backup_path(base, 2u64),
+    ]
+    for p in paths.view_of() {
+        let _ = try { std.sys.Fs.remove(p)?; true } catch { std.sys.IoError { .. } => false }
+    }
+    let flavor = std.path.host_flavor()
+    let parent = std.path.parent_in(flavor, base) ?? ""
+    let leaf = std.path.file_name_in(flavor, base) ?? ""
+    if parent.len() > 0u64 && leaf.len() > 0u64 {
+        let sentinel = std.path.join_in(flavor, parent, ".${leaf}.lock")
+        let _ = try { std.sys.Fs.remove(sentinel)?; true } catch { std.sys.IoError { .. } => false }
+    }
+}
+
+priv fn bench_state_file_body(mut b: std.perf.Bencher, base: str) -> u64 needs { std.sys.Fs } {
+    let cfg = bdiscord.StateBackendConfig {
+        path: base.clone(),
+        max_entries: 256u64,
+        max_key_bytes: 32u64,
+        max_value_bytes: 128u64,
+        max_total_bytes: 65536u64,
+    }
+    provide { bdiscord.StateBackend.File(cfg) } {
+        bench_state_cleanup(base)
+        let .Ok(_) = bdiscord.StateBackend.hydrate(0u64) else { return 0u64 }
+        let acc: u64 = 0u64
+        while b.step() {
+            if bdiscord.StateBackend.put("key", "value", 0u64, 0u64) is .Ok(_) { acc = acc.wrapping_add(1u64) }
+        }
+        bench_state_cleanup(base)
+        acc
+    }
+}
+
+priv fn bench_state_journal_body(mut b: std.perf.Bencher, base: str, sync: bool) -> u64 needs { std.sys.Fs } {
+    let cfg = bdiscord.StateBackendConfig {
+        path: base.clone(),
+        max_entries: 256u64,
+        max_key_bytes: 32u64,
+        max_value_bytes: 128u64,
+        max_total_bytes: 65536u64,
+        journal_compact_records: 1024u64,
+        journal_max_bytes: 1_048_576u64,
+        journal_backups: 1u64,
+        journal_sync: sync,
+    }
+    provide { bdiscord.StateBackend.Journal(cfg) } {
+        bench_state_cleanup(base)
+        let .Ok(_) = bdiscord.StateBackend.hydrate(0u64) else { return 0u64 }
+        let acc: u64 = 0u64
+        while b.step() {
+            if bdiscord.StateBackend.put("key", "value", 0u64, 0u64) is .Ok(_) { acc = acc.wrapping_add(1u64) }
+        }
+        bench_state_cleanup(base)
+        acc
+    }
+}
+
+pub fn bench_state_file_put(mut b: std.perf.Bencher) -> u64 {
+    provide { std.sys.MemFs } {
+        bench_state_file_body(mut b, "/bdiscord-bench-state-file.json")
+    }
+}
+
+pub fn bench_state_journal_put(mut b: std.perf.Bencher) -> u64 {
+    provide { std.sys.MemFs } {
+        bench_state_journal_body(mut b, "/bdiscord-bench-state-journal.json", false)
+    }
+}
+
+pub fn bench_state_journal_put_durable(mut b: std.perf.Bencher) -> u64 {
+    provide { std.sys.MemFs } {
+        bench_state_journal_body(mut b, "/bdiscord-bench-state-journal-durable.json", true)
     }
 }

@@ -12,8 +12,19 @@ pub const STATE_BACKEND_MAX_ENTRIES_LIMIT: u64 = 1_000_000u64;
 pub const STATE_BACKEND_MAX_KEY_BYTES_LIMIT: u64 = 1_024u64;
 pub const STATE_BACKEND_MAX_VALUE_BYTES_LIMIT: u64 = 1_048_576u64;
 
+/// Snapshot and journal record format version for [[StateBackend.Journal]]. Version 1 JSON files
+/// written by the v0.14.0 [[StateBackend.File]] backend are detected and migrated on hydrate.
+pub const STATE_JOURNAL_VERSION: u64 = 2u64;
+pub const STATE_JOURNAL_DEFAULT_COMPACT_RECORDS: u64 = 64u64;
+pub const STATE_JOURNAL_DEFAULT_MAX_BYTES: u64 = 1_048_576u64;
+pub const STATE_JOURNAL_DEFAULT_BACKUPS: u64 = 2u64;
+pub const STATE_JOURNAL_MAX_COMPACT_RECORDS: u64 = 100_000u64;
+pub const STATE_JOURNAL_MAX_BACKUPS: u64 = 8u64;
+
 /// Configurable bounds for a [[StateBackend]]. `max_total_bytes` is the serialized JSON size of
-/// the whole state document, including its version envelope.
+/// the whole state document, including its version envelope. The `journal_*` fields configure the
+/// opt-in [[StateBackend.Journal]] backend and are ignored by [[StateBackend.File]] and
+/// [[StateBackend.Memory]].
 @derive(std.Eq, std.Show)
 pub struct StateBackendConfig {
     pub path: str = "",
@@ -22,6 +33,15 @@ pub struct StateBackendConfig {
     pub max_value_bytes: u64 = 16_384u64,
     pub max_total_bytes: u64 = STATE_BACKEND_DEFAULT_BYTES,
     pub default_ttl_ms: u64 = 0u64,
+    /// Compact the journal into a snapshot after this many complete records.
+    pub journal_compact_records: u64 = STATE_JOURNAL_DEFAULT_COMPACT_RECORDS,
+    /// Compact before appending when the journal would exceed this many bytes.
+    pub journal_max_bytes: u64 = STATE_JOURNAL_DEFAULT_MAX_BYTES,
+    /// Number of previous snapshots retained as `.bak`, `.bak.1`, ... (1..=8).
+    pub journal_backups: u64 = STATE_JOURNAL_DEFAULT_BACKUPS,
+    /// When true, journal appends and snapshot/backup writes flush with `SyncMode.Stable`.
+    /// When false, writes use atomic rename/append without `fsync` and are not power-loss durable.
+    pub journal_sync: bool = true,
 }
 
 pub fn StateBackendConfig.default() -> StateBackendConfig { StateBackendConfig {} }
@@ -31,7 +51,18 @@ pub fn StateBackendConfig.validate(c: StateBackendConfig) -> Result<(), str> {
     if c.max_key_bytes == 0u64 || c.max_key_bytes > STATE_BACKEND_MAX_KEY_BYTES_LIMIT { return .Err("max_key_bytes out of range") }
     if c.max_value_bytes == 0u64 || c.max_value_bytes > STATE_BACKEND_MAX_VALUE_BYTES_LIMIT { return .Err("max_value_bytes out of range") }
     if c.max_total_bytes < 256u64 || c.max_total_bytes > STATE_BACKEND_MAX_BYTES_LIMIT { return .Err("max_total_bytes out of range") }
+    if c.journal_compact_records == 0u64 || c.journal_compact_records > STATE_JOURNAL_MAX_COMPACT_RECORDS { return .Err("journal_compact_records out of range") }
+    if c.journal_max_bytes < 256u64 || c.journal_max_bytes > STATE_BACKEND_MAX_BYTES_LIMIT { return .Err("journal_max_bytes out of range") }
+    if c.journal_backups == 0u64 || c.journal_backups > STATE_JOURNAL_MAX_BACKUPS { return .Err("journal_backups out of range") }
     .Ok(())
+}
+
+/// Derived path of the append-only journal for a [[StateBackend.Journal]] base path.
+pub fn state_journal_path(base: str) -> str { "${base}.journal" }
+
+/// Derived path of backup snapshot `index` (1 = `.bak`, 2 = `.bak.1`, ...).
+pub fn state_backup_path(base: str, index: u64) -> str {
+    if index <= 1u64 { "${base}.bak" } else { "${base}.bak.${index - 1u64}" }
 }
 
 @derive(std.Eq, std.Show)
@@ -48,6 +79,18 @@ pub struct HydrationReport {
     /// Entries already expired at the supplied `now_ms`; they remain stored until pruned or
     /// overwritten, but reads treat them as absent.
     pub expired: u64 = 0u64,
+    /// True when hydrate recovered from an interrupted write, stale journal records, a backup or
+    /// a v0.14.0 JSON migration.
+    pub recovered: bool = false,
+    /// Bytes of an incomplete trailing journal record discarded during recovery.
+    pub truncated_bytes: u64 = 0u64,
+    /// True when a v0.14.0 version-1 JSON file was migrated to the journal snapshot format.
+    pub migrated: bool = false,
+    /// Complete journal records read during hydrate (including stale records ignored after a
+    /// snapshot).
+    pub journal_records: u64 = 0u64,
+    /// True when the primary snapshot was missing and a retained backup was used.
+    pub backup_used: bool = false,
 }
 
 /// Application-owned durable state service. Call [[StateBackend.hydrate]] explicitly at startup
@@ -82,6 +125,11 @@ priv struct StateData {
     pub failed_kind: str = "",
     pub failed_detail: str = "",
     pub bytes: u64 = 0u64,
+    pub seq: u64 = 0u64,
+    pub journal_records: u64 = 0u64,
+    pub journal_bytes: u64 = 0u64,
+    pub snapshot_present: bool = false,
+    pub journal_present: bool = false,
 }
 
 priv struct StateCandidate {
@@ -169,25 +217,7 @@ priv fn sb_serialize(entries: Map<str, StateEntry>) -> str {
     out
 }
 
-priv fn sb_parse(text: str, config: StateBackendConfig, now_ms: u64) -> Result<ParsedState, StateError> {
-    let .Ok(v) = decode_json(text) else { return .Err(sb_error("corrupt", "malformed state")) }
-    if !(v is .Object) { return .Err(sb_error("corrupt", "state is not an object")) }
-    let .Object { keys, values } = v else { return .Err(sb_error("corrupt", "state is not an object")) }
-    let has_version = false
-    let has_entries = false
-    for i in 0..keys.len() {
-        let k = keys.get(i).clone()
-        if k == "version" { has_version = true }
-        else if k == "entries" { has_entries = true }
-        else { return .Err(sb_error("corrupt", "unknown state field")) }
-    }
-    if !has_version || !has_entries { return .Err(sb_error("corrupt", "missing state field")) }
-    let raw_version = json_number(v, "version")
-    let version = strict_decimal(raw_version)
-    if raw_version != "${version}" { return .Err(sb_error("corrupt", "invalid version")) }
-    if version != STATE_BACKEND_VERSION { return .Err(sb_error("incompatible_version", "unsupported state version")) }
-    let .Some(entries_v) = json_field(v, "entries") else { return .Err(sb_error("corrupt", "missing entries")) }
-    let .List { items } = entries_v else { return .Err(sb_error("corrupt", "entries is not a list")) }
+priv fn sb_parse_entries(items: buf<std.json.Value>, config: StateBackendConfig, now_ms: u64) -> Result<ParsedState, StateError> {
     if items.len() > config.max_entries { return .Err(sb_error("bounds", "too many entries")) }
     let entries = Map.new<str, StateEntry>()
     let expired: u64 = 0u64
@@ -220,6 +250,28 @@ priv fn sb_parse(text: str, config: StateBackendConfig, now_ms: u64) -> Result<P
         if exp != 0u64 && exp <= now_ms { expired += 1u64 }
     }
     .Ok(ParsedState { entries: entries, expired: expired })
+}
+
+priv fn sb_parse(text: str, config: StateBackendConfig, now_ms: u64) -> Result<ParsedState, StateError> {
+    let .Ok(v) = decode_json(text) else { return .Err(sb_error("corrupt", "malformed state")) }
+    if !(v is .Object) { return .Err(sb_error("corrupt", "state is not an object")) }
+    let .Object { keys, values } = v else { return .Err(sb_error("corrupt", "state is not an object")) }
+    let has_version = false
+    let has_entries = false
+    for i in 0..keys.len() {
+        let k = keys.get(i).clone()
+        if k == "version" { has_version = true }
+        else if k == "entries" { has_entries = true }
+        else { return .Err(sb_error("corrupt", "unknown state field")) }
+    }
+    if !has_version || !has_entries { return .Err(sb_error("corrupt", "missing state field")) }
+    let raw_version = json_number(v, "version")
+    let version = strict_decimal(raw_version)
+    if raw_version != "${version}" { return .Err(sb_error("corrupt", "invalid version")) }
+    if version != STATE_BACKEND_VERSION { return .Err(sb_error("incompatible_version", "unsupported state version")) }
+    let .Some(entries_v) = json_field(v, "entries") else { return .Err(sb_error("corrupt", "missing entries")) }
+    let .List { items } = entries_v else { return .Err(sb_error("corrupt", "entries is not a list")) }
+    sb_parse_entries(items, config, now_ms)
 }
 
 priv fn sb_candidate_put(data: StateData, config: StateBackendConfig, key: str, value: str, now_ms: u64, ttl_ms: u64) -> Result<StateCandidate, StateError> {
@@ -342,6 +394,757 @@ priv fn sb_fs_exists(path: str) -> bool needs { std.sys.Fs } {
 priv fn sb_write_file(path: str, body: str) -> Result<(), StateError> needs { std.sys.Fs } {
     let wrote = try { std.sys.Fs.write_atomic(path, std.bytes.of_str(body))?; true } catch { std.sys.IoError { .. } => false }
     if !wrote { return .Err(sb_error("io", "write failed")) }
+    .Ok(())
+}
+
+priv struct ParsedJournalSnapshot {
+    pub entries: Map<str, StateEntry> = Map.new<str, StateEntry>(),
+    pub expired: u64 = 0u64,
+    pub seq: u64 = 0u64,
+}
+
+priv struct JournalRecord {
+    pub seq: u64 = 0u64,
+    pub op: str = "",
+    pub key: str = "",
+    pub value: str = "",
+    pub expires_ms: u64 = 0u64,
+    pub now_ms: u64 = 0u64,
+}
+
+priv struct JournalReplay {
+    pub entries: Map<str, StateEntry> = Map.new<str, StateEntry>(),
+    pub last_seq: u64 = 0u64,
+    pub records: u64 = 0u64,
+    pub bytes: u64 = 0u64,
+    pub valid_len: u64 = 0u64,
+    pub truncated_bytes: u64 = 0u64,
+    pub stale_seen: bool = false,
+}
+
+priv struct JournalHydration {
+    pub data: StateData = StateData {},
+    pub report: HydrationReport = HydrationReport {},
+}
+
+priv fn sb_parse_hex_u32(s: str) -> Option<u32> {
+    if s.len() != 8u64 { return .None }
+    let v: u32 = 0u32
+    for i in 0..8u64 {
+        let b = s.byte(i)
+        let d: u32 = if b >= 48u8 && b <= 57u8 {
+            (b - 48u8).to_u32()
+        } else if b >= 97u8 && b <= 102u8 {
+            (b - 97u8 + 10u8).to_u32()
+        } else {
+            return .None
+        }
+        v = (v << 4u32) | d
+    }
+    .Some(v)
+}
+
+priv fn sb_frame(payload: str) -> str {
+    let crc = std.hash.crc32(payload)
+    let out = std.text.with_capacity(payload.len() + 16u64)
+    out.push(std.text.fmt_hex_u64(crc.to_u64(), 8u64))
+    out.push(" ")
+    out.push(payload)
+    out.push("\n")
+    out
+}
+
+priv fn sb_unframe_line(line: str) -> Result<str, StateError> {
+    let sp = std.text.find_byte_in(line, 0u64, line.len(), 32u8)
+    if sp == line.len() || sp != 8u64 { return .Err(sb_error("corrupt", "malformed record frame")) }
+    let crc_hex: str = line[0u64..sp].clone()
+    let payload: str = line[sp + 1u64..line.len()].clone()
+    let .Some(want) = sb_parse_hex_u32(crc_hex) else { return .Err(sb_error("corrupt", "malformed checksum")) }
+    let got = std.hash.crc32(payload)
+    if got != want { return .Err(sb_error("corrupt", "checksum mismatch")) }
+    .Ok(payload)
+}
+
+priv fn sb_serialize_snapshot(entries: Map<str, StateEntry>, seq: u64) -> str {
+    let out = std.text.with_capacity(64u64)
+    out.push("{\"version\":${STATE_JOURNAL_VERSION},\"seq\":${seq},\"entries\":[")
+    let first = true
+    for e in entries.entries() {
+        if !first { out.push(",") }
+        first = false
+        out.push("{\"key\":")
+        out.push(std.json.Value.Str { value: e.0.clone() }.encode())
+        out.push(",\"value\":")
+        out.push(std.json.Value.Str { value: e.1.value.clone() }.encode())
+        out.push(",\"expires_ms\":${e.1.expires_ms}}")
+    }
+    out.push("]}")
+    out
+}
+
+priv fn sb_snapshot_text(entries: Map<str, StateEntry>, seq: u64) -> str {
+    sb_frame(sb_serialize_snapshot(entries, seq))
+}
+
+priv fn sb_parse_snapshot_v2(text: str, config: StateBackendConfig, now_ms: u64) -> Result<ParsedJournalSnapshot, StateError> {
+    let nl = std.text.find_byte_in(text, 0u64, text.len(), 10u8)
+    if nl == text.len() { return .Err(sb_error("corrupt", "snapshot missing newline")) }
+    if nl + 1u64 != text.len() { return .Err(sb_error("corrupt", "snapshot has trailing data")) }
+    let line: str = text[0u64..nl].clone()
+    let payload = match sb_unframe_line(line) {
+        .Ok(p) => p,
+        .Err(e) => return .Err(e),
+    }
+    let v = match decode_json(payload) {
+        .Ok(value) => value,
+        .Err(_) => return .Err(sb_error("corrupt", "malformed snapshot")),
+    }
+    if !(v is .Object) { return .Err(sb_error("corrupt", "snapshot is not an object")) }
+    let .Object { keys, values } = v else { return .Err(sb_error("corrupt", "snapshot is not an object")) }
+    let has_version = false
+    let has_seq = false
+    let has_entries = false
+    for i in 0..keys.len() {
+        let k = keys.get(i).clone()
+        if k == "version" { has_version = true }
+        else if k == "seq" { has_seq = true }
+        else if k == "entries" { has_entries = true }
+        else { return .Err(sb_error("corrupt", "unknown snapshot field")) }
+    }
+    if !has_version || !has_seq || !has_entries { return .Err(sb_error("corrupt", "missing snapshot field")) }
+    let raw_version = json_number(v, "version")
+    let version = strict_decimal(raw_version)
+    if raw_version != "${version}" { return .Err(sb_error("corrupt", "invalid snapshot version")) }
+    if version != STATE_JOURNAL_VERSION { return .Err(sb_error("incompatible_version", "unsupported journal snapshot version")) }
+    let raw_seq = json_number(v, "seq")
+    let seq = strict_decimal(raw_seq)
+    if raw_seq != "${seq}" { return .Err(sb_error("corrupt", "invalid snapshot seq")) }
+    let .Some(entries_v) = json_field(v, "entries") else { return .Err(sb_error("corrupt", "missing entries")) }
+    let .List { items } = entries_v else { return .Err(sb_error("corrupt", "entries is not a list")) }
+    let parsed = match sb_parse_entries(items, config, now_ms) {
+        .Ok(p) => p,
+        .Err(e) => return .Err(e),
+    }
+    .Ok(ParsedJournalSnapshot { entries: parsed.entries, expired: parsed.expired, seq: seq })
+}
+
+priv fn sb_parse_journal_record(line: str, config: StateBackendConfig) -> Result<JournalRecord, StateError> {
+    let payload = match sb_unframe_line(line) {
+        .Ok(p) => p,
+        .Err(e) => return .Err(e),
+    }
+    let v = match decode_json(payload) {
+        .Ok(value) => value,
+        .Err(_) => return .Err(sb_error("corrupt", "malformed journal record")),
+    }
+    if !(v is .Object) { return .Err(sb_error("corrupt", "journal record is not an object")) }
+    let .Object { keys, values } = v else { return .Err(sb_error("corrupt", "journal record is not an object")) }
+    let raw_v = json_number(v, "v")
+    let ver = strict_decimal(raw_v)
+    if raw_v != "${ver}" { return .Err(sb_error("corrupt", "invalid journal record version")) }
+    if ver != STATE_JOURNAL_VERSION { return .Err(sb_error("incompatible_version", "unsupported journal record version")) }
+    let raw_seq = json_number(v, "seq")
+    let seq = strict_decimal(raw_seq)
+    if raw_seq != "${seq}" || seq == 0u64 { return .Err(sb_error("corrupt", "invalid journal sequence")) }
+    let .Some(op_v) = json_field(v, "op") else { return .Err(sb_error("corrupt", "missing journal op")) }
+    let .Str { value: op } = op_v else { return .Err(sb_error("corrupt", "journal op is not a string")) }
+    if op != "put" && op != "remove" && op != "clear" && op != "prune" {
+        return .Err(sb_error("corrupt", "unknown journal op"))
+    }
+    let has_key = false
+    let has_value = false
+    let has_exp = false
+    let has_now = false
+    for i in 0..keys.len() {
+        let k = keys.get(i).clone()
+        if k == "v" || k == "seq" || k == "op" { continue }
+        if op == "put" && (k == "key" || k == "value" || k == "expires_ms") {
+            if k == "key" { has_key = true }
+            else if k == "value" { has_value = true }
+            else { has_exp = true }
+            continue
+        }
+        if op == "remove" && k == "key" { has_key = true; continue }
+        if op == "prune" && k == "now_ms" { has_now = true; continue }
+        return .Err(sb_error("corrupt", "unknown journal field"))
+    }
+    if op == "put" {
+        if !has_key || !has_value || !has_exp { return .Err(sb_error("corrupt", "missing journal field")) }
+        let .Some(kv) = json_field(v, "key") else { return .Err(sb_error("corrupt", "missing key")) }
+        let .Some(vv) = json_field(v, "value") else { return .Err(sb_error("corrupt", "missing value")) }
+        let .Str { value: key } = kv else { return .Err(sb_error("corrupt", "key is not a string")) }
+        let .Str { value: val } = vv else { return .Err(sb_error("corrupt", "value is not a string")) }
+        let raw_exp = json_number(v, "expires_ms")
+        let exp = strict_decimal(raw_exp)
+        if raw_exp != "${exp}" { return .Err(sb_error("corrupt", "invalid expires_ms")) }
+        if key.len() == 0u64 || key.len() > config.max_key_bytes { return .Err(sb_error("bounds", "key too large")) }
+        if val.len() > config.max_value_bytes { return .Err(sb_error("bounds", "value too large")) }
+        return .Ok(JournalRecord { seq: seq, op: op, key: key, value: val, expires_ms: exp })
+    }
+    if op == "remove" {
+        if !has_key { return .Err(sb_error("corrupt", "missing journal field")) }
+        let .Some(kv) = json_field(v, "key") else { return .Err(sb_error("corrupt", "missing key")) }
+        let .Str { value: key } = kv else { return .Err(sb_error("corrupt", "key is not a string")) }
+        if key.len() == 0u64 || key.len() > config.max_key_bytes { return .Err(sb_error("bounds", "key too large")) }
+        return .Ok(JournalRecord { seq: seq, op: op, key: key })
+    }
+    if op == "prune" {
+        if !has_now { return .Err(sb_error("corrupt", "missing journal field")) }
+        let raw_now = json_number(v, "now_ms")
+        let now = strict_decimal(raw_now)
+        if raw_now != "${now}" { return .Err(sb_error("corrupt", "invalid now_ms")) }
+        return .Ok(JournalRecord { seq: seq, op: op, now_ms: now })
+    }
+    .Ok(JournalRecord { seq: seq, op: op })
+}
+
+priv fn sb_apply_journal_record(mut entries: Map<str, StateEntry>, rec: JournalRecord, config: StateBackendConfig) -> Result<(), StateError> {
+    if rec.op == "put" {
+        if !entries.contains(rec.key.clone()) && entries.len() >= config.max_entries {
+            return .Err(sb_error("bounds", "too many entries"))
+        }
+        entries.insert(rec.key.clone(), StateEntry { value: rec.value.clone(), expires_ms: rec.expires_ms })
+        return .Ok(())
+    }
+    if rec.op == "remove" {
+        let _ = entries.remove(rec.key.clone())
+        return .Ok(())
+    }
+    if rec.op == "clear" {
+        entries.clear()
+        return .Ok(())
+    }
+    if rec.op == "prune" {
+        let _ = sb_prune_map(mut entries, rec.now_ms)
+        return .Ok(())
+    }
+    .Err(sb_error("corrupt", "unknown journal op"))
+}
+
+priv fn sb_journal_record_put(seq: u64, key: str, value: str, expires_ms: u64) -> str {
+    let out = std.text.with_capacity(64u64)
+    out.push("{\"v\":${STATE_JOURNAL_VERSION},\"seq\":${seq},\"op\":\"put\",\"key\":")
+    out.push(std.json.Value.Str { value: key.clone() }.encode())
+    out.push(",\"value\":")
+    out.push(std.json.Value.Str { value: value.clone() }.encode())
+    out.push(",\"expires_ms\":${expires_ms}}")
+    sb_frame(out)
+}
+
+priv fn sb_journal_record_remove(seq: u64, key: str) -> str {
+    let out = std.text.with_capacity(64u64)
+    out.push("{\"v\":${STATE_JOURNAL_VERSION},\"seq\":${seq},\"op\":\"remove\",\"key\":")
+    out.push(std.json.Value.Str { value: key.clone() }.encode())
+    out.push("}")
+    sb_frame(out)
+}
+
+priv fn sb_journal_record_clear(seq: u64) -> str {
+    sb_frame("{\"v\":${STATE_JOURNAL_VERSION},\"seq\":${seq},\"op\":\"clear\"}")
+}
+
+priv fn sb_journal_record_prune(seq: u64, now_ms: u64) -> str {
+    sb_frame("{\"v\":${STATE_JOURNAL_VERSION},\"seq\":${seq},\"op\":\"prune\",\"now_ms\":${now_ms}}")
+}
+
+priv fn sb_write_file_mode(config: StateBackendConfig, path: str, body: str) -> Result<(), StateError> needs { std.sys.Fs } {
+    let wrote = try {
+        if config.journal_sync {
+            std.sys.Fs.write_durable(path, std.bytes.of_str(body), .Stable)?
+        } else {
+            std.sys.Fs.write_atomic(path, std.bytes.of_str(body))?
+        }
+        true
+    } catch { std.sys.IoError { .. } => false }
+    if !wrote { return .Err(sb_error("io", "write failed")) }
+    .Ok(())
+}
+
+priv fn sb_journal_append(config: StateBackendConfig, line: str, prev_size: u64, create_file: bool) -> Result<(), StateError> needs { std.sys.Fs } {
+    let path = state_journal_path(config.path)
+    if create_file {
+        if sb_write_file_mode(config, path, "") is .Err(e) { return .Err(e) }
+    }
+    let opened: Result<std.os.Fd, StateError> = try { .Ok(std.sys.Fs.open(path, .Append)?) } catch { std.sys.IoError { .. } => .Err(sb_error("io", "open failed")) }
+    let fd = match opened { .Ok(f) => f, .Err(e) => return .Err(e) }
+    let wrote = try { std.sys.Fs.write_all(fd, std.bytes.of_str(line))?; true } catch { std.sys.IoError { .. } => false }
+    if !wrote {
+        let _ = try { std.sys.Fs.truncate(fd, prev_size)?; true } catch { std.sys.IoError { .. } => false }
+        std.sys.Fs.close_quiet(move fd)
+        return .Err(sb_error("io", "append failed"))
+    }
+    if config.journal_sync {
+        let synced = try { std.sys.Fs.sync(fd, .Stable)?; true } catch { std.sys.IoError { .. } => false }
+        if !synced {
+            let _ = try { std.sys.Fs.truncate(fd, prev_size)?; true } catch { std.sys.IoError { .. } => false }
+            let _ = try { std.sys.Fs.sync(fd, .Stable)?; true } catch { std.sys.IoError { .. } => false }
+            std.sys.Fs.close_quiet(move fd)
+            return .Err(sb_error("io", "sync failed"))
+        }
+    }
+    std.sys.Fs.close_quiet(move fd)
+    .Ok(())
+}
+
+priv fn sb_journal_truncate(config: StateBackendConfig, path: str, len: u64) -> Result<(), StateError> needs { std.sys.Fs } {
+    let opened: Result<std.os.Fd, StateError> = try { .Ok(std.sys.Fs.open(path, .ReadWrite)?) } catch { std.sys.IoError { .. } => .Err(sb_error("io", "open failed")) }
+    let fd = match opened { .Ok(f) => f, .Err(e) => return .Err(e) }
+    let truncated = try { std.sys.Fs.truncate(fd, len)?; true } catch { std.sys.IoError { .. } => false }
+    if !truncated {
+        std.sys.Fs.close_quiet(move fd)
+        return .Err(sb_error("io", "truncate failed"))
+    }
+    if config.journal_sync {
+        let synced = try { std.sys.Fs.sync(fd, .Stable)?; true } catch { std.sys.IoError { .. } => false }
+        if !synced {
+            std.sys.Fs.close_quiet(move fd)
+            return .Err(sb_error("io", "sync failed"))
+        }
+    }
+    std.sys.Fs.close_quiet(move fd)
+    .Ok(())
+}
+
+priv fn sb_journal_backup_current(config: StateBackendConfig, text: str) -> Result<(), StateError> needs { std.sys.Fs } {
+    let n = config.journal_backups
+    if n > 1u64 {
+        let i = n
+        while i >= 2u64 {
+            let src = state_backup_path(config.path, i - 1u64)
+            let dst = state_backup_path(config.path, i)
+            if sb_fs_exists(src) {
+                let read: Result<str, StateError> = try { .Ok(std.sys.Fs.read_text(src)?) } catch {
+                    std.sys.IoError { .. } => .Err(sb_error("io", "backup read failed")),
+                    std.Malformed { .. } => .Err(sb_error("corrupt", "malformed backup")),
+                }
+                let .Ok(t) = read else {
+                    let e = match read { .Err(err) => err, .Ok(_) => sb_error("corrupt", "malformed backup") }
+                    return .Err(e)
+                }
+                if sb_write_file_mode(config, dst, t) is .Err(e) { return .Err(e) }
+            }
+            i -= 1u64
+        }
+    }
+    if sb_write_file_mode(config, state_backup_path(config.path, 1u64), text) is .Err(e) { return .Err(e) }
+    .Ok(())
+}
+
+priv fn sb_journal_compact(mut d: StateData, config: StateBackendConfig) -> Result<(), StateError> needs { std.sys.Fs } {
+    let snapshot = sb_snapshot_text(d.entries, d.seq)
+    if sb_fs_exists(config.path) {
+        let read: Result<str, StateError> = try { .Ok(std.sys.Fs.read_text(config.path)?) } catch {
+            std.sys.IoError { .. } => .Err(sb_error("io", "snapshot read failed")),
+            std.Malformed { .. } => .Err(sb_error("corrupt", "malformed snapshot")),
+        }
+        let .Ok(current) = read else {
+            let e = match read { .Err(err) => err, .Ok(_) => sb_error("corrupt", "malformed snapshot") }
+            return .Err(e)
+        }
+        if sb_journal_backup_current(config, current) is .Err(e) { return .Err(e) }
+    }
+    if sb_write_file_mode(config, config.path, snapshot) is .Err(e) { return .Err(e) }
+    if sb_write_file_mode(config, state_journal_path(config.path), "") is .Err(e) { return .Err(e) }
+    d.journal_records = 0u64
+    d.journal_bytes = 0u64
+    d.snapshot_present = true
+    d.journal_present = true
+    .Ok(())
+}
+
+priv fn sb_entry_json_len(key: str, entry: StateEntry) -> u64 {
+    let out = std.text.with_capacity(64u64)
+    out.push("{\"key\":")
+    out.push(std.json.Value.Str { value: key.clone() }.encode())
+    out.push(",\"value\":")
+    out.push(std.json.Value.Str { value: entry.value.clone() }.encode())
+    out.push(",\"expires_ms\":${entry.expires_ms}}")
+    out.len()
+}
+
+priv fn sb_serialized_bytes_delta(current: u64, old_n: u64, new_n: u64, old_entry_len: u64, new_entry_len: u64) -> u64 {
+    let old_commas = if old_n > 1u64 { old_n - 1u64 } else { 0u64 }
+    let new_commas = if new_n > 1u64 { new_n - 1u64 } else { 0u64 }
+    current - old_entry_len - old_commas + new_entry_len + new_commas
+}
+
+priv fn sb_journal_append_record(mut d: StateData, config: StateBackendConfig, line: str, next_seq: u64, new_bytes: u64) -> Result<(), StateError> needs { std.sys.Fs } {
+    if d.journal_records > 0u64 && (d.journal_records + 1u64 > config.journal_compact_records || d.journal_bytes + line.len() > config.journal_max_bytes) {
+        if sb_journal_compact(mut d, config) is .Err(e) { return .Err(e) }
+    }
+    if sb_journal_append(config, line, d.journal_bytes, !d.journal_present) is .Err(e) { return .Err(e) }
+    d.journal_present = true
+    d.seq = next_seq
+    d.journal_records += 1u64
+    d.journal_bytes += line.len()
+    d.bytes = new_bytes
+    .Ok(())
+}
+
+priv fn sb_journal_expired(d: StateData, now_ms: u64) -> (Vec<str>, u64) {
+    let keys: Vec<str> = []
+    let total: u64 = 0u64
+    for key in d.entries.keys() {
+        if d.entries.lookup(key.clone()) is .Some(e) {
+            if e.expires_ms != 0u64 && e.expires_ms <= now_ms {
+                keys.push(key.clone())
+                total += sb_entry_json_len(key, e)
+            }
+        }
+    }
+    (keys, total)
+}
+
+priv fn sb_journal_prune_expired_locked(mut d: StateData, config: StateBackendConfig, now_ms: u64) -> Result<(), StateError> needs { std.sys.Fs } {
+    let (keys, removed_len) = sb_journal_expired(d, now_ms)
+    if keys.len() == 0u64 { return .Ok(()) }
+    let old_n = d.entries.len()
+    let new_n = old_n - keys.len()
+    let new_bytes = sb_serialized_bytes_delta(d.bytes, old_n, new_n, removed_len, 0u64)
+    let next_seq = d.seq + 1u64
+    let line = sb_journal_record_prune(next_seq, now_ms)
+    if sb_journal_append_record(mut d, config, line, next_seq, new_bytes) is .Err(e) { return .Err(e) }
+    for key in keys.view_of() { let _ = d.entries.remove(key.clone()) }
+    .Ok(())
+}
+
+priv fn sb_journal_read(path: str, config: StateBackendConfig, now_ms: u64, base_seq: u64, base_entries: Map<str, StateEntry>) -> Result<JournalReplay, StateError> needs { std.sys.Fs } {
+    let entries = base_entries.clone()
+    let last_seq = base_seq
+    let records: u64 = 0u64
+    let valid_len: u64 = 0u64
+    let truncated_bytes: u64 = 0u64
+    let stale_seen = false
+    if !sb_fs_exists(path) {
+        return .Ok(JournalReplay { entries: entries, last_seq: last_seq, records: 0u64, bytes: 0u64, valid_len: 0u64, truncated_bytes: 0u64, stale_seen: false })
+    }
+    let read: Result<str, StateError> = try { .Ok(std.sys.Fs.read_text(path)?) } catch {
+        std.sys.IoError { .. } => .Err(sb_error("io", "journal read failed")),
+        std.Malformed { .. } => .Err(sb_error("corrupt", "malformed journal")),
+    }
+    let .Ok(text) = read else {
+        let e = match read { .Err(err) => err, .Ok(_) => sb_error("corrupt", "malformed journal") }
+        return .Err(e)
+    }
+    if text.len() > config.journal_max_bytes + config.max_total_bytes + 4096u64 {
+        return .Err(sb_error("bounds", "journal too large"))
+    }
+    let at: u64 = 0u64
+    while at < text.len() {
+        let nl = std.text.find_byte_in(text, at, text.len(), 10u8)
+        if nl == text.len() {
+            truncated_bytes = text.len() - at
+            break
+        }
+        let line: str = text[at..nl].clone()
+        if line.len() == 0u64 { return .Err(sb_error("corrupt", "empty journal record")) }
+        let rec = match sb_parse_journal_record(line, config) {
+            .Ok(r) => r,
+            .Err(e) => return .Err(e),
+        }
+        records += 1u64
+        valid_len = nl + 1u64
+        if rec.seq <= base_seq {
+            stale_seen = true
+        } else {
+            if rec.seq != last_seq + 1u64 { return .Err(sb_error("corrupt", "journal sequence gap")) }
+            if sb_apply_journal_record(mut entries, rec, config) is .Err(e) { return .Err(e) }
+            last_seq = rec.seq
+        }
+        at = nl + 1u64
+    }
+    if sb_serialize(entries).len() > config.max_total_bytes { return .Err(sb_error("bounds", "state too large")) }
+    .Ok(JournalReplay { entries: entries, last_seq: last_seq, records: records, bytes: valid_len, valid_len: valid_len, truncated_bytes: truncated_bytes, stale_seen: stale_seen })
+}
+
+priv fn sb_journal_hydrate_disk(config: StateBackendConfig, now_ms: u64) -> Result<JournalHydration, StateError> needs { std.sys.Fs } {
+    let base_entries = Map.new<str, StateEntry>()
+    let base_seq: u64 = 0u64
+    let snapshot_present = false
+    let migrated = false
+    let backup_used = false
+    let recovered = false
+    let journal_path = state_journal_path(config.path)
+    let journal_present = sb_fs_exists(journal_path)
+    if sb_fs_exists(config.path) {
+        let read: Result<str, StateError> = try { .Ok(std.sys.Fs.read_text(config.path)?) } catch {
+            std.sys.IoError { .. } => .Err(sb_error("io", "read failed")),
+            std.Malformed { .. } => .Err(sb_error("corrupt", "malformed state")),
+        }
+        let .Ok(text) = read else {
+            let e = match read { .Err(err) => err, .Ok(_) => sb_error("corrupt", "malformed state") }
+            return .Err(e)
+        }
+        if text.len() > config.max_total_bytes + 4096u64 { return .Err(sb_error("bounds", "state file too large")) }
+        let trimmed: str = text.trim().clone()
+        if trimmed.starts_with("{") {
+            let parsed = match sb_parse(text, config, now_ms) {
+                .Ok(p) => p,
+                .Err(e) => return .Err(e),
+            }
+            if sb_fs_exists(journal_path) {
+                let jr: Result<str, StateError> = try { .Ok(std.sys.Fs.read_text(journal_path)?) } catch {
+                    std.sys.IoError { .. } => .Err(sb_error("io", "journal read failed")),
+                    std.Malformed { .. } => .Err(sb_error("corrupt", "malformed journal")),
+                }
+                let .Ok(jtext) = jr else {
+                    let e = match jr { .Err(err) => err, .Ok(_) => sb_error("corrupt", "malformed journal") }
+                    return .Err(e)
+                }
+                if jtext.len() > 0u64 { return .Err(sb_error("corrupt", "v1 snapshot with existing journal")) }
+            }
+            if sb_journal_backup_current(config, text) is .Err(e) { return .Err(e) }
+            let snapshot = sb_snapshot_text(parsed.entries, 0u64)
+            if sb_write_file_mode(config, config.path, snapshot) is .Err(e) { return .Err(e) }
+            if sb_write_file_mode(config, journal_path, "") is .Err(e) { return .Err(e) }
+            let data = StateData {
+                entries: parsed.entries.clone(),
+                hydrated: true,
+                healthy: true,
+                bytes: sb_serialize(parsed.entries).len(),
+                seq: 0u64,
+                journal_records: 0u64,
+                journal_bytes: 0u64,
+                snapshot_present: true,
+                journal_present: true,
+            }
+            let report = HydrationReport {
+                entries: parsed.entries.len(),
+                bytes: data.bytes,
+                version: STATE_JOURNAL_VERSION,
+                expired: parsed.expired,
+                recovered: true,
+                truncated_bytes: 0u64,
+                migrated: true,
+                journal_records: 0u64,
+                backup_used: false,
+            }
+            return .Ok(JournalHydration { data: data, report: report })
+        }
+        let parsed = match sb_parse_snapshot_v2(text, config, now_ms) {
+            .Ok(p) => p,
+            .Err(e) => return .Err(e),
+        }
+        base_entries = parsed.entries
+        base_seq = parsed.seq
+        snapshot_present = true
+    } else {
+        let found = false
+        let backup_error: Option<StateError> = .None
+        let i: u64 = 1u64
+        while i <= config.journal_backups && !found {
+            let bpath = state_backup_path(config.path, i)
+            if sb_fs_exists(bpath) {
+                let read: Result<str, StateError> = try { .Ok(std.sys.Fs.read_text(bpath)?) } catch {
+                    std.sys.IoError { .. } => .Err(sb_error("io", "backup read failed")),
+                    std.Malformed { .. } => .Err(sb_error("corrupt", "malformed backup")),
+                }
+                match read {
+                    .Ok(btext) => {
+                        let trimmed: str = btext.trim().clone()
+                        if trimmed.starts_with("{") {
+                            match sb_parse(btext, config, now_ms) {
+                                .Ok(p) => {
+                                    base_entries = p.entries
+                                    base_seq = 0u64
+                                    migrated = true
+                                    backup_used = true
+                                    recovered = true
+                                    found = true
+                                },
+                                .Err(e) => if backup_error is .None { backup_error = .Some(e) },
+                            }
+                        } else {
+                            match sb_parse_snapshot_v2(btext, config, now_ms) {
+                                .Ok(p) => {
+                                    base_entries = p.entries
+                                    base_seq = p.seq
+                                    backup_used = true
+                                    recovered = true
+                                    found = true
+                                },
+                                .Err(e) => if backup_error is .None { backup_error = .Some(e) },
+                            }
+                        }
+                    },
+                    .Err(e) => if backup_error is .None { backup_error = .Some(e) },
+                }
+            }
+            i += 1u64
+        }
+        if !found {
+            if backup_error is .Some(e) { return .Err(e) }
+        }
+    }
+    let replay = match sb_journal_read(journal_path, config, now_ms, base_seq, base_entries) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let replay_records = replay.records
+    let replay_bytes = replay.bytes
+    let replay_last_seq = replay.last_seq
+    let replay_stale = replay.stale_seen
+    let replay_truncated = replay.truncated_bytes
+    let replay_valid_len = replay.valid_len
+    if replay_truncated > 0u64 {
+        if sb_journal_truncate(config, journal_path, replay_valid_len) is .Err(e) { return .Err(e) }
+        recovered = true
+    }
+    if replay_stale { recovered = true }
+    let data = StateData {
+        entries: replay.entries,
+        hydrated: true,
+        healthy: true,
+        bytes: 0u64,
+        seq: replay_last_seq,
+        journal_records: replay_records,
+        journal_bytes: replay_bytes,
+        snapshot_present: snapshot_present,
+        journal_present: journal_present,
+    }
+    data.bytes = sb_serialize(data.entries).len()
+    if backup_used || (!snapshot_present && (replay_records > 0u64 || migrated)) || replay_stale {
+        if sb_journal_compact(mut data, config) is .Err(e) { return .Err(e) }
+        recovered = true
+    }
+    let report = HydrationReport {
+        entries: data.entries.len(),
+        bytes: data.bytes,
+        version: STATE_JOURNAL_VERSION,
+        expired: sb_count_expired(data.entries, now_ms),
+        recovered: recovered,
+        truncated_bytes: replay_truncated,
+        migrated: migrated,
+        journal_records: replay_records,
+        backup_used: backup_used,
+    }
+    .Ok(JournalHydration { data: data, report: report })
+}
+
+priv fn sb_journal_put_locked(mut d: StateData, config: StateBackendConfig, key: str, value: str, now_ms: u64, ttl_ms: u64) -> Result<(), StateError> needs { std.sys.Fs } {
+    if sb_validate_key(config, key) is .Err(e) { return .Err(e) }
+    if sb_validate_value(config, value) is .Err(e) { return .Err(e) }
+    if sb_journal_prune_expired_locked(mut d, config, now_ms) is .Err(e) { return .Err(e) }
+    let old = d.entries.lookup(key)
+    if old is .None && d.entries.len() >= config.max_entries { return .Err(sb_error("capacity", "too many entries")) }
+    let expires = sb_expiry(now_ms, sb_ttl(config, ttl_ms))
+    let new_entry = StateEntry { value: value.clone(), expires_ms: expires }
+    let old_n = d.entries.len()
+    let new_n = if old is .Some(_) { old_n } else { old_n + 1u64 }
+    let old_len = match old { .Some(e) => sb_entry_json_len(key, e), .None => 0u64 }
+    let new_len = sb_entry_json_len(key, new_entry)
+    let new_bytes = sb_serialized_bytes_delta(d.bytes, old_n, new_n, old_len, new_len)
+    if new_bytes > config.max_total_bytes { return .Err(sb_error("bounds", "state too large")) }
+    let next_seq = d.seq + 1u64
+    let line = sb_journal_record_put(next_seq, key, value, expires)
+    if sb_journal_append_record(mut d, config, line, next_seq, new_bytes) is .Err(e) { return .Err(e) }
+    d.entries.insert(key.clone(), new_entry)
+    .Ok(())
+}
+
+priv fn sb_journal_put_if_absent_locked(mut d: StateData, config: StateBackendConfig, key: str, value: str, now_ms: u64, ttl_ms: u64) -> Result<bool, StateError> needs { std.sys.Fs } {
+    if sb_validate_key(config, key) is .Err(e) { return .Err(e) }
+    if sb_validate_value(config, value) is .Err(e) { return .Err(e) }
+    if sb_journal_prune_expired_locked(mut d, config, now_ms) is .Err(e) { return .Err(e) }
+    if d.entries.contains(key) { return .Ok(false) }
+    if d.entries.len() >= config.max_entries { return .Err(sb_error("capacity", "too many entries")) }
+    let expires = sb_expiry(now_ms, sb_ttl(config, ttl_ms))
+    let new_entry = StateEntry { value: value.clone(), expires_ms: expires }
+    let old_n = d.entries.len()
+    let new_n = old_n + 1u64
+    let new_len = sb_entry_json_len(key, new_entry)
+    let new_bytes = sb_serialized_bytes_delta(d.bytes, old_n, new_n, 0u64, new_len)
+    if new_bytes > config.max_total_bytes { return .Err(sb_error("bounds", "state too large")) }
+    let next_seq = d.seq + 1u64
+    let line = sb_journal_record_put(next_seq, key, value, expires)
+    if sb_journal_append_record(mut d, config, line, next_seq, new_bytes) is .Err(e) { return .Err(e) }
+    d.entries.insert(key.clone(), new_entry)
+    .Ok(true)
+}
+
+priv fn sb_journal_take_locked(mut d: StateData, config: StateBackendConfig, key: str, now_ms: u64) -> Result<Option<str>, StateError> needs { std.sys.Fs } {
+    if sb_validate_key(config, key) is .Err(e) { return .Err(e) }
+    let old = d.entries.lookup(key)
+    let .Some(entry) = old else { return .Ok(.None) }
+    if !sb_entry_live(entry, now_ms) { return .Ok(.None) }
+    let old_n = d.entries.len()
+    let new_n = old_n - 1u64
+    let old_len = sb_entry_json_len(key, entry)
+    let new_bytes = sb_serialized_bytes_delta(d.bytes, old_n, new_n, old_len, 0u64)
+    let next_seq = d.seq + 1u64
+    let line = sb_journal_record_remove(next_seq, key)
+    if sb_journal_append_record(mut d, config, line, next_seq, new_bytes) is .Err(e) { return .Err(e) }
+    let _ = d.entries.remove(key.clone())
+    .Ok(.Some(entry.value.clone()))
+}
+
+priv fn sb_journal_increment_locked(mut d: StateData, config: StateBackendConfig, key: str, now_ms: u64, delta: u64, ttl_ms: u64) -> Result<u64, StateError> needs { std.sys.Fs } {
+    if sb_validate_key(config, key) is .Err(e) { return .Err(e) }
+    if sb_journal_prune_expired_locked(mut d, config, now_ms) is .Err(e) { return .Err(e) }
+    let old = d.entries.lookup(key)
+    if old is .None && d.entries.len() >= config.max_entries { return .Err(sb_error("capacity", "too many entries")) }
+    let old_value: u64 = match old { .Some(e) => strict_decimal(e.value), .None => 0u64 }
+    let value = if old_value > std.u64.MAX - delta { std.u64.MAX } else { old_value + delta }
+    let text = "${value}"
+    if sb_validate_value(config, text) is .Err(e) { return .Err(e) }
+    let expires = sb_expiry(now_ms, sb_ttl(config, ttl_ms))
+    let new_entry = StateEntry { value: text.clone(), expires_ms: expires }
+    let old_n = d.entries.len()
+    let new_n = if old is .Some(_) { old_n } else { old_n + 1u64 }
+    let old_len = match old { .Some(e) => sb_entry_json_len(key, e), .None => 0u64 }
+    let new_len = sb_entry_json_len(key, new_entry)
+    let new_bytes = sb_serialized_bytes_delta(d.bytes, old_n, new_n, old_len, new_len)
+    if new_bytes > config.max_total_bytes { return .Err(sb_error("bounds", "state too large")) }
+    let next_seq = d.seq + 1u64
+    let line = sb_journal_record_put(next_seq, key, text, expires)
+    if sb_journal_append_record(mut d, config, line, next_seq, new_bytes) is .Err(e) { return .Err(e) }
+    d.entries.insert(key.clone(), new_entry)
+    .Ok(value)
+}
+
+priv fn sb_journal_remove_locked(mut d: StateData, config: StateBackendConfig, key: str) -> Result<bool, StateError> needs { std.sys.Fs } {
+    if sb_validate_key(config, key) is .Err(e) { return .Err(e) }
+    let old = d.entries.lookup(key)
+    let .Some(entry) = old else { return .Ok(false) }
+    let old_n = d.entries.len()
+    let new_n = old_n - 1u64
+    let old_len = sb_entry_json_len(key, entry)
+    let new_bytes = sb_serialized_bytes_delta(d.bytes, old_n, new_n, old_len, 0u64)
+    let next_seq = d.seq + 1u64
+    let line = sb_journal_record_remove(next_seq, key)
+    if sb_journal_append_record(mut d, config, line, next_seq, new_bytes) is .Err(e) { return .Err(e) }
+    let _ = d.entries.remove(key.clone())
+    .Ok(true)
+}
+
+priv fn sb_journal_prune_locked(mut d: StateData, config: StateBackendConfig, now_ms: u64) -> Result<u64, StateError> needs { std.sys.Fs } {
+    let (keys, removed_len) = sb_journal_expired(d, now_ms)
+    if keys.len() == 0u64 { return .Ok(0u64) }
+    let old_n = d.entries.len()
+    let new_n = old_n - keys.len()
+    let new_bytes = sb_serialized_bytes_delta(d.bytes, old_n, new_n, removed_len, 0u64)
+    let next_seq = d.seq + 1u64
+    let line = sb_journal_record_prune(next_seq, now_ms)
+    if sb_journal_append_record(mut d, config, line, next_seq, new_bytes) is .Err(e) { return .Err(e) }
+    for key in keys.view_of() { let _ = d.entries.remove(key.clone()) }
+    .Ok(keys.len())
+}
+
+priv fn sb_journal_clear_locked(mut d: StateData, config: StateBackendConfig) -> Result<(), StateError> needs { std.sys.Fs } {
+    if d.entries.len() == 0u64 { return .Ok(()) }
+    let new_bytes = sb_serialize(Map.new<str, StateEntry>()).len()
+    let next_seq = d.seq + 1u64
+    let line = sb_journal_record_clear(next_seq)
+    if sb_journal_append_record(mut d, config, line, next_seq, new_bytes) is .Err(e) { return .Err(e) }
+    d.entries.clear()
+    .Ok(())
+}
+
+priv fn sb_journal_flush_locked(mut d: StateData, config: StateBackendConfig) -> Result<(), StateError> needs { std.sys.Fs } {
+    if sb_require(d) is .Err(e) { return .Err(e) }
+    if d.journal_records > 0u64 || !d.snapshot_present {
+        return sb_journal_compact(mut d, config)
+    }
     .Ok(())
 }
 
@@ -679,6 +1482,191 @@ pub layer StateBackend.File(config: StateBackendConfig): StateBackend needs { st
                 },
                 .Err(e) => .Err(e),
             }
+        })
+    }
+}
+
+/// Opt-in append-only journal backend. The base path holds a checksummed snapshot; appends go to
+/// `<path>.journal` as checksummed records and periodic compaction writes a new snapshot, rotates
+/// retained backups (`<path>.bak`, `<path>.bak.1`, ...) and truncates the journal. A v0.14.0
+/// version-1 JSON file at `<path>` is migrated on hydrate after retaining a backup.
+///
+/// Each hydrate or mutating operation takes an advisory exclusive lock on the sibling sentinel
+/// used by `std.sys.Fs.try_lock_path`; contention returns `StateError { kind: "locked" }`. The
+/// lock is held only for the operation, not across idle periods, and is advisory: it coordinates
+/// cooperating processes using the same backend, not arbitrary writers or filesystems without
+/// working advisory locks. With `journal_sync = true`, journal appends and snapshot/backup writes
+/// flush with `SyncMode.Stable`; with `journal_sync = false`, writes use atomic rename/append
+/// without `fsync` and are not power-loss durable. A trailing incomplete journal record is treated
+/// as an interrupted unacknowledged append and truncated on hydrate; complete corrupt records,
+/// checksum mismatches, sequence gaps and incompatible versions fail closed.
+pub layer StateBackend.Journal(config: StateBackendConfig): StateBackend needs { std.sys.Fs } {
+    let state: std.sync.Shared<std.sync.Mutex<StateData>> = std.sync.Shared.new_mutex<StateData>(StateData {})
+
+    fn hydrate(now_ms: u64) -> Result<HydrationReport, StateError> {
+        std.sync.Shared.with_mutex<StateData, Result<HydrationReport, StateError>>(state, |mut d: StateData| -> Result<HydrationReport, StateError> {
+            if config.path.len() == 0u64 {
+                d.hydrated = true
+                d.healthy = false
+                d.failed_kind = "invalid_config"
+                d.failed_detail = "path is empty"
+                return .Err(sb_error("invalid_config", "path is empty"))
+            }
+            if StateBackendConfig.validate(config) is .Err(reason) {
+                d.hydrated = true
+                d.healthy = false
+                d.failed_kind = "invalid_config"
+                d.failed_detail = reason.clone()
+                return .Err(sb_error("invalid_config", reason))
+            }
+            if d.hydrated {
+                if !d.healthy { return .Err(sb_error(d.failed_kind, d.failed_detail)) }
+                return .Ok(HydrationReport {
+                    entries: d.entries.len(),
+                    bytes: d.bytes,
+                    version: STATE_JOURNAL_VERSION,
+                    expired: sb_count_expired(d.entries, now_ms),
+                    recovered: false,
+                    truncated_bytes: 0u64,
+                    migrated: false,
+                    journal_records: d.journal_records,
+                    backup_used: false,
+                })
+            }
+            let guard_opt = try { std.sys.Fs.try_lock_path(config.path, .Exclusive)? } catch { std.sys.IoError { .. } => return .Err(sb_error("io", "lock failed")) }
+            let .Some(guard) = guard_opt else { return .Err(sb_error("locked", "journal is locked")) }
+            let result = sb_journal_hydrate_disk(config, now_ms)
+            std.sys.Fs.Lock.release(move guard)
+            match result {
+                .Ok(h) => {
+                    d = h.data
+                    d.hydrated = true
+                    d.healthy = true
+                    .Ok(h.report)
+                },
+                .Err(e) => {
+                    if e.kind != "locked" {
+                        d.hydrated = true
+                        d.healthy = false
+                        d.failed_kind = e.kind.clone()
+                        d.failed_detail = e.detail.clone()
+                    }
+                    .Err(e)
+                },
+            }
+        })
+    }
+
+    fn get(key: str, now_ms: u64) -> Result<Option<str>, StateError> {
+        std.sync.Shared.with_mutex<StateData, Result<Option<str>, StateError>>(state, |mut d: StateData| -> Result<Option<str>, StateError> {
+            if sb_require(d) is .Err(e) { return .Err(e) }
+            if sb_validate_key(config, key) is .Err(e) { return .Err(e) }
+            match d.entries.lookup(key) {
+                .Some(entry) => if sb_entry_live(entry, now_ms) { .Ok(.Some(entry.value.clone())) } else { .Ok(.None) },
+                .None => .Ok(.None),
+            }
+        })
+    }
+
+    fn put(key: str, value: str, now_ms: u64, ttl_ms: u64) -> Result<(), StateError> {
+        std.sync.Shared.with_mutex<StateData, Result<(), StateError>>(state, |mut d: StateData| -> Result<(), StateError> {
+            if sb_require(d) is .Err(e) { return .Err(e) }
+            let guard_opt = try { std.sys.Fs.try_lock_path(config.path, .Exclusive)? } catch { std.sys.IoError { .. } => return .Err(sb_error("io", "lock failed")) }
+            let .Some(guard) = guard_opt else { return .Err(sb_error("locked", "journal is locked")) }
+            let result = sb_journal_put_locked(mut d, config, key, value, now_ms, ttl_ms)
+            std.sys.Fs.Lock.release(move guard)
+            result
+        })
+    }
+
+    fn put_if_absent(key: str, value: str, now_ms: u64, ttl_ms: u64) -> Result<bool, StateError> {
+        std.sync.Shared.with_mutex<StateData, Result<bool, StateError>>(state, |mut d: StateData| -> Result<bool, StateError> {
+            if sb_require(d) is .Err(e) { return .Err(e) }
+            let guard_opt = try { std.sys.Fs.try_lock_path(config.path, .Exclusive)? } catch { std.sys.IoError { .. } => return .Err(sb_error("io", "lock failed")) }
+            let .Some(guard) = guard_opt else { return .Err(sb_error("locked", "journal is locked")) }
+            let result = sb_journal_put_if_absent_locked(mut d, config, key, value, now_ms, ttl_ms)
+            std.sys.Fs.Lock.release(move guard)
+            result
+        })
+    }
+
+    fn take(key: str, now_ms: u64) -> Result<Option<str>, StateError> {
+        std.sync.Shared.with_mutex<StateData, Result<Option<str>, StateError>>(state, |mut d: StateData| -> Result<Option<str>, StateError> {
+            if sb_require(d) is .Err(e) { return .Err(e) }
+            let guard_opt = try { std.sys.Fs.try_lock_path(config.path, .Exclusive)? } catch { std.sys.IoError { .. } => return .Err(sb_error("io", "lock failed")) }
+            let .Some(guard) = guard_opt else { return .Err(sb_error("locked", "journal is locked")) }
+            let result = sb_journal_take_locked(mut d, config, key, now_ms)
+            std.sys.Fs.Lock.release(move guard)
+            result
+        })
+    }
+
+    fn increment(key: str, now_ms: u64, delta: u64, ttl_ms: u64) -> Result<u64, StateError> {
+        std.sync.Shared.with_mutex<StateData, Result<u64, StateError>>(state, |mut d: StateData| -> Result<u64, StateError> {
+            if sb_require(d) is .Err(e) { return .Err(e) }
+            let guard_opt = try { std.sys.Fs.try_lock_path(config.path, .Exclusive)? } catch { std.sys.IoError { .. } => return .Err(sb_error("io", "lock failed")) }
+            let .Some(guard) = guard_opt else { return .Err(sb_error("locked", "journal is locked")) }
+            let result = sb_journal_increment_locked(mut d, config, key, now_ms, delta, ttl_ms)
+            std.sys.Fs.Lock.release(move guard)
+            result
+        })
+    }
+
+    fn remove(key: str) -> Result<bool, StateError> {
+        std.sync.Shared.with_mutex<StateData, Result<bool, StateError>>(state, |mut d: StateData| -> Result<bool, StateError> {
+            if sb_require(d) is .Err(e) { return .Err(e) }
+            let guard_opt = try { std.sys.Fs.try_lock_path(config.path, .Exclusive)? } catch { std.sys.IoError { .. } => return .Err(sb_error("io", "lock failed")) }
+            let .Some(guard) = guard_opt else { return .Err(sb_error("locked", "journal is locked")) }
+            let result = sb_journal_remove_locked(mut d, config, key)
+            std.sys.Fs.Lock.release(move guard)
+            result
+        })
+    }
+
+    fn prune(now_ms: u64) -> Result<u64, StateError> {
+        std.sync.Shared.with_mutex<StateData, Result<u64, StateError>>(state, |mut d: StateData| -> Result<u64, StateError> {
+            if sb_require(d) is .Err(e) { return .Err(e) }
+            let guard_opt = try { std.sys.Fs.try_lock_path(config.path, .Exclusive)? } catch { std.sys.IoError { .. } => return .Err(sb_error("io", "lock failed")) }
+            let .Some(guard) = guard_opt else { return .Err(sb_error("locked", "journal is locked")) }
+            let result = sb_journal_prune_locked(mut d, config, now_ms)
+            std.sys.Fs.Lock.release(move guard)
+            result
+        })
+    }
+
+    fn clear() -> Result<(), StateError> {
+        std.sync.Shared.with_mutex<StateData, Result<(), StateError>>(state, |mut d: StateData| -> Result<(), StateError> {
+            if sb_require(d) is .Err(e) { return .Err(e) }
+            let guard_opt = try { std.sys.Fs.try_lock_path(config.path, .Exclusive)? } catch { std.sys.IoError { .. } => return .Err(sb_error("io", "lock failed")) }
+            let .Some(guard) = guard_opt else { return .Err(sb_error("locked", "journal is locked")) }
+            let result = sb_journal_clear_locked(mut d, config)
+            std.sys.Fs.Lock.release(move guard)
+            result
+        })
+    }
+
+    fn len() -> Result<u64, StateError> {
+        std.sync.Shared.with_mutex<StateData, Result<u64, StateError>>(state, |mut d: StateData| -> Result<u64, StateError> {
+            if sb_require(d) is .Err(e) { return .Err(e) }
+            .Ok(d.entries.len())
+        })
+    }
+
+    fn bytes() -> Result<u64, StateError> {
+        std.sync.Shared.with_mutex<StateData, Result<u64, StateError>>(state, |mut d: StateData| -> Result<u64, StateError> {
+            if sb_require(d) is .Err(e) { return .Err(e) }
+            .Ok(d.bytes)
+        })
+    }
+
+    fn flush() -> Result<(), StateError> {
+        std.sync.Shared.with_mutex<StateData, Result<(), StateError>>(state, |mut d: StateData| -> Result<(), StateError> {
+            if sb_require(d) is .Err(e) { return .Err(e) }
+            let guard_opt = try { std.sys.Fs.try_lock_path(config.path, .Exclusive)? } catch { std.sys.IoError { .. } => return .Err(sb_error("io", "lock failed")) }
+            let .Some(guard) = guard_opt else { return .Err(sb_error("locked", "journal is locked")) }
+            let result = sb_journal_flush_locked(mut d, config)
+            std.sys.Fs.Lock.release(move guard)
+            result
         })
     }
 }

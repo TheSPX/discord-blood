@@ -212,3 +212,50 @@ test "concurrent acknowledgement workers respect reservations" {
         assert edits == 1u64
     }
 }
+
+test "single remaining interaction capacity grants exactly one concurrent worker and ambiguous completion does not refund" {
+    provide { RateLimits.Local, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let probe = RateLimits.reserve("POST", "/interactions/1/tok/callback", 0u64, 0u64)
+        assert probe.granted
+        RateLimits.complete(probe, RestReply { status: 200u16, bucket: "A", limit: 1i64, remaining: 1i64, reset_after_ms: 5000u64 }, 0u64)
+        let results = std.sync.Channel.new<RateReservation>(4)
+        scope {
+            let t1 = fork { let r = RateLimits.reserve("POST", "/interactions/1/tok/callback", 0u64, 0u64); let _ = results.try_send(r) }
+            let t2 = fork { let r = RateLimits.reserve("POST", "/interactions/1/tok/callback", 0u64, 0u64); let _ = results.try_send(r) }
+            let t3 = fork { let r = RateLimits.reserve("POST", "/interactions/1/tok/callback", 0u64, 0u64); let _ = results.try_send(r) }
+            let t4 = fork { let r = RateLimits.reserve("POST", "/interactions/1/tok/callback", 0u64, 0u64); let _ = results.try_send(r) }
+            let _ = std.tasks.Task.join(move t1)
+            let _ = std.tasks.Task.join(move t2)
+            let _ = std.tasks.Task.join(move t3)
+            let _ = std.tasks.Task.join(move t4)
+        }
+        results.close()
+        let all = std.sync.Channel.into_vec(move results)
+        assert all.len() == 4u64
+        let granted: u64 = 0u64
+        let denied: u64 = 0u64
+        let winner = RateReservation {}
+        for r in all.view_of() {
+            if r.granted {
+                granted += 1u64
+                winner = r.clone()
+            } else {
+                denied += 1u64
+                assert r.wait_ms > 0u64
+            }
+        }
+        assert granted == 1u64 && denied == 3u64
+        let snap = RateLimits.snapshot()
+        let .Some(idx) = bucket_find(snap.interactions, "#A") else { assert false; return }
+        assert snap.interactions.buckets[idx].remaining == 0u64 && snap.interactions.buckets[idx].in_flight == 1u64
+        RateLimits.complete_ambiguous(winner, 0u64)
+        let snap2 = RateLimits.snapshot()
+        let .Some(idx2) = bucket_find(snap2.interactions, "#A") else { assert false; return }
+        assert snap2.interactions.buckets[idx2].remaining == 0u64 && snap2.interactions.buckets[idx2].in_flight == 0u64
+        let blocked = RateLimits.reserve("POST", "/interactions/1/tok/callback", 0u64, 0u64)
+        assert !blocked.granted && blocked.wait_ms > 0u64
+        let bot = RateLimits.reserve("GET", "/channels/1/messages", 0u64, 0u64)
+        assert bot.granted
+        RateLimits.complete(bot, RestReply { status: 200u16 }, 0u64)
+    }
+}
