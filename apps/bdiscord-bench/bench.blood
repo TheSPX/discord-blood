@@ -435,3 +435,46 @@ pub fn bench_rate_reserve_wait(mut b: std.perf.Bencher) -> u64 {
     }
     acc
 }
+
+pub fn bench_gateway_ingest_message(mut b: std.perf.Bencher) -> u64 {
+    let .Ok(d) = bdiscord.decode_json(r#"{"id":"10","channel_id":"2","guild_id":"1","author":{"id":"3"},"content":"hi","timestamp":"2026"}"#) else { return 0u64 }
+    let state = bdiscord.StreamState {}
+    let acc: u64 = 0u64
+    while b.step() {
+        if state.ingest("MESSAGE_CREATE", d, "!", 0u64) is .Some(e) { acc = acc.wrapping_add(e.id.len()) }
+    }
+    acc
+}
+
+pub fn bench_gateway_event_parse_chunk(mut b: std.perf.Bencher) -> u64 {
+    let .Ok(d) = bdiscord.decode_json(r#"{"guild_id":"1","members":[{"user":{"id":"2","username":"alice"},"roles":["7"]}],"chunk_index":0,"chunk_count":1}"#) else { return 0u64 }
+    let acc: u64 = 0u64
+    while b.step() {
+        if bdiscord.event_from("GUILD_MEMBERS_CHUNK", d, "!") is .Some(e) {
+            if e.guild_members_chunk() is .Some(c) { acc = acc.wrapping_add(c.members.len()) }
+        }
+    }
+    acc
+}
+
+pub fn bench_collector_filter(mut b: std.perf.Bencher) -> u64 {
+    let c = bdiscord.Collector.messages(bdiscord.CollectorScope { channel: "2", author: "3", guild: "1" }, 100u64, 100u64)
+    let e = bdiscord.Event { kind: "MESSAGE_CREATE", id: "10", channel: "2", user_id: "9", guild: "1", text: "x" }
+    let acc: u64 = 0u64
+    while b.step() {
+        if c.accept(e, 0u64) { acc = acc.wrapping_add(1u64) }
+    }
+    acc
+}
+
+pub fn bench_simulator_slash(mut b: std.perf.Bencher) -> u64 {
+    let bot = bdiscord.simulator_demo_client()
+    let opts = bdiscord.SimulatorOptions.new()
+    let options: Vec<(str, str)> = []
+    let acc: u64 = 0u64
+    while b.step() {
+        let r = bdiscord.simulate_slash(bot, "ping", options, opts)
+        acc = acc.wrapping_add(r.reply_data.len())
+    }
+    acc
+}
