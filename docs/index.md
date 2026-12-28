@@ -4,7 +4,7 @@
 
 [Overview](../README.md) · [Install](INSTALL.md) · [Quickstart](QUICKSTART.md) · [API](API.md) · [Architecture](ARCHITECTURE.md) · [Compatibility](COMPATIBILITY.md) · [Roadmap](ROADMAP.md) · [Upgrade](MIGRATION.md) · [Tests](TESTING.md) · [Performance](PERFORMANCE.md) · [Live verification](LIVE-VERIFICATION.md) · [History](history/README.md) · [Security](../SECURITY.md) · [Contributing](../CONTRIBUTING.md) · [Changelog](../CHANGELOG.md)
 
-> **Status:** `v0.15.0-preview` is an offline release candidate on `develop/0.15.0` with a local annotated tag; it is **not published**. `v0.14.0-preview` remains the current published pre-release. Windows x86-64 offline verification completed with Blood 0.0.25; Linux offline verification was not possible in this environment and live Linux networking remains unverified. See the [project overview](../README.md) and [0.15.0 release notes](release-notes-0.15.0-preview.md).
+> **Status:** `v0.15.0-preview` is a release candidate on `develop/0.15.0` with a local annotated tag; it is **not published** and publication is pending final approval. `v0.14.0-preview` remains the current published pre-release. Windows x86-64 offline verification and focused live verification completed with Blood 0.0.25; Linux offline verification was not possible in this environment and live Linux networking remains unverified. See the [project overview](../README.md), [0.15.0 release notes](release-notes-0.15.0-preview.md) and [live verification record](LIVE-VERIFICATION-0.15.0.md).
 
 ## Choose a starting point
 

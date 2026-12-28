@@ -2,7 +2,7 @@
 
 This guide installs the `bdiscord` library from the repository tag into a new Blood project. It does not clone the development workspace and does not use workspace or local-path dependencies.
 
-> **Release tag:** `v0.15.0-preview` is the offline release candidate (local annotated tag on `develop/0.15.0`; **not yet published**). `v0.14.0-preview` remains the current published pre-release; `v0.13.2-preview` is the previous published pre-release (Blood 0.0.25 toolchain compatibility). See [QUICKSTART.md](QUICKSTART.md) for the feature tour, [CHANGELOG.md](../CHANGELOG.md) for the 0.15.0 changes, and [release notes](release-notes-0.15.0-preview.md) for verification results and known limitations.
+> **Release tag:** `v0.15.0-preview` is the release candidate (local annotated tag on `develop/0.15.0`; **not yet published**; publication pending final approval). `v0.14.0-preview` remains the current published pre-release; `v0.13.2-preview` is the previous published pre-release (Blood 0.0.25 toolchain compatibility). See [QUICKSTART.md](QUICKSTART.md) for the feature tour, [CHANGELOG.md](../CHANGELOG.md) for the 0.15.0 changes, [release notes](release-notes-0.15.0-preview.md) and [live verification record](LIVE-VERIFICATION-0.15.0.md) for verification results and known limitations.
 
 ## Requirements
 

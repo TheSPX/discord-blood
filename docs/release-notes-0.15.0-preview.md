@@ -1,6 +1,6 @@
 # Discord Blood v0.15.0-preview - Reliability, Application Permissions and Private Storage
 
-> **Status:** offline release candidate on `develop/0.15.0` with local annotated tag `v0.15.0-preview`; **not published**. `v0.14.0-preview` remains the current published pre-release. Windows x86-64 offline verification completed with Blood 0.0.25; Linux offline verification was not possible in this environment (no WSL, Docker or Linux host) and live Linux networking remains unverified. No authenticated Discord operations, publication, billing changes or unrelated Dependabot merges were performed. See [Verification](#verification), [Security review](#security-review) and [Known limitations](#known-limitations).
+> **Status:** offline release candidate on `develop/0.15.0` with local annotated tag `v0.15.0-preview`; **not published**. `v0.14.0-preview` remains the current published pre-release. Windows x86-64 offline verification and focused live verification completed with Blood 0.0.25; Linux offline verification was not possible in this environment (no WSL, Docker or Linux host) and live Linux networking remains unverified. Publication is pending final approval. No billing changes or unrelated Dependabot merges were performed. See [Verification](#verification), [Focused live verification](#focused-live-verification), [Security review](#security-review) and [Known limitations](#known-limitations).
 
 Discord Blood is a Discord SDK and bot CLI written entirely in Blood. Version 0.15.0-preview is an additive release candidate on top of `v0.14.0-preview` that completes the M1-M6 reliability, security and platform-compatibility work. Existing public APIs remain available. Blood 0.0.25 is required.
 
@@ -36,7 +36,7 @@ The bot preserves its 63 tests and adds 7 M6 tests (70 total). See the bot repos
 | Benchmarks | 51 preserved; raw candidate JSON in `docs/performance-baseline-0.15.0-m6-candidate.json`; median delta -0.39% vs M5 candidate (28 faster, 23 slower), allocations unchanged |
 | Standalone bot | `blood check` ok; `blood lint` 0 findings; `70/70` native tests (63 preserved + 7 M6 tests); build ok |
 | Linux offline verification | Not possible in this environment (WSL not installed; no Docker or Linux host); live Linux networking remains unverified |
-| Live verification | Not performed for v0.15.0-preview; the v0.14.0-preview guided live record remains historical |
+| Focused live verification | Completed in the authorized test category; see [Focused live verification](#focused-live-verification) and [LIVE-VERIFICATION-0.15.0.md](LIVE-VERIFICATION-0.15.0.md). v0.15.0 guided sample n=12; v0.14.0 guided sample skipped; controlled RESUME PASS for both; cleanup verified. |
 | Release archives | Local source and Windows archives prepared with `SHA256SUMS` and `PACKAGE-README.txt`; fresh extraction verified (source archive check ok, lint 0 findings, 640/640 tests, both builds; Windows archive `bdiscord 0.15.0` and `showcase --demo` exit 0); SHA-256 checksums verified |
 
 ### M6 SDK tests
@@ -56,6 +56,18 @@ The bot preserves its 63 tests and adds 7 M6 tests (70 total). See the bot repos
 - Shared rate limits coordinate across runtime scopes.
 - Credential redaction covers additional secret keys.
 - Private storage files use owner-only permissions where supported.
+
+## Focused live verification
+
+Focused live verification was completed in the previously authorized test category `testinglive` with the dedicated test application/token. The controlled v0.14.0/v0.15.0 comparison used temporary instrumented builds outside the repositories; the repository SDK and bot source were not modified for instrumentation.
+
+- **Gateway stability and controlled RESUME:** 120 s sessions for both versions showed `connections=1 ready=1 acks=3 interrupted=false resume_sent=0 resumed=0 close=close_requested completion=stopped` with no unexpected reconnects. Controlled RESUME passed for both: v0.14.0 `connections=2 ready=1 acks=4 interrupted=true resume_sent=1 resumed=1 recovery_acks=2 completion=completed`; v0.15.0 `connections=2 ready=1 acks=5 interrupted=true resume_sent=1 resumed=1 recovery_acks=3 completion=completed`.
+- **HTTP connection pooling:** v0.15.0 REST probe (`http.Client.Reactor` + `HttpPoolMetrics.Reactor`) reported `available=true dials=1 reuses=10 idle=1 active=0` on each of 3 alternating runs; v0.14.0 (`ClientFetch`) exposes no pool counters. REST latency (10 `GET /users/@me` after one warm-up, 3 alternating pairs plus a pre-guided pair): v0.14.0 n=40 median 276.5 ms, p95 331 ms; v0.15.0 n=40 median 194.5 ms, p95 254 ms. The sample is small and the difference is consistent with connection reuse, not a statistically reliable p95 improvement claim.
+- **Actual interaction acknowledgement latency:** v0.15.0 guided session n=12 (7 slash, 3 button, 1 select, 1 modal). Receipt-to-ack: min 214.3 ms, median 323.6 ms, p95 546 ms, max 546 ms. Queue wait: min 0.02 ms, median 0.415 ms, p95 6.36 ms, max 6.36 ms. HTTP duration: min 213.5 ms, median 316.3 ms, p95 533 ms, max 533 ms. The v0.14.0 guided interaction sequence was skipped, so no v0.14.0 real-interaction latency sample was collected. The sample is small; p95 is near the sample maximum and is not statistically reliable.
+- **Journal persistence and restart recovery:** v0.15.0 probe wrote config/ticket/audit state, restarted and hydrated entries=4, bytes=1666, recovered=true, journal_records=19; config and ticket workflow survived restart. After the live guided session, hydrate reported entries=5, bytes=2695, recovered=false, journal_records=22 with snapshot, journal and manifest files present. v0.14.0 `StateBackend.File` comparison hydrated entries=4, bytes=1666, version=1.
+- **Asynchronous logging:** v0.15.0 probe reported `log_written=5 log_dropped=0 log_queued=1 log_capacity=64` and flush written=6. Offline simulated load with 1000 records and capacity 8 reported `queued_at_check=8 written=27 dropped=0`, redaction true, secret false. Live guided logs contained ticket open/close records with token hits 0. v0.14.0 `Log.File` probe reported `log_written=6 log_dropped=0`, flush written=6.
+- **Shared rate limits and unfinished work:** 120 s sessions reported `rate_limited=0 queue_saturated=0 unfinished_jobs=0 unfinished_acks=0 unfinished_effect_jobs=0 unfinished_background_jobs=0` for both versions. Offline simulated load with 8 concurrent tasks sharing `RateLimits.Shared` granted exactly 1 task and reported `wait_ms=65000`. No Discord rate limit was deliberately triggered.
+- **Representative workflows and cleanup:** v0.14.0 and v0.15.0 probes produced expected replies for config commands, `/panel`, `/about`, `/runtime-status`, panel refresh/select, feedback modal open/submit, ticket open, ownership denial, ticket close, warnings and audit. The live v0.15.0 guided session verified `/runtime-status`, `/panel`, Refresh, topic select, Feedback modal open/submit, Close, `/about`, `/config-show`, `/ticket-open`, `/ticket-close` and `/audit`; the ticket channel was created and closed. All 3 temporary test channels and 18 test-created commands were deleted; the pre-existing channel and 14 pre-existing commands were preserved with unchanged IDs; token hits in evidence were 0.
 
 ## Security review
 
@@ -93,7 +105,7 @@ Verify checksums from the directory containing `SHA256SUMS`:
 
 ## Known limitations
 
-- **Offline release candidate:** no authenticated live verification or publication was performed for v0.15.0-preview. Linux offline verification was not possible in this environment; live Linux networking remains unverified. GitHub Actions remains blocked by the existing billing restriction.
+- **Release candidate:** focused live verification was completed, but publication is pending final approval. The v0.15.0 guided interaction sample is small (n=12), the v0.14.0 guided interaction sequence was skipped, and p95 is not statistically reliable. Linux offline verification was not possible in this environment; live Linux networking remains unverified. GitHub Actions remains blocked by the existing billing restriction.
 - **TLS/crypto:** Blood's `pkg/tls` is unaudited. Use an isolated development application and guild; do not use production credentials or administrator grants.
 - **No HTTP interaction signature verification, OAuth2 command permissions or voice/DAVE support** is claimed.
 - **Private file modes:** POSIX `0600` tightening is a no-op on Windows; no cross-process state or log lock is provided.

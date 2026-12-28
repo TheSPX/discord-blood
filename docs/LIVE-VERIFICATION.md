@@ -1,6 +1,6 @@
 # Live verification checklist - Gateway stability and guided interactions
 
-> **v0.15.0-preview release candidate:** offline verification only. No authenticated live verification was performed for v0.15.0-preview, and the local tag has not been published. The v0.14.0-preview record below remains historical.
+> **v0.15.0-preview release candidate:** focused live verification completed on Windows x86-64 with Blood 0.0.25; see [LIVE-VERIFICATION-0.15.0.md](LIVE-VERIFICATION-0.15.0.md) for the controlled v0.14.0/v0.15.0 comparison, sample sizes, limitations and cleanup. The local tag has not been published; publication is pending final approval. The v0.14.0-preview record below remains historical.
 
 ## v0.14.0-preview final guided live verification (recorded results)
 
