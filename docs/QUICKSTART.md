@@ -195,6 +195,51 @@ provide {
 - **Private storage files:** on POSIX, state/journal/manifest/backup/log files are tightened to `0600`; permission failures fail closed. Windows has no POSIX mode bits and the helpers are no-ops there.
 - **Sharding boundaries:** the supervisor accepts at most 64 shards; background scheduling and background workers run only on shard zero; all coordination is single-process only (no cross-process IDENTIFY budget, rate-limit book, presence pacing, scheduler leadership or exactly-once scheduled jobs).
 
+## M3: typed commands, safe deployment and modern components
+
+```blood
+// Build and validate a typed command schema.
+let spec = bdiscord.ApplicationCommandSpec.new(bdiscord.COMMAND_TYPE_CHAT_INPUT, "guide", "Guide")
+spec.contexts = [0u64, 1u64]
+spec.name_localizations = [("fr", "Guide")]
+let .Ok(command_json) = spec.build() else { ... }
+
+// Planning is read-only by default; writes need explicit opt-in.
+let plan = bdiscord.CommandDeploymentConfig.new() // Plan, apply = false
+let .Ok(report) = bot.plan_commands(mut api, app_id, guild_id, plan) else { ... }
+// Explicit write: CommandDeploymentConfig { mode: .CreateOnly, apply: true }
+// Explicit prune: { mode: .Replace, apply: true, prune: true, prune_names: ["old"] }
+// Explicit bulk replace: { mode: .Replace, apply: true, bulk_replace: true }
+
+// Command permission edits require a Bearer token.
+let bearer = bdiscord.Rest.new_bearer(oauth_token)
+let .Ok(perms) = bearer.edit_command_permissions(app_id, guild_id, command_id, permissions) else { ... }
+
+// Interaction metadata and resolved data.
+let .Some(event) = bdiscord.event_from("INTERACTION_CREATE", payload, "!") else { ... }
+let locale = event.locale
+let target = event.resolved_user("42")
+
+// Autocomplete pairs, deferred ephemeral replies and builder-based follow-ups.
+let choices = bdiscord.suggestions_pairs([("Commands", "commands"), ("Components", "components")])
+let reply = bdiscord.Reply.defer_ephemeral()
+let follow = bdiscord.MessageBuilder.new()
+follow.content("Done")
+let _ = reply.followup_builder(follow, true)
+
+// Components V2: File, Collapsible, Overflow Menu, gallery and thumbnail specs.
+let panel = bdiscord.PanelBuilder.new()
+panel.text("Release notes")
+panel.file("attachment://notes.pdf", true)
+let menu = bdiscord.OverflowMenuBuilder.new()
+menu.group("Actions")
+menu.item("Kick", "kick", false)
+panel.section_overflow("Choose an action", menu)
+let .Ok(panel_json) = panel.build_checked() else { ... }
+```
+
+See `examples/commands-tour` for a complete offline tour. `docs/ENDPOINT-COVERAGE.md` lists command endpoints and permissions; `docs/API.md` documents the new models, builders and validation helpers.
+
 ## Limits to know
 
 - `StateStore`: 32 entries, 32-byte keys, 128-byte values; in-memory only; durable persistence is application-owned; cleared rows are zeroed.
@@ -204,6 +249,6 @@ provide {
 - `sanitize_terminal` strips C0/C1, bidi, zero-width/format and line/paragraph separator controls, and normalizes invalid UTF-8 while preserving printable Unicode.
 - `DispatchState` uses a bounded try-lock; contended dispatch returns `Busy. Try again shortly.` instead of deadlocking. Slow handlers should use `Reply.defer_plan`.
 - No arbitrary background callbacks or forced task termination.
-- No voice/DAVE, OAuth2 command permissions, HTTP interaction signature verification, or TLS/crypto audit.
+- No voice/DAVE, HTTP interaction signature verification, or TLS/crypto audit. Command permission edits require a Bearer token; the batch edit permissions endpoint is disabled by Discord.
 - v0.15.0-preview is published after offline and focused live verification; the measured live REST median latency reduction was 29.7% (v0.14.0 median 276.5 ms vs v0.15.0 median 194.5 ms, n=40 each), while the 500 ms p95 target is not claimed achieved. Linux offline verification was not possible in this environment and live Linux networking remains unverified.
 - Live verification is a separate, explicitly authorized step; see [LIVE-VERIFICATION.md](LIVE-VERIFICATION.md).

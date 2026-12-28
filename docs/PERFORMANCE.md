@@ -2,6 +2,16 @@
 
 This document records reproducible native Blood measurements for the SDK hot paths. It is a baseline, not a cross-machine comparison. Re-run on the same machine and compiler before comparing changes.
 
+## 0.16.0 M3 checkpoint (51 benchmarks preserved)
+
+Raw results: [`docs/performance-baseline-0.16.0-m3-candidate.json`](performance-baseline-0.16.0-m3-candidate.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler --samples 10 --min-ms 200 --json`.
+
+- All 51 M2 benchmarks are preserved; no benchmark was removed or renamed. M3 adds no new benchmark entries, so the suite remains 51.
+- Final M3 candidate medians versus the M2 candidate: median delta **-1.72%** (29 faster, 22 slower), with host variance visible. No performance improvement is claimed.
+- Allocations are unchanged on 50 of 51 benchmarks; `bench_log_file_append` shows only a floating-point rounding difference in `allocs_per_iter` (17.0055786 -> 17.0055908) and heap bytes (1723.52 -> 1742.72), consistent with prior logging benchmark notes.
+- An initial M3 run showed median **+8.25%** and two extra allocations in dispatch/component benchmarks because raw message validation used `json_field` (which clones values) on every interaction reply. `message_value_valid` was tightened to use `get_view` for top-level fields and `cv_uint_value`/`cv_bool`; the final run restored the dispatch allocations (for example `bench_dispatch_slash_1` 6 allocs/904 bytes) and moved the median to **-1.72%**.
+- M3 changes are on new command CRUD/deployment, interaction metadata/resolved data, reply/modal helpers and Components V2 builders/validation; existing benchmark paths were not rewritten. No authenticated live verification was performed in M3.
+
 ## 0.16.0 M2 checkpoint (51 benchmarks preserved)
 
 Raw results: [`docs/performance-baseline-0.16.0-m2-candidate.json`](performance-baseline-0.16.0-m2-candidate.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler --samples 10 --min-ms 200 --json`.

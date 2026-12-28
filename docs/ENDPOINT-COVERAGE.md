@@ -1,13 +1,14 @@
-# Discord REST endpoint coverage (v0.16.0 M2)
+# Discord REST endpoint coverage (v0.16.0 M3)
 
 Verified against the official Discord developer documentation at `docs.discord.com` on 2026-12-28. Status values:
 
-- **Supported** — implemented before M2 and preserved.
+- **Supported** — implemented before M3 and preserved.
 - **New (M2)** — implemented in M2 with typed models, structured `ApiError` handling and validation.
+- **New (M3)** — implemented in M3 with typed models, structured `ApiError` handling and validation.
 - **Partial** — a useful subset is implemented; the remaining documented fields or variants are listed.
-- **Deferred** — not implemented in M2; kept out of scope or deferred to a later milestone.
+- **Deferred** — not implemented in M3; kept out of scope or deferred to a later milestone.
 
-M2 adds no command deployment APIs. The recorded M1 correction remains in force: future command deployment APIs must default to read-only planning, and destructive pruning/replacement require explicit opt-in.
+M3 adds typed application command CRUD, command permissions and safe deployment APIs. Deployment defaults to read-only planning (`CommandDeploymentMode.Plan`, `apply = false`); writes require `apply = true` and a non-plan mode; pruning requires `prune = true` plus explicit `prune_names`; bulk replacement requires `bulk_replace = true` with `Replace` mode and `apply = true`. Legacy `SyncMode` remains unchanged. Command permission edits require a Bearer token (`Rest.new_bearer`); bot tokens are rejected locally before HTTP.
 
 ## Users and direct messages
 
@@ -166,7 +167,19 @@ M2 adds no command deployment APIs. The recorded M1 correction remains in force:
 | `PATCH /applications/@me` | New (M2) | `Rest.modify_current_application`; tags ≤5 (≤20 chars each), event webhook status 1/2, URL/data-URI validation; limited intent flags only. |
 | `GET /applications/{application.id}/activity-instances/{instance_id}` | New (M2) | `Rest.application_activity_instance`; instance id validated as a path segment. |
 | Application emojis | Supported | `Rest.application_emojis` / `application_emoji` / create / modify / delete. |
-| Application commands and command permissions | Partial / Deferred | Existing sync/plan helpers remain; full command CRUD/permissions and command deployment APIs are deferred. Future command deployment APIs must default to read-only planning. |
+| `GET /applications/{application.id}/commands` | New (M3) | `Rest.global_commands`; optional `with_localizations=true`; bot or client-credentials token. |
+| `POST /applications/{application.id}/commands` | New (M3) | `Rest.create_global_command`; `ApplicationCommandSpec`; Discord POST is an upsert (201 created, 200 updated). |
+| `GET/PATCH/DELETE /applications/{application.id}/commands/{command.id}` | New (M3) | `Rest.global_command` / `edit_global_command` (`ApplicationCommandEdit`) / `delete_global_command`. |
+| `PUT /applications/{application.id}/commands` | New (M3) | `Rest.bulk_overwrite_global_commands`; requires `confirm = true`; overwrites all command types. |
+| `GET /applications/{application.id}/guilds/{guild.id}/commands` | New (M3) | `Rest.guild_commands`; optional `with_localizations=true`. |
+| `POST /applications/{application.id}/guilds/{guild.id}/commands` | New (M3) | `Rest.create_guild_command`; upsert by name+type. |
+| `GET/PATCH/DELETE /applications/{application.id}/guilds/{guild.id}/commands/{command.id}` | New (M3) | `Rest.guild_command` / `edit_guild_command` / `delete_guild_command`. |
+| `PUT /applications/{application.id}/guilds/{guild.id}/commands` | New (M3) | `Rest.bulk_overwrite_guild_commands`; requires `confirm = true`; overwrites all command types. |
+| `GET /applications/{application.id}/guilds/{guild.id}/commands/permissions` | New (M3) | `Rest.guild_command_permissions`; returns `GuildApplicationCommandPermissions` list. |
+| `GET /applications/{application.id}/guilds/{guild.id}/commands/{command.id}/permissions` | New (M3) | `Rest.command_permissions`. |
+| `PUT /applications/{application.id}/guilds/{guild.id}/commands/{command.id}/permissions` | New (M3) | `Rest.edit_command_permissions`; **Bearer token required** with `applications.commands.permissions.update` scope; bot tokens are rejected locally; up to 100 unique permission overwrites. |
+| `PUT /applications/{application.id}/guilds/{guild.id}/commands/permissions` (batch edit) | Deferred | Disabled by Discord with Permissions v2; edit each command's permissions instead. |
+| Safe command deployment | New (M3) | `Client.plan_commands` / `deploy_commands` and guild/global wrappers; default read-only planning; explicit `apply`, `prune_names` and `bulk_replace` opt-ins; legacy `SyncMode` preserved. |
 
 ## Voice
 
@@ -193,8 +206,8 @@ M2 adds no command deployment APIs. The recorded M1 correction remains in force:
 | Polls | Supported | Poll creation, parsing, end poll and voters page. |
 | Moderation | Supported | Bans, bulk bans, timeouts, prune, bulk delete. |
 | Attachments and multipart | Supported | Bounded uploads, multipart message send/edit, webhook files. |
-| Gateway and interactions | Supported | Existing Gateway loop, interactions, components, modals, command sync/plan. |
-| Command deployment APIs | Deferred | Future APIs must default to read-only planning; destructive pruning/replacement require explicit opt-in. |
+| Gateway and interactions | Supported + New (M3) | Existing Gateway loop, interactions, components and modals; M3 adds interaction metadata/resolved-data accessors, autocomplete pairs, deferred ephemeral replies, builder-based follow-ups/edits, modal text display/descriptions, File/Collapsible/Overflow Menu/Menu Action Item builders and raw component validation. |
+| Command deployment APIs | New (M3) | Safe read-only-by-default planning and explicit write/prune/bulk-replace opt-ins; legacy `SyncMode` remains unchanged. |
 | Guild widget image (`widget.png`) | Deferred | Binary PNG response not represented by the current text `RestReply`. |
 | OAuth2 role connections | Deferred | Requires OAuth2 user token with `role_connections.write`. |
 

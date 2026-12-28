@@ -1,5 +1,29 @@
 # Testing
 
+## 0.16.0 M3 offline checkpoint (Windows x86-64, Blood 0.0.25)
+
+Branch `develop/0.16.0` from M2 follow-up commit `b8626ab`. M3 is an offline checkpoint; no M4 work, authenticated Discord operations, publication, billing changes or unrelated PR merges were performed. Endpoint status and permissions/intents/limitations are recorded in [ENDPOINT-COVERAGE.md](ENDPOINT-COVERAGE.md), verified against official Discord documentation on 2026-12-28.
+
+| Check | Result |
+| --- | --- |
+| `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler` | `ok: check` |
+| `blood lint ...` (same packages) | `ok: 0 lint findings` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=689 executed=689 passed=689 failed=0 skipped=0 refused=0` (681 M2 baseline preserved + 8 M3 tests) |
+| Benchmarks | 51 preserved; raw candidate JSON in `docs/performance-baseline-0.16.0-m3-candidate.json`; median delta **-1.72%** vs M2 candidate (29 faster, 22 slower); allocations unchanged on 50/51 (one logging floating-point rounding difference) |
+| CLI and showcase builds | `bdiscord 0.15.0`; `showcase --demo` exit 0 |
+| Independent consumer | Local candidate tag `v0.16.0-m3-candidate`: `blood check` ok; `blood lint` 0 findings; `7/7` native tests (4 dependency + 3 consumer); build ok; run exit 0 |
+| Standalone `blood-guild-bot` | Copy against candidate tag: `blood check` ok; `blood lint` 0 findings; `71/71` native tests; build ok (separate private repository, not modified) |
+| Live verification | Not performed for M3; no authenticated Discord operations |
+| Linux offline verification | Not possible in this environment; live Linux networking remains unverified |
+
+**M3 scope delivered:** typed application command models/CRUD (`commands.blood`), localization/contexts/integration types/permissions/option types, Bearer-token REST auth (`Rest.new_bearer`/`Rest.is_bearer`), command permission endpoints with Bearer-only edits, safe read-only-by-default deployment (`CommandDeploymentConfig`, `Client.plan_commands`/`deploy_commands` and guild/global wrappers) with explicit write/prune/bulk-replace opt-ins and concurrent-upsert handling; interaction metadata/resolved-data fields and accessors, Menu Action Item (`component_type` 26) parsing, `suggestions_pairs`, `Reply.defer_ephemeral`/`defer_ephemeral_plan`/`modal`, builder-based follow-up/edit helpers, `ModalBuilder.text_display`/`input_with_description`; Components V2 `MenuActionItem`, `OverflowMenuBuilder`, `MediaGalleryItem`, `ThumbnailSpec`, `CollapsibleBuilder`, `PanelBuilder.file`/`collapsible`/`section_overflow`/`section_thumbnail_spec`/`gallery_items`/`ephemeral`, `RowBuilder.overflow`, component count/text limits and raw validation (`message_data_valid`/`message_value_valid`/`components_valid`); general-purpose `examples/commands-tour`.
+
+**M3 tests cover:** command spec validation (options, nested subcommands/groups, choices/autocomplete, bounds, channel/file types, localizations, contexts, integration types, permissions, handler, context menus, edits), command CRUD endpoints and malformed responses, Bearer auth and permission-edit rejection for bot tokens, safe deployment defaults and explicit CreateOnly/UpdateOnly/Replace/prune/bulk-replace behavior, concurrent upsert/type mismatch/malformed remote handling, legacy `SyncMode` preservation, interaction metadata/resolved data and malformed metadata, Menu Action Item parsing, autocomplete pairs, deferred ephemeral replies, builder-based follow-ups/edits/modals, modal text display/descriptions and limits, new component builders and limits, raw V2/legacy component validation and incompatible combinations, and credential/token redaction.
+
+**M3 limitations:** batch edit command permissions is disabled by Discord and not implemented; Bearer scope (`applications.commands.permissions.update`) is not verified locally; concurrent command registration is not prevented (Discord POST is an upsert); component validation is structural and does not replace server-side authorization/content validation; no authenticated live operations or publication. One intermediate test run hit the existing timing-sensitive `m5v15 multi-shard supervisor runs scheduled tasks only on shard zero` test; the immediate rerun passed 689/689. The REST layer retries only confirmed 429 responses; transport/5xx failures are never retried automatically.
+
+**Benchmark note:** the 51-benchmark suite is preserved. Final M3 candidate medians versus M2 candidate: median **-1.72%** (29 faster, 22 slower), allocations unchanged on 50/51 (one logging floating-point rounding difference). An initial run showed +8.25% and two extra dispatch allocations from `json_field` clones in raw message validation; switching top-level validation to `get_view` restored dispatch allocations and moved the median to -1.72%. Host variance is visible; no performance improvement is claimed.
+
 ## 0.16.0 M2 offline checkpoint (Windows x86-64, Blood 0.0.25)
 
 Branch `develop/0.16.0` from M1 commit `0be4700`. M2 is an offline checkpoint; no M3 work, authenticated Discord operations, publication, billing changes or unrelated PR merges were performed. Endpoint status and permissions/intents/limitations are recorded in [ENDPOINT-COVERAGE.md](ENDPOINT-COVERAGE.md), verified against official Discord documentation on 2026-12-28.
