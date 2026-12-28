@@ -763,18 +763,42 @@ priv fn modal_data_valid(v: std.json.Value) -> bool {
     let .Some(parts) = json_field(v,"components") else { return false }
     let .List {items} = parts else { return false }
     if items.len() == 0 || items.len() > 5 { return false }
+    let text_chars: u64 = 0u64
     for i in 0..items.len() {
-        if !modal_component_ok(items.get(i).clone()) { return false }
+        let item = items.get(i).clone()
+        if !modal_component_ok(item) { return false }
+        if json_number(item,"type") == "10" {
+            text_chars += std.text.char_count(json_str(item,"content"))
+            if text_chars > 4000u64 { return false }
+        }
+    }
+    true
+}
+
+/// Deferred acknowledgement data may only carry the EPHEMERAL flag (64).
+priv fn deferred_data_valid(v: std.json.Value) -> bool {
+    for key in ["content","embeds","components","poll","stickers"] {
+        if json_field(v,key) is .Some(x) { if !(x is .Null) { return false } }
+    }
+    if json_field(v,"flags") is .Some(f) {
+        if !(f is .Number) { return false }
+        let text = json_number(v,"flags")
+        let n = strict_decimal(text)
+        if "${n}" != text { return false }
+        if n != 0u64 && n != 64u64 { return false }
     }
     true
 }
 
 /// Callback data must be one JSON object. Autocomplete data must carry a `choices` array of at
 /// most 25 entries, each an object with a non-empty string `name` and a string or number `value`.
+/// Message callbacks (4/7) and deferred updates (6) validate message data and components.
 priv fn callback_data_valid(kind: u64, data: str) -> bool {
     let .Ok(v) = decode_json(data) else { return false }
     if !(v is .Object) { return false }
     if kind == 9u64 { return modal_data_valid(v) }
+    if kind == 4u64 || kind == 7u64 || kind == 6u64 { return message_value_valid(v) }
+    if kind == 5u64 { return deferred_data_valid(v) }
     if kind != 8u64 { return true }
     let .Some(choices) = json_field(v,"choices") else { return false }
     match choices {
@@ -798,12 +822,6 @@ priv fn callback_data_valid(kind: u64, data: str) -> bool {
         },
         _ => false,
     }
-}
-
-priv fn message_data_valid(data: str) -> bool {
-    if data.len() == 0 { return false }
-    let .Ok(v) = decode_json(data) else { return false }
-    v is .Object
 }
 
 /// Whether `r` is a usable reply for `e`. Non-interaction events may stay silent (empty data).

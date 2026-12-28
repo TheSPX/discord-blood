@@ -112,6 +112,19 @@ pub struct Event {
     pub entitlement_data: str = "",
     pub subscription_data: str = "",
     pub attachments_data: Vec<Attachment> = [],
+    /// Interaction metadata (empty/zero on non-interaction events).
+    pub application_id: str = "",
+    pub interaction_type: u64 = 0u64,
+    pub locale: str = "",
+    pub guild_locale: str = "",
+    pub context: Option<u64> = .None,
+    pub authorizing_integration_owners: Vec<(u64, str)> = [],
+    pub entitlements_data: str = "",
+    pub attachment_size_limit: u64 = 0u64,
+    pub command_id: str = "",
+    pub command_guild_id: str = "",
+    /// Raw `data.resolved` JSON snapshot; parsed lazily by [[Event.resolved]] and its helpers.
+    pub resolved_data: str = "",
 }
 
 pub fn Event.option(e: Event, key: str) -> str {
@@ -186,6 +199,91 @@ pub fn Event.subscription(e: Event) -> Option<Subscription> {
 }
 pub fn Event.attachments(e: Event) -> Vec<Attachment> { e.attachments_data.clone() }
 
+/// Parsed interaction `resolved` data, or `.None` when absent or malformed.
+pub fn Event.resolved(e: Event) -> Option<ResolvedData> {
+    if e.resolved_data.len() == 0u64 { return .None }
+    let .Ok(d) = decode_json(e.resolved_data) else { return .None }
+    if !(d is .Object) { return .None }
+    .Some(ResolvedData.parse(d, e.guild))
+}
+
+pub fn Event.resolved_user(e: Event, id: str) -> Option<User> {
+    if !valid_id(id) { return .None }
+    let .Some(r) = e.resolved() else { return .None }
+    for i in 0..r.users.len() {
+        if r.users[i].id == id { return .Some(r.users[i].clone()) }
+    }
+    .None
+}
+
+pub fn Event.resolved_member(e: Event, id: str) -> Option<Member> {
+    if !valid_id(id) { return .None }
+    let .Some(r) = e.resolved() else { return .None }
+    for i in 0..r.members.len() {
+        if r.members[i].id == id { return .Some(r.members[i].clone()) }
+    }
+    .None
+}
+
+pub fn Event.resolved_channel(e: Event, id: str) -> Option<Channel> {
+    if !valid_id(id) { return .None }
+    let .Some(r) = e.resolved() else { return .None }
+    for i in 0..r.channels.len() {
+        if r.channels[i].id == id { return .Some(r.channels[i].clone()) }
+    }
+    .None
+}
+
+pub fn Event.resolved_role(e: Event, id: str) -> Option<Role> {
+    if !valid_id(id) { return .None }
+    let .Some(r) = e.resolved() else { return .None }
+    for i in 0..r.roles.len() {
+        if r.roles[i].id == id { return .Some(r.roles[i].clone()) }
+    }
+    .None
+}
+
+pub fn Event.resolved_message(e: Event, id: str) -> Option<Message> {
+    if !valid_id(id) { return .None }
+    let .Some(r) = e.resolved() else { return .None }
+    for i in 0..r.messages.len() {
+        if r.messages[i].id == id { return .Some(r.messages[i].clone()) }
+    }
+    .None
+}
+
+pub fn Event.resolved_attachment(e: Event, id: str) -> Option<Attachment> {
+    if !valid_id(id) { return .None }
+    let .Some(r) = e.resolved() else { return .None }
+    for i in 0..r.attachments.len() {
+        if r.attachments[i].id == id { return .Some(r.attachments[i].clone()) }
+    }
+    .None
+}
+
+/// The authorizing user or guild id for installation context `integration_type`
+/// (`0` GUILD_INSTALL, `1` USER_INSTALL), when Discord sent it.
+pub fn Event.authorizing_owner(e: Event, integration_type: u64) -> Option<str> {
+    for i in 0..e.authorizing_integration_owners.len() {
+        if e.authorizing_integration_owners[i].0 == integration_type {
+            return .Some(e.authorizing_integration_owners[i].1.clone())
+        }
+    }
+    .None
+}
+
+/// Entitlements attached to an interaction, parsed from `entitlements`; malformed entries are skipped.
+pub fn Event.entitlements(e: Event) -> Vec<Entitlement> {
+    let out: Vec<Entitlement> = []
+    if e.entitlements_data.len() == 0u64 { return out }
+    let .Ok(v) = decode_json(e.entitlements_data) else { return out }
+    let .List { items } = v else { return out }
+    for i in 0..items.len() {
+        if Entitlement.parse(items.get(i).clone()) is .Some(ent) { out.push(ent) }
+    }
+    out
+}
+
 /// One follow-up message sent after an interaction response. `data` is complete
 /// message data (content/embeds/components/flags); `ephemeral` is informational.
 @derive(std.Eq, std.Show)
@@ -227,6 +325,18 @@ pub fn Reply.defer() -> Reply { Reply { kind: 5 } }
 /// A deferred component update acknowledgement (callback type 6).
 pub fn Reply.defer_update() -> Reply { Reply { kind: 6 } }
 
+/// A deferred message acknowledgement that shows an ephemeral loading state (callback type 5,
+/// `EPHEMERAL` flag). Discord allows only the `EPHEMERAL` flag on deferred acknowledgements.
+pub fn Reply.defer_ephemeral() -> Reply { Reply { kind: 5, data: "{\"flags\":64}" } }
+
+/// Like [[Reply.defer_ephemeral]], with a bounded deferred plan applied after the acknowledgement.
+pub fn Reply.defer_ephemeral_plan(plan: DeferredPlan) -> Reply {
+    Reply { kind: 5, data: "{\"flags\":64}", deferred_plan: .Some(plan.clone()) }
+}
+
+/// An interaction reply opening `m` as a modal (callback type 9).
+pub fn Reply.modal(m: ModalBuilder) -> Reply { m.reply() }
+
 /// Acknowledge first, then apply a bounded deferred plan on the delivery worker. The worker
 /// never applies the plan when the acknowledgement fails.
 pub fn Reply.defer_plan(plan: DeferredPlan) -> Reply {
@@ -262,6 +372,94 @@ pub fn Reply.edit_original(mut r: Reply, text: str) {
 /// Sets raw message data used to edit the original interaction response.
 pub fn Reply.edit_original_data(mut r: Reply, data: str) {
     r.edit_original = .Some(data.clone())
+}
+
+/// Appends a follow-up built from `m`. When `ephemeral` is true the message is marked ephemeral.
+/// Returns the builder error without mutating the reply when the message is invalid.
+pub fn Reply.followup_builder(mut r: Reply, m: MessageBuilder, ephemeral: bool) -> Result<(), str> {
+    let built = m.clone()
+    if ephemeral { built.ephemeral = true }
+    let data = match built.build() {
+        .Ok(v) => v,
+        .Err(reason) => return .Err(reason),
+    }
+    r.followups.push(Followup { data: data, ephemeral: ephemeral })
+    .Ok(())
+}
+
+/// Sets the edit-original payload from `m`. Returns the builder error without mutating the reply
+/// when the message is invalid.
+pub fn Reply.edit_original_builder(mut r: Reply, m: MessageBuilder) -> Result<(), str> {
+    let data = match m.build() {
+        .Ok(v) => v,
+        .Err(reason) => return .Err(reason),
+    }
+    r.edit_original = .Some(data)
+    .Ok(())
+}
+
+/// Appends a Components V2 panel follow-up. When `ephemeral` is true the panel is marked ephemeral.
+pub fn Reply.followup_panel(mut r: Reply, p: PanelBuilder, ephemeral: bool) -> Result<(), str> {
+    let built = p.clone()
+    if ephemeral { built.ephemeral = true }
+    let data = match built.build_checked() {
+        .Ok(v) => v,
+        .Err(reason) => return .Err(reason),
+    }
+    r.followups.push(Followup { data: data, ephemeral: ephemeral })
+    .Ok(())
+}
+
+/// Sets the edit-original payload from a Components V2 panel.
+pub fn Reply.edit_original_panel(mut r: Reply, p: PanelBuilder) -> Result<(), str> {
+    let data = match p.build_checked() {
+        .Ok(v) => v,
+        .Err(reason) => return .Err(reason),
+    }
+    r.edit_original = .Some(data)
+    .Ok(())
+}
+
+/// Appends an embed follow-up. When `ephemeral` is true the message is marked ephemeral.
+pub fn Reply.followup_embed(mut r: Reply, e: EmbedBuilder, ephemeral: bool) -> Result<(), str> {
+    let json = match e.build() {
+        .Ok(v) => v,
+        .Err(reason) => return .Err(reason),
+    }
+    let flags = if ephemeral { ",\"flags\":64" } else { "" }
+    r.followups.push(Followup { data: "{\"allowed_mentions\":{\"parse\":[]}${flags},\"embeds\":[${json}]}", ephemeral: ephemeral })
+    .Ok(())
+}
+
+/// Sets the edit-original payload from an embed.
+pub fn Reply.edit_original_embed(mut r: Reply, e: EmbedBuilder) -> Result<(), str> {
+    let json = match e.build() {
+        .Ok(v) => v,
+        .Err(reason) => return .Err(reason),
+    }
+    r.edit_original = .Some("{\"allowed_mentions\":{\"parse\":[]},\"embeds\":[${json}]}")
+    .Ok(())
+}
+
+/// Appends an action-row follow-up. When `ephemeral` is true the message is marked ephemeral.
+pub fn Reply.followup_row(mut r: Reply, row: RowBuilder, ephemeral: bool) -> Result<(), str> {
+    let json = match row.build() {
+        .Ok(v) => v,
+        .Err(reason) => return .Err(reason),
+    }
+    let flags = if ephemeral { ",\"flags\":64" } else { "" }
+    r.followups.push(Followup { data: "{\"allowed_mentions\":{\"parse\":[]}${flags},\"components\":[${json}]}", ephemeral: ephemeral })
+    .Ok(())
+}
+
+/// Sets the edit-original payload from an action row.
+pub fn Reply.edit_original_row(mut r: Reply, row: RowBuilder) -> Result<(), str> {
+    let json = match row.build() {
+        .Ok(v) => v,
+        .Err(reason) => return .Err(reason),
+    }
+    r.edit_original = .Some("{\"allowed_mentions\":{\"parse\":[]},\"components\":[${json}]}")
+    .Ok(())
 }
 
 /// Deletes the original interaction response after the callback.
@@ -578,6 +776,30 @@ pub fn event_from(t: str, d: std.json.Value, prefix: str) -> Option<Event> {
         }
         e.permissions = member_permissions(d)
         e.app_permissions = app_permissions(d)
+        e.application_id = json_str(d, "application_id")
+        e.interaction_type = strict_decimal(json_number(d, "type"))
+        e.locale = json_str(d, "locale")
+        e.guild_locale = json_str(d, "guild_locale")
+        if json_field(d, "context") is .Some(ctx) {
+            if ctx is .Number { value } {
+                let n = strict_decimal(value.text)
+                if "${n}" == value.text { e.context = .Some(n) }
+            }
+        }
+        e.attachment_size_limit = strict_decimal(json_number(d, "attachment_size_limit"))
+        if json_field(d, "entitlements") is .Some(ent) { e.entitlements_data = ent.encode() }
+        if json_field(d, "authorizing_integration_owners") is .Some(owners) {
+            if owners is .Object { keys, values } {
+                for i in 0..keys.len() {
+                    let key = keys.get(i).clone()
+                    let val = values.get(i).clone()
+                    if val is .Str { value } {
+                        let n = strict_decimal(key)
+                        if "${n}" == key { e.authorizing_integration_owners.push((n, value.clone())) }
+                    }
+                }
+            }
+        }
         let k = json_number(d, "type")
         if json_field(d,"message") is .Some(source) {
             e.source_message = json_str(source,"id")
@@ -586,6 +808,8 @@ pub fn event_from(t: str, d: std.json.Value, prefix: str) -> Option<Event> {
         }
         if k == "2" || k == "4" {
             e.name = json_str(data,"name")
+            e.command_id = json_str(data,"id")
+            e.command_guild_id = json_str(data,"guild_id")
             let command_type = strict_decimal(json_number(data,"type"))
             e.command_type = if command_type == 0u64 { 1u64 } else { command_type }
             e.target_id = json_str(data,"target_id")
@@ -605,9 +829,9 @@ pub fn event_from(t: str, d: std.json.Value, prefix: str) -> Option<Event> {
             read_fields(mut e, data, "options")
         } else if k == "3" {
             let ct = json_number(data,"component_type")
-            if ct != "2" && ct != "3" && ct != "5" && ct != "6" && ct != "7" && ct != "8" { return .None }
+            if ct != "2" && ct != "3" && ct != "5" && ct != "6" && ct != "7" && ct != "8" && ct != "26" { return .None }
             e.component_type = ct.clone()
-            e.kind = if ct == "2" { "button" } else { "select" }
+            e.kind = if ct == "2" || ct == "26" { "button" } else { "select" }
             e.name = component_custom_id(d)
             read_fields(mut e, data, "values")
         } else if k == "5" {
@@ -615,6 +839,7 @@ pub fn event_from(t: str, d: std.json.Value, prefix: str) -> Option<Event> {
             e.name = component_custom_id(d)
             read_fields(mut e, data, "components")
         } else { return .None }
+        if json_field(data, "resolved") is .Some(resolved) { e.resolved_data = resolved.encode() }
         read_resolved_attachments(mut e, data)
         if e.name.len() == 0 { return .None }
         e.text = if k == "2" && e.values.len() == 0 { option_text(data) } else { e.values.get(0) ?? "" }

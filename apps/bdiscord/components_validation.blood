@@ -1,0 +1,543 @@
+/// Raw Discord component and message payload validation for interaction callbacks, follow-ups
+/// and edits. Builders validate their own inputs; these checks protect raw JSON payloads too.
+namespace bdiscord;
+
+@derive(Copy)
+priv struct ComponentStats {
+    pub count: u64 = 0u64,
+    pub text_chars: u64 = 0u64,
+}
+
+priv fn cv_bump(mut stats: ComponentStats) -> bool {
+    stats.count += 1u64
+    stats.count <= COMPONENTS_V2_MAX
+}
+
+priv fn cv_uint_value(v: std.json.Value, key: str) -> Option<u64> {
+    match v.get_view(key) {
+        Option.None => .Some(0u64),
+        Option.Some(x) => match x {
+            std.json.Value.Number { value } => {
+                let text = value.text
+                let n = strict_decimal(text)
+                if "${n}" != text { return .None }
+                .Some(n)
+            },
+            _ => .None,
+        }
+    }
+}
+
+priv fn cv_req_uint(v: std.json.Value, key: str, low: u64, high: u64) -> bool {
+    let .Some(x) = json_field(v, key) else { return false }
+    if !(x is .Number) { return false }
+    let text = json_number(v, key)
+    let n = strict_decimal(text)
+    "${n}" == text && n >= low && n <= high
+}
+
+priv fn cv_opt_uint(v: std.json.Value, key: str, low: u64, high: u64) -> bool {
+    match json_field(v, key) {
+        Option.None => true,
+        Option.Some(x) => {
+            if x is .Null { return true }
+            if !(x is .Number) { return false }
+            let text = json_number(v, key)
+            let n = strict_decimal(text)
+            "${n}" == text && n >= low && n <= high
+        }
+    }
+}
+
+priv fn cv_bool(v: std.json.Value, key: str) -> bool {
+    match v.get_view(key) {
+        Option.None => true,
+        Option.Some(x) => match x {
+            std.json.Value.Null => true,
+            std.json.Value.Bool { .. } => true,
+            _ => false,
+        },
+    }
+}
+
+priv fn cv_absent(v: std.json.Value, key: str) -> bool {
+    match json_field(v, key) {
+        Option.None => true,
+        Option.Some(x) => x is .Null,
+    }
+}
+
+priv fn cv_req_str(v: std.json.Value, key: str, low: u64, high: u64) -> bool {
+    let .Some(x) = json_field(v, key) else { return false }
+    if !(x is .Str) { return false }
+    let n = std.text.char_count(json_str(v, key))
+    n >= low && n <= high
+}
+
+priv fn cv_opt_str(v: std.json.Value, key: str, low: u64, high: u64) -> bool {
+    match json_field(v, key) {
+        Option.None => true,
+        Option.Some(x) => {
+            if x is .Null { return true }
+            if !(x is .Str) { return false }
+            let n = std.text.char_count(json_str(v, key))
+            n >= low && n <= high
+        }
+    }
+}
+
+priv fn cv_req_url(v: std.json.Value, key: str, max_len: u64) -> bool {
+    let .Some(x) = json_field(v, key) else { return false }
+    if !(x is .Str) { return false }
+    let url = json_str(v, key)
+    valid_url(url) && url.len() <= max_len
+}
+
+priv fn cv_emoji(v: std.json.Value, key: str) -> bool {
+    match json_field(v, key) {
+        Option.None => true,
+        Option.Some(x) => {
+            if x is .Null { return true }
+            if !(x is .Object) { return false }
+            let name = json_str(x, "name")
+            let id = json_str(x, "id")
+            if name.len() == 0u64 && id.len() == 0u64 { return false }
+            if id.len() > 0u64 && !valid_id(id) { return false }
+            if std.text.char_count(name) > 64u64 { return false }
+            if json_field(x, "animated") is .Some(a) { if !a.is_bool() { return false } }
+            true
+        }
+    }
+}
+
+priv fn cv_media(v: std.json.Value, key: str, attachment_only: bool) -> bool {
+    let .Some(media) = json_field(v, key) else { return false }
+    if !(media is .Object) { return false }
+    let .Some(url_v) = json_field(media, "url") else { return false }
+    if !(url_v is .Str) { return false }
+    let url = json_str(media, "url")
+    if attachment_only { valid_attachment_url(url) } else { valid_media_url(url) }
+}
+
+priv fn cv_id(v: std.json.Value) -> bool {
+    cv_opt_uint(v, "id", 0u64, 4_294_967_295u64)
+}
+
+priv fn cv_button(v: std.json.Value) -> bool {
+    if !cv_req_uint(v, "style", 1u64, 6u64) { return false }
+    if !cv_opt_str(v, "label", 1u64, BUTTON_LABEL_MAX) { return false }
+    if !cv_emoji(v, "emoji") { return false }
+    if !cv_bool(v, "disabled") { return false }
+    let style = strict_decimal(json_number(v, "style"))
+    if style == 5u64 {
+        if !cv_absent(v, "custom_id") || !cv_absent(v, "sku_id") { return false }
+        return cv_req_url(v, "url", 512u64)
+    }
+    if style == 6u64 {
+        if !cv_absent(v, "custom_id") || !cv_absent(v, "label") || !cv_absent(v, "url") || !cv_absent(v, "emoji") { return false }
+        let .Some(sku) = json_field(v, "sku_id") else { return false }
+        if !(sku is .Str) { return false }
+        return valid_id(json_str(v, "sku_id"))
+    }
+    if !cv_absent(v, "url") || !cv_absent(v, "sku_id") { return false }
+    let .Some(cid) = json_field(v, "custom_id") else { return false }
+    if !(cid is .Str) { return false }
+    valid_custom_id(json_str(v, "custom_id"))
+}
+
+priv fn cv_select(v: std.json.Value, kind: u64) -> bool {
+    if !cv_req_str(v, "custom_id", 1u64, CUSTOM_ID_MAX) { return false }
+    if !cv_opt_str(v, "placeholder", 0u64, 150u64) { return false }
+    if !cv_opt_uint(v, "min_values", 0u64, 25u64) { return false }
+    if !cv_opt_uint(v, "max_values", 1u64, 25u64) { return false }
+    if !cv_bool(v, "required") || !cv_bool(v, "disabled") { return false }
+    if json_field(v, "min_values") is .Some(_) && json_field(v, "max_values") is .Some(_) {
+        if strict_decimal(json_number(v, "min_values")) > strict_decimal(json_number(v, "max_values")) { return false }
+    }
+    if json_bool(v, "required") && json_field(v, "min_values") is .Some(_) && strict_decimal(json_number(v, "min_values")) == 0u64 { return false }
+    if kind == 3u64 {
+        if json_field(v, "channel_types") is .Some(_) { return false }
+        let .Some(opts) = json_field(v, "options") else { return false }
+        let .List { items } = opts else { return false }
+        if items.len() == 0u64 || items.len() > SELECT_OPTIONS_MAX { return false }
+        for i in 0..items.len() {
+            let o = items.get(i).clone()
+            if !(o is .Object) { return false }
+            if !cv_req_str(o, "label", 1u64, 100u64) || !cv_req_str(o, "value", 1u64, 100u64) { return false }
+            if !cv_opt_str(o, "description", 0u64, 100u64) { return false }
+            if !cv_emoji(o, "emoji") || !cv_bool(o, "default") { return false }
+        }
+        return true
+    }
+    if kind == 8u64 {
+        if json_field(v, "options") is .Some(_) { return false }
+        if json_field(v, "channel_types") is .Some(ct) {
+            let .List { items } = ct else { return false }
+            for i in 0..items.len() {
+                let item = items.get(i).clone()
+                let .Number { value } = item else { return false }
+                let n = strict_decimal(value.text)
+                if "${n}" != value.text || n > 16u64 { return false }
+            }
+        }
+        return true
+    }
+    if json_field(v, "options") is .Some(_) || json_field(v, "channel_types") is .Some(_) { return false }
+    true
+}
+
+priv fn cv_text_display(v: std.json.Value, mut stats: ComponentStats) -> bool {
+    if !cv_req_str(v, "content", 1u64, TEXT_DISPLAY_MAX) { return false }
+    stats.text_chars += std.text.char_count(json_str(v, "content"))
+    stats.text_chars <= TEXT_DISPLAY_MAX
+}
+
+priv fn cv_thumbnail(v: std.json.Value) -> bool {
+    if !cv_media(v, "media", false) { return false }
+    if !cv_opt_str(v, "description", 0u64, THUMBNAIL_DESCRIPTION_MAX) { return false }
+    if !cv_bool(v, "spoiler") { return false }
+    if !cv_opt_uint(v, "size", 0u64, 4u64) { return false }
+    true
+}
+
+priv fn cv_media_gallery(v: std.json.Value) -> bool {
+    let .Some(items_v) = json_field(v, "items") else { return false }
+    let .List { items } = items_v else { return false }
+    if items.len() == 0u64 || items.len() > GALLERY_ITEMS_MAX { return false }
+    for i in 0..items.len() {
+        let item = items.get(i).clone()
+        if !(item is .Object) { return false }
+        if !cv_media(item, "media", false) { return false }
+        if !cv_opt_str(item, "description", 0u64, THUMBNAIL_DESCRIPTION_MAX) { return false }
+        if !cv_bool(item, "spoiler") { return false }
+    }
+    true
+}
+
+priv fn cv_file(v: std.json.Value) -> bool {
+    if !cv_media(v, "file", true) { return false }
+    if !cv_bool(v, "spoiler") { return false }
+    true
+}
+
+priv fn cv_separator(v: std.json.Value) -> bool {
+    if !cv_bool(v, "divider") { return false }
+    if !cv_opt_uint(v, "spacing", 1u64, 2u64) { return false }
+    true
+}
+
+priv fn cv_menu_action_item(v: std.json.Value) -> bool {
+    if !cv_req_str(v, "label", 1u64, MENU_ACTION_ITEM_LABEL_MAX) { return false }
+    if !cv_opt_uint(v, "style", 1u64, 3u64) { return false }
+    let style = if json_field(v, "style") is .Some(_) { strict_decimal(json_number(v, "style")) } else { 1u64 }
+    if !cv_opt_str(v, "description", 1u64, MENU_ACTION_ITEM_DESCRIPTION_MAX) { return false }
+    if !cv_emoji(v, "emoji") || !cv_bool(v, "disabled") { return false }
+    if style == 3u64 {
+        if !cv_absent(v, "custom_id") { return false }
+        return cv_req_url(v, "url", 512u64)
+    }
+    if !cv_absent(v, "url") { return false }
+    let .Some(cid) = json_field(v, "custom_id") else { return false }
+    if !(cid is .Str) { return false }
+    valid_custom_id(json_str(v, "custom_id"))
+}
+
+priv fn cv_overflow(v: std.json.Value, mut stats: ComponentStats) -> bool {
+    let .Some(groups_v) = json_field(v, "groups") else { return false }
+    let .List { items: groups } = groups_v else { return false }
+    if groups.len() == 0u64 || groups.len() > OVERFLOW_GROUPS_MAX { return false }
+    let total: u64 = 0u64
+    for i in 0..groups.len() {
+        let g = groups.get(i).clone()
+        if !(g is .Object) { return false }
+        if !cv_opt_str(g, "label", 1u64, OVERFLOW_GROUP_LABEL_MAX) { return false }
+        let .Some(comps) = json_field(g, "components") else { return false }
+        let .List { items } = comps else { return false }
+        if items.len() == 0u64 || items.len() > OVERFLOW_ITEMS_MAX { return false }
+        total += items.len()
+        if total > OVERFLOW_ITEMS_MAX { return false }
+        for j in 0..items.len() {
+            let item = items.get(j).clone()
+            if !(item is .Object) { return false }
+            if strict_decimal(json_number(item, "type")) != COMPONENT_MENU_ACTION_ITEM { return false }
+            if !cv_bump(mut stats) { return false }
+            if !cv_menu_action_item(item) { return false }
+        }
+    }
+    true
+}
+
+priv fn cv_action_row(v: std.json.Value, v2: bool, mut stats: ComponentStats) -> bool {
+    let .Some(comps) = json_field(v, "components") else { return false }
+    let .List { items } = comps else { return false }
+    if items.len() == 0u64 || items.len() > ROW_COMPONENTS_MAX { return false }
+    let has_select = false
+    for i in 0..items.len() {
+        let child = items.get(i).clone()
+        if !(child is .Object) { return false }
+        let ct = strict_decimal(json_number(child, "type"))
+        if ct == 3u64 || ct == 5u64 || ct == 6u64 || ct == 7u64 || ct == 8u64 { has_select = true }
+    }
+    if has_select {
+        if items.len() != 1u64 { return false }
+        let child = items.get(0).clone()
+        let ct = strict_decimal(json_number(child, "type"))
+        if !cv_select(child, ct) { return false }
+        if v2 { if !cv_bump(mut stats) { return false } }
+        return true
+    }
+    for i in 0..items.len() {
+        let child = items.get(i).clone()
+        if !(child is .Object) { return false }
+        let ct = strict_decimal(json_number(child, "type"))
+        if ct == 2u64 {
+            if !cv_button(child) { return false }
+            if v2 { if !cv_bump(mut stats) { return false } }
+        } else if ct == 25u64 && v2 {
+            if !cv_bump(mut stats) { return false }
+            if !cv_overflow(child, mut stats) { return false }
+        } else {
+            return false
+        }
+    }
+    true
+}
+
+priv fn cv_section(v: std.json.Value, mut stats: ComponentStats) -> bool {
+    let .Some(comps) = json_field(v, "components") else { return false }
+    let .List { items } = comps else { return false }
+    if items.len() == 0u64 || items.len() > 3u64 { return false }
+    for i in 0..items.len() {
+        let child = items.get(i).clone()
+        if !(child is .Object) { return false }
+        if strict_decimal(json_number(child, "type")) != COMPONENT_TEXT_DISPLAY { return false }
+        if !cv_bump(mut stats) { return false }
+        if !cv_text_display(child, mut stats) { return false }
+    }
+    let .Some(acc) = json_field(v, "accessory") else { return false }
+    if !(acc is .Object) { return false }
+    let at = strict_decimal(json_number(acc, "type"))
+    if !cv_bump(mut stats) { return false }
+    if at == 2u64 { return cv_button(acc) }
+    if at == 11u64 { return cv_thumbnail(acc) }
+    if at == 25u64 { return cv_overflow(acc, mut stats) }
+    false
+}
+
+priv fn cv_container(v: std.json.Value, mut stats: ComponentStats) -> bool {
+    if !cv_opt_uint(v, "accent_color", 0u64, 16_777_215u64) { return false }
+    if !cv_bool(v, "spoiler") { return false }
+    let .Some(comps) = json_field(v, "components") else { return false }
+    let .List { items } = comps else { return false }
+    if items.len() == 0u64 || items.len() > COMPONENTS_V2_MAX { return false }
+    for i in 0..items.len() {
+        if !cv_component(items.get(i).clone(), "container", 1u64, mut stats) { return false }
+    }
+    true
+}
+
+priv fn cv_collapsible(v: std.json.Value, mut stats: ComponentStats) -> bool {
+    let .Some(items_v) = json_field(v, "items") else { return false }
+    let .List { items } = items_v else { return false }
+    if items.len() == 0u64 || items.len() > COLLAPSIBLE_ITEMS_MAX { return false }
+    for i in 0..items.len() {
+        let item = items.get(i).clone()
+        if !(item is .Object) { return false }
+        if !cv_req_str(item, "label", 1u64, COLLAPSIBLE_LABEL_MAX) { return false }
+        if !cv_opt_str(item, "description", 0u64, COLLAPSIBLE_DESCRIPTION_MAX) { return false }
+        if !cv_bool(item, "expanded") { return false }
+        let .Some(comps) = json_field(item, "components") else { return false }
+        let .List { items: children } = comps else { return false }
+        if children.len() == 0u64 { return false }
+        for j in 0..children.len() {
+            if !cv_component(children.get(j).clone(), "collapsible", 1u64, mut stats) { return false }
+        }
+    }
+    true
+}
+
+priv fn cv_component(v: std.json.Value, context: str, depth: u64, mut stats: ComponentStats) -> bool {
+    if depth > 8u64 || !(v is .Object) { return false }
+    let .Some(tv) = json_field(v, "type") else { return false }
+    if !(tv is .Number) { return false }
+    let ttext = json_number(v, "type")
+    let t = strict_decimal(ttext)
+    if "${t}" != ttext || t == 0u64 { return false }
+    if !cv_id(v) { return false }
+    if t != COMPONENT_CONTAINER {
+        if !cv_bump(mut stats) { return false }
+    }
+    if t == 1u64 {
+        if context != "top" && context != "container" && context != "collapsible" { return false }
+        return cv_action_row(v, true, mut stats)
+    }
+    if t == 2u64 {
+        if context != "action_row" && context != "accessory" { return false }
+        return cv_button(v)
+    }
+    if t == 3u64 || t == 5u64 || t == 6u64 || t == 7u64 || t == 8u64 {
+        if context != "action_row" { return false }
+        return cv_select(v, t)
+    }
+    if t == 9u64 {
+        if context != "top" && context != "container" && context != "collapsible" { return false }
+        return cv_section(v, mut stats)
+    }
+    if t == 10u64 {
+        if context != "top" && context != "container" && context != "collapsible" && context != "section" { return false }
+        return cv_text_display(v, mut stats)
+    }
+    if t == 11u64 {
+        if context != "accessory" { return false }
+        return cv_thumbnail(v)
+    }
+    if t == 12u64 {
+        if context != "top" && context != "container" && context != "collapsible" { return false }
+        return cv_media_gallery(v)
+    }
+    if t == 13u64 {
+        if context != "top" && context != "container" && context != "collapsible" { return false }
+        return cv_file(v)
+    }
+    if t == 14u64 {
+        if context != "top" && context != "container" && context != "collapsible" { return false }
+        return cv_separator(v)
+    }
+    if t == 17u64 {
+        if context != "top" { return false }
+        return cv_container(v, mut stats)
+    }
+    if t == 24u64 {
+        if context != "top" && context != "container" { return false }
+        return cv_collapsible(v, mut stats)
+    }
+    if t == 25u64 {
+        if context != "action_row" && context != "accessory" { return false }
+        return cv_overflow(v, mut stats)
+    }
+    if t == 26u64 {
+        if context != "overflow" { return false }
+        return cv_menu_action_item(v)
+    }
+    false
+}
+
+priv fn cv_legacy_components(v: std.json.Value) -> bool {
+    let .List { items } = v else { return false }
+    if items.len() > 5u64 { return false }
+    let stats = ComponentStats {}
+    for i in 0..items.len() {
+        let row = items.get(i).clone()
+        if !(row is .Object) { return false }
+        if strict_decimal(json_number(row, "type")) != COMPONENT_ACTION_ROW { return false }
+        if !cv_action_row(row, false, mut stats) { return false }
+    }
+    true
+}
+
+/// Validate a raw components array for either Components V2 (`v2 = true`) or legacy messages.
+pub fn components_valid(components: std.json.Value, v2: bool) -> bool {
+    if v2 {
+        let .List { items } = components else { return false }
+        if items.len() == 0u64 { return false }
+        let stats = ComponentStats {}
+        for i in 0..items.len() {
+            if !cv_component(items.get(i).clone(), "top", 0u64, mut stats) { return false }
+        }
+        stats.count <= COMPONENTS_V2_MAX && stats.text_chars <= TEXT_DISPLAY_MAX
+    } else {
+        cv_legacy_components(components)
+    }
+}
+
+/// Validate a decoded message payload object, including Components V2/legacy component rules and
+/// incompatible combinations (V2 with content, embeds, poll or stickers).
+pub fn message_value_valid(v: std.json.Value) -> bool {
+    if !(v is .Object) { return false }
+    let .Some(flags) = cv_uint_value(v, "flags") else { return false }
+    let v2 = (flags & COMPONENTS_V2_FLAG) != 0u64
+    match v.get_view("content") {
+        Option.None => (),
+        Option.Some(c) => match c {
+            std.json.Value.Str { value } => {
+                let n = std.text.char_count(value)
+                if n > 2000u64 { return false }
+                if v2 && n > 0u64 { return false }
+            },
+            _ => return false,
+        },
+    }
+    match v.get_view("embeds") {
+        Option.None => (),
+        Option.Some(e) => match e {
+            std.json.Value.List { items } => {
+                if items.len() > 10u64 { return false }
+                for i in 0..items.len() {
+                    if !(items.get(i) is .Object) { return false }
+                }
+                if v2 && items.len() > 0u64 { return false }
+            },
+            _ => return false,
+        },
+    }
+    if v2 {
+        match v.get_view("poll") {
+            Option.None => (),
+            Option.Some(p) => if !(p is .Null) { return false },
+        }
+        match v.get_view("stickers") {
+            Option.None => (),
+            Option.Some(s) => match s {
+                std.json.Value.Null => (),
+                std.json.Value.List { items } => if items.len() > 0u64 { return false },
+                _ => return false,
+            },
+        }
+        let .Some(comps) = json_field(v, "components") else { return false }
+        if !components_valid(comps, true) { return false }
+    } else {
+        if json_field(v, "components") is .Some(comps) {
+            if !components_valid(comps, false) { return false }
+        }
+    }
+    match v.get_view("allowed_mentions") {
+        Option.None => (),
+        Option.Some(am) => {
+            if !(am is .Object) { return false }
+            if json_field(am, "parse") is .Some(p) {
+                let .List { items } = p else { return false }
+                for i in 0..items.len() {
+                    let item = items.get(i).clone()
+                    let .Str { value } = item else { return false }
+                    if value != "users" && value != "roles" && value != "everyone" { return false }
+                }
+            }
+            if json_field(am, "users") is .Some(u) {
+                let .List { items } = u else { return false }
+                for i in 0..items.len() {
+                    let item = items.get(i).clone()
+                    let .Str { value } = item else { return false }
+                    if !valid_id(value) { return false }
+                }
+            }
+            if json_field(am, "roles") is .Some(r) {
+                let .List { items } = r else { return false }
+                for i in 0..items.len() {
+                    let item = items.get(i).clone()
+                    let .Str { value } = item else { return false }
+                    if !valid_id(value) { return false }
+                }
+            }
+            if !cv_bool(am, "replied_user") { return false }
+        },
+    }
+    if !cv_bool(v, "tts") || !cv_bool(v, "enforce_nonce") { return false }
+    true
+}
+
+/// Validate raw message data JSON (interaction callback, follow-up or edit payload).
+pub fn message_data_valid(data: str) -> bool {
+    if data.len() == 0u64 { return false }
+    let .Ok(v) = decode_json(data) else { return false }
+    message_value_valid(v)
+}
