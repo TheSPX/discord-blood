@@ -367,6 +367,18 @@ pub fn Check.permission_any(mask: u64) -> Check {
     Check { kind: "permission_any", mask: mask }
 }
 
+/// Requires every bit in `mask` from the application's `app_permissions` in the interaction
+/// context. This is separate from the invoking member's `permissions`.
+pub fn Check.app_permission_all(mask: u64) -> Check {
+    Check { kind: "app_permission_all", mask: mask }
+}
+
+/// Requires at least one bit in `mask` from the application's `app_permissions` in the
+/// interaction context. Administrator implies every permission.
+pub fn Check.app_permission_any(mask: u64) -> Check {
+    Check { kind: "app_permission_any", mask: mask }
+}
+
 pub fn Check.guild_only() -> Check { Check { kind: "guild_only" } }
 pub fn Check.dm_only() -> Check { Check { kind: "dm_only" } }
 
@@ -380,6 +392,12 @@ pub fn Check.evaluate(c: Check, e: Event) -> bool {
         if c.mask == 0u64 { return true }
         if (e.permissions & PERM_ADMINISTRATOR) == PERM_ADMINISTRATOR { return true }
         return (e.permissions & c.mask) != 0u64
+    }
+    if c.kind == "app_permission_all" { return has_app_permission(e.app_permissions, c.mask) }
+    if c.kind == "app_permission_any" {
+        if c.mask == 0u64 { return true }
+        if (e.app_permissions & PERM_ADMINISTRATOR) == PERM_ADMINISTRATOR { return true }
+        return (e.app_permissions & c.mask) != 0u64
     }
     if c.kind == "guild_only" { return valid_id(e.guild) }
     if c.kind == "dm_only" { return e.guild.len() == 0u64 }

@@ -949,7 +949,7 @@ priv fn enqueue(bot: Client, token: str, t: str, d: std.json.Value, app: str, ur
         }
     } else if bot.builtins && e.kind == "slash" {
         let call = SlashCall { name: e.name.clone(), option: e.text.clone(), channel: e.channel.clone(),
-            guild: e.guild.clone(), user: e.user.clone(), user_id: e.user_id.clone(), permissions: e.permissions }
+            guild: e.guild.clone(), user: e.user.clone(), user_id: e.user_id.clone(), permissions: e.permissions, app_permissions: e.app_permissions }
         if !command_allowed(e.name,e.permissions) {
             task.body = callback_with_data(ephemeral("Missing permission.").data)
         } else if slash_is_slow(e.name) {

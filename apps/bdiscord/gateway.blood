@@ -324,6 +324,8 @@ pub struct SlashCall {
     pub user_id: str = "",
     /// The member permission bitfield of the caller (`member.permissions`), 0 when unknown.
     pub permissions: u64 = 0u64,
+    /// The application permission bitfield in the interaction context (`app_permissions`), 0 when unknown.
+    pub app_permissions: u64 = 0u64,
 }
 
 /// Builds message data for the slash command. May call the

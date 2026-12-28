@@ -114,13 +114,38 @@ pub fn has_permission(permissions: u64, bit: u64) -> bool {
     (permissions & bit) == bit || (permissions & PERM_ADMINISTRATOR) == PERM_ADMINISTRATOR
 }
 
+/// Parses a Discord permission bitfield serialized as a decimal string. Missing, malformed,
+/// negative or overflowing values fail closed as 0.
+pub fn parse_permission_bits(text: str) -> u64 {
+    strict_decimal(text)
+}
+
 /// The member permissions bitfield of an INTERACTION_CREATE `d` (`member.permissions`), or 0
 /// when the field is missing or malformed (which fails closed: no permission).
 pub fn member_permissions(d: std.json.Value) -> u64 {
     match json_field(d, "member") {
-        Option.Some(m) => strict_decimal(json_str(m, "permissions")),
+        Option.Some(m) => parse_permission_bits(json_str(m, "permissions")),
         Option.None => 0u64,
     }
+}
+
+/// The application permissions bitfield of an INTERACTION_CREATE `d` (`app_permissions`), or 0
+/// when the field is missing or malformed (which fails closed: no permission).
+pub fn app_permissions(d: std.json.Value) -> u64 {
+    parse_permission_bits(json_str(d, "app_permissions"))
+}
+
+/// The `default_member_permissions` bitfield of an application command object, or 0 when the
+/// field is null, missing or malformed. Callers that need to distinguish an explicit `"0"`
+/// restriction from an absent field should inspect the JSON field directly.
+pub fn default_member_permissions(d: std.json.Value) -> u64 {
+    parse_permission_bits(json_str(d, "default_member_permissions"))
+}
+
+/// Whether an application permission bitfield holds `bit` (Administrator implies every
+/// permission). Fails closed for missing or malformed bitfields.
+pub fn has_app_permission(permissions: u64, bit: u64) -> bool {
+    has_permission(permissions, bit)
 }
 
 /// The permission bit slash command `name` requires at runtime, or 0 when it needs none.

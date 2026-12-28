@@ -398,6 +398,7 @@ priv fn sb_fs_exists(path: str) -> bool needs { std.sys.Fs } {
 priv fn sb_write_file(path: str, body: str) -> Result<(), StateError> needs { std.sys.Fs } {
     let wrote = try { std.sys.Fs.write_atomic(path, std.bytes.of_str(body))?; true } catch { std.sys.IoError { .. } => false }
     if !wrote { return .Err(sb_error("io", "write failed")) }
+    if !secure_existing_file(path) { return .Err(sb_error("io", "permission failed")) }
     .Ok(())
 }
 
@@ -754,6 +755,7 @@ priv fn sb_write_file_mode(config: StateBackendConfig, path: str, body: str) -> 
         true
     } catch { std.sys.IoError { .. } => false }
     if !wrote { return .Err(sb_error("io", "write failed")) }
+    if !secure_existing_file(path) { return .Err(sb_error("io", "permission failed")) }
     .Ok(())
 }
 
@@ -764,6 +766,10 @@ priv fn sb_journal_append(config: StateBackendConfig, line: str, prev_size: u64,
     }
     let opened: Result<std.os.Fd, StateError> = try { .Ok(std.sys.Fs.open(path, .Append)?) } catch { std.sys.IoError { .. } => .Err(sb_error("io", "open failed")) }
     let fd = match opened { .Ok(f) => f, .Err(e) => return .Err(e) }
+    if !secure_file_mode(fd) {
+        std.sys.Fs.close_quiet(move fd)
+        return .Err(sb_error("io", "permission failed"))
+    }
     let wrote = try { std.sys.Fs.write_all(fd, std.bytes.of_str(line))?; true } catch { std.sys.IoError { .. } => false }
     if !wrote {
         let _ = try { std.sys.Fs.truncate(fd, prev_size)?; true } catch { std.sys.IoError { .. } => false }
@@ -786,6 +792,10 @@ priv fn sb_journal_append(config: StateBackendConfig, line: str, prev_size: u64,
 priv fn sb_journal_truncate(config: StateBackendConfig, path: str, len: u64) -> Result<(), StateError> needs { std.sys.Fs } {
     let opened: Result<std.os.Fd, StateError> = try { .Ok(std.sys.Fs.open(path, .ReadWrite)?) } catch { std.sys.IoError { .. } => .Err(sb_error("io", "open failed")) }
     let fd = match opened { .Ok(f) => f, .Err(e) => return .Err(e) }
+    if !secure_file_mode(fd) {
+        std.sys.Fs.close_quiet(move fd)
+        return .Err(sb_error("io", "permission failed"))
+    }
     let truncated = try { std.sys.Fs.truncate(fd, len)?; true } catch { std.sys.IoError { .. } => false }
     if !truncated {
         std.sys.Fs.close_quiet(move fd)
@@ -957,6 +967,14 @@ priv fn sb_journal_read(path: str, config: StateBackendConfig, now_ms: u64, base
 }
 
 priv fn sb_journal_hydrate_disk(config: StateBackendConfig, now_ms: u64) -> Result<JournalHydration, StateError> needs { std.sys.Fs } {
+    if !secure_existing_file(config.path) { return .Err(sb_error("io", "permission failed")) }
+    if !secure_existing_file(state_journal_path(config.path)) { return .Err(sb_error("io", "permission failed")) }
+    if !secure_existing_file(state_manifest_path(config.path)) { return .Err(sb_error("io", "permission failed")) }
+    let bi: u64 = 1u64
+    while bi <= config.journal_backups {
+        if !secure_existing_file(state_backup_path(config.path, bi)) { return .Err(sb_error("io", "permission failed")) }
+        bi += 1u64
+    }
     let base_entries = Map.new<str, StateEntry>()
     let base_seq: u64 = 0u64
     let snapshot_present = false
@@ -1437,6 +1455,13 @@ pub layer StateBackend.File(config: StateBackendConfig): StateBackend needs { st
                 d.bytes = sb_serialize(d.entries).len()
                 d.healthy = true
                 return .Ok(HydrationReport { entries: 0u64, bytes: d.bytes, version: STATE_BACKEND_VERSION, expired: 0u64 })
+            }
+            if !secure_existing_file(config.path) {
+                let e = sb_error("io", "permission failed")
+                d.healthy = false
+                d.failed_kind = e.kind.clone()
+                d.failed_detail = e.detail.clone()
+                return .Err(e)
             }
             let read: Result<str, StateError> = try {
                 .Ok(std.sys.Fs.read_text(config.path)?)

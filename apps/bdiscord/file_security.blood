@@ -1,0 +1,40 @@
+/// Private storage file permissions. State and log files may contain guild configuration,
+/// moderation records or operational metadata; on POSIX they are tightened to owner-only
+/// (0600). Windows has no POSIX mode bits, so the helpers are no-ops there.
+namespace bdiscord;
+
+/// Owner read/write only.
+pub const PRIVATE_FILE_MODE: u32 = 0o600u32;
+
+pub fn private_file_mode_supported() -> bool {
+    !std.os.windows()
+}
+
+/// Tightens an open descriptor to owner-only permissions on POSIX. Returns true on Windows and
+/// when the mode was applied; returns false when the filesystem refuses the mode change.
+pub fn secure_file_mode(fd: std.os.Fd) -> bool needs { std.sys.Fs } {
+    if std.os.windows() { return true }
+    try {
+        std.sys.set_file_mode(fd, PRIVATE_FILE_MODE)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+/// Tightens an existing path to owner-only permissions on POSIX. Missing paths are a no-op and
+/// return true. Returns false when the file exists but cannot be opened or chmodded.
+pub fn secure_existing_file(path: str) -> bool needs { std.sys.Fs } {
+    if std.os.windows() { return true }
+    let exists = try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
+    if !exists { return true }
+    let opened: Result<std.os.Fd, bool> = try {
+        .Ok(std.sys.Fs.open(path, .ReadWrite)?)
+    } catch {
+        std.sys.IoError { .. } => .Err(false),
+    }
+    let .Ok(fd) = opened else { return false }
+    let ok = secure_file_mode(fd)
+    std.sys.Fs.close_quiet(move fd)
+    ok
+}

@@ -66,7 +66,11 @@ pub struct Event {
     pub user: str = "",
     pub user_id: str = "",
     pub text: str = "",
+    /// The invoking member's permission bitfield (`member.permissions`), 0 when unknown.
     pub permissions: u64 = 0,
+    /// The application's computed permissions in the interaction context (`app_permissions`),
+    /// 0 when unknown or malformed.
+    pub app_permissions: u64 = 0,
     pub values: Vec<str> = [],
     pub keys: Vec<str> = [],
     /// Discord component type, empty on events constructed without wire metadata.
@@ -115,6 +119,12 @@ pub fn Event.option(e: Event, key: str) -> str {
         if e.keys[i] == key { return e.values.get(i) ?? "" }
     }
     ""
+}
+
+/// Whether the application has permission `bit` in this interaction's context
+/// (`app_permissions`). Fails closed when the field was absent or malformed.
+pub fn Event.app_has_permission(e: Event, bit: u64) -> bool {
+    has_app_permission(e.app_permissions, bit)
 }
 
 /// Every value stored under `key`, in wire order. Multi-value modal fields and
@@ -567,6 +577,7 @@ pub fn event_from(t: str, d: std.json.Value, prefix: str) -> Option<Event> {
             }
         }
         e.permissions = member_permissions(d)
+        e.app_permissions = app_permissions(d)
         let k = json_number(d, "type")
         if json_field(d,"message") is .Some(source) {
             e.source_message = json_str(source,"id")

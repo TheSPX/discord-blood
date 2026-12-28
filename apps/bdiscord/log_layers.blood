@@ -220,6 +220,12 @@ priv fn log_file_append(config: LogFileConfig, line: str, mut st: LogLayerState)
         st.last_error = "write failed"
         return
     }
+    if !secure_file_mode(fd) {
+        std.sys.Fs.close_quiet(move fd)
+        st.dropped += 1u64
+        st.last_error = "permission failed"
+        return
+    }
     let wrote = try { std.sys.Fs.write_all(fd, std.bytes.of_str(line))?; true } catch { std.sys.IoError { .. } => false }
     if !wrote {
         let _ = try { std.sys.Fs.truncate(fd, st.size)?; true } catch { std.sys.IoError { .. } => false }
