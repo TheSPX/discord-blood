@@ -1,6 +1,6 @@
 # Quickstart (v0.16.0-preview)
 
-This guide shows the smallest useful Discord Blood bot and the main 0.14/0.15 developer-experience features plus the 0.16.0 M5.2/M6/M7-A/M7-B additions. Install the package first with [INSTALL.md](INSTALL.md). Blood 0.0.26 is required for the current `v0.16.0-preview` release; the previous `v0.15.0-preview` release used Blood 0.0.25. See [release-notes-0.16.0-preview.md](release-notes-0.16.0-preview.md), [LIVE-VERIFICATION-0.16.0.md](LIVE-VERIFICATION-0.16.0.md), [M6-HARDENING.md](M6-HARDENING.md) and [PLATFORM-SUPPORT.md](PLATFORM-SUPPORT.md).
+This guide shows the smallest useful Discord Blood bot and the main 0.14/0.15 developer-experience features plus the 0.16.0 M5.2/M6/M7-A/M7-B additions. Install the package first with [INSTALL.md](INSTALL.md). Blood 0.0.26 is required for the current `v0.16.0-preview` release; the previous `v0.15.0-preview` release used Blood 0.0.25. See [release-notes-0.16.0-preview.md](release-notes-0.16.0-preview.md), [LIVE-VERIFICATION-0.16.0.md](LIVE-VERIFICATION-0.16.0.md), [THREAT-MODEL.md](THREAT-MODEL.md) and [PLATFORM-SUPPORT.md](PLATFORM-SUPPORT.md).
 
 ## 1. Minimal bot
 

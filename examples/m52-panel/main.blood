@@ -1,4 +1,4 @@
-﻿/// Interactive Components V2 panel command.
+/// Interactive Components V2 panel command.
 namespace m52_panel;
 
 /// Open the community panel.

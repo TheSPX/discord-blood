@@ -1,8 +1,41 @@
 # Testing
 
+## Reproducible public testing procedure
+
+### Offline verification (no credentials)
+
+Run from the workspace root with Blood 0.0.26 and a native linker toolchain:
+
+```sh
+blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench
+blood lint apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench
+blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello
+blood build --dev apps/bdiscord-cli -o bdiscord
+blood build --dev apps/hello -o showcase
+./bdiscord --version
+./showcase --demo
+blood bench apps/bdiscord-bench --samples 10 --min-ms 200 --json
+```
+
+On Windows use `.\bdiscord.exe` and `.\showcase.exe`. No test requires a Discord token, real guild, network connection or authenticated Discord operation. Keep local build outputs, logs, state files, credentials and personal paths out of commits and evidence.
+
+### Optional live verification (authorized dedicated test environment only)
+
+Live checks are optional and must use a dedicated test application, a dedicated test guild and a dedicated test category created for the purpose. Never use production credentials, production guilds, real member data or destructive moderation. Never print or write the bot token; read it only from the process environment and scan collected evidence for token hits before sharing it.
+
+1. Confirm bot identity, guild and authorized category with read-only queries before creating anything.
+2. Snapshot existing commands, channels, roles and members to a local baseline outside the repository.
+3. Create test resources explicitly and record their IDs in a local manifest. Delete only IDs recorded as created by that test run and absent from the baseline; never adopt or delete resources by name, topic, category or time.
+4. Record any bot-created test channel by its explicit verified ID before cleanup; do not infer ownership from names or topics.
+5. Stop only bot processes whose PID, start time and process name match the saved process identity record; never stop a process by PID alone.
+6. Compare post-cleanup commands, channels, roles and members with the baseline, confirm no leftover owned processes, and confirm token hits are zero.
+7. Do not claim live verification unless it was actually performed and authorized. Public live records contain sanitized results only, with no private identifiers.
+
+Internal live tooling and runbooks are kept outside the public repository; public source and platform archives contain only the public tree (`.releaseignore` is enforced by `tools/package-public.ps1`, and `.gitattributes export-ignore` omits non-distribution metadata from `git archive` packages).
+
 ## 0.16.0 M7-A/M7-B release-candidate checkpoint (Windows x86-64, Blood 0.0.26)
 
-Branch `develop/0.16.0` from M6 `fec450e`; M7-A/M7-B commits include REST path consistency, command-permission/CI/badge reconciliation, release notes/live plan/harness, live harness fixes, private deferred acknowledgement support, and standalone bot runtime dispatch/privacy fixes. Full notes: [release-notes-0.16.0-preview.md](release-notes-0.16.0-preview.md), [LIVE-VERIFICATION-0.16.0.md](LIVE-VERIFICATION-0.16.0.md), [LIVE-VERIFICATION-0.16.0-PLAN.md](LIVE-VERIFICATION-0.16.0-PLAN.md), [PLATFORM-SUPPORT.md](PLATFORM-SUPPORT.md). M7-B focused live verification was executed on 2026-12-29; live defects were fixed and re-verified offline, followed by a final focused guided retest against corrected candidate `e5cabf5` (supervised counters/latency captured for runtime-status, public/private echo and cooldown; remaining interactive steps confirmed in the earlier guided attempt). No publication, pushes, release tags, billing/account changes, repository security-setting changes or upstream compiler changes were performed. No v0.17.0 work.
+Branch `develop/0.16.0` from M6 `fec450e`; M7-A/M7-B commits include REST path consistency, command-permission/CI/badge reconciliation, release notes/live plan/harness, live harness fixes, private deferred acknowledgement support, and standalone bot runtime dispatch/privacy fixes. Full notes: [release-notes-0.16.0-preview.md](release-notes-0.16.0-preview.md), [LIVE-VERIFICATION-0.16.0.md](LIVE-VERIFICATION-0.16.0.md), [PLATFORM-SUPPORT.md](PLATFORM-SUPPORT.md). M7-B focused live verification was executed on 2026-12-29; live defects were fixed and re-verified offline, followed by a final focused guided retest against corrected candidate `e5cabf5` (supervised counters/latency captured for runtime-status, public/private echo and cooldown; remaining interactive steps confirmed in the earlier guided attempt). The release was subsequently published as `v0.16.0-preview`; no v0.17.0 work is included.
 
 | Check | Result |
 | --- | --- |
@@ -12,7 +45,7 @@ Branch `develop/0.16.0` from M6 `fec450e`; M7-A/M7-B commits include REST path c
 | Benchmarks | **57** preserved; baseline `docs/performance-baseline-0.16.0-m6.json`; repeated timing/concurrency checks pass |
 | Eight M5.2 examples | All check/lint/build/run offline; `m52-help` test passes |
 | CLI/showcase/simulator | Built; `bdiscord 0.16.0`; `showcase --demo` exit 0; `try`/`inspect`/`doctor` verified |
-| Standalone bot | Branch `feature/m7a-0.16.0`: **76/76** bot-owned tests (67 preserved + 6 M7-A + 3 M7-B), check ok, lint 0, build ok; pinned to corrected candidate tag |
+| Standalone bot | Its own development branch: **76/76** bot-owned tests (67 preserved + 6 M7-A + 3 M7-B), check ok, lint 0, build ok; pinned to corrected candidate tag |
 | Independent consumer | **9/9** tests, check ok, lint 0, build/run ok; pinned to corrected candidate tag |
 | Exhaustive `AckStrategy` consumer | Compiles/runs `compat-ok` against both M7-A baseline and corrected candidate; `AckStrategy` unchanged |
 | Release archives | Source zip/tar.gz and Windows zip rebuilt from corrected candidate; fresh extraction check/lint/tests/builds/executable versions/simulator/checksums verified; standalone bot excluded |
@@ -23,7 +56,7 @@ Branch `develop/0.16.0` from M6 `fec450e`; M7-A/M7-B commits include REST path c
 
 ## 0.16.0 M6 release-candidate hardening checkpoint (Windows x86-64, Blood 0.0.26)
 
-Branch `develop/0.16.0` from M5.2 checkpoint `d799955`; M6 code/test commits `cfeca32`, `f5e70ab`, `95ecc0e`, `983adf0` and docs commit `6e572e2`. Full notes: [M6-HARDENING.md](M6-HARDENING.md), [THREAT-MODEL.md](THREAT-MODEL.md), [PLATFORM-SUPPORT.md](PLATFORM-SUPPORT.md) and [NETWORKING-0.0.26-ASSESSMENT.md](NETWORKING-0.0.26-ASSESSMENT.md). No authenticated Discord operations, publication, pushes, release tags, billing/account changes, repository security-setting changes or upstream compiler changes were performed; M7 has not started.
+Branch `develop/0.16.0` from M5.2 checkpoint `d799955`; M6 code/test commits `cfeca32`, `f5e70ab`, `95ecc0e`, `983adf0` and docs commit `6e572e2`. Full notes: [THREAT-MODEL.md](THREAT-MODEL.md), [PLATFORM-SUPPORT.md](PLATFORM-SUPPORT.md), [SECURITY.md](../SECURITY.md) and the internal milestone records. No authenticated Discord operations, publication, pushes, release tags, billing/account changes, repository security-setting changes or upstream compiler changes were performed; M7 has not started.
 
 | Check | Result |
 | --- | --- |
@@ -88,7 +121,7 @@ Migration branch `migration/blood-0.0.26` from `dee7c6a`, integrated into `devel
 
 ## 0.16.0 M4-M5.1 offline checkpoint (Windows x86-64, Blood 0.0.25)
 
-Branch `develop/0.16.0` from M3.1 commit `d0cd738`. M4 adds Gateway event coverage/intents/cache, M5 improves collectors and developer APIs, and M5.1 adds the offline `try`/`inspect`/`doctor` simulator. No M6/release preparation, authenticated Discord operations, publication, push, release tags, billing/security changes or upstream Blood changes were performed. Gateway coverage is recorded in [GATEWAY-EVENT-COVERAGE.md](GATEWAY-EVENT-COVERAGE.md); the derive experiment is recorded in [DERIVE-COMMAND-EXPERIMENT.md](DERIVE-COMMAND-EXPERIMENT.md).
+Branch `develop/0.16.0` from M3.1 commit `d0cd738`. M4 adds Gateway event coverage/intents/cache, M5 improves collectors and developer APIs, and M5.1 adds the offline `try`/`inspect`/`doctor` simulator. No M6/release preparation, authenticated Discord operations, publication, push, release tags, billing/security changes or upstream Blood changes were performed. Gateway coverage is recorded in [GATEWAY-EVENT-COVERAGE.md](GATEWAY-EVENT-COVERAGE.md); the derive experiment is retained in internal project records.
 
 | Check | Result |
 | --- | --- |
@@ -100,8 +133,8 @@ Branch `develop/0.16.0` from M3.1 commit `d0cd738`. M4 adds Gateway event covera
 | Offline simulator CLI | `bdiscord try ping --json`, `try echo --option text=hi --json`, `try confirm:1 --button --json`, `try --script-file ... --json`, `inspect --json`, `doctor --json` verified; no credential values printed |
 | Offline example | `examples/commands-tour` check/run exit 0 offline |
 | Independent consumer | Local candidate tag `v0.16.0-m5.1-candidate`: `blood check` ok; `blood lint` 0 findings; **8/8** native tests (4 dependency + 4 consumer); build ok; run exit 0; consumer `try ping --json` returned `consumer pong` through `simulator_main(consumer_app)` without dynamic route loading |
-| Standalone `blood-guild-bot` | Copy against candidate tag: `blood check` ok; `blood lint` 0 findings; **71/71** native tests; build ok (separate private repository, not modified) |
-| Derive experiment | Isolated temp package: custom struct and function `@deriver` emitted metadata functions; `1/1` test passed; conclusion documented in `docs/DERIVE-COMMAND-EXPERIMENT.md` |
+| Standalone bot | Copy against candidate tag: `blood check` ok; `blood lint` 0 findings; **71/71** native tests; build ok (separate private repository, not modified) |
+| Derive experiment | Isolated temp package: custom struct and function `@deriver` emitted metadata functions; `1/1` test passed; conclusion retained in internal project records |
 | Live verification | Not performed for M4-M5.1; no authenticated Discord operations |
 | Linux offline verification | Not possible in this environment; live Linux networking remains unverified |
 
@@ -127,7 +160,7 @@ Branch `develop/0.16.0` from M3 commit `9db6b97`. M3.1 addresses the eight high-
 | CLI and showcase builds | `bdiscord 0.15.0`; `showcase --demo` exit 0 |
 | Offline example | `examples/commands-tour` is a workspace member using `.Path { path: "../../apps/bdiscord" }`; `blood check` ok and `blood run` exit 0 offline from repository root and example directory; CI checks and runs it |
 | Independent consumer | Local candidate tag `v0.16.0-m3.1-candidate`: `blood check` ok; `blood lint` 0 findings; `7/7` native tests; build ok; run exit 0 |
-| Standalone `blood-guild-bot` | Copy against candidate tag: `blood check` ok; `blood lint` 0 findings; `71/71` native tests; build ok (separate private repository, not modified) |
+| Standalone bot | Copy against candidate tag: `blood check` ok; `blood lint` 0 findings; `71/71` native tests; build ok (separate private repository, not modified) |
 | Live verification | Not performed for M3.1; no authenticated Discord operations |
 | Linux offline verification | Not possible in this environment; live Linux networking remains unverified |
 
@@ -149,7 +182,7 @@ Branch `develop/0.16.0` from M2 follow-up commit `b8626ab`. M3 is an offline che
 | Benchmarks | 51 preserved; raw candidate JSON in `docs/performance-baseline-0.16.0-m3-candidate.json`; median delta **-1.72%** vs M2 candidate (29 faster, 22 slower); allocations unchanged on 50/51 (one logging floating-point rounding difference) |
 | CLI and showcase builds | `bdiscord 0.15.0`; `showcase --demo` exit 0 |
 | Independent consumer | Local candidate tag `v0.16.0-m3-candidate`: `blood check` ok; `blood lint` 0 findings; `7/7` native tests (4 dependency + 3 consumer); build ok; run exit 0 |
-| Standalone `blood-guild-bot` | Copy against candidate tag: `blood check` ok; `blood lint` 0 findings; `71/71` native tests; build ok (separate private repository, not modified) |
+| Standalone bot | Copy against candidate tag: `blood check` ok; `blood lint` 0 findings; `71/71` native tests; build ok (separate private repository, not modified) |
 | Live verification | Not performed for M3; no authenticated Discord operations |
 | Linux offline verification | Not possible in this environment; live Linux networking remains unverified |
 
@@ -173,7 +206,7 @@ Branch `develop/0.16.0` from M1 commit `0be4700`. M2 is an offline checkpoint; n
 | Benchmarks | 51 preserved; raw candidate JSON in `docs/performance-baseline-0.16.0-m2-candidate.json`; initial median delta **+8.86%** vs M1 candidate (6 faster, 45 slower) and **-2.62%** vs M6 candidate (31 faster, 20 slower); alternating 6-pair follow-up: pair medians -0.80% to +10.06%, 6-run per-benchmark median **+2.58%** (15 faster, 36 slower), allocations unchanged on all 51 |
 | CLI and showcase builds | `bdiscord 0.15.0`; `showcase --demo` exit 0 |
 | Independent consumer | Local candidate tag `v0.16.0-m2-candidate`: 6 verified dependencies; `blood check` ok; `blood lint` 0 findings; `6/6` native tests (4 dependency + 2 consumer); build ok; run exit 0 |
-| Standalone `blood-guild-bot` | Copy against candidate tag: `blood check` ok; `blood lint` 0 findings; `71/71` native tests; build ok (separate private repository, not modified) |
+| Standalone bot | Copy against candidate tag: `blood check` ok; `blood lint` 0 findings; `71/71` native tests; build ok (separate private repository, not modified) |
 | Live verification | Not performed for M2; no authenticated Discord operations |
 | Linux offline verification | Not possible in this environment; live Linux networking remains unverified |
 
@@ -197,7 +230,7 @@ Branch `develop/0.16.0` from published `v0.15.0-preview` commit `408c0fa`; M0 co
 | Benchmarks | 51 preserved; raw candidate JSON in `docs/performance-baseline-0.16.0-m1-candidate.json`; median delta **-8.70%** vs M6 candidate (42 faster, 9 slower); allocations unchanged on all 51 (one logging benchmark floating-point rounding difference) |
 | CLI and showcase builds | `bdiscord 0.15.0`; `showcase --demo` exit 0 |
 | Independent consumer | Local candidate tag `v0.16.0-m1-candidate`: 6 verified dependencies; `blood check` ok; `blood lint` 0 findings; `5/5` native tests (4 dependency + 1 consumer); build ok; run exit 0 |
-| Standalone `blood-guild-bot` | Copy against candidate tag: `blood check` ok; `blood lint` 0 findings; `71/71` native tests; build ok (separate private repository, not modified) |
+| Standalone bot | Copy against candidate tag: `blood check` ok; `blood lint` 0 findings; `71/71` native tests; build ok (separate private repository, not modified) |
 | Live verification | Not performed for M0/M1; no authenticated Discord operations |
 | Linux offline verification | Not possible in this environment; live Linux networking remains unverified |
 
@@ -222,7 +255,7 @@ Branch `develop/0.15.0` from M5 commit `5e70633`; M6 implementation commit `5a7c
 | `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=642 executed=642 passed=642 failed=0 skipped=0 refused=0` (635 M5 baseline preserved + 7 additive M6 tests) |
 | Benchmarks | 51 preserved; raw candidate JSON in `docs/performance-baseline-0.15.0-m6-candidate.json`; final median delta +6.10% vs M5 candidate (17 faster, 34 slower), allocations unchanged |
 | CLI and showcase builds | `bdiscord 0.15.0`; `showcase --demo` exit 0 |
-| Standalone `blood-guild-bot` | `blood check` ok; `blood lint` 0 findings; `71/71` native tests (63 preserved + 8 M6 tests); build ok (separate private repository) |
+| Standalone bot | `blood check` ok; `blood lint` 0 findings; `71/71` native tests (63 preserved + 8 M6 tests); build ok (separate private repository) |
 | Linux offline verification | Not possible in this environment: WSL is not installed and no Docker or Linux host is available. Live Linux networking remains unverified. |
 | Live verification | Focused live verification completed in the authorized test category; see [LIVE-VERIFICATION-0.15.0.md](LIVE-VERIFICATION-0.15.0.md). v0.15.0 guided sample n=12; v0.14.0 guided sample skipped; controlled RESUME PASS for both; cleanup verified. |
 | Source and Windows archives | Fresh extraction verified: source archive `blood check` ok, `blood lint` 0 findings, `642/642` tests, both builds (`bdiscord 0.15.0`, `showcase --demo` exit 0); Windows archive `bdiscord.exe --version` -> `bdiscord 0.15.0` and `showcase.exe --demo` exit 0; source zip contains `workspace.blood` and `file_security.blood`; SHA-256 checksums verified |
@@ -235,7 +268,7 @@ Branch `develop/0.15.0` from M5 commit `5e70633`; M6 implementation commit `5a7c
 
 **M6 security review:** reviewed credential isolation, redaction, storage file permissions and failure handling. The token remains environment-only and is not written to files or logs; interaction tokens remain in memory; `LogRecord.redacted()` covers the expanded key set while caller-provided `message` text remains unsanitized; private state/journal/manifest/backup/log files are tightened to owner-only POSIX permissions and permission failures fail closed; Windows has no POSIX mode bits and the helpers are no-ops there. No audited TLS/crypto, HTTP interaction signature verification, OAuth2 command permissions or voice/DAVE support is claimed.
 
-**M6 live verification summary:** focused live verification was completed in the previously authorized test category `testinglive` with the dedicated test application/token. The controlled v0.14.0/v0.15.0 comparison verified Gateway stability and controlled RESUME for both versions, HTTP pooling counters for v0.15.0 (`dials=1`, `reuses=10` per 11-request probe) versus `ClientFetch` without pool counters for v0.14.0, journal persistence/restart recovery, async logging/flush behavior, shared rate-limit and unfinished-work counters, and representative commands/panels/modals/tickets. The REST latency comparison measured a **29.7% median reduction** (v0.14.0 n=40 median 276.5 ms vs v0.15.0 n=40 median 194.5 ms); the 500 ms p95 target is not claimed achieved. The v0.15.0 guided interaction sample was n=12 (receipt-to-ack median 323.6 ms, queue wait median 0.415 ms, HTTP duration median 316.3 ms); the v0.14.0 guided interaction sequence was skipped, so no v0.14.0 real-interaction latency sample was collected. The sample is small and p95 is not statistically reliable; no p95 improvement is claimed. All temporary test channels and commands were removed; the pre-existing channel and 14 pre-existing commands were preserved; token hits in evidence were 0. See [LIVE-VERIFICATION-0.15.0.md](LIVE-VERIFICATION-0.15.0.md) for details and limitations.
+**M6 live verification summary:** focused live verification was completed in a dedicated authorized test category with the dedicated test application/token. The controlled v0.14.0/v0.15.0 comparison verified Gateway stability and controlled RESUME for both versions, HTTP pooling counters for v0.15.0 (`dials=1`, `reuses=10` per 11-request probe) versus `ClientFetch` without pool counters for v0.14.0, journal persistence/restart recovery, async logging/flush behavior, shared rate-limit and unfinished-work counters, and representative commands/panels/modals/tickets. The REST latency comparison measured a **29.7% median reduction** (v0.14.0 n=40 median 276.5 ms vs v0.15.0 n=40 median 194.5 ms); the 500 ms p95 target is not claimed achieved. The v0.15.0 guided interaction sample was n=12 (receipt-to-ack median 323.6 ms, queue wait median 0.415 ms, HTTP duration median 316.3 ms); the v0.14.0 guided interaction sequence was skipped, so no v0.14.0 real-interaction latency sample was collected. The sample is small and p95 is not statistically reliable; no p95 improvement is claimed. All temporary test channels and commands were removed; the pre-existing channel and 14 pre-existing commands were preserved; token hits in evidence were 0. See [LIVE-VERIFICATION-0.15.0.md](LIVE-VERIFICATION-0.15.0.md) for details and limitations.
 
 **M6 post-verification gap resolution:** the original 1000-record async logging probe (`written=27 dropped=0`) exposed a real counter-loss defect: the async worker/drain published a stale local metrics snapshot over concurrent `emit` drops. The fix adds `LogControl.attempted()`/`filtered()`/`enqueued()`/`in_flight()`/`rejected()`/`failed()`, merges per-record deltas into shared state, and adds regression tests for concurrent drops, filtered records, write failures and shutdown draining. General identity: `attempted == filtered + written + rejected + failed + queued + in_flight`; `dropped == rejected + failed`; `enqueued == written + failed + queued + in_flight`. Queue overload increments `rejected`/`dropped` without blocking or setting `last_error`. The corrected offline load accounts for all 1000 records (`attempted=1000 filtered=0 enqueued=35 written=35 rejected=965 dropped=965 failed=0`, `queued=0`/`in_flight=0` after shutdown). The guided Ctrl-C diagnostics gap was traced to temporary instrumentation timer/monitor joins in the guided build, not the repository bot; a focused repository-bot Ctrl-C test printed `run:`/`run_diagnostics`, and `signal_watch_loop` now keeps the watcher open until done and ignores repeated signals during graceful shutdown. Focused tests verify the watcher behavior, cooperative stop with unfinished-work reporting, and async log flushing on shutdown.
 
@@ -251,7 +284,7 @@ Branch `develop/0.15.0` from M4 commit `b927568`. M5 is an offline checkpoint; n
 | `blood lint ...` (same packages) | `ok: 0 lint findings` |
 | `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=635 executed=635 passed=635 failed=0 skipped=0 refused=0` (617 M4 baseline preserved + 18 additive M5 tests) |
 | Benchmarks | 51 preserved; raw candidate JSON in `docs/performance-baseline-0.15.0-m5-candidate.json` |
-| Standalone `blood-guild-bot` | `63/63` native tests preserved (separate private repository) |
+| Standalone bot | `63/63` native tests preserved (separate private repository) |
 | Live verification | Not performed for M5; the v0.14.0-preview guided live record remains historical |
 
 **Official documentation verified:** Discord Gateway sharding requirements (`GET /gateway/bot` shard count, `(guild_id >> 22) % num_shards`, 2500 guilds per shard, `max_concurrency` IDENTIFY buckets, 1000 IDENTIFY per 24h globally with RESUME excluded, reconnectable vs fatal close codes, 120 sends per 60s per connection, presence 5 per 20s and opcode 3 fields) were checked against the official Gateway and opcode documentation before implementation.
@@ -272,7 +305,7 @@ Branch `develop/0.15.0` from M3 follow-up commit `5f1b395`. M4 is an offline che
 | `blood lint ...` (same packages) | `ok: 0 lint findings` |
 | `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=617 executed=617 passed=617 failed=0 skipped=0 refused=0` (610 M3 follow-up baseline preserved + 7 additive M4 tests) |
 | Benchmarks | 51 total: 49 preserved + 2 logging benchmarks; raw candidate JSON in `docs/performance-baseline-0.15.0-m4-candidate.json` |
-| Standalone `blood-guild-bot` | `63/63` native tests preserved (separate private repository) |
+| Standalone bot | `63/63` native tests preserved (separate private repository) |
 | Live verification | Not performed for M4; the v0.14.0-preview guided live record remains historical |
 
 **M4 scope delivered:** synchronous `Log.File` now uses bounded append instead of whole-file rewrite; opt-in `Log.AsyncFile(config)` with bounded queue (`async_queue_capacity`, default 1024, max 65536), dedicated `Log.async_file_worker`, `LogAsyncRuntime.worker_state()`, `LogControl.shutdown()` and `Log.async_file_drain`; non-blocking `emit` that only enqueues under a short mutex; worker file I/O outside the mutex; rotation, drop counters, flush barriers, graceful shutdown and filesystem-failure reporting; credential redaction and existing synchronous logging APIs preserved.
@@ -292,7 +325,7 @@ Branch `develop/0.15.0` from M3 commit `3a4fa13`. Two focused follow-up checks c
 | Stale writer check | Two separately hydrated journal instances: the stale instance returns `StateError { kind: "stale" }` after the other writes or compacts; a fresh instance sees both acknowledged records |
 | Backup coverage check | Backup recovery succeeds when the journal covers the manifest snapshot sequence; fails closed with `kind: "incomplete"` when it cannot, and when the manifest is missing |
 | Background scheduler stability | Scheduler loop signals readiness after its first tick; the timing-sensitive background-job starvation test passed 10/10 focused runs and 2/2 full-suite runs without weakening assertions |
-| Standalone `blood-guild-bot` | `63/63` native tests preserved |
+| Standalone bot | `63/63` native tests preserved |
 
 ## 0.15.0 M3 offline checkpoint (Windows x86-64, Blood 0.0.25)
 
@@ -304,7 +337,7 @@ Branch `develop/0.15.0` from M2 commit `a254d76`, with merged `main` documentati
 | `blood lint ...` (same packages) | `ok: 0 lint findings` |
 | `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=608 executed=608 passed=608 failed=0 skipped=0 refused=0` (598 M2 baseline preserved + 1 additional M2 contention regression test + 9 M3 tests) |
 | Benchmarks | 49 total: 46 preserved (35 original + 6 effectful + 3 scheduler + 2 reservation) + 3 storage benchmarks; raw candidate JSON in `docs/performance-baseline-0.15.0-m3-candidate.json` |
-| Standalone `blood-guild-bot` | `63/63` native tests preserved (separate private repository) |
+| Standalone bot | `63/63` native tests preserved (separate private repository) |
 | Cross-process lock verification | Separate helper process held the advisory lock; `StateBackend.Journal.hydrate` returned `locked`; after release hydrate succeeded (`locked=true child_ok=true after_ok=true`) |
 | Live verification | Not performed for M3; the v0.14.0-preview guided live record remains historical |
 
@@ -324,7 +357,7 @@ Branch `develop/0.15.0` from M1 commit `ea89b29`. M2 is an offline checkpoint; n
 | `blood lint ...` (same packages) | `ok: 0 lint findings` |
 | `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=598 executed=598 passed=598 failed=0 skipped=0 refused=0` (588 M1 baseline tests preserved + 10 additive M2 tests) |
 | Benchmarks | 46 total: 44 preserved (35 original + 6 effectful + 3 scheduler) + 2 new reservation benchmarks; raw candidate JSON in `docs/performance-baseline-0.15.0-m2-candidate.json` |
-| Standalone `blood-guild-bot` | `63/63` native tests preserved (separate private repository) |
+| Standalone bot | `63/63` native tests preserved (separate private repository) |
 | Live verification | Not performed for M2; the v0.14.0-preview guided live record remains historical |
 
 **M2 scope delivered:** atomic rate-limit reservations before HTTP (`RateBook.reserve`/`complete`/`complete_ambiguous`/`cancel`, `RateLimits` service ops, `rate_limit_acquire`); bounded per-bucket capacity (256), in-flight reservations (1024) and per-book global pacing (default 50 requests/second); bucket epochs and `min` reconciliation for out-of-order responses; no capacity refund after a request may have been sent and pre-send-only cancellation; preserved bot/interaction/webhook isolation; `RestReply`/`RateLimit` `limit` and `scope` parsing; reservation integration in `Rest.perform_shared`, `worker_http`, `HandlerRuntime.request_once` and `ack_http`; opt-in `RuntimeConfig.ack_workers` (default 1, range 1..=4).
@@ -344,7 +377,7 @@ Branch `develop/0.15.0` from published `v0.14.0-preview` (`ba37bc3`). M1 is an o
 | `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=588 executed=588 passed=588 failed=0 skipped=0 refused=0` (578 v0.14.0 baseline tests preserved + 10 additive M1 tests) |
 | Benchmarks | 44 preserved: 35 original + 6 effectful + 3 scheduler; baseline and candidate raw JSON in `docs/performance-baseline-0.15.0-m1-*.json` |
 | Pooled HTTP feasibility | Blood 0.0.25 `http.Client.Reactor` against a local HTTP/1.1 keep-alive server: two sequential GETs returned `200/200`, `dials=1`, `reuses=1` |
-| Standalone `blood-guild-bot` | `blood check` ok; `blood lint` 0 findings; `63/63` native tests preserved (separate private repository) |
+| Standalone bot | `blood check` ok; `blood lint` 0 findings; `63/63` native tests preserved (separate private repository) |
 | Live verification | Not performed for M1; the v0.14.0-preview guided live record remains historical |
 
 **M1 scope delivered:** additive acknowledgement latency metrics (`AckLatencyMetrics`, `RunReport.ack_latency`, `RunReport.diagnostics_json()` `ack_latency` object); optional `HttpPoolMetrics` service with `Noop` and `Reactor` layers; additive `Client.run_report_controlled_effectful_with_pool_metrics` entry point; deadline-aware acknowledgement processing with a single HTTP attempt, known rate-limit waits only when they fit the remaining deadline, timeout capped to the remaining budget, no retry of ambiguous callbacks, and an acknowledgement claim gate for deferred interactions; one acknowledgement worker remains the default.
@@ -365,7 +398,7 @@ Branch `develop/0.14.0`; M7 release on top of the M6 checkpoint. Published as th
 | `blood build --dev apps/bdiscord-cli -o bdiscord` | ok (`bdiscord 0.14.0`) |
 | `blood build --dev apps/hello -o showcase` | ok |
 | Benchmarks | 44 preserved: 35 original + 6 effectful + 3 scheduler; raw M7 runs in `docs/performance-baseline-0.14.0-m7.json`, `...-m7-effect.json`, `...-m7-scheduler.json` |
-| Standalone `blood-guild-bot` | `blood check` ok; `blood lint` 0 findings; `63/63` native tests (49 original preserved + 14 new; run 3 times); build ok |
+| Standalone bot | `blood check` ok; `blood lint` 0 findings; `63/63` native tests (49 original preserved + 14 new; run 3 times); build ok |
 | Independent consumer | `blood pkg add` from local tagged repo: 6 verified dependencies; `blood check` ok; `blood lint` 0 findings; `7/7` tests (4 dependency + 3 consumer: effectful handler/state/REST/restart, background job, effectful event + immediate guard); build ok; run exit 0 |
 | Source and Windows archives | fresh extraction verified; source archive check ok, lint 0 findings, `578/578` tests, both builds; Windows archive `bdiscord 0.14.0` and `showcase --demo` exit 0; SHA-256 checksums verified |
 
@@ -377,7 +410,7 @@ Branch `develop/0.14.0`; M7 release on top of the M6 checkpoint. Published as th
 
 **M7 standalone bot tests cover:** runtime config validation; welcome config persistence/restart/render; warnings/audit restart; moderation permission/hierarchy/success/partial-failure/ambiguous outcomes; ticket duplicate/ownership/close/restart/partial-failure/ambiguous/recover/not-found release; ticket reconcile job; conditional announcement job disabled/enabled/ambiguous/cancel; cooperative running-job cancellation; persistent redacted logging across restart; shared rate-limit suppression after preflight 429; effectful welcome event; effectful immediate modal open; effectful failed deferred ack blocking moderation; effectful concurrent ticket requests; effectful `AppHandlers.job` announcement.
 
-**Final guided live verification (Windows x86-64, Blood 0.0.25):** a 10-15 minute guided Gateway and real-user interaction session was run against the dedicated test application and authorized test category. The standalone `blood-guild-bot` repository remains private and separate.
+**Final guided live verification (Windows x86-64, Blood 0.0.25):** a 10-15 minute guided Gateway and real-user interaction session was run against the dedicated test application and authorized test category. The standalone bot repository remains private and separate.
 
 | Live check | Result |
 | --- | --- |
@@ -437,13 +470,13 @@ Branch `develop/0.14.0`; M5 commit on top of the M4 checkpoint. No publication, 
 | Separate effectful benchmarks (6) | median of 3 runs: `bench_effect_ack_strategy` 2.72 ns, `bench_effect_prepare_allow` 57.50 ns, `bench_effect_prepare_deny` 156.28 ns, `bench_rest_result_show` 114.89 ns, `bench_state_backend_memory_get` 38.78 ns, `bench_state_backend_memory_put` 339.22 ns; raw run in `docs/performance-baseline-0.14.0-m5-effect.json` |
 | Independent Blood consumer package | `blood check` ok; `blood test --engine native` 1/1 passed; verifies config read, state persistence, deterministic stub REST, actual result inspection and restart recovery |
 
-**M5 scope delivered:** `AppHandlers` service router; `HandlerRuntime`/`HandlerRuntime.Live(token, config)`; validated `RuntimeConfig`; `RestOutcome`/`RestResult` with redacted `Show`; `HandlerMetrics`; `AckStrategy`/`effect_ack_strategy`; `EffectMetrics` on `RunReport.effect` and `RunReport.unfinished_effect_jobs`; effectful run entry points including `run_report_controlled_effectful_with_transport` for injected `RateLimits`/`GatewayTransport`. Policy preparation runs permission, checks, guards, middleware, ownership and cooldown before protected operations; cooldowns are released on failure, timeout, cancellation or saturation. Effectful workers are bounded (queue 1Ã¢â‚¬â€œ1024, workers 1Ã¢â‚¬â€œ4), duplicate interactions are rejected, autocomplete is never deferred, modal/component updates use type 6 only with a source message, and REST calls are single-attempt with confirmed success/failure/ambiguous/not-sent outcomes and no automatic retry of unsafe mutations. Existing pure handler APIs and all prior public APIs are unchanged.
+**M5 scope delivered:** `AppHandlers` service router; `HandlerRuntime`/`HandlerRuntime.Live(token, config)`; validated `RuntimeConfig`; `RestOutcome`/`RestResult` with redacted `Show`; `HandlerMetrics`; `AckStrategy`/`effect_ack_strategy`; `EffectMetrics` on `RunReport.effect` and `RunReport.unfinished_effect_jobs`; effectful run entry points including `run_report_controlled_effectful_with_transport` for injected `RateLimits`/`GatewayTransport`. Policy preparation runs permission, checks, guards, middleware, ownership and cooldown before protected operations; cooldowns are released on failure, timeout, cancellation or saturation. Effectful workers are bounded (queue 1–1024, workers 1–4), duplicate interactions are rejected, autocomplete is never deferred, modal/component updates use type 6 only with a source message, and REST calls are single-attempt with confirmed success/failure/ambiguous/not-sent outcomes and no automatic retry of unsafe mutations. Existing pure handler APIs and all prior public APIs are unchanged.
 
 **M5 tests cover:** end-to-end effectful run with config read, state persistence, confirmed REST result inspection, deferred ack and edit; permission denial before handler; middleware/ownership/cooldown denial before handlers; slow handler with heartbeat acknowledgements and callback-before-REST ordering; queue saturation safe overload; cooperative timeout cancellation without retry; autocomplete immediate reply and timeout empty choices without deferral; modal defer vs deferred-update based on source message; storage failure and cooldown release; concurrent interactions and duplicate protection; REST outcome classification and shared M2 rate-limit suppression; credential-redacted logging and `RestResult` body redaction; cooperative stop cancelling active work and reporting unfinished effect jobs.
 
 **M5 limitations:** handler cancellation is cooperative (handlers must check `HandlerRuntime.is_cancelled(ctx.cancel)` or use cancellation-aware waits; forced termination is not possible); effectful REST calls are single-attempt and never automatically retry unsafe mutations; `Log.File` remains synchronous and must not be called from Gateway heartbeat/acknowledgement paths; effectful workers are capped at 4 and queue at 1024; no SQL backend; no live Discord verification.
 
-**Not verified for M5:** authenticated live Discord operations, publication, fresh consumer from a tag, Linux networking, GitHub Actions, and M6Ã¢â‚¬â€œM7 scheduler/background-job SDK implementation.
+**Not verified for M5:** authenticated live Discord operations, publication, fresh consumer from a tag, Linux networking, GitHub Actions, and M6–M7 scheduler/background-job SDK implementation.
 
 ## Unreleased 0.14.0 M4 checkpoint (Windows x86-64, Blood 0.0.25)
 
@@ -466,7 +499,7 @@ Branch `develop/0.14.0`; M4 commit on top of the M3 checkpoint. No publication, 
 
 **M5 integration concern (recorded, not changed in M4):** M3 `Log.File` writes synchronously and holds its layer mutex during file I/O. M5 must not call filesystem logging from Gateway heartbeat or acknowledgement paths; route logs through a bounded worker or non-blocking sink so filesystem latency cannot delay heartbeats or acknowledgements.
 
-**Not verified for M4:** live Discord operations, publication, fresh consumer from a tag, Linux networking, GitHub Actions, and M5Ã¢â‚¬â€œM7 effectful handler/scheduler SDK implementation.
+**Not verified for M4:** live Discord operations, publication, fresh consumer from a tag, Linux networking, GitHub Actions, and M5–M7 effectful handler/scheduler SDK implementation.
 
 ## Unreleased 0.14.0 M3 checkpoint (Windows x86-64, Blood 0.0.25)
 
@@ -483,11 +516,11 @@ Branch `develop/0.14.0`; M3 commit on top of the M2 checkpoint. No publication, 
 
 **M3 scope delivered:** `Log.File(LogFileConfig)` and `Log.Stdio(min_level)` effectful layers implementing `std.Log` and `LogControl`; bounded JSON Lines file logging with configurable rotation; credential-field redaction; failure handling and synchronous flush barrier; `LogRecord.emit()` and `Client.log_effectful(...)`. Existing pure logging APIs and default `std.Log.Null` behaviour are preserved.
 
-**M3 tests cover:** config validation bounds; redacted JSON Lines and flush; level filtering; rotation at `max_bytes` with retained-file bounds; 4 concurrent writers Ãƒâ€” 20 records with valid JSON lines and no loss; invalid config; malformed existing file (invalid UTF-8) failing closed without overwriting; filesystem failure via `std.sys.Fs.Empty`; stdio capture and filtering; `LogRecord.emit`/`Client.log_effectful`; silent `std.Log.Null` default.
+**M3 tests cover:** config validation bounds; redacted JSON Lines and flush; level filtering; rotation at `max_bytes` with retained-file bounds; 4 concurrent writers × 20 records with valid JSON lines and no loss; invalid config; malformed existing file (invalid UTF-8) failing closed without overwriting; filesystem failure via `std.sys.Fs.Empty`; stdio capture and filtering; `LogRecord.emit`/`Client.log_effectful`; silent `std.Log.Null` default.
 
 **M3 limitations:** writes are synchronous (no background log queue or buffering); each append reads and rewrites the active file, so throughput is bounded by `max_bytes` and filesystem speed; the layer mutex is held during file I/O (serializing concurrent writers); rotation keeps plain files only (no compression); caller-provided message text is not auto-sanitized (credential-like field keys are redacted, matching the existing `LogRecord.redacted` contract); `flush()` is a synchronous barrier and returns false after a failed write.
 
-**Not verified for M3:** live Discord operations, publication, fresh consumer from a tag, Linux networking, GitHub Actions, and M4Ã¢â‚¬â€œM7 effectful handler/storage/scheduler SDK implementation.
+**Not verified for M3:** live Discord operations, publication, fresh consumer from a tag, Linux networking, GitHub Actions, and M4–M7 effectful handler/storage/scheduler SDK implementation.
 
 ## Unreleased 0.14.0 M2 checkpoint (Windows x86-64, Blood 0.0.25)
 
@@ -504,7 +537,7 @@ Branch `develop/0.14.0`; M2 commit on top of the M1 checkpoint. No publication, 
 
 **M2 scope delivered:** public `RateLimits` service and `RateLimitState` with separate bot/interaction/webhook books; `RateLimits.Local` and injectable `RateLimits.Shared`; shared REST/preflight/run entry points; `RateLimitState.diagnostics_json` counts only. Existing `WorkerLimits`/`RunLimits`, `Rest.book`/`Rest.adopt` and all existing REST APIs are preserved.
 
-**M2 tests cover:** three-way book separation; bucket isolation and exact deadline expiry; concurrent observations across 4 tasks; bounded route/deadline caches (<=256 entries); preflight REST Ã¢â€ â€ worker HTTP sharing in both directions; shared sync preflight suppression; snapshot/adopt without shortening; injectable state isolation; credential-free keys and diagnostics; shared run entry validation.
+**M2 tests cover:** three-way book separation; bucket isolation and exact deadline expiry; concurrent observations across 4 tasks; bounded route/deadline caches (<=256 entries); preflight REST → worker HTTP sharing in both directions; shared sync preflight suppression; snapshot/adopt without shortening; injectable state isolation; credential-free keys and diagnostics; shared run entry validation.
 
 **Not verified for M2:** live Discord operations, publication, fresh consumer from a tag, Linux networking, GitHub Actions, and M3+ structured logging layers.
 
@@ -530,7 +563,7 @@ Branch `develop/0.14.0` from published `origin/main` `5042f3ab89472f602a59afd3ee
 
 **Not verified for M1:** live Discord operations, publication, fresh consumer from a tag, Linux networking, GitHub Actions, and M2+ effectful handler/storage/logging/scheduler SDK implementation. `bench_middleware_dispatch` measured ~64% faster than the 0.13.2 baseline; this is recorded as an observed layout/compiler or baseline effect, not claimed as an optimization.
 
-## v0.13.2-preview Ã¢â‚¬â€ Blood 0.0.25 toolchain compatibility (Windows x86-64)
+## v0.13.2-preview — Blood 0.0.25 toolchain compatibility (Windows x86-64)
 
 Windows x86-64, Blood 0.0.25 (`#02fef4fd`, store vintage `#e480e909`), branch `release/0.13.2-preview` from the published `v0.13.1-preview` merge commit (`f9fdedc874a6b03fd1635327798a683070e01133`). This release is offline-verified and focused live-verified, and is published as the `v0.13.2-preview` pre-release; source and Windows archives and SHA-256 checksums are published with the release. Blood 0.0.24 remains available for comparison.
 
@@ -539,7 +572,7 @@ Windows x86-64, Blood 0.0.25 (`#02fef4fd`, store vintage `#e480e909`), branch `r
 | `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: check` |
 | `blood lint apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: 0 lint findings` |
 | `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=507 executed=507 passed=507 failed=0 skipped=0 refused=0` |
-| `blood build --dev apps/bdiscord-cli -o bdiscord` | `ok`; `bdiscord --version` Ã¢â€ â€™ `bdiscord 0.13.2` |
+| `blood build --dev apps/bdiscord-cli -o bdiscord` | `ok`; `bdiscord --version` → `bdiscord 0.13.2` |
 | `blood build --dev apps/hello -o showcase` | `ok`; `showcase --demo` exit 0; `showcase --plan 4 2 4` printed four shard rows |
 | CLI demonstrations | 12 offline commands produced identical output to Blood 0.0.24 |
 | Benchmarks | 35 benchmarks; median delta +0.02% vs Blood 0.0.24 (17 faster, 18 slower); allocations unchanged; see [PERFORMANCE.md](PERFORMANCE.md) |
@@ -556,7 +589,7 @@ Windows x86-64, Blood 0.0.25 (`#02fef4fd`, store vintage `#e480e909`), branch `r
 
 **Not verified for 0.13.2:** live Linux networking, GitHub Actions execution, voice/DAVE, OAuth2 command permissions, HTTP interaction signature verification and TLS/crypto audit. Unauthorized/permission-denial, autocomplete and module authorization checks were last live-verified for 0.13.1-preview; the 0.13.1-preview live verification record below remains historical.
 
-## v0.13.2-preview Ã¢â‚¬â€ focused live verification (Windows x86-64)
+## v0.13.2-preview — focused live verification (Windows x86-64)
 
 Windows x86-64, Blood 0.0.25, package content hash `blake3:3da14194c903a925c7a188e9711fa4d1d4669c8c636fadf85364ccbd9f014860`. The authorized test guild was the bot's only guild; no other server was used. No existing member roles were changed and no rate limits were intentionally triggered.
 
@@ -567,7 +600,7 @@ Windows x86-64, Blood 0.0.25, package content hash `blake3:3da14194c903a925c7a18
 | Delivery counters | `acknowledgements_succeeded=5 acknowledgements_failed=0 deliveries_succeeded=10 deliveries_failed=0 rate_limited=0 queue_saturated=0 expired_jobs=0 duplicate_interactions=0` |
 | Unfinished work | `unfinished_jobs=0 unfinished_acks=0` |
 | Task counters | `due=5 enqueued=5 skipped=0 saturated=0 cancelled=1 finished=0 timed_out=0` |
-| Controlled RESUME | `connections=2 ready=1 acks=4 interrupted=true resume_sent=1 resumed=1 recovery_acks=2 close=close_requested completion=completed` Ã¢â‚¬â€ PASS |
+| Controlled RESUME | `connections=2 ready=1 acks=4 interrupted=true resume_sent=1 resumed=1 recovery_acks=2 close=close_requested completion=completed` — PASS |
 | Representative interactions | AUTH button, AUTH select (`Alpha`), modal open and submit, and `/bloodverify note:hello` each ran once; protected REST actions executed once each; no duplicate interactions |
 | Cleanup | temporary channel and temporary commands deleted; DM test message deleted; DM channel deletion attempted (Discord did not allow bot deletion); token hits in live logs: 0; no leftover live processes |
 
@@ -575,7 +608,7 @@ Windows x86-64, Blood 0.0.25, package content hash `blake3:3da14194c903a925c7a18
 
 **Not live-verified for 0.13.2:** unauthorized/permission-denial, autocomplete and module authorization checks, live Linux networking, GitHub Actions, voice/DAVE, OAuth2 command permissions, HTTP interaction signature verification, TLS/crypto audit and live mid-run per-task cancellation. The 0.13.1-preview live verification record below remains historical.
 
-## v0.13.1-preview Ã¢â‚¬â€ security and repository quality hotfix (Windows x86-64)
+## v0.13.1-preview — security and repository quality hotfix (Windows x86-64)
 
 Windows x86-64, Blood 0.0.24, branch `hotfix/0.13.1-preview` from the published `v0.13.0-preview` commit (`994db5047b5d31a2521bdf562dfb47188ba02a83`). This hotfix is offline-verified and focused live-verified. It is published as the `v0.13.1-preview` pre-release; source and Windows archives and SHA-256 checksums are published with the release.
 
@@ -584,7 +617,7 @@ Windows x86-64, Blood 0.0.24, branch `hotfix/0.13.1-preview` from the published 
 | `blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: check` |
 | `blood lint apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench` | `ok: 0 lint findings` |
 | `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=507 executed=507 passed=507 failed=0 skipped=0 refused=0` |
-| `blood build --dev apps/bdiscord-cli -o bdiscord` | `ok`; `bdiscord --version` Ã¢â€ â€™ `bdiscord 0.13.1` |
+| `blood build --dev apps/bdiscord-cli -o bdiscord` | `ok`; `bdiscord --version` → `bdiscord 0.13.1` |
 | `blood build --dev apps/hello -o showcase` | `ok`; `showcase --demo` exit 0; `showcase --plan 4 2 4` printed four shard rows |
 | Baseline preservation | All 492 v0.13.0-preview tests remain present; 15 new Blood-native security regression tests added |
 | Fresh consumer from published tag | 6 verified dependencies; check ok; lint 0 findings; tests 5/5; build ok; run without token exits 2 |
@@ -592,7 +625,7 @@ Windows x86-64, Blood 0.0.24, branch `hotfix/0.13.1-preview` from the published 
 | Published source and Windows archives | downloaded and verified; fresh extraction and SHA-256 checksums verified |
 | Published assets | downloaded and SHA-256 verified; fresh consumer from public tag verified |
 | CI configuration | Workflow updated to Blood 0.0.24 and pinned action commits; GitHub Actions is not currently running for this repository and was not run |
-| README presentation | GitHub GFM render reviewed in a browser at 1280Ãƒâ€”900; relative links, logo path and external badge URLs checked |
+| README presentation | GitHub GFM render reviewed in a browser at 1280×900; relative links, logo path and external badge URLs checked |
 | Documentation hygiene | Valid UTF-8, no mojibake or broken relative links; historical reports organized under `docs/history/` |
 | Credential hygiene | Current tree and release artifacts scanned for tokens, private identifiers, personal paths and local stores; none found |
 | Live verification | Completed for v0.13.1-preview: 15-minute Gateway stability, controlled RESUME, authorized/unauthorized component interactions, module permission checks, ownership, middleware and autocomplete; see below |
@@ -601,7 +634,7 @@ The 15 security regression tests cover: module guards on component routes; modul
 
 **Not verified for 0.13.1:** live Linux networking, GitHub Actions execution, voice/DAVE, OAuth2 command permissions, HTTP interaction signature verification, TLS/crypto audit and live mid-run per-task cancellation. The 0.13.0-preview live verification record below remains historical; the focused 0.13.1 live verification checklist and recorded results are in [LIVE-VERIFICATION.md](LIVE-VERIFICATION.md).
 
-## v0.13.1-preview Ã¢â‚¬â€ authorized live verification (Windows x86-64)
+## v0.13.1-preview — authorized live verification (Windows x86-64)
 
 Windows x86-64, Blood 0.0.24, package content hash `blake3:52527d13d19392e09c5b8b50b57bc2a66d6074920dfbd4710e666ee8cf948389`. The authorized test guild was the bot's only guild; no other server was used. No existing member roles were changed and no rate limits were intentionally triggered.
 
@@ -613,7 +646,7 @@ Windows x86-64, Blood 0.0.24, package content hash `blake3:52527d13d19392e09c5b8
 | Unfinished work | `unfinished_jobs=0 unfinished_acks=0` |
 | Task counters | `due=15 enqueued=15 skipped=0 saturated=0 cancelled=1 finished=0 timed_out=0` |
 | RSS (31 samples, 30 s) | first 9.71 MiB; max 12.72 MiB; at 10 min 12.70 MiB; final 12.71 MiB; 10 min to final +16 KiB; last 5 min -8 KiB |
-| Controlled RESUME | `connections=2 ready=1 acks=5 interrupted=true resume_sent=1 resumed=1 recovery_acks=3 close=close_requested completion=completed` Ã¢â‚¬â€ PASS |
+| Controlled RESUME | `connections=2 ready=1 acks=5 interrupted=true resume_sent=1 resumed=1 recovery_acks=3 close=close_requested completion=completed` — PASS |
 | Authorized component interactions | AUTH button, AUTH select (Alpha), modal open and submit, PERM check (Manage Guild), PERM admin (Administrator) and `/bloodverify note:hello` each ran once; protected REST actions executed once each; no duplicate interactions |
 | Unauthorized component interactions | OWNER deny (ownership), MW deny (module middleware), GUARD deny (module guard), ROUTE MW (route middleware), ROUTE GUARD (route guard), EXACT deny (exact route module guard) and DM PERM deny (permission check) were rejected before handlers; handler runs 0; protected REST actions 0; failure handler messages observed |
 | Autocomplete authorization | Authorized `/bloodauto_ok` returned `alpha`/`beta` suggestions and ran the handler once; `/bloodauto_deny` returned no choices with `CHECK_DENY`; `/bloodauto_mw` returned no choices with `MW_BLOCK`; denied handlers ran 0 times |
@@ -623,7 +656,7 @@ Windows x86-64, Blood 0.0.24, package content hash `blake3:52527d13d19392e09c5b8
 
 **Not live-verified:** live Linux networking, GitHub Actions, voice/DAVE, OAuth2 command permissions, HTTP interaction signature verification, TLS/crypto audit and live mid-run per-task cancellation.
 
-## v0.13.0-preview Ã¢â‚¬â€ authorized live verification (Windows x86-64)
+## v0.13.0-preview — authorized live verification (Windows x86-64)
 
 Windows x86-64, Blood 0.0.24, `v0.13.0-preview` candidate package code at `9a9fe818ad9bb554a3cb2fa8eef06a8d101d7cc79` (workspace docs HEAD `803fda2`). Authorized 60-minute soak used a previously authorized private test category (identifier redacted); the rotated token was read from a restricted local file and was not printed.
 
@@ -634,20 +667,20 @@ Windows x86-64, Blood 0.0.24, `v0.13.0-preview` candidate package code at `9a9fe
 | Delivery counters | `acknowledgements_succeeded=10 acknowledgements_failed=0 deliveries_succeeded=64 deliveries_failed=0 rate_limited=0 queue_saturated=0 expired_jobs=0 duplicate_interactions=0` |
 | Unfinished work | `unfinished_jobs=0 unfinished_acks=0` |
 | Task counters | `due=60 enqueued=60 skipped=0 saturated=0 cancelled=1 finished=0 timed_out=0` |
-| RSS (120 samples, 30 s) | first 11.80 MiB; max 12.27 MiB; at 10 min 12.25 MiB; final 11.00 MiB; 10Ã¢â‚¬â€œ60 min growth **-1.25 MiB** |
+| RSS (120 samples, 30 s) | first 11.80 MiB; max 12.27 MiB; at 10 min 12.25 MiB; final 11.00 MiB; 10–60 min growth **-1.25 MiB** |
 | Callback request-start latency | min 666 ms; median 690 ms; **p95 718 ms**; max 718 ms across 10 callbacks |
-| Original latency target | **MISSED** Ã¢â‚¬â€ 718 ms p95 vs 500 ms target (218 ms over) |
-| Callback `http.Client.open` duration | 399Ã¢â‚¬â€œ532 ms (separate post-start phase) |
-| Controlled RESUME diagnostic | `connections=2 ready=1 acks=6 interrupted=true resume_sent=1 resumed=1 recovery_acks=4 close=close_requested completion=completed` Ã¢â‚¬â€ PASS |
+| Original latency target | **MISSED** — 718 ms p95 vs 500 ms target (218 ms over) |
+| Callback `http.Client.open` duration | 399–532 ms (separate post-start phase) |
+| Controlled RESUME diagnostic | `connections=2 ready=1 acks=6 interrupted=true resume_sent=1 resumed=1 recovery_acks=4 close=close_requested completion=completed` — PASS |
 | Cleanup | temporary channel and `/bloodverify` command deleted; token hits in live logs: 0 |
 
-**Latency measurement distinction:** the 718 ms p95 is **interaction snowflake creation Ã¢â€ â€™ callback request start** (`http.Client.open` start), using OS boot time plus the monotonic clock. It is **not** Discord-confirmed acknowledgement latency. The `http.Client.open` duration (399Ã¢â‚¬â€œ532 ms) is a separate phase after request start; total to response headers was approximately 1065Ã¢â‚¬â€œ1205 ms. Existing logs do not timestamp interaction receipt, so the pre-open split between Discord Gateway delivery, SDK dispatch/handler, acknowledgement queue/worker scheduling and HTTP client setup cannot be isolated without new instrumentation. No rate-limit suppression, queue saturation, expiry or duplicate interactions occurred. No production code change or broad optimization rewrite was made.
+**Latency measurement distinction:** the 718 ms p95 is **interaction snowflake creation → callback request start** (`http.Client.open` start), using OS boot time plus the monotonic clock. It is **not** Discord-confirmed acknowledgement latency. The `http.Client.open` duration (399–532 ms) is a separate phase after request start; total to response headers was approximately 1065–1205 ms. Existing logs do not timestamp interaction receipt, so the pre-open split between Discord Gateway delivery, SDK dispatch/handler, acknowledgement queue/worker scheduling and HTTP client setup cannot be isolated without new instrumentation. No rate-limit suppression, queue saturation, expiry or duplicate interactions occurred. No production code change or broad optimization rewrite was made.
 
 **Manual observations:** real `/bloodverify` slash command, button, select menu, modal open and modal submission were performed by the user. Deferred-plan edits/actions were observed (`Verified note=hello mw=1 count=1`, `Deferred action: hello`, `Verified note=cooldown1 mw=2 count=2`, `Deferred action: cooldown1`); a second invocation within 5 seconds showed the private cooldown message. The callback log recorded 10 requests total (8 during the guided interaction window and 2 later); the exact types of the two later callbacks were not independently identified.
 
 **Not live-verified:** live mid-run per-task cancellation (pre-run cancellation and shutdown stop were verified), component `owner_param` binding (live routes used `Check.guild_only()`), structured log sink output, live Linux networking, GitHub Actions, voice/DAVE, OAuth2 command permissions, HTTP interaction signature verification and TLS/crypto audit.
 
-## v0.13.0-preview Ã¢â‚¬â€ M7/M8 offline verification (Windows x86-64)
+## v0.13.0-preview — M7/M8 offline verification (Windows x86-64)
 
 Windows x86-64, Blood 0.0.24, branch `develop/0.13.0` at `9a9fe818ad9bb554a3cb2fa8eef06a8d101d7cc79` (candidate tag `v0.13.0-preview` created only in a temporary local clone; not pushed or published). At the time of the M7/M8 offline checkpoint, no authenticated live testing had been performed; the authorized live results are recorded above.
 
@@ -666,7 +699,7 @@ Windows x86-64, Blood 0.0.24, branch `develop/0.13.0` at `9a9fe818ad9bb554a3cb2f
 | Package integrity | lock pins exact commit and content hash; no token stored in repository; fresh consumer without token exits 2 |
 | Live 60-minute soak | **Not run**; checklist in `docs/LIVE-VERIFICATION.md`; requires separate authorization |
 
-The 485 M5Ã¢â‚¬â€œM6 checkpoint tests remain present (0 missing); 7 new M7/M8 regression tests bring the total to 492. New tests cover the 32-task bound and cancellation recovery, `max_runs`, bounded `catch_up`, saturation recovery on the next interval, caller-provided log messages not being auto-sanitized, diagnostics counts, and task timeout/initial-delay validation.
+The 485 M5–M6 checkpoint tests remain present (0 missing); 7 new M7/M8 regression tests bring the total to 492. New tests cover the 32-task bound and cancellation recovery, `max_runs`, bounded `catch_up`, saturation recovery on the next interval, caller-provided log messages not being auto-sanitized, diagnostics counts, and task timeout/initial-delay validation.
 
 **Offline vs live:** the M7/M8 checks above are offline. At that checkpoint no authenticated live testing, live soak, push, tag publication, release, billing change or v0.14.0 work had been performed; the authorized live soak is recorded above. Live Linux networking, GitHub Actions, voice/DAVE, OAuth2 command permissions, HTTP interaction signature verification and TLS/crypto audit remain unverified/separate.
 

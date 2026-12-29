@@ -2,7 +2,7 @@
 
 This guide installs the `bdiscord` library from the repository tag into a new Blood project. It does not clone the development workspace and does not use workspace or local-path dependencies.
 
-> **Release tag:** `v0.16.0-preview` is the current published pre-release (annotated tag on the final merged tree). `v0.15.0-preview` is the previous published pre-release; `v0.14.0-preview` is the earlier one. See [QUICKSTART.md](QUICKSTART.md) for the feature tour, [CHANGELOG.md](../CHANGELOG.md) for changes, [0.16.0 release notes](release-notes-0.16.0-preview.md), [0.15.0 release notes](release-notes-0.15.0-preview.md), [0.16.0 live verification](LIVE-VERIFICATION-0.16.0.md), [live verification record](LIVE-VERIFICATION-0.15.0.md), [0.16.0 live plan](LIVE-VERIFICATION-0.16.0-PLAN.md), [M6 hardening](M6-HARDENING.md) and [platform support](PLATFORM-SUPPORT.md) for verification results and known limitations.
+> **Release tag:** `v0.16.0-preview` is the current published pre-release (annotated tag on the final merged tree). `v0.15.0-preview` is the previous published pre-release; `v0.14.0-preview` is the earlier one. See [QUICKSTART.md](QUICKSTART.md) for the feature tour, [CHANGELOG.md](../CHANGELOG.md) for changes, [0.16.0 release notes](release-notes-0.16.0-preview.md), [0.15.0 release notes](release-notes-0.15.0-preview.md), [0.16.0 live verification](LIVE-VERIFICATION-0.16.0.md), [live verification record](LIVE-VERIFICATION-0.15.0.md) and [platform support](PLATFORM-SUPPORT.md) for verification results and known limitations.
 
 ## Requirements
 

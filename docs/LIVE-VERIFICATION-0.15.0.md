@@ -5,8 +5,8 @@
 - Date: 2026-12-28 (UTC)
 - Environment: Windows x86-64, Blood 0.0.25
 - SDK: Discord Blood `v0.15.0-preview` pre-release (implementation commit `5a7cd3f`; published tag points to the final merged tree)
-- Bot: `blood-guild-bot` `v0.15.0` M6 build and a `v0.14.0` comparison build, both with temporary instrumentation outside the repositories
-- Scope: previously authorized test category `testinglive` in the dedicated test guild; dedicated test application/token confirmed by read-only identity and guild/category queries. No production credentials or production guilds were used.
+- Bot: standalone bot `v0.15.0` M6 build and a `v0.14.0` comparison build, both with temporary instrumentation outside the repositories
+- Scope: dedicated authorized test category in the dedicated test guild; dedicated test application/token confirmed by read-only identity and guild/category queries. No production credentials or production guilds were used.
 - Safety: no real member was kicked, banned or warned; no user account was automated; no Discord rate limit was deliberately triggered; existing commands, roles, permissions and the pre-existing channel were preserved.
 
 ## Results

@@ -11,7 +11,7 @@ Discord Blood is a Discord SDK and bot CLI written entirely in Blood. Version 0.
 - `apps/bdiscord` is now a library package (`bdiscord` namespace, no `entry`, no `ffi`).
 - `apps/bdiscord-cli` is the CLI wrapper (`entry: "bdiscord_cli.main"`, `ffi: Ffi {}`). The `bdiscord` executable name and all CLI commands are unchanged.
 - `http` resolves from Blood's official `.Blood` packages; `workspace.blood` lists `apps/*` and the `http -> schedule/tls/tls.io` grants; `package.lock` pins the dependency graph.
-- The historical vendored `std/` and `pkg/` snapshot from Blood commit `6e78ffe` was moved, not deleted, to `vendor/blood-6e78ffe/`. It is preserved for reference and upstream notices and is not part of the workspace build.
+- The historical vendored `std/` and `pkg/` snapshot from Blood commit `6e78ffe` was moved out of the workspace build at this release and was later removed from the current source tree; its upstream notices and attribution remain preserved under `licenses/`.
 - Independent projects install with `blood pkg add github:ayoubboto/discord-blood@v0.10.0-preview --path apps/bdiscord`; see [INSTALL.md](INSTALL.md) and [`examples/minimal-bot/`](../examples/minimal-bot/). No `allow_ffi`, `ffi` declaration or `std.os.Libc` is needed in the consumer.
 - An independent Git-package consumer was verified outside the development workspace: `blood pkg add` from a tagged local Git repository, `blood pkg lock` (5 verified dependencies), `blood check`, `blood build`, and run without a token (exit 2 with `Set DISCORD_BOT_TOKEN`).
 
@@ -51,7 +51,7 @@ Discord Blood is a Discord SDK and bot CLI written entirely in Blood. Version 0.
 
 - Build the CLI from `apps/bdiscord-cli`: `blood build --dev apps/bdiscord-cli -o bdiscord`.
 - `bdiscord.main` moved to `bdiscord_cli.main`; `bdiscord.exec_words`, `bdiscord.parse_args`, `bdiscord.VERSION_TRIPLE`, `bdiscord.channel_type_word` and `bdiscord.showcase_embed_payload` remain in the library.
-- `workspace.blood` now lists `apps/*`; the vendored `std/`/`pkg/` snapshot is preserved at `vendor/blood-6e78ffe/`.
+- `workspace.blood` now lists `apps/*`; the historical vendored `std/`/`pkg/` snapshot was later removed from the current tree, with upstream notices preserved under `licenses/`.
 - Independent projects use `blood pkg add ... --path apps/bdiscord`; see [INSTALL.md](INSTALL.md).
 - All public API additions are additive; existing 0.9 calls keep working. See [MIGRATION.md](MIGRATION.md).
 

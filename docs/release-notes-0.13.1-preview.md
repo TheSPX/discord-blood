@@ -23,7 +23,7 @@ Discord Blood is a Discord SDK and bot CLI written entirely in Blood. Version 0.
 - Redesigned the README for a clean GitHub presentation after reviewing the organization of mature SDK repositories: centered logo, accurate badges, concise introduction, feature overview, installation, practical Blood example, examples, CLI, documentation navigation, repository layout and concise security limitations. Detailed development reports and historical verification logs remain in the changelog, testing record and release notes.
 - Organized lengthy historical reports under [docs/history/](history/README.md): the v0.10 roadmap proposal, testing records 0.4–0.12, API verification records 0.7–0.9 and the v0.13.0 live verification record.
 - Improved [SECURITY.md](../SECURITY.md), [CONTRIBUTING.md](../CONTRIBUTING.md), [SUPPORT.md](../SUPPORT.md), issue/PR templates, the documentation issue template and Dependabot configuration.
-- Prepared an improved GitHub repository description and topics in [GITHUB-PRESENTATION.md](GITHUB-PRESENTATION.md); the rendered README was verified through the GitHub Markdown API and reviewed in a browser.
+- Prepared an improved GitHub repository description and topics in internal presentation notes; the rendered README was verified through the GitHub Markdown API and reviewed in a browser.
 - Updated the CI workflow to Blood 0.0.24 with pinned action commits; no billing settings were changed and GitHub Actions is not currently running for this repository.
 
 ## Compatibility and verification

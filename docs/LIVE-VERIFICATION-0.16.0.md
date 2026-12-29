@@ -4,15 +4,15 @@
 
 - Environment: Windows x86-64, Blood 0.0.26
 - SDK candidate: `develop/0.16.0`, local candidate tag `v0.16.0-m7a-candidate`
-- Standalone bot: private `blood-guild-bot` branch `feature/m7a-0.16.0`, pinned to the corrected candidate tag
-- Scope: dedicated test application/guild and the authorized `testinglive` category; no production credentials or guilds
+- Standalone bot: separate private project pinned to the corrected candidate tag
+- Scope: dedicated test application/guild and a dedicated authorized test category; no production credentials or guilds
 - Safety: no real member was kicked, banned, timed out or warned; no user account was automated; no Discord rate limit was deliberately triggered; no role or permission changes were made; only recorded test commands/channels were deleted
 
 ## Results
 
 | Check | Result |
 | --- | --- |
-| Preflight and scope | Bot identity matched the application, the guild and `testinglive` category were confirmed, and the baseline was recorded before any change: 14 pre-existing guild commands, 127 channels, 204 roles and 2 members. |
+| Preflight and scope | Bot identity matched the application, the guild and the dedicated authorized test category were confirmed, and the baseline was recorded before any change: 14 pre-existing guild commands, 127 channels, 204 roles and 2 members. |
 | 30-minute stability session (durable state configured) | **PASS for stability.** `connections=1 ready=1 acks=44 resume_sent=0 resumed=0 interrupted=false recovered=false recovery_acks=0 close=close_requested completion=stopped`; `acknowledgements_succeeded=9 acknowledgements_failed=0 deliveries_succeeded=9 deliveries_failed=0 rate_limited=0 queue_saturated=0 expired_jobs=0 duplicate_interactions=0`; `effect jobs_enqueued=10 jobs_completed=6 jobs_failed=4 timed_out=0 cancelled=0 queue_saturated=0 ack_deferred=9 ack_immediate=0 ack_failed=0 rest_confirmed_success=30 rest_confirmed_failure=0 rest_ambiguous=0 rest_not_sent=0`; `background scheduled=60 started=60 completed=30 skipped=30 failed=0 ambiguous=0 cancelled=0 timed_out=0 saturated=0 coalesced=0 persist_failed=0 restored=0`; `unfinished_jobs=0 unfinished_acks=0 unfinished_effect_jobs=0 unfinished_background_jobs=0`. |
 | Scheduled announcements | 30 announcements were delivered to the temporary announcement channel only, one per 60 s interval, each logged `outcome=success status=200`, `mention_everyone=false`, zero mentions. No other channel received announcements. |
 | Pre-configuration observation | A short initial session without durable announcement configuration showed `background scheduled=14 started=14 skipped=14` with `completed=0`; `BOT_AUTOMATION_ENABLED` and announcement env values alone do not enable runtime announcements because the runtime reads durable `GuildConfig`. Durable test configuration was then seeded in isolated temporary state for the full session. |

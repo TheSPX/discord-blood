@@ -2,7 +2,7 @@
 
 This document records reproducible native Blood measurements for the SDK hot paths. It is a baseline, not a cross-machine comparison. Re-run on the same machine and compiler before comparing changes.
 
-## 0.16.0 M7-A release-candidate checkpoint (57 benchmarks preserved)
+## 0.16.0-preview (M7-A/M7-B) checkpoint (57 benchmarks preserved)
 
 M7-A changes are limited to REST path validation, command-permission documentation, standalone bot integration and packaging; no benchmark path was rewritten. All **57** benchmarks remain present and the final offline baseline remains [`performance-baseline-0.16.0-m6.json`](performance-baseline-0.16.0-m6.json) (M6-vs-M5.2 three-run median +2.34% with host variance; M5.2-vs-pre-M5.2 median +0.06%; allocations unchanged except prior logging floating rounding). M7-A did not claim a performance improvement. The final M7-A full-suite run completed all 57 benchmarks: derived registration **2,193.12 ns/iter** (39 allocs; 12,264 heap bytes), derived dispatch **1,823.43 ns/iter** (12 allocs; 1,288 heap bytes), `bench_log_redacted_json` **372.33 ns/iter** (2 allocs; 464 heap bytes); benchmark median RSS **4,423,680** bytes, max RSS **12,038,144**, max peak RSS **25,964,544**. Host-load caveats from M6 still apply. No authenticated live latency measurement was performed.
 
@@ -297,7 +297,7 @@ Compilation and artifact comparison (same source tree, 3 runs, `.blood` removed 
 
 Executable sizes are identical: `bdiscord.exe` 5,295,616 bytes; `showcase.exe` 4,608,512 bytes; `bdiscord.pdb` 2,850,816 bytes; `showcase.pdb` 2,691,072 bytes. `bdiscord --version` and `showcase --demo` both measured 30 ms / 2.6 MiB peak under both toolchains.
 
-## 0.13.0-preview baseline (M0Ã¢â‚¬â€œM6, 35 benchmarks)
+## 0.13.0-preview baseline (M0–M6, 35 benchmarks)
 
 The 0.13.1 security hotfix did not change the benchmarked hot paths; the 0.13.0-preview measurement remains preserved below.
 
@@ -321,11 +321,11 @@ Raw results: [`docs/performance-baseline-0.13.0-m6.json`](performance-baseline-0
 | `bench_gateway_backoff` | 0.43 | 0 | Allocation-free |
 | `bench_gateway_due` | 0.44 | 0 | Allocation-free |
 
-All existing hot paths remain within the documented 10% wall-clock tolerance; allocation counts are unchanged. Peak RSS for the benchmark process stayed around 4.0Ã¢â‚¬â€œ4.2 MiB. The 0.13.0 additions are bounded: `StateStore` is a fixed atomic table, `TaskScheduler` is capped at 32 tasks, and deferred/action plans are capped at 8 REST actions. The 0.12.1 baseline remains in [`docs/performance-baseline.json`](performance-baseline.json).
+All existing hot paths remain within the documented 10% wall-clock tolerance; allocation counts are unchanged. Peak RSS for the benchmark process stayed around 4.0–4.2 MiB. The 0.13.0 additions are bounded: `StateStore` is a fixed atomic table, `TaskScheduler` is capped at 32 tasks, and deferred/action plans are capped at 8 REST actions. The 0.12.1 baseline remains in [`docs/performance-baseline.json`](performance-baseline.json).
 
 ### Live interaction latency (v0.13.0-preview, Windows x86-64)
 
-The authorized 60-minute soak measured **callback request-start latency** (interaction snowflake creation Ã¢â€ â€™ `http.Client.open` start) across 10 callbacks: min 666 ms, median 690 ms, **p95 718 ms**, max 718 ms. **This missed the original 500 ms p95 target by 218 ms.** It is not Discord-confirmed acknowledgement latency. The separate `http.Client.open` duration was 399Ã¢â‚¬â€œ532 ms (request start to response headers), so total to response headers was approximately 1065Ã¢â‚¬â€œ1205 ms. Existing logs do not timestamp interaction receipt, so the pre-open split cannot be isolated without new instrumentation. No rate-limit suppression, queue saturation, expiry or duplicate interactions occurred. No optimization rewrite was attempted for this release; the shortfall is documented in [TESTING.md](TESTING.md) and [release notes](release-notes-0.13.0-preview.md).
+The authorized 60-minute soak measured **callback request-start latency** (interaction snowflake creation → `http.Client.open` start) across 10 callbacks: min 666 ms, median 690 ms, **p95 718 ms**, max 718 ms. **This missed the original 500 ms p95 target by 218 ms.** It is not Discord-confirmed acknowledgement latency. The separate `http.Client.open` duration was 399–532 ms (request start to response headers), so total to response headers was approximately 1065–1205 ms. Existing logs do not timestamp interaction receipt, so the pre-open split cannot be isolated without new instrumentation. No rate-limit suppression, queue saturation, expiry or duplicate interactions occurred. No optimization rewrite was attempted for this release; the shortfall is documented in [TESTING.md](TESTING.md) and [release notes](release-notes-0.13.0-preview.md).
 
 ## Environment
 
@@ -382,22 +382,22 @@ The benchmarks are kept in the separate `apps/bdiscord-bench` package rather tha
 
 ### Comparison with the 0.11.0 baseline (Blood 0.0.22)
 
-Same machine, same benchmark source. Run-to-run wall-clock variance on this machine is roughly Ã‚Â±5Ã¢â‚¬â€œ10%, so small deltas are noise; allocation counts are deterministic.
+Same machine, same benchmark source. Run-to-run wall-clock variance on this machine is roughly ±5–10%, so small deltas are noise; allocation counts are deterministic.
 
-| Benchmark | 0.11.0 median | 0.12.0 median | Delta | Allocs 0.11 Ã¢â€ â€™ 0.12 |
+| Benchmark | 0.11.0 median | 0.12.0 median | Delta | Allocs 0.11 → 0.12 |
 | --- | ---: | ---: | ---: | ---: |
-| `bench_audit_parse` | 1491.04 | 260.68 | **-82.5%** | 48 Ã¢â€ â€™ 7 |
-| `bench_multipart_build` | 346.67 | 311.01 | -10.3% | 14 Ã¢â€ â€™ 14 |
-| `bench_dispatch_button` | 277.96 | 318.00 | +14.4% | 6 Ã¢â€ â€™ 6 |
-| `bench_dispatch_empty_handler` | 143.61 | 161.79 | +12.7% | 0 Ã¢â€ â€™ 0 |
-| `bench_dispatch_modal` | 280.64 | 306.85 | +9.3% | 6 Ã¢â€ â€™ 6 |
-| `bench_dispatch_slash_1` | 280.79 | 322.12 | +14.7% | 6 Ã¢â€ â€™ 6 |
-| `bench_dispatch_slash_10` | 334.08 | 349.23 | +4.5% | 6 Ã¢â€ â€™ 6 |
-| `bench_dispatch_slash_100` | 704.19 | 777.64 | +10.4% | 6 Ã¢â€ â€™ 6 |
-| `bench_cache_put` | 2189.19 | 2411.35 | +10.1% | 2 Ã¢â€ â€™ 2 |
-| `bench_percent_encode` | 47.79 | 52.87 | +10.6% | 2 Ã¢â€ â€™ 2 |
-| `bench_gateway_backoff` | 0.41 | 0.46 | +11.0% | 0 Ã¢â€ â€™ 0 |
-| Other 12 benchmarks | Ã¢â‚¬â€ | Ã¢â‚¬â€ | within Ã‚Â±6% | unchanged |
+| `bench_audit_parse` | 1491.04 | 260.68 | **-82.5%** | 48 → 7 |
+| `bench_multipart_build` | 346.67 | 311.01 | -10.3% | 14 → 14 |
+| `bench_dispatch_button` | 277.96 | 318.00 | +14.4% | 6 → 6 |
+| `bench_dispatch_empty_handler` | 143.61 | 161.79 | +12.7% | 0 → 0 |
+| `bench_dispatch_modal` | 280.64 | 306.85 | +9.3% | 6 → 6 |
+| `bench_dispatch_slash_1` | 280.79 | 322.12 | +14.7% | 6 → 6 |
+| `bench_dispatch_slash_10` | 334.08 | 349.23 | +4.5% | 6 → 6 |
+| `bench_dispatch_slash_100` | 704.19 | 777.64 | +10.4% | 6 → 6 |
+| `bench_cache_put` | 2189.19 | 2411.35 | +10.1% | 2 → 2 |
+| `bench_percent_encode` | 47.79 | 52.87 | +10.6% | 2 → 2 |
+| `bench_gateway_backoff` | 0.41 | 0.46 | +11.0% | 0 → 0 |
+| Other 12 benchmarks | — | — | within ±6% | unchanged |
 
 The audit-parse improvement comes from reading JSON fields through borrowed views (`get_view`) instead of cloning values (`json_field`). The dispatch delta is the cost of the larger 0.12 `Event` model: the six large new snapshot fields (AutoModeration rule/execution, stage instance, soundboard sound, entitlement, subscription) are stored as raw JSON strings and parsed lazily by the typed accessors, which removed most of the initial regression (the first 0.12 run measured empty-handler dispatch at ~172 ns and slash_1 at ~318 ns before this change). Allocations are unchanged on every path except audit parsing. All deltas are within the documented 15% wall-clock tolerance.
 
@@ -405,9 +405,9 @@ The audit-parse improvement comes from reading JSON fields through borrowed view
 
 To separate compiler effects from SDK changes, the migration-only commit `0d3dc01` (0.11.0 code on Blood 0.0.24) and final candidate `15951ff` were benchmarked with the same Blood 0.0.24 binary, fixtures, build settings and three full runs each (`--samples 10 --min-ms 200 --json`). Medians of the three run medians:
 
-| Benchmark | 0.11.0 / Blood 0.0.22 | `0d3dc01` / Blood 0.0.24 | `15951ff` / Blood 0.0.24 | Compiler effect (0.11.0 Ã¢â€ â€™ `0d3dc01`) | SDK effect (`0d3dc01` Ã¢â€ â€™ `15951ff`) |
+| Benchmark | 0.11.0 / Blood 0.0.22 | `0d3dc01` / Blood 0.0.24 | `15951ff` / Blood 0.0.24 | Compiler effect (0.11.0 → `0d3dc01`) | SDK effect (`0d3dc01` → `15951ff`) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `bench_audit_parse` | 1491.04 ns | 1447.38 ns | 260.14 ns | -2.9% | **-82.0%** (48 Ã¢â€ â€™ 7 allocs) |
+| `bench_audit_parse` | 1491.04 ns | 1447.38 ns | 260.14 ns | -2.9% | **-82.0%** (48 → 7 allocs) |
 | `bench_dispatch_empty_handler` | 143.61 ns | 135.49 ns | 158.16 ns | -5.7% | +16.7% (0 allocs) |
 | `bench_dispatch_slash_1` | 280.79 ns | 282.62 ns | 304.97 ns | +0.7% | +7.9% (6 allocs) |
 | `bench_dispatch_slash_10` | 334.08 ns | 332.02 ns | 350.49 ns | -0.6% | +5.6% (6 allocs) |
@@ -416,7 +416,7 @@ To separate compiler effects from SDK changes, the migration-only commit `0d3dc0
 | `bench_cache_put` | 2189.19 ns | 2299.22 ns | 2311.86 ns | +5.0% | +0.6% (2 allocs) |
 | `bench_percent_encode` | 47.79 ns | 48.30 ns | 49.40 ns | +1.1% | +2.3% (2 allocs) |
 
-**Conclusion:** Blood 0.0.24 itself is neutral to slightly faster on the 0.11.0 code (dispatch within Ã‚Â±6%, audit parse -2.9%, multipart -13.6%). The remaining dispatch cost is SDK-related `Event` growth from the new 0.12 fields, not the compiler. The 100-command benchmark was investigated specifically: in three full-suite runs it moved from 726.35 ns (`0d3dc01`) to 795.96 ns (`15951ff`), **+9.6%**, and four additional dispatch-only runs measured 735.7Ã¢â‚¬â€œ807.0 ns (`0d3dc01`) vs 758.8Ã¢â‚¬â€œ784.8 ns (`15951ff`), a median delta of roughly +2Ã¢â‚¬â€œ5%. It stays within the documented 15% tolerance; the earlier apparent >15% observation was run-to-run variance, not a reproducible regression. No broad optimization rewrite was started. The empty-handler delta (+16.7% vs migration-only, still 0 allocations) is the constant cost of copying the larger `Event` into handler calls; the lazy raw-JSON snapshots already removed most of the initial growth.
+**Conclusion:** Blood 0.0.24 itself is neutral to slightly faster on the 0.11.0 code (dispatch within ±6%, audit parse -2.9%, multipart -13.6%). The remaining dispatch cost is SDK-related `Event` growth from the new 0.12 fields, not the compiler. The 100-command benchmark was investigated specifically: in three full-suite runs it moved from 726.35 ns (`0d3dc01`) to 795.96 ns (`15951ff`), **+9.6%**, and four additional dispatch-only runs measured 735.7–807.0 ns (`0d3dc01`) vs 758.8–784.8 ns (`15951ff`), a median delta of roughly +2–5%. It stays within the documented 15% tolerance; the earlier apparent >15% observation was run-to-run variance, not a reproducible regression. No broad optimization rewrite was started. The empty-handler delta (+16.7% vs migration-only, still 0 allocations) is the constant cost of copying the larger `Event` into handler calls; the lazy raw-JSON snapshots already removed most of the initial growth.
 
 ### v0.12.1 Gateway hotfix benchmarks
 
@@ -433,18 +433,18 @@ Ten runs each on the same machine, measured with PowerShell `Measure-Command` ar
 
 | Command | Median | Range |
 | --- | ---: | --- |
-| `showcase.exe --demo` | 5.96 ms | 5.42Ã¢â‚¬â€œ17.97 ms |
-| `bdiscord.exe --version` | 6.93 ms | 5.94Ã¢â‚¬â€œ12.21 ms |
+| `showcase.exe --demo` | 5.96 ms | 5.42–17.97 ms |
+| `bdiscord.exe --version` | 6.93 ms | 5.94–12.21 ms |
 
 The slowest run of each batch was an outlier; the range includes it.
 
 ## What the numbers mean
 
 - **Dispatch:** a valid deferred reply (`Reply { kind: 5 }`) dispatches in ~162 ns with zero heap allocations. A reply that builds message JSON (`reply("ok")`) costs ~318 ns and 6 allocations / 904 bytes. Linear route scanning is visible at 100 routes (~778 ns vs ~322 ns at 1 route). The 0.12 `Event` keeps the six large new snapshots as raw JSON strings parsed lazily by accessors, so dispatch stays within the recorded tolerance of the 0.11 baseline.
-- **Cache:** a hit is ~123 ns and allocation-free; a miss is ~57 ns and allocation-free. `Cache.put` is dominated by key/value cloning and bounded eviction (~2.4 Ã‚Âµs, 2 allocations).
-- **REST helpers:** `RateBook.wait_ms` and `RateBook.observe` are ~96Ã¢â‚¬â€œ112 ns with 2 allocations (route-key string construction). JSON decode of a small object is ~142 ns with 3 allocations; `json_string` is ~10.5 ns and allocation-free.
+- **Cache:** a hit is ~123 ns and allocation-free; a miss is ~57 ns and allocation-free. `Cache.put` is dominated by key/value cloning and bounded eviction (~2.4 µs, 2 allocations).
+- **REST helpers:** `RateBook.wait_ms` and `RateBook.observe` are ~96–112 ns with 2 allocations (route-key string construction). JSON decode of a small object is ~142 ns with 3 allocations; `json_string` is ~10.5 ns and allocation-free.
 - **Gateway helpers:** `next_backoff` and `GatewaySession.due` are sub-nanosecond and allocation-free. Live reconnect/RESUME is verified separately by `--resume-check`; the production loop is also exercised deterministically on an injected `GatewayTransport` in `transport_tests.blood`.
-- **Management and models:** `Channel.permissions_for` is ~66 ns and `Channel.effective_permissions` is ~48 ns, both allocation-free. `AuditLog.parse` is ~0.26 Ã‚Âµs with 7 allocations for the fixture (down from ~1.5 Ã‚Âµs / 48 allocations in 0.11.0); `ScheduledEvent.parse` is ~168 ns and `Attachment.parse` is ~103 ns, both allocation-free.
+- **Management and models:** `Channel.permissions_for` is ~66 ns and `Channel.effective_permissions` is ~48 ns, both allocation-free. `AuditLog.parse` is ~0.26 µs with 7 allocations for the fixture (down from ~1.5 µs / 48 allocations in 0.11.0); `ScheduledEvent.parse` is ~168 ns and `Attachment.parse` is ~103 ns, both allocation-free.
 - **Collectors and uploads:** `Collector.accept` is ~64 ns with 2 allocations for a fresh message collector; `build_multipart` is ~311 ns with 14 allocations for a two-file payload.
 - **Optimization guard:** the benchmark functions use `black_box` on inputs/results where the compiler could otherwise constant-fold or eliminate the measured helper (`next_backoff`, `GatewaySession.due`, the empty-handler dispatch, the cache miss, permission calculations, collector acceptance, multipart length and parse results). The IR was inspected for the 0.10 guards; the new benchmarks follow the same pattern.
 - **Memory:** benchmark process peak RSS is ~4 MiB. The SDK keeps bounded caches/queues (128 REST cache entries, 256 display-name entries, 64 pagers, 4096 dispatch entries, bounded worker queues).

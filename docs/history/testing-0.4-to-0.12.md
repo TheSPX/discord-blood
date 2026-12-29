@@ -97,7 +97,7 @@ Benchmark review: IR inspection confirmed the measured calls remain in the bench
 
 ## 0.10.0 preview candidate · Milestone 1 packaging (Windows x86-64)
 
-Windows x86-64, Blood 0.0.22, branch `develop/0.10.0` from `c0ced2836e74793aa77954c91db1d0f523afe70a`. This pass separates the library (`apps/bdiscord`) from the CLI entry point (`apps/bdiscord-cli`), switches `http` to the official `.Blood` package, pins dependencies in `package.lock`, and moves the historical vendored `std`/`pkg` snapshot to `vendor/blood-6e78ffe/` (not part of the workspace build).
+Windows x86-64, Blood 0.0.22, branch `develop/0.10.0` from `c0ced2836e74793aa77954c91db1d0f523afe70a`. This pass separates the library (`apps/bdiscord`) from the CLI entry point (`apps/bdiscord-cli`), switches `http` to the official `.Blood` package, pins dependencies in `package.lock`, and moves the historical vendored `std`/`pkg` snapshot out of the workspace build (it was later removed from the current tree; upstream notices remain under `licenses/`).
 
 | Check | Result |
 | --- | --- |

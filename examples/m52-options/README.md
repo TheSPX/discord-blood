@@ -1,4 +1,4 @@
-﻿# M5.2 optional parameters, choices and constraints
+# M5.2 optional parameters, choices and constraints
 
 Demonstrates `Option<T>` optional detection, string choices, string length bounds and integer bounds.
 

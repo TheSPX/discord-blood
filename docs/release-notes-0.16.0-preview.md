@@ -16,7 +16,7 @@ Discord Blood is a Discord SDK and bot CLI written entirely in Blood. Version 0.
 
 ## Standalone bot integration
 
-The private `blood-guild-bot` repository was upgraded on separate branch `feature/m7a-0.16.0` to the exact corrected implementation; it is preserved separately and is not included in any public release archive:
+The separate private standalone bot was upgraded on its own development branch to the exact corrected implementation; it is preserved separately and is not included in any public release archive:
 
 - Derived `/sdk-echo` typed options/choices and ephemeral visibility; `/sdk-admin cache show` derived subcommand group with permission/cooldown; `/sdk-confirm` Confirmation prompt with owner-bound Confirm/Cancel buttons.
 - Read-only deployment planning summary via the simulator stub.

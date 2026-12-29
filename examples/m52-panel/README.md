@@ -1,4 +1,4 @@
-﻿# M5.2 interactive Components V2 panel
+# M5.2 interactive Components V2 panel
 
 Demonstrates a derived command returning a Components V2 panel with a section button.
 

@@ -1,4 +1,4 @@
-﻿/// Minimal ping bot using the M5.2 derive-based command declaration.
+/// Minimal ping bot using the M5.2 derive-based command declaration.
 namespace m52_ping;
 
 /// Reply with Pong.
