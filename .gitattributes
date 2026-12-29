@@ -1,0 +1,6 @@
+# Exclude non-distribution repository metadata from git archive source packages.
+/.github export-ignore
+/.gitignore export-ignore
+/.releaseignore export-ignore
+/.gitattributes export-ignore
+/tools export-ignore
