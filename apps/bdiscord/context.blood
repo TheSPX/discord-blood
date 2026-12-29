@@ -336,6 +336,7 @@ pub fn Client.command_spec_typed(mut bot: Client, spec: ApplicationCommandSpec, 
         middleware: policy.middleware.clone(),
         cooldown: policy.cooldown.clone(),
         ack: policy.ack,
+        defer_ephemeral: policy.defer_ephemeral,
     })
     .Ok(())
 }
@@ -449,6 +450,9 @@ pub struct CommandPolicy {
     pub middleware: Vec<Middleware> = [],
     /// Effectful acknowledgement strategy; pure dispatch ignores it.
     pub ack: AckStrategy = AckStrategy.Defer,
+    /// When true (with `ack: AckStrategy.Defer`), the deferred message acknowledgement carries
+    /// the EPHEMERAL flag so subsequent edits and follow-ups stay private.
+    pub defer_ephemeral: bool = false,
 }
 
 /// Parameterized persistent component route. `pattern` is colon-delimited; `{name}` captures
@@ -470,6 +474,8 @@ pub struct ComponentRoute {
     pub cooldown: Cooldown = Cooldown {},
     /// Effectful acknowledgement strategy; pure dispatch ignores it.
     pub ack: AckStrategy = AckStrategy.Defer,
+    /// Request a private deferred acknowledgement for this route.
+    pub defer_ephemeral: bool = false,
     /// Module failure renderer copied by `Client.mount`; `.None` falls back to the client handler.
     pub failure_handler: Option<fn(CommandFailure) -> str> = .None,
 }

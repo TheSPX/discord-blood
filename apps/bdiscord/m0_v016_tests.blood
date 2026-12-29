@@ -3,6 +3,15 @@ namespace bdiscord;
 // M0 compatibility guardrails: existing public literals, handlers, structures and diagnostics
 // must keep compiling and behaving the same in v0.16.0.
 
+priv fn m0_ack_label(a: AckStrategy) -> str {
+    match a {
+        AckStrategy.Defer => "defer",
+        AckStrategy.DeferUpdate => "defer_update",
+        AckStrategy.Autocomplete => "autocomplete",
+        AckStrategy.Immediate => "immediate",
+    }
+}
+
 priv fn m0_pure_handler(e: Event) -> Reply { reply("pure:${e.name}") }
 priv fn m0_checked_handler(e: Event) -> Result<Reply, str> { .Ok(reply("checked:${e.name}")) }
 priv fn m0_typed_handler(ctx: CommandContext, state: StateStore) -> Result<Reply, CommandError> {
@@ -188,7 +197,9 @@ test "m0v16 existing enums and lifecycle values remain compatible" {
     assert CommandErrorKind.User is CommandErrorKind.User && CommandErrorKind.Validation is CommandErrorKind.Validation && CommandErrorKind.Permission is CommandErrorKind.Permission
     assert CommandErrorKind.Guard is CommandErrorKind.Guard && CommandErrorKind.Cooldown is CommandErrorKind.Cooldown && CommandErrorKind.Capacity is CommandErrorKind.Capacity
     assert CommandErrorKind.Internal is CommandErrorKind.Internal && CommandErrorKind.Cancelled is CommandErrorKind.Cancelled
-    assert AckStrategy.Defer is AckStrategy.Defer && AckStrategy.DeferUpdate is AckStrategy.DeferUpdate && AckStrategy.DeferEphemeral is AckStrategy.DeferEphemeral && AckStrategy.Autocomplete is AckStrategy.Autocomplete && AckStrategy.Immediate is AckStrategy.Immediate
+    assert AckStrategy.Defer is AckStrategy.Defer && AckStrategy.DeferUpdate is AckStrategy.DeferUpdate && AckStrategy.Autocomplete is AckStrategy.Autocomplete && AckStrategy.Immediate is AckStrategy.Immediate
+    assert m0_ack_label(AckStrategy.Defer) == "defer" && m0_ack_label(AckStrategy.DeferUpdate) == "defer_update"
+    assert m0_ack_label(AckStrategy.Autocomplete) == "autocomplete" && m0_ack_label(AckStrategy.Immediate) == "immediate"
     assert RestOutcome.ConfirmedSuccess is RestOutcome.ConfirmedSuccess && RestOutcome.ConfirmedFailure is RestOutcome.ConfirmedFailure && RestOutcome.Ambiguous is RestOutcome.Ambiguous && RestOutcome.NotSent is RestOutcome.NotSent
     assert BackgroundJobOutcome.Completed is BackgroundJobOutcome.Completed && BackgroundJobOutcome.Cancelled is BackgroundJobOutcome.Cancelled
     let reply = Reply { kind: 5 }

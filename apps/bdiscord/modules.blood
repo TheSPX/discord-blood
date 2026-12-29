@@ -140,6 +140,7 @@ pub fn CommandModule.policy(mut m: CommandModule, command: str, policy: CommandP
             m.routes[i].middleware = policy.middleware.clone()
             m.routes[i].cooldown = policy.cooldown.clone()
             m.routes[i].ack = policy.ack
+            m.routes[i].defer_ephemeral = policy.defer_ephemeral
             return .Ok(())
         }
     }
@@ -247,6 +248,7 @@ pub fn CommandModule.command_spec_typed(mut m: CommandModule, spec: ApplicationC
         middleware: policy.middleware.clone(),
         cooldown: policy.cooldown.clone(),
         ack: policy.ack,
+        defer_ephemeral: policy.defer_ephemeral,
     })
     .Ok(())
 }
@@ -304,6 +306,7 @@ pub fn CommandModule.context_menu_typed(mut m: CommandModule, spec: ContextMenuB
         middleware: policy.middleware.clone(),
         cooldown: policy.cooldown.clone(),
         ack: policy.ack,
+        defer_ephemeral: policy.defer_ephemeral,
     })
     .Ok(())
 }
@@ -322,6 +325,7 @@ pub fn CommandModule.context_menu_policy(mut m: CommandModule, name: str, kind: 
             m.routes[i].middleware = policy.middleware.clone()
             m.routes[i].cooldown = policy.cooldown.clone()
             m.routes[i].ack = policy.ack
+            m.routes[i].defer_ephemeral = policy.defer_ephemeral
             return .Ok(())
         }
     }
@@ -1269,7 +1273,7 @@ pub fn prepare_effectful(bot: Client, mut state: DispatchState, e: Event, now_ms
         let p = effect_policy(bot, mut state, e, now_ms, route.permission, route.checks, route.guards, route.middleware, route.failure_handler, route.cooldown, "", "")
         if !p.allowed { return PreparedEffect { allowed: false, reason: p.reason, reply: p.reply } }
         let route_kind = if e.kind == "slash" { "slash" } else { "context_menu" }
-        return PreparedEffect { allowed: true, route_kind: route_kind, cooldown_key: p.cooldown_key, ack: route.ack }
+        return PreparedEffect { allowed: true, route_kind: route_kind, cooldown_key: p.cooldown_key, ack: route.ack, defer_ephemeral: route.defer_ephemeral }
     }
     if e.kind == "button" || e.kind == "select" || e.kind == "modal" {
         let exact: Option<Route> = .None
@@ -1280,7 +1284,7 @@ pub fn prepare_effectful(bot: Client, mut state: DispatchState, e: Event, now_ms
             let p = effect_policy(bot, mut state, e, now_ms, route.permission, route.checks, route.guards, route.middleware, route.failure_handler, route.cooldown, "", "")
             if !p.allowed { return PreparedEffect { allowed: false, reason: p.reason, reply: p.reply } }
             let route_kind = if e.kind == "modal" { "modal" } else { "component" }
-            return PreparedEffect { allowed: true, route_kind: route_kind, cooldown_key: p.cooldown_key, ack: route.ack }
+            return PreparedEffect { allowed: true, route_kind: route_kind, cooldown_key: p.cooldown_key, ack: route.ack, defer_ephemeral: route.defer_ephemeral }
         }
         if component_best_match(bot, e) is .Some(matched) {
             let route = bot.component_routes[matched.index].clone()
@@ -1288,7 +1292,7 @@ pub fn prepare_effectful(bot: Client, mut state: DispatchState, e: Event, now_ms
             let p = effect_policy(bot, mut state, e, now_ms, route.require_permission, route.checks, route.guards, route.middleware, route.failure_handler, route.cooldown, route.owner_param, owner_value)
             if !p.allowed { return PreparedEffect { allowed: false, reason: p.reason, reply: p.reply } }
             let route_kind = if e.kind == "modal" { "modal" } else { "component" }
-            return PreparedEffect { allowed: true, route_kind: route_kind, pattern: route.pattern.clone(), params: matched.params.clone(), owner_param: route.owner_param.clone(), cooldown_key: p.cooldown_key, ack: route.ack }
+            return PreparedEffect { allowed: true, route_kind: route_kind, pattern: route.pattern.clone(), params: matched.params.clone(), owner_param: route.owner_param.clone(), cooldown_key: p.cooldown_key, ack: route.ack, defer_ephemeral: route.defer_ephemeral }
         }
         return PreparedEffect { allowed: false, reason: "not_found", reply: rejected_with(bot, .None, e, "guard", "", 0) }
     }

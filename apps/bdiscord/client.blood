@@ -532,6 +532,8 @@ pub struct Route {
     pub spec: Option<ApplicationCommandSpec> = .None,
     /// Effectful acknowledgement strategy; pure dispatch ignores it.
     pub ack: AckStrategy = AckStrategy.Defer,
+    /// Request a private deferred acknowledgement for this route.
+    pub defer_ephemeral: bool = false,
 }
 
 pub struct Client {

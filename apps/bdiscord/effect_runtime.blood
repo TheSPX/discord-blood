@@ -209,10 +209,10 @@ pub service AppHandlers {
 
 /// Explicit acknowledgement strategy for an interaction. Autocomplete is never deferred; modal
 /// and component interactions use a deferred update only when they carry a source message.
-/// `DeferEphemeral` sends a deferred message acknowledgement with the EPHEMERAL flag so the
-/// follow-up edit remains visible only to the invoking user.
+/// Commands that need a private deferred acknowledgement set `CommandPolicy.defer_ephemeral`
+/// instead of extending this enum, preserving exhaustive matches in existing consumers.
 @derive(Copy, std.Eq, std.Show)
-pub enum AckStrategy { Defer, DeferUpdate, DeferEphemeral, Autocomplete, Immediate }
+pub enum AckStrategy { Defer, DeferUpdate, Autocomplete, Immediate }
 
 pub fn effect_ack_strategy(e: Event) -> AckStrategy {
     if e.kind == "autocomplete" { return AckStrategy.Autocomplete }
@@ -328,6 +328,7 @@ pub struct PreparedEffect {
     pub owner_param: str = "",
     pub cooldown_key: str = "",
     pub ack: AckStrategy = AckStrategy.Defer,
+    pub defer_ephemeral: bool = false,
 }
 
 pub struct EffectJob {
@@ -341,6 +342,7 @@ pub struct EffectJob {
     pub delivery: Delivery = Delivery {},
     pub cooldown_key: str = "",
     pub ack: AckStrategy = AckStrategy.Defer,
+    pub defer_ephemeral: bool = false,
 }
 
 priv fn effect_delivery_for_reply(e: Event, r: Reply, app: str, secret: str, now: u64) -> Option<Delivery> {
@@ -549,7 +551,7 @@ priv fn enqueue_effectful(bot: Client, token: str, t: str, d: std.json.Value, ap
         }
         return
     }
-    let strategy = if e.kind == "autocomplete" { AckStrategy.Autocomplete } else if prepared.ack is .Immediate { AckStrategy.Immediate } else if prepared.ack is .DeferEphemeral { AckStrategy.DeferEphemeral } else { effect_ack_strategy(e) }
+    let strategy = if e.kind == "autocomplete" { AckStrategy.Autocomplete } else if prepared.ack is .Immediate { AckStrategy.Immediate } else { effect_ack_strategy(e) }
     let delivery = Delivery {
         path: "/interactions/${e.id}/${secret}/callback",
         expires: now + 2_800_000_000u64,
@@ -569,6 +571,7 @@ priv fn enqueue_effectful(bot: Client, token: str, t: str, d: std.json.Value, ap
         delivery: delivery.clone(),
         cooldown_key: prepared.cooldown_key.clone(),
         ack: strategy,
+        defer_ephemeral: prepared.defer_ephemeral,
     }
     if strategy is .Autocomplete {
         if autocomplete_jobs.try_send(job.clone()).is_err() {
@@ -606,8 +609,9 @@ priv fn enqueue_effectful(bot: Client, token: str, t: str, d: std.json.Value, ap
         return
     }
     let ack_kind: u64 = if strategy is .DeferUpdate { 6u64 } else { 5u64 }
+    let ack_ephemeral = job.defer_ephemeral && strategy is .Defer
     EffectAckGate.reset(e.id)
-    let ack = effect_ack_delivery(job, ack_kind, strategy is .DeferEphemeral)
+    let ack = effect_ack_delivery(job, ack_kind, ack_ephemeral)
     ack.effect_id = e.id.clone()
     ack.enqueued_ns = now
     if urgent.try_send(ack).is_err() {
@@ -833,7 +837,7 @@ priv fn effect_send_event_result(job: EffectJob, result: Result<Reply, CommandEr
 }
 
 priv fn process_effect_job(job: EffectJob, jobs: std.sync.Channel<Delivery>, urgent: std.sync.Channel<Delivery>, effect_state: std.sync.Shared<std.sync.Mutex<DispatchState>>, control: RunControl) needs { AppHandlers, EffectCount, DeliveryCount, EffectAckGate, HandlerRuntime, std.tasks.Tasks, std.sys.Clock } {
-    if job.ack is .Defer || job.ack is .DeferUpdate || job.ack is .DeferEphemeral {
+    if job.ack is .Defer || job.ack is .DeferUpdate {
         let ack_status = wait_effect_ack(job.event.id, control)
         if ack_status == 2u64 {
             EffectCount.ack_failed()
@@ -904,7 +908,7 @@ priv fn process_effect_job(job: EffectJob, jobs: std.sync.Channel<Delivery>, urg
     if immediate { HandlerRuntime.end_immediate() }
     let after = HandlerRuntime.metrics()
     let unsafe = after.rest_attempts > before.rest_attempts
-    if job.ack is .Defer || job.ack is .DeferUpdate || job.ack is .DeferEphemeral { EffectAckGate.clear(job.event.id) }
+    if job.ack is .Defer || job.ack is .DeferUpdate { EffectAckGate.clear(job.event.id) }
     if timed_out {
         EffectCount.job_timed_out()
         if job.route_kind == "event" { return }
@@ -972,7 +976,7 @@ priv fn effect_worker_loop(effect_jobs: std.sync.Channel<EffectJob>, jobs: std.s
             .Ok(job) => {
                 if control.is_stopping() {
                     EffectCount.job_cancelled()
-                    if job.ack is .Defer || job.ack is .DeferUpdate || job.ack is .DeferEphemeral { EffectAckGate.clear(job.event.id) }
+                    if job.ack is .Defer || job.ack is .DeferUpdate { EffectAckGate.clear(job.event.id) }
                     effect_release_cooldown(effect_state, job.cooldown_key)
                     continue
                 }
