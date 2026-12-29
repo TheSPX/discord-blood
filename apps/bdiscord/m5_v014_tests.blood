@@ -1,5 +1,14 @@
 namespace bdiscord;
 
+priv fn m5v14_base(name: str) -> str needs { std.sys.Env } {
+    let dir = std.sys.temp_dir()
+    std.path.join_in(std.path.host_flavor(), dir, "bdiscord-m5-${name}")
+}
+
+priv fn m5v14_cleanup(path: str) needs { std.sys.Fs } {
+    let _ = try { std.sys.Fs.remove(path)?; true } catch { std.sys.IoError { .. } => false }
+}
+
 priv fn m5_pure_placeholder(e: Event) -> Reply { let _ = e; reply("pure") }
 priv fn m5_pure_checked(e: Event) -> Result<Reply, str> { let _ = e; .Ok(reply("pure")) }
 priv fn m5_pure_component(ctx: ComponentContext, state: StateStore) -> Result<Reply, CommandError> { let _ = ctx.now_ms; let _ = state.len(); .Ok(reply("pure")) }
@@ -805,7 +814,8 @@ test "effectful storage failure reports failure and releases cooldown" {
     for i in 0..10u64 { steps.push(ScriptStep.Delay { ms: 100u64 }) }
     let cfg = http.ClientStubConfig.empty()
     let env = std.sys.EnvMap.from_in(.Exact, [])?
-    let state_cfg = StateBackendConfig { path: "C:\\Users\\PC\\AppData\\Local\\Temp\\blood-0.14-experiments\\m5-fail.json", max_entries: 32u64, max_key_bytes: 32u64, max_value_bytes: 256u64, max_total_bytes: 4096u64 }
+    let state_path = provide { std.sys.SystemEnv } { m5v14_base("fail.json") }
+    let state_cfg = StateBackendConfig { path: state_path, max_entries: 32u64, max_key_bytes: 32u64, max_value_bytes: 256u64, max_total_bytes: 4096u64 }
     provide { std.sim.SimClockStore, std.sys.Clock.Live, ScriptedGateway(move steps, 0u64), RateLimits.Local, http.Client.Stub(move cfg), http.LiteralLookup, std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Fixed, std.sys.TlsRoots.Empty, std.tasks.Tasks = std.tasks.PoolTasks, M5App, HandlerRuntime.Live("fixture", m5_config(1u64, 8u64, 60_000u64, 2_500u64)), StateBackend.File(state_cfg), std.sys.Fs.Empty, std.Log.Null } {
         http.ClientStubCtrl.on_post("/api/v10/interactions/1/tok/callback", 204, "")
         http.ClientStubCtrl.on_post("/api/v10/interactions/2/tok/callback", 204, "")
@@ -887,10 +897,8 @@ test "effectful REST outcomes distinguish success failure ambiguity and shared r
 }
 
 test "effectful logging redacts credentials and RestResult hides bodies" {
-    let log_path = "C:\\Users\\PC\\AppData\\Local\\Temp\\blood-0.14-experiments\\m5-log.jsonl"
-    provide { std.sys.SystemFs } {
-        let _ = try { std.sys.Fs.remove(log_path)?; true } catch { std.sys.IoError { .. } => false }
-    }
+    let log_path = provide { std.sys.SystemEnv } { m5v14_base("log.jsonl") }
+    provide { std.sys.SystemFs } { m5v14_cleanup(log_path) }
     let steps = m5_steps([m5_slash_json("1", "log", "5", 0u64)], 12u64)
     let cfg = http.ClientStubConfig.empty()
     let env = std.sys.EnvMap.from_in(.Exact, [])?
@@ -916,6 +924,7 @@ test "effectful logging redacts credentials and RestResult hides bodies" {
         let diag = report.diagnostics_json()
         assert !diag.contains("secret-m5") && !diag.contains("secret-body")
     }
+    provide { std.sys.SystemFs } { m5v14_cleanup(log_path) }
 }
 
 test "effectful autocomplete timeout returns empty choices without deferral" {
@@ -987,10 +996,8 @@ test "effectful cooperative stop cancels active work and reports unfinished jobs
 }
 
 test "effectful cooperative stop flushes async logs and reports unfinished work" {
-    let log_path = "C:\\Users\\PC\\AppData\\Local\\Temp\\blood-0.15-m5-coop-log.jsonl"
-    provide { std.sys.SystemFs } {
-        let _ = try { std.sys.Fs.remove(log_path)?; true } catch { std.sys.IoError { .. } => false }
-    }
+    let log_path = provide { std.sys.SystemEnv } { m5v14_base("coop-log.jsonl") }
+    provide { std.sys.SystemFs } { m5v14_cleanup(log_path) }
     let steps: Vec<ScriptStep> = [script_hello_interval(2000u64), script_ready()]
     let seq = 2u64
     for i in 1..6u64 {
@@ -1047,9 +1054,7 @@ test "effectful cooperative stop flushes async logs and reports unfinished work"
         let text = std.sys.Fs.read_text(log_path)?
         assert text.contains("slow") && text.contains("\"safe\"") && text.contains("\"ok\"")
     }
-    provide { std.sys.SystemFs } {
-        let _ = try { std.sys.Fs.remove(log_path)?; true } catch { std.sys.IoError { .. } => false }
-    }
+    provide { std.sys.SystemFs } { m5v14_cleanup(log_path) }
 }
 
 test "effectful failed acknowledgement blocks protected handler" {

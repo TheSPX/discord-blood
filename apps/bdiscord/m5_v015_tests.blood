@@ -1,5 +1,17 @@
 namespace bdiscord;
 
+priv fn m5v15_base(name: str) -> str needs { std.sys.Env } {
+    let dir = std.sys.temp_dir()
+    std.path.join_in(std.path.host_flavor(), dir, "bdiscord-m5-${name}")
+}
+
+priv fn m5v15_cleanup(path: str) needs { std.sys.Fs } {
+    let paths: Vec<str> = [path.clone(), "${path}.1", "${path}.2", "${path}.3"]
+    for p in paths.view_of() {
+        let _ = try { std.sys.Fs.remove(p)?; true } catch { std.sys.IoError { .. } => false }
+    }
+}
+
 @derive(std.Eq, std.Show)
 priv struct M5SentFrame {
     pub shard: u64 = 0u64,
@@ -743,10 +755,8 @@ test "m5v15 async logging bounds memory and does not block heartbeat" {
     for i in 0..30u64 { steps.push(script_ack()) }
     let cfg = http.ClientStubConfig.empty()
     let env = std.sys.EnvMap.from_in(.Exact, [])?
-    let log_path = "C:\\Users\\PC\\AppData\\Local\\Temp\\blood-0.15-m5-async.jsonl"
-    provide { std.sys.SystemFs } {
-        let _ = try { std.sys.Fs.remove(log_path)?; true } catch { std.sys.IoError { .. } => false }
-    }
+    let log_path = provide { std.sys.SystemEnv } { m5v15_base("async.jsonl") }
+    provide { std.sys.SystemFs } { m5v15_cleanup(log_path) }
     let log_cfg = LogFileConfig { path: log_path.clone(), max_bytes: 65_536u64, max_files: 2u64, min_level: LogLevel.Info, async_queue_capacity: 2u64 }
     let release = std.sync.Latch.new(1u64)
     provide { std.sim.SimClockStore, std.sim.SimClock, ScriptedGateway(move steps, 50_000_000u64), RunLimits, RunDelivery, http.Client.Stub(move cfg), std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.sys.SystemFs, Log.AsyncFile(log_cfg), std.tasks.Tasks = std.tasks.PoolTasks } {
@@ -786,9 +796,7 @@ test "m5v15 async logging bounds memory and does not block heartbeat" {
         let _ = std.sync.Channel.into_vec(move jobs)
         let _ = std.sync.Channel.into_vec(move gate)
     }
-    provide { std.sys.SystemFs } {
-        let _ = try { std.sys.Fs.remove(log_path)?; true } catch { std.sys.IoError { .. } => false }
-    }
+    provide { std.sys.SystemFs } { m5v15_cleanup(log_path) }
 }
 
 test "m5v15 resume does not consume identify permit" {

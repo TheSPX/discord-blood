@@ -11,6 +11,11 @@ priv fn m3_cleanup_rotations(path: str) needs { std.sys.Fs } {
     m3_cleanup("${path}.3")
 }
 
+priv fn m3_base(name: str) -> str needs { std.sys.Env } {
+    let dir = std.sys.temp_dir()
+    std.path.join_in(std.path.host_flavor(), dir, "bdiscord-m3-${name}.jsonl")
+}
+
 test "log file config validation rejects unsafe bounds" {
     assert LogFileConfig.validate(LogFileConfig { path: "x", max_bytes: 255u64 }).is_err()
     assert LogFileConfig.validate(LogFileConfig { path: "x", max_files: 0u64 }).is_err()
@@ -20,90 +25,102 @@ test "log file config validation rejects unsafe bounds" {
 }
 
 test "file log layer writes redacted json lines and flushes" {
-    let path = "C:\\Users\\PC\\AppData\\Local\\Temp\\blood-0.14-experiments\\m3-basic.jsonl"
-    provide { std.sys.SystemFs } { m3_cleanup(path) }
-    provide { Log.File(LogFileConfig.new(path)), std.sys.SystemFs, std.sys.Clock.Fixed } {
-        std.Log.info("hello", [std.log.Field.Str("token", "secret-token"), std.log.Field.Str("safe", "ok")])
-        assert LogControl.flush()
-        assert LogControl.written() == 1u64 && LogControl.dropped() == 0u64 && LogControl.rotated() == 0u64
-        let text = std.sys.Fs.read_text(path)?
-        assert text.contains("\"level\":\"info\"") && text.contains("\"safe\":\"ok\"") && text.contains("[redacted]")
-        assert !text.contains("secret-token")
-        let v = std.json.Value.parse(text.trim())?
-        assert v.is_object()
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let path = m3_base("basic")
+        m3_cleanup(path)
+        provide { Log.File(LogFileConfig.new(path)), std.sys.SystemFs, std.sys.Clock.Fixed } {
+            std.Log.info("hello", [std.log.Field.Str("token", "secret-token"), std.log.Field.Str("safe", "ok")])
+            assert LogControl.flush()
+            assert LogControl.written() == 1u64 && LogControl.dropped() == 0u64 && LogControl.rotated() == 0u64
+            let text = std.sys.Fs.read_text(path)?
+            assert text.contains("\"level\":\"info\"") && text.contains("\"safe\":\"ok\"") && text.contains("[redacted]")
+            assert !text.contains("secret-token")
+            let v = std.json.Value.parse(text.trim())?
+            assert v.is_object()
+        }
+        m3_cleanup(path)
     }
 }
 
 test "file log layer filters below configured level" {
-    let path = "C:\\Users\\PC\\AppData\\Local\\Temp\\blood-0.14-experiments\\m3-level.jsonl"
-    provide { std.sys.SystemFs } { m3_cleanup(path) }
-    let cfg = LogFileConfig { path: path.clone(), min_level: LogLevel.Warn }
-    provide { Log.File(cfg), std.sys.SystemFs, std.sys.Clock.Fixed } {
-        std.Log.info("hidden", [])
-        std.Log.warn("shown", [])
-        assert LogControl.written() == 1u64
-        let text = std.sys.Fs.read_text(path)?
-        assert text.contains("shown") && !text.contains("hidden")
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let path = m3_base("level")
+        m3_cleanup(path)
+        let cfg = LogFileConfig { path: path.clone(), min_level: LogLevel.Warn }
+        provide { Log.File(cfg), std.sys.SystemFs, std.sys.Clock.Fixed } {
+            std.Log.info("hidden", [])
+            std.Log.warn("shown", [])
+            assert LogControl.written() == 1u64
+            let text = std.sys.Fs.read_text(path)?
+            assert text.contains("shown") && !text.contains("hidden")
+        }
+        m3_cleanup(path)
     }
 }
 
 test "file log layer rotates at max_bytes and bounds retained files" {
-    let path = "C:\\Users\\PC\\AppData\\Local\\Temp\\blood-0.14-experiments\\m3-rotate.jsonl"
-    provide { std.sys.SystemFs } { m3_cleanup_rotations(path) }
-    let cfg = LogFileConfig { path: path.clone(), max_bytes: 256u64, max_files: 3u64, min_level: LogLevel.Info }
-    provide { Log.File(cfg), std.sys.SystemFs, std.sys.Clock.Fixed } {
-        for i in 0..20u64 {
-            let field_value = "${i}"
-            std.Log.info("message-${i}-padding-padding-padding", [std.log.Field.Str("i", field_value)])
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let path = m3_base("rotate")
+        m3_cleanup_rotations(path)
+        let cfg = LogFileConfig { path: path.clone(), max_bytes: 256u64, max_files: 3u64, min_level: LogLevel.Info }
+        provide { Log.File(cfg), std.sys.SystemFs, std.sys.Clock.Fixed } {
+            for i in 0..20u64 {
+                let field_value = "${i}"
+                std.Log.info("message-${i}-padding-padding-padding", [std.log.Field.Str("i", field_value)])
+            }
+            assert LogControl.flush()
+            assert LogControl.written() == 20u64 && LogControl.dropped() == 0u64
+            assert LogControl.rotated() > 0u64
+            assert std.sys.Fs.exists(path)?
+            assert std.sys.Fs.exists("${path}.1")?
+            assert std.sys.Fs.exists("${path}.2")?
+            assert !std.sys.Fs.exists("${path}.3")?
+            let active = std.sys.Fs.read_text(path)?
+            let backup1 = std.sys.Fs.read_text("${path}.1")?
+            let backup2 = std.sys.Fs.read_text("${path}.2")?
+            assert active.len() <= 256u64 && backup1.len() <= 256u64 && backup2.len() <= 256u64
+            for line in active.split("\n") {
+                if line.len() > 0u64 { let v = std.json.Value.parse(line)?; assert v.is_object() }
+            }
+            for line in backup1.split("\n") {
+                if line.len() > 0u64 { let v = std.json.Value.parse(line)?; assert v.is_object() }
+            }
         }
-        assert LogControl.flush()
-        assert LogControl.written() == 20u64 && LogControl.dropped() == 0u64
-        assert LogControl.rotated() > 0u64
-        assert std.sys.Fs.exists(path)?
-        assert std.sys.Fs.exists("${path}.1")?
-        assert std.sys.Fs.exists("${path}.2")?
-        assert !std.sys.Fs.exists("${path}.3")?
-        let active = std.sys.Fs.read_text(path)?
-        let backup1 = std.sys.Fs.read_text("${path}.1")?
-        let backup2 = std.sys.Fs.read_text("${path}.2")?
-        assert active.len() <= 256u64 && backup1.len() <= 256u64 && backup2.len() <= 256u64
-        for line in active.split("\n") {
-            if line.len() > 0u64 { let v = std.json.Value.parse(line)?; assert v.is_object() }
-        }
-        for line in backup1.split("\n") {
-            if line.len() > 0u64 { let v = std.json.Value.parse(line)?; assert v.is_object() }
-        }
+        m3_cleanup_rotations(path)
     }
 }
 
 test "file log layer serializes concurrent writes" {
-    let path = "C:\\Users\\PC\\AppData\\Local\\Temp\\blood-0.14-experiments\\m3-concurrent.jsonl"
-    provide { std.sys.SystemFs } { m3_cleanup(path) }
-    let cfg = LogFileConfig { path: path.clone(), max_bytes: 65536u64, max_files: 2u64, min_level: LogLevel.Info }
-    provide { Log.File(cfg), std.sys.SystemFs, std.sys.Clock.Fixed, std.tasks.Tasks = std.tasks.PoolTasks } {
-        scope {
-            let t1 = fork { for i in 0..20u64 { std.Log.info("w1-${i}", [std.log.Field.Str("worker", "1")]) } }
-            let t2 = fork { for i in 0..20u64 { std.Log.info("w2-${i}", [std.log.Field.Str("worker", "2")]) } }
-            let t3 = fork { for i in 0..20u64 { std.Log.info("w3-${i}", [std.log.Field.Str("worker", "3")]) } }
-            let t4 = fork { for i in 0..20u64 { std.Log.info("w4-${i}", [std.log.Field.Str("worker", "4")]) } }
-            let _ = std.tasks.Task.join(move t1)
-            let _ = std.tasks.Task.join(move t2)
-            let _ = std.tasks.Task.join(move t3)
-            let _ = std.tasks.Task.join(move t4)
-        }
-        assert LogControl.flush()
-        assert LogControl.written() == 80u64 && LogControl.dropped() == 0u64
-        let text = std.sys.Fs.read_text(path)?
-        let count = 0u64
-        for line in text.split("\n") {
-            if line.len() > 0u64 {
-                let v = std.json.Value.parse(line)?
-                assert v.is_object()
-                count += 1u64
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let path = m3_base("concurrent")
+        m3_cleanup(path)
+        let cfg = LogFileConfig { path: path.clone(), max_bytes: 65536u64, max_files: 2u64, min_level: LogLevel.Info }
+        provide { Log.File(cfg), std.sys.SystemFs, std.sys.Clock.Fixed, std.tasks.Tasks = std.tasks.PoolTasks } {
+            scope {
+                let t1 = fork { for i in 0..20u64 { std.Log.info("w1-${i}", [std.log.Field.Str("worker", "1")]) } }
+                let t2 = fork { for i in 0..20u64 { std.Log.info("w2-${i}", [std.log.Field.Str("worker", "2")]) } }
+                let t3 = fork { for i in 0..20u64 { std.Log.info("w3-${i}", [std.log.Field.Str("worker", "3")]) } }
+                let t4 = fork { for i in 0..20u64 { std.Log.info("w4-${i}", [std.log.Field.Str("worker", "4")]) } }
+                let _ = std.tasks.Task.join(move t1)
+                let _ = std.tasks.Task.join(move t2)
+                let _ = std.tasks.Task.join(move t3)
+                let _ = std.tasks.Task.join(move t4)
             }
+            assert LogControl.flush()
+            assert LogControl.written() == 80u64 && LogControl.dropped() == 0u64
+            let text = std.sys.Fs.read_text(path)?
+            let count = 0u64
+            for line in text.split("\n") {
+                if line.len() > 0u64 {
+                    let v = std.json.Value.parse(line)?
+                    assert v.is_object()
+                    count += 1u64
+                }
+            }
+            assert count == 80u64
+            assert text.contains("w1-0") && text.contains("w4-19")
         }
-        assert count == 80u64
-        assert text.contains("w1-0") && text.contains("w4-19")
+        m3_cleanup(path)
     }
 }
 
@@ -117,27 +134,30 @@ test "file log layer rejects invalid config without writing" {
 }
 
 test "file log layer fails closed on malformed existing files" {
-    let path = "C:\\Users\\PC\\AppData\\Local\\Temp\\blood-0.14-experiments\\m3-malformed.jsonl"
-    provide { std.sys.SystemFs } {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let path = m3_base("malformed")
         m3_cleanup(path)
         let bytes: Vec<u8> = [0xFFu8, 0xFEu8]
         std.sys.Fs.write(path, bytes)?
-    }
-    provide { Log.File(LogFileConfig.new(path)), std.sys.SystemFs, std.sys.Clock.Fixed } {
-        std.Log.info("hello", [])
-        assert LogControl.dropped() == 1u64 && LogControl.written() == 0u64
-        assert LogControl.last_error() == "malformed existing log" && !LogControl.flush()
-        let bytes = std.sys.Fs.read(path)?
-        assert bytes.len() == 2u64
+        provide { Log.File(LogFileConfig.new(path)), std.sys.SystemFs, std.sys.Clock.Fixed } {
+            std.Log.info("hello", [])
+            assert LogControl.dropped() == 1u64 && LogControl.written() == 0u64
+            assert LogControl.last_error() == "malformed existing log" && !LogControl.flush()
+            let bytes = std.sys.Fs.read(path)?
+            assert bytes.len() == 2u64
+        }
+        m3_cleanup(path)
     }
 }
 
 test "file log layer reports filesystem failures" {
-    let cfg = LogFileConfig { path: "C:\\Users\\PC\\AppData\\Local\\Temp\\blood-0.14-experiments\\m3-fail.jsonl", max_bytes: 256u64, max_files: 2u64 }
-    provide { Log.File(cfg), std.sys.Fs.Empty, std.sys.Clock.Fixed } {
-        std.Log.info("hello", [])
-        assert LogControl.dropped() == 1u64 && LogControl.written() == 0u64
-        assert LogControl.last_error() == "write failed" && !LogControl.flush()
+    provide { std.sys.SystemEnv } {
+        let cfg = LogFileConfig { path: m3_base("fail"), max_bytes: 256u64, max_files: 2u64 }
+        provide { Log.File(cfg), std.sys.Fs.Empty, std.sys.Clock.Fixed } {
+            std.Log.info("hello", [])
+            assert LogControl.dropped() == 1u64 && LogControl.written() == 0u64
+            assert LogControl.last_error() == "write failed" && !LogControl.flush()
+        }
     }
 }
 
@@ -155,18 +175,21 @@ test "stdio log layer writes redacted json lines and filters levels" {
 }
 
 test "effectful log record and client helpers route through std.Log" {
-    let path = "C:\\Users\\PC\\AppData\\Local\\Temp\\blood-0.14-experiments\\m3-helpers.jsonl"
-    provide { std.sys.SystemFs } { m3_cleanup(path) }
-    provide { Log.File(LogFileConfig.new(path)), std.sys.SystemFs, std.sys.Clock.Fixed } {
-        let record = LogRecord { level: LogLevel.Warn, target: "test", message: "record", fields: [("authorization", "secret-auth"), ("safe", "ok")] }
-        assert record.emit()
-        let bot = Client { log_level: LogLevel.Info }
-        assert bot.log_effectful(LogLevel.Info, "client", "client message", [("token", "secret-client"), ("safe", "ok")])
-        assert !bot.log_effectful(LogLevel.Debug, "client", "hidden", [])
-        assert LogControl.written() == 2u64
-        let text = std.sys.Fs.read_text(path)?
-        assert text.contains("record") && text.contains("client message")
-        assert !text.contains("secret-auth") && !text.contains("secret-client") && !text.contains("hidden")
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let path = m3_base("helpers")
+        m3_cleanup(path)
+        provide { Log.File(LogFileConfig.new(path)), std.sys.SystemFs, std.sys.Clock.Fixed } {
+            let record = LogRecord { level: LogLevel.Warn, target: "test", message: "record", fields: [("authorization", "secret-auth"), ("safe", "ok")] }
+            assert record.emit()
+            let bot = Client { log_level: LogLevel.Info }
+            assert bot.log_effectful(LogLevel.Info, "client", "client message", [("token", "secret-client"), ("safe", "ok")])
+            assert !bot.log_effectful(LogLevel.Debug, "client", "hidden", [])
+            assert LogControl.written() == 2u64
+            let text = std.sys.Fs.read_text(path)?
+            assert text.contains("record") && text.contains("client message")
+            assert !text.contains("secret-auth") && !text.contains("secret-client") && !text.contains("hidden")
+        }
+        m3_cleanup(path)
     }
 }
 
