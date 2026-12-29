@@ -1,24 +1,25 @@
 # Testing
 
-## 0.16.0 M7-A final offline release-candidate checkpoint (Windows x86-64, Blood 0.0.26)
+## 0.16.0 M7-A/M7-B release-candidate checkpoint (Windows x86-64, Blood 0.0.26)
 
-Branch `develop/0.16.0` from M6 `fec450e`; M7-A commit series `9ca7791` through `e51051d` (REST path consistency, command-permission/CI/badge reconciliation, release notes/live plan/harness, benchmark record, final lint-clean regression and doc path sanitization), plus local release artifacts. Full notes: [release-notes-0.16.0-preview.md](release-notes-0.16.0-preview.md), [LIVE-VERIFICATION-0.16.0-PLAN.md](LIVE-VERIFICATION-0.16.0-PLAN.md), [PLATFORM-SUPPORT.md](PLATFORM-SUPPORT.md). No authenticated Discord operations, publication, pushes, release tags, billing/account changes, repository security-setting changes or upstream compiler changes were performed. No v0.17.0 work; stopped at live-verification authorization checkpoint.
+Branch `develop/0.16.0` from M6 `fec450e`; M7-A/M7-B commits include REST path consistency, command-permission/CI/badge reconciliation, release notes/live plan/harness, live harness fixes, private deferred acknowledgement support, and standalone bot runtime dispatch/privacy fixes. Full notes: [release-notes-0.16.0-preview.md](release-notes-0.16.0-preview.md), [LIVE-VERIFICATION-0.16.0.md](LIVE-VERIFICATION-0.16.0.md), [LIVE-VERIFICATION-0.16.0-PLAN.md](LIVE-VERIFICATION-0.16.0-PLAN.md), [PLATFORM-SUPPORT.md](PLATFORM-SUPPORT.md). M7-B focused live verification was executed on 2026-12-29; live defects were fixed and re-verified offline, while the corrected-bot live retest was not captured. No publication, pushes, release tags, billing/account changes, repository security-setting changes or upstream compiler changes were performed. No v0.17.0 work.
 
 | Check | Result |
 | --- | --- |
 | `blood check` SDK/CLI/showcase/benchmarks/tours and all eight `examples/m52-*` | `ok: check` |
 | `blood lint` same set | `0 lint findings` |
-| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=729 executed=729 passed=729 failed=0 skipped=0 refused=0` (727 M6 preserved + 2 M7-A) |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=736 executed=736 passed=736 failed=0 skipped=0 refused=0` (all 729 M7-A tests preserved + 7 M7-B privacy/reply regressions) |
 | Benchmarks | **57** preserved; baseline `docs/performance-baseline-0.16.0-m6.json`; repeated timing/concurrency checks pass |
 | Eight M5.2 examples | All check/lint/build/run offline; `m52-help` test passes |
 | CLI/showcase/simulator | Built; `bdiscord 0.16.0`; `showcase --demo` exit 0; `try`/`inspect`/`doctor` verified |
-| Standalone bot | Branch `feature/m7a-0.16.0`: **73/73** bot-owned tests (67 preserved + 6 M7-A), check ok, lint 0, build ok; offline demo/inspect/doctor verified |
-| Independent consumer | **9/9** tests, check ok, lint 0, build/run ok against final candidate |
-| Release archives | Source zip/tar.gz and Windows zip prepared; fresh extraction check/lint/tests/builds/executable versions/simulator/checksums verified; standalone bot excluded |
+| Standalone bot | Branch `feature/m7a-0.16.0`: **76/76** bot-owned tests (67 preserved + 6 M7-A + 3 M7-B), check ok, lint 0, build ok; pinned to corrected candidate tag |
+| Independent consumer | **9/9** tests, check ok, lint 0, build/run ok; pinned to corrected candidate tag |
+| Exhaustive `AckStrategy` consumer | Compiles/runs `compat-ok` against both M7-A baseline and corrected candidate; `AckStrategy` unchanged |
+| Release archives | Source zip/tar.gz and Windows zip rebuilt from corrected candidate; fresh extraction check/lint/tests/builds/executable versions/simulator/checksums verified; standalone bot excluded |
 | Linux x86-64 offline | Not performed: no WSL, Docker, bash/sh, QEMU or Multipass; GitHub Actions billing restriction unresolved |
-| Live verification | Not performed for M7-A; harness and plan prepared; historical `v0.15.0-preview` record remains |
+| Live verification | M7-B executed: 30-minute stability, 30 announcements, RESUME, REST pool/latency, synthetic warning/audit persistence, restart recovery and cleanup verified; live defects fixed; corrected-bot live retest not captured (0 interaction deliveries) |
 
-**M7-A scope delivered:** REST path validation preserves legitimate encoded query parameters while still rejecting encoded path traversal; command-permission/OAuth2 wording reconciled; CI candidate tag and README badge refreshed; standalone bot upgraded on separate branch with derived commands/typed options/read-only plan/collectors-confirmation-session/cache-typed events/top-level V2/offline inspect-doctor-help; local source/Windows archives and SHA-256 checksums prepared and verified; detailed live plan and automated harness prepared without authenticated execution.
+**M7-A/M7-B scope delivered:** REST path validation preserves legitimate encoded query parameters while still rejecting encoded path traversal; command-permission/OAuth2 wording reconciled; standalone bot upgraded with derived commands, typed options, read-only planning, collectors/confirmation/session, cache/typed events, top-level V2, offline inspect/doctor/help and fixed runtime dispatch; private deferred replies supported without changing the `AckStrategy` enum; local source/Windows archives and SHA-256 checksums rebuilt and verified; detailed live verification record and limitations documented.
 
 ## 0.16.0 M6 release-candidate hardening checkpoint (Windows x86-64, Blood 0.0.26)
 

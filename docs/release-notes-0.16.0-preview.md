@@ -1,6 +1,6 @@
-# Discord Blood v0.16.0-preview - M7-A offline release candidate
+# Discord Blood v0.16.0-preview - M7-A/M7-B release candidate
 
-> **Status:** unpublished local release candidate on `develop/0.16.0`, built with Blood 0.0.26. No release tag, publication, push or authenticated Discord operation has been performed. Windows x86-64 offline verification completed; Linux x86-64 and live verification remain pending. Documentation and artifacts remain in release-candidate status until publication is explicitly authorized.
+> **Status:** unpublished local release candidate on `develop/0.16.0`, built with Blood 0.0.26. No release tag, publication, push or v0.17.0 work has been performed. M7-B focused live verification was executed on 2026-12-29; live defects were fixed and re-verified offline, while the final user-driven live retest of the corrected bot was not captured. Windows x86-64 offline verification completed; Linux x86-64 remains pending. Documentation and artifacts remain in release-candidate status until publication is explicitly authorized.
 
 Discord Blood is a Discord SDK and bot CLI written entirely in Blood. The v0.16.0-preview candidate is additive for `v0.15.0-preview` and 0.16.0 M0-M6 applications. Existing public APIs, literals, handlers, `SyncMode` and diagnostics remain source-compatible. Blood 0.0.26 is required.
 
@@ -12,6 +12,7 @@ Discord Blood is a Discord SDK and bot CLI written entirely in Blood. The v0.16.
 - **M5.2 simplified command declarations:** opt-in `@derive(bdiscord.Command)` for struct slash commands and enum subcommands/groups, typed option decoding, doc-comment descriptions, choices/constraints/localizations, registration through the existing typed path and eight independently buildable examples.
 - **M6 hardening:** runtime enforcement of declared choices/length/numeric bounds, explicit module duplicate registration rejection, direct `LogRecord` Show/JSON redaction, CLI response-body credential redaction, percent-encoded REST traversal rejection, networking assessment and final 57-benchmark baseline.
 - **M7-A final offline candidate:** REST path validation now applies traversal checks only to the path component so legitimate encoded query parameters remain usable; command-permission/OAuth2 wording reconciled across docs; CI candidate tag and README badge refreshed; standalone bot upgraded on a separate branch with derived commands, typed options, read-only planning, collectors/confirmation/session, cache/typed events, top-level V2, offline inspect/doctor and automatic help; local source/Windows archives prepared and verified.
+- **M7-B focused live verification and fixes:** live 30-minute stability, scheduled announcements, controlled RESUME, REST pooling/latency, isolated synthetic warning/audit persistence and restart recovery were verified. Live testing found that the bot runtime did not dispatch derived SDK commands/confirmation routes and that deferred acknowledgements made ephemeral replies public. Fixed with runtime dispatch and additive `CommandPolicy.defer_ephemeral`/`ComponentRoute.defer_ephemeral` fields plus immediate/deferred-ephemeral bot policies; `AckStrategy` remains source-compatible for exhaustive matches. Added privacy regression coverage for errors, timeouts, queue saturation, failed acknowledgements, modal submissions and follow-ups. Full live record and limitations: [LIVE-VERIFICATION-0.16.0.md](LIVE-VERIFICATION-0.16.0.md).
 
 ## Standalone bot integration
 
@@ -22,7 +23,7 @@ The private `blood-guild-bot` repository was upgraded on separate branch `featur
 - Offline collector/confirmation/session and Gateway cache/typed-event summaries.
 - Top-level Components V2 cache panel; offline `BOT_MODE=inspect`/`doctor` and automatic `help_text()` output.
 - Preserved all existing configuration, permissions, panels/modals, preflight, persistent journal state, moderation stubs, tickets, scheduled announcements, logging, shared rate limits and graceful shutdown.
-- Offline verification: **73 bot-owned tests** (67 prior preserved + 6 M7-A integration tests), check ok, lint 0 findings, build ok.
+- Offline verification after M7-B fixes: **76 bot-owned tests** (67 prior preserved + 6 M7-A integration tests + 3 M7-B runtime/simulator regressions), check ok, lint 0 findings, build ok.
 
 ## Verification
 
@@ -30,14 +31,15 @@ The private `blood-guild-bot` repository was upgraded on separate branch `featur
 | --- | --- |
 | `blood check` SDK/CLI/showcase/benchmarks/tours and all eight `examples/m52-*` | `ok: check` |
 | `blood lint` same set | `0 lint findings` |
-| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=729 executed=729 passed=729 failed=0 skipped=0 refused=0` (727 M6 baseline preserved + 2 M7-A regressions) |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=736 executed=736 passed=736 failed=0 skipped=0 refused=0` (all 729 M7-A tests preserved + 7 M7-B privacy/reply regressions) |
 | Benchmarks | **57** preserved; final baseline `docs/performance-baseline-0.16.0-m6.json` |
 | Eight M5.2 examples | All check/lint/build/run offline; `m52-help` test passes |
 | CLI/showcase/simulator | Built; `bdiscord 0.16.0`; `showcase --demo` exit 0; `try`/`inspect`/`doctor` verified |
-| Standalone bot | **73/73** bot-owned tests, check ok, lint 0, build ok; existing 67 preserved |
-| Independent consumer | **9/9** tests, check ok, lint 0, build/run ok |
+| Standalone bot | **76/76** bot-owned tests, check ok, lint 0, build ok; existing 67 preserved; pinned to corrected candidate tag |
+| Independent consumer | **9/9** tests, check ok, lint 0, build/run ok; pinned to corrected candidate tag |
+| Exhaustive `AckStrategy` consumer | Compiles and runs `compat-ok` against both baseline and corrected candidate; enum variants unchanged |
 | Linux x86-64 offline | Not performed: no WSL/Docker/bash/Linux host; GitHub Actions blocked by existing billing restriction |
-| Live Discord verification | Not performed for M7-A; see [LIVE-VERIFICATION-0.16.0-PLAN.md](LIVE-VERIFICATION-0.16.0-PLAN.md) |
+| Live Discord verification | M7-B executed: 30-minute stability, announcements, RESUME, REST pool/latency, synthetic warning/audit persistence, restart recovery and cleanup verified. Live defects found/fixed; corrected-bot live retest not captured (0 interaction deliveries). See [LIVE-VERIFICATION-0.16.0.md](LIVE-VERIFICATION-0.16.0.md) |
 
 ## Release artifacts
 
@@ -55,7 +57,9 @@ Verify checksums from the directory containing `SHA256SUMS`:
 
 ## Known limitations and release blockers
 
-- **No authenticated live verification for 0.16.0:** requires explicit authorization for the prepared live plan; no destructive moderation or deliberate rate-limit triggering.
+- **Corrected-bot live retest not captured:** the initial live session found real defects (missing derived-command dispatch and public deferred-ephemeral replies); both were fixed and covered by deterministic effectful-runtime/simulator tests, but the focused live retest session received zero interaction deliveries. Live user-driven verification of the corrected bot remains a limitation.
+- **Synthetic warning coverage only:** the operator skipped live `/warn`; warning/audit persistence was verified with isolated synthetic data only. No destructive moderation was performed live.
+- **REST latency sample is small:** n=30 per version; the v0.16 median was 2.9% slower in this run and no improvement or p95 target is claimed.
 - **Linux/macOS unverified:** Linux offline execution unavailable on this host; reproducible procedure in [PLATFORM-SUPPORT.md](PLATFORM-SUPPORT.md).
 - **TLS/crypto unaudited:** Blood `pkg/tls` and crypto remain pre-alpha. No audited TLS/crypto, HTTP interaction signature verification or voice/DAVE support is claimed.
 - **OAuth2 command permissions:** per-command guild command-permission REST endpoints are implemented and offline-tested; `Rest.edit_command_permissions` requires a caller-supplied Bearer token and documents `applications.commands.permissions.update`. OAuth2 authorization flows, token acquisition/refresh and local scope verification are not implemented; the batch edit-permissions endpoint is disabled by Discord.

@@ -2,11 +2,11 @@
 
 ## Migrating to 0.16.0 M7-A (unpublished release candidate)
 
-M7-A is additive and source-compatible for 0.16.0 M6 and `v0.15.0-preview` applications. No new public SDK API was added in M7-A. Blood 0.0.26 remains required; no release tag or publication exists.
+M7-A/M7-B is additive and source-compatible for 0.16.0 M6 and `v0.15.0-preview` applications. M7-B adds `CommandPolicy.defer_ephemeral` and `ComponentRoute.defer_ephemeral` with default `false`; `AckStrategy` keeps its original four variants. Blood 0.0.26 remains required; no release tag or publication exists.
 
 - **REST path validation:** traversal/separator checks apply only to the path component; legitimate encoded query parameters (`...`, `%2F`, `%2E`, `%25`) are accepted again. Percent-encoded traversal/separators in the path component and `%00` everywhere remain rejected. Callers should not encode path separators or dot segments.
 - **Command permissions / OAuth2:** per-command guild command-permission REST endpoints (`Rest.guild_command_permissions`, `Rest.command_permissions`, `Rest.edit_command_permissions`) remain available; PUT requires a caller-supplied Bearer token and documents `applications.commands.permissions.update`. OAuth2 authorization flows, token acquisition/refresh and local scope verification are not implemented; the batch edit endpoint is disabled by Discord and not implemented.
-- **Standalone bot:** separate branch `feature/m7a-0.16.0` integrates derived commands, typed options, read-only planning, collectors/confirmation/session, cache/typed events, top-level V2, offline inspect/doctor and automatic help. Existing bot functionality is preserved; bot-owned tests are 73 (67 preserved + 6 M7-A).
+- **Standalone bot:** separate branch `feature/m7a-0.16.0` integrates derived commands, typed options, read-only planning, collectors/confirmation/session, cache/typed events, top-level V2, offline inspect/doctor, automatic help and M7-B runtime dispatch/privacy fixes. Existing bot functionality is preserved; bot-owned tests are 76 (67 preserved + 6 M7-A + 3 M7-B).
 - **Packaging/live readiness:** local source/Windows archives and checksums are prepared; `docs/LIVE-VERIFICATION-0.16.0-PLAN.md` and `tools/live/m7a-live-harness.ps1` are prepared for the authorized live run. No authenticated testing has started.
 
 ## Migrating to 0.16.0 M6 (unpublished release candidate)

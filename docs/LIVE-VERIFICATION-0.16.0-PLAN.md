@@ -1,6 +1,6 @@
-# Live verification plan - Discord Blood v0.16.0-preview M7-A
+# Live verification plan - Discord Blood v0.16.0-preview M7-A/M7-B
 
-> **Status:** prepared only. No authenticated Discord operation has been performed for M7-A. Execution requires explicit authorization and a dedicated test application/token for the previously used `testinglive` category. Do not use production credentials, production guilds or real moderation data.
+> **Status:** executed for M7-B on 2026-12-29 (UTC) in the dedicated test application/guild and authorized `testinglive` category. Results, fixes and limitations are recorded in [LIVE-VERIFICATION-0.16.0.md](LIVE-VERIFICATION-0.16.0.md). No publication was performed. Do not use production credentials, production guilds or real moderation data.
 
 ## Objectives and hard safety rules
 
@@ -41,7 +41,7 @@ The harness uses only explicit environment variables; it never embeds a token or
 
 ## Phase A - offline preflight (no token needed)
 
-Already completed at M7-A: SDK check/lint, 729 tests, 57 benchmarks, eight examples, CLI/showcase/simulator, standalone bot 73 tests, independent consumer 9/9. Re-run before live execution:
+Completed at M7-A/M7-B: SDK check/lint, 736 tests (729 baseline preserved + 7 M7-B regressions), 57 benchmarks, eight examples, CLI/showcase/simulator, standalone bot 76 tests, independent consumer 9/9. Re-run before publication:
 
 ```sh
 blood check apps/bdiscord apps/bdiscord-cli apps/hello apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler examples/commands-tour examples/m52-ping examples/m52-user-info examples/m52-options examples/m52-moderation examples/m52-panel examples/m52-workflow examples/m52-groups examples/m52-help
@@ -122,4 +122,4 @@ Do not claim live verification complete unless cleanup reports no unexpected bas
 
 ## Authorization gate
 
-Execution of Phases B-F is **not authorized yet**. The next step requires explicit user approval for authenticated Discord operations in the dedicated test application and previously used `testinglive` category.
+Phases B-F were explicitly authorized for the dedicated test application and `testinglive` category and executed for M7-B. Publication, push, release tags and v0.17.0 work remain unauthorized and were not performed. See [LIVE-VERIFICATION-0.16.0.md](LIVE-VERIFICATION-0.16.0.md) for actual results and the remaining live-retest limitation.

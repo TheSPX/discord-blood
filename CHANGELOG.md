@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.16.0 M7-A/M7-B (unpublished release candidate)
+
+- **M7-B focused live verification and fixes:** executed a 30-minute stability session with durable test configuration (30 scheduled announcements succeeded, no rate limits or unfinished work), controlled RESUME, REST pooling/latency comparison, isolated synthetic warning/audit persistence and restart recovery. Live testing found missing derived-command dispatch and public deferred-ephemeral replies; fixed with runtime dispatch and additive `CommandPolicy.defer_ephemeral`/`ComponentRoute.defer_ephemeral` fields (no `AckStrategy` enum change). Added 7 SDK regressions and 3 standalone bot tests.
+- **Verification:** SDK **736/736** tests (all 729 M7-A tests preserved), bot **76/76**, independent consumer **9/9**, exhaustive-match consumer `compat-ok`, 57 benchmarks preserved; live cleanup restored baseline (21 commands/2 channels removed; 0 missing/extra resources; 0 token hits). Corrected-bot live retest not captured (0 interaction deliveries). Release archives rebuilt and re-verified.
+
 ## 0.16.0 M7-A (unpublished offline release candidate preparation)
 
 - **Consistency corrections:** REST path validation now applies traversal/separator checks only to the path component and allows legitimate encoded query parameters (`...`, `%2F`, `%2E`, `%25`); NUL escapes remain rejected everywhere. Clarified that per-command guild application-command permission REST endpoints (`Rest.guild_command_permissions`, `Rest.command_permissions`, `Rest.edit_command_permissions`) are implemented and offline-tested, while OAuth2 authorization flows/token acquisition/local scope verification and the Discord-disabled batch edit endpoint are not implemented. Updated stale CI candidate tag and README badge.
