@@ -1,4 +1,4 @@
-﻿# M5.2 command groups and subcommands
+# M5.2 command groups and subcommands
 
 Demonstrates an enum-derived command with subcommand groups (`member`, `role`) and leaf subcommands (`show`, `add`). Use `--subcommand` with `bdiscord try`.
 

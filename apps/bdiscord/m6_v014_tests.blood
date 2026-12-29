@@ -1,5 +1,32 @@
 namespace bdiscord;
 
+priv fn m6v14_base(name: str) -> str needs { std.sys.Env } {
+    let dir = std.sys.temp_dir()
+    std.path.join_in(std.path.host_flavor(), dir, "bdiscord-m6-${name}.json")
+}
+
+priv fn m6v14_cleanup(path: str) needs { std.sys.Fs } {
+    let paths: Vec<str> = [
+        path.clone(),
+        state_journal_path(path),
+        state_manifest_path(path),
+        state_backup_path(path, 1u64),
+        state_backup_path(path, 2u64),
+        state_backup_path(path, 3u64),
+        state_backup_path(path, 4u64),
+    ]
+    for p in paths.view_of() {
+        let _ = try { std.sys.Fs.remove(p)?; true } catch { std.sys.IoError { .. } => false }
+    }
+    let flavor = std.path.host_flavor()
+    let parent = std.path.parent_in(flavor, path) ?? ""
+    let leaf = std.path.file_name_in(flavor, path) ?? ""
+    if parent.len() > 0u64 && leaf.len() > 0u64 {
+        let sentinel = std.path.join_in(flavor, parent, ".${leaf}.lock")
+        let _ = try { std.sys.Fs.remove(sentinel)?; true } catch { std.sys.IoError { .. } => false }
+    }
+}
+
 priv fn m6_pure(e: Event) -> Reply { let _ = e; reply("m6") }
 
 priv layer M6App: AppHandlers needs { HandlerRuntime, StateBackend, std.Log, std.tasks.Tasks } {
@@ -131,10 +158,8 @@ test "background scheduler capacity validation and cancellation" {
 }
 
 test "background scheduler persistent restart recovery and corrupt state" {
-    let path = "C:\\Users\\PC\\AppData\\Local\\Temp\\blood-0.14-experiments\\m6-scheduler.json"
-    provide { std.sys.SystemFs } {
-        let _ = try { std.sys.Fs.remove(path)?; true } catch { std.sys.IoError { .. } => false }
-    }
+    let path = provide { std.sys.SystemEnv } { m6v14_base("scheduler") }
+    provide { std.sys.SystemFs } { m6v14_cleanup(path) }
     let cfg = StateBackendConfig { path: path.clone(), max_entries: 32u64, max_key_bytes: 64u64, max_value_bytes: 4096u64, max_total_bytes: 16384u64 }
     provide { BackgroundScheduler.Persistent, StateBackend.File(cfg.clone()), std.sys.SystemFs } {
         let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
@@ -166,10 +191,12 @@ test "background scheduler persistent restart recovery and corrupt state" {
         assert BackgroundScheduler.restore(0u64).is_err()
         assert BackgroundScheduler.metrics().persist_failed >= 1u64
     }
+    provide { std.sys.SystemFs } { m6v14_cleanup(path) }
 }
 
 test "background scheduler persistent storage failure is reported" {
-    let cfg = StateBackendConfig { path: "C:\\Users\\PC\\AppData\\Local\\Temp\\blood-0.14-experiments\\m6-fail.json", max_entries: 32u64, max_key_bytes: 64u64, max_value_bytes: 4096u64, max_total_bytes: 16384u64 }
+    let path = provide { std.sys.SystemEnv } { m6v14_base("fail") }
+    let cfg = StateBackendConfig { path: path, max_entries: 32u64, max_key_bytes: 64u64, max_value_bytes: 4096u64, max_total_bytes: 16384u64 }
     provide { BackgroundScheduler.Persistent, StateBackend.File(cfg), std.sys.Fs.Empty } {
         let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
         assert BackgroundScheduler.add(BackgroundJobSpec.new("tick", 1000u64)).is_err()
@@ -332,7 +359,8 @@ test "background job storage failure is reported without crashing" {
     let steps = m6_live_steps([], 20u64)
     let cfg = http.ClientStubConfig.empty()
     let env = std.sys.EnvMap.from_in(.Exact, [])?
-    let state_cfg = StateBackendConfig { path: "C:\\Users\\PC\\AppData\\Local\\Temp\\blood-0.14-experiments\\m6-job-fail.json", max_entries: 32u64, max_key_bytes: 32u64, max_value_bytes: 256u64, max_total_bytes: 4096u64 }
+    let state_path = provide { std.sys.SystemEnv } { m6v14_base("job-fail") }
+    let state_cfg = StateBackendConfig { path: state_path, max_entries: 32u64, max_key_bytes: 32u64, max_value_bytes: 256u64, max_total_bytes: 4096u64 }
     provide { std.sim.SimClockStore, std.sys.Clock.Live, ScriptedGateway(move steps, 0u64), RateLimits.Local, http.Client.Stub(move cfg), http.LiteralLookup, std.sys.Env.Fixed(move env), std.sys.Stdio.Capture, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Fixed, std.sys.TlsRoots.Empty, std.tasks.Tasks = std.tasks.PoolTasks, M6App, HandlerRuntime.Live("fixture", m6_config(1u64, 8u64, 8u64, 1u64)), StateBackend.File(state_cfg), std.sys.Fs.Empty, BackgroundScheduler.Local, std.Log.Null } {
         let .Ok(_) = StateBackend.hydrate(0u64) else { assert false; return }
         assert BackgroundScheduler.add(BackgroundJobSpec.new("failstore", 0u64)).is_ok()

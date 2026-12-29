@@ -211,66 +211,68 @@ test "async file log rotates and bounds retained files" {
 }
 
 test "async file log reports filesystem failures and invalid config" {
-    let cfg = LogFileConfig {
-        path: "C:\\Users\\PC\\AppData\\Local\\Temp\\blood-0.15-m4-fail.jsonl",
-        max_bytes: 256u64,
-        max_files: 2u64,
-        min_level: LogLevel.Info,
-        async_queue_capacity: 8u64,
-    }
-    provide { Log.AsyncFile(cfg), std.sys.Fs.Empty, std.sys.Clock.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
-        std.Log.info("hello", [])
-        assert LogControl.dropped() == 0u64 && LogControl.written() == 0u64
-        scope {
-            let state = LogAsyncRuntime.worker_state()
-            let worker = fork {
-                let local = state.share()
-                Log.async_file_worker(local)
-            }
-            defer {
-                let _ = LogControl.shutdown()
-                let _ = std.tasks.Task.join(move worker)
-                std.sync.Shared.release_mutex<LogAsyncState>(move state)
-            }
-            assert !LogControl.flush()
-            assert LogControl.dropped() == 1u64 && LogControl.written() == 0u64
-            assert LogControl.failed() == 1u64 && LogControl.rejected() == 0u64
-            assert LogControl.enqueued() == 1u64
-            assert LogControl.attempted() == 1u64 && LogControl.filtered() == 0u64
-            assert LogControl.attempted() == LogControl.filtered() + LogControl.written() + LogControl.rejected() + LogControl.failed() + LogControl.queued() + LogControl.in_flight()
-            assert LogControl.queued() == 0u64 && LogControl.in_flight() == 0u64
-            assert LogControl.last_error() == "write failed"
-            assert !LogControl.shutdown()
+    provide { std.sys.SystemEnv } {
+        let cfg = LogFileConfig {
+            path: m4v15_base("fail"),
+            max_bytes: 256u64,
+            max_files: 2u64,
+            min_level: LogLevel.Info,
+            async_queue_capacity: 8u64,
         }
-    }
-    let bad = LogFileConfig {
-        path: "",
-        max_bytes: 256u64,
-        max_files: 2u64,
-        min_level: LogLevel.Info,
-        async_queue_capacity: 8u64,
-    }
-    provide { Log.AsyncFile(bad), std.sys.Fs.Empty, std.sys.Clock.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
-        scope {
-            let state = LogAsyncRuntime.worker_state()
-            let worker = fork {
-                let local = state.share()
-                Log.async_file_worker(local)
-            }
-            defer {
-                let _ = LogControl.shutdown()
-                let _ = std.tasks.Task.join(move worker)
-                std.sync.Shared.release_mutex<LogAsyncState>(move state)
-            }
+        provide { Log.AsyncFile(cfg), std.sys.Fs.Empty, std.sys.Clock.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
             std.Log.info("hello", [])
-            assert LogControl.dropped() == 1u64 && LogControl.written() == 0u64
-            assert LogControl.failed() == 0u64 && LogControl.rejected() == 1u64
-            assert LogControl.enqueued() == 0u64
-            assert LogControl.attempted() == 1u64 && LogControl.filtered() == 0u64
-            assert LogControl.attempted() == LogControl.filtered() + LogControl.written() + LogControl.rejected() + LogControl.failed() + LogControl.queued() + LogControl.in_flight()
-            assert LogControl.last_error() == "invalid config"
-            assert !LogControl.flush()
-            assert !LogControl.shutdown()
+            assert LogControl.dropped() == 0u64 && LogControl.written() == 0u64
+            scope {
+                let state = LogAsyncRuntime.worker_state()
+                let worker = fork {
+                    let local = state.share()
+                    Log.async_file_worker(local)
+                }
+                defer {
+                    let _ = LogControl.shutdown()
+                    let _ = std.tasks.Task.join(move worker)
+                    std.sync.Shared.release_mutex<LogAsyncState>(move state)
+                }
+                assert !LogControl.flush()
+                assert LogControl.dropped() == 1u64 && LogControl.written() == 0u64
+                assert LogControl.failed() == 1u64 && LogControl.rejected() == 0u64
+                assert LogControl.enqueued() == 1u64
+                assert LogControl.attempted() == 1u64 && LogControl.filtered() == 0u64
+                assert LogControl.attempted() == LogControl.filtered() + LogControl.written() + LogControl.rejected() + LogControl.failed() + LogControl.queued() + LogControl.in_flight()
+                assert LogControl.queued() == 0u64 && LogControl.in_flight() == 0u64
+                assert LogControl.last_error() == "write failed"
+                assert !LogControl.shutdown()
+            }
+        }
+        let bad = LogFileConfig {
+            path: "",
+            max_bytes: 256u64,
+            max_files: 2u64,
+            min_level: LogLevel.Info,
+            async_queue_capacity: 8u64,
+        }
+        provide { Log.AsyncFile(bad), std.sys.Fs.Empty, std.sys.Clock.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+            scope {
+                let state = LogAsyncRuntime.worker_state()
+                let worker = fork {
+                    let local = state.share()
+                    Log.async_file_worker(local)
+                }
+                defer {
+                    let _ = LogControl.shutdown()
+                    let _ = std.tasks.Task.join(move worker)
+                    std.sync.Shared.release_mutex<LogAsyncState>(move state)
+                }
+                std.Log.info("hello", [])
+                assert LogControl.dropped() == 1u64 && LogControl.written() == 0u64
+                assert LogControl.failed() == 0u64 && LogControl.rejected() == 1u64
+                assert LogControl.enqueued() == 0u64
+                assert LogControl.attempted() == 1u64 && LogControl.filtered() == 0u64
+                assert LogControl.attempted() == LogControl.filtered() + LogControl.written() + LogControl.rejected() + LogControl.failed() + LogControl.queued() + LogControl.in_flight()
+                assert LogControl.last_error() == "invalid config"
+                assert !LogControl.flush()
+                assert !LogControl.shutdown()
+            }
         }
     }
 }

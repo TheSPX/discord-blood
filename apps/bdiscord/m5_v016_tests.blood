@@ -1,4 +1,4 @@
-﻿namespace bdiscord;
+namespace bdiscord;
 
 // M5: collector ergonomics, interaction helpers, developer metadata and typed command specs.
 // M5.1: offline simulator, inspect and doctor diagnostics.

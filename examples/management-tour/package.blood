@@ -5,7 +5,7 @@ Package {
     deps: [
         Dep {
             name: "bdiscord"
-            source: .Git { url: "https://github.com/ayoubboto/discord-blood.git", tag: "v0.15.0-preview", path: "apps/bdiscord" }
+            source: .Git { url: "https://github.com/ayoubboto/discord-blood.git", tag: "v0.16.0-preview", path: "apps/bdiscord" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
     ]

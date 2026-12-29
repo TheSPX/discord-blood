@@ -1,4 +1,4 @@
-﻿# Contributing
+# Contributing
 
 Thanks for helping improve Discord Blood. The SDK, examples and tests are Blood-native, and contributions of all kinds are welcome: bug reports, documentation fixes, examples, tests and SDK improvements.
 
@@ -83,8 +83,8 @@ Release preparation is a separate, reviewed step:
 
 1. Update versions, `CHANGELOG.md`, release notes and current-facing documentation.
 2. Run check, lint, the full native test suite, builds and documentation checks.
-3. Prepare source and platform archives, `PACKAGE-README.txt` and `SHA256SUMS`.
-4. Verify fresh extraction, checksums, binaries and credential hygiene.
+3. Prepare source and platform archives, `PACKAGE-README.txt` and `SHA256SUMS`. Public source archives can be generated with `pwsh tools/package-public.ps1` (which enforces `.releaseignore`) or `git archive` (which honors `.gitattributes export-ignore`). Private development records and internal live tooling must remain outside the public repository, not merely excluded from archives.
+4. Verify fresh extraction, checksums, binaries, archive contents and credential hygiene.
 5. Obtain approval before tagging, pushing a tag or publishing a release.
 
 ## Community standards

@@ -16,7 +16,7 @@ Discord Blood is a Discord SDK and bot CLI written entirely in Blood. Version 0.
 
 ## Standalone bot migration
 
-The separate `blood-guild-bot` project (kept outside the SDK repository) migrated to the 0.14.0-preview candidate and verifies these representative workflows offline with deterministic stub transports and native Blood tests:
+The separate standalone bot project (kept outside the SDK repository) migrated to the 0.14.0-preview candidate and verifies these representative workflows offline with deterministic stub transports and native Blood tests:
 
 1. **Persistent guild configuration and runtime-configurable welcome messages** through `StateBackend` and effectful `GUILD_MEMBER_ADD` handling; changing the welcome channel/template takes effect without recompilation and survives restart.
 2. **Durable moderation warnings and audit history** stored in bounded JSON documents and verified across restart.
@@ -64,7 +64,7 @@ The bot preserves its 49 original tests and adds 14 M7 tests (63 total). See the
 
 ## Final guided live verification
 
-A final 10-15 minute guided Gateway and real-user interaction session was run on Windows x86-64 with Blood 0.0.25 against the dedicated test application and the previously authorized test category. The standalone `blood-guild-bot` repository remains private and separate from the SDK repository. No production credentials, roles, permissions, existing channels or existing commands were modified.
+A final 10-15 minute guided Gateway and real-user interaction session was run on Windows x86-64 with Blood 0.0.25 against the dedicated test application and the previously authorized test category. The standalone bot repository remains private and separate from the SDK repository. No production credentials, roles, permissions, existing channels or existing commands were modified.
 
 - **Interactions verified:** `/runtime-status` using the effectful handler, `/panel`, Refresh button, Welcome topic select, Feedback button, feedback modal open/submit, Close button, `/ticket-open`, duplicate `/ticket-open` rejection, and `/ticket-close` with the optional `channel` option.
 - **Deferred response with confirmed REST:** `/ticket-open` deferred acknowledgement, created the ticket channel through confirmed REST, and edited the original response with the created channel; duplicate open was rejected; `/ticket-close` deleted the ticket channel.

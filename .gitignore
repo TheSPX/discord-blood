@@ -1,19 +1,48 @@
 # Blood build/cache output
 .blood/
 
-# Environment and local configuration
+# Environment overrides and credentials
 .env
 .env.*
 !.env.example
+*.env
+.envrc
+.direnv/
+secrets/
+credentials/
+*.secret
+*.token
+*.credentials
+*.pem
+*.key
+*.p12
+*.pfx
+*.gpg
+id_rsa*
+id_ed25519*
+.netrc
+.git-credentials
+.npmrc
+.pypirc
+.aws/
+.ssh/
 
-# Compiled binaries and build artifacts
+# Compiled binaries, crash dumps and build artifacts
 *.exe
 *.dll
+*.so
+*.dylib
+*.a
 *.lib
 *.o
 *.obj
 *.out
 *.pdb
+*.ilk
+*.exp
+*.wasm
+*.bin
+*.elf
 *.dSYM/
 *.class
 *.pyc
@@ -30,40 +59,114 @@ target/
 *.7z
 *.sha256
 *.nupkg
+*.dmp
+*.mdmp
+*.core
+core
+core.*
+hs_err_pid*.log
+*.stackdump
 
-# Logs, databases and local state
+# Logs, backups, databases and local state
 *.log
-*.sqlite
-*.db
+*.log.*
 *.jsonl
-*.pid
-*.tmp
+*.jsonl.*
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.sqlite-shm
+*.sqlite-wal
+*.sqlite-journal
+*.db
+*.db3
+*.db-*
+*.db-shm
+*.db-wal
+*.db-journal
+*.ldb
+*.mdb
+*.accdb
 *.bak
+*.bak.*
+*.backup
+*.old
+*.save
 *.orig
 *.rej
 *.swp
 *.swo
-*.user
-*.suo
-*.iml
-*.tsbuildinfo
+*.tmp
+*.tmp.*
+*.pid
+*.process.json
+*.journal
+*.journal.*
+*.meta
+*-state.json
+*.state.json
+state.json
+state-*.json
+/manifest.json
+*-manifest.json
+/baseline.json
+baseline-*.json
+logs/
+backups/
 coverage/
 .cache/
+.tmp/
+tmp/
+temp/
+run/
+runs/
 
-# Secrets and private keys
-*.pem
-*.key
-*.p12
-*.pfx
-
-# Local notes and reports
+# Live-harness, evidence and local release staging
+/evidence/
+/evidence-*/
+/artifacts/
 /reports/
 /notes/
+/private/
+/scratch/
+/local/
+/blood-m7a-live-*/
+/m7a-*/
+/harness-*/
+/release-stage*/
+/release-*/
+*.evidence
+*.evidence.*
+*.trace
+*.har
+
+# Local private notes and agent configuration
+*.private.md
+*.local
+*.local.*
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+.opencode/
+.claude/
+.codex/
+.cursor/
+.continue/
+.windsurf/
+.pi/
+.aider*
+.agent/
+.agents/
+opencode.json
+opencode.jsonc
+*.code-workspace
 
 # Editor and OS files
 .vscode/
 .idea/
-.claude/
-.opencode/
+*.user
+*.suo
+*.iml
+*.tsbuildinfo
 .DS_Store
 Thumbs.db

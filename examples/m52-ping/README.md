@@ -1,4 +1,4 @@
-﻿# M5.2 minimal ping bot
+# M5.2 minimal ping bot
 
 This example declares `ping` with `@derive(bdiscord.Command)` and also registers a `legacy-ping` command with the pre-M5.2 `ApplicationCommandSpec` + `command_spec_typed` path so both approaches compile side by side.
 

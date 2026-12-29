@@ -72,13 +72,13 @@ pub fn live(post: bool) -> u8 needs { http.Client,std.sys.Clock,std.sys.Env,std.
     let parent = ""
     for i in 0..items.len() {
         let .Some(c) = bdiscord.Channel.parse(items.get(i).clone()) else { continue }
-        if c.kind == "4" && c.name == "testinglive" {
-            if parent.len() > 0 { std.sys.Stdio.eprintln("Ambiguous testinglive categories"); return 2 }
+        if c.kind == "4" && c.name == "discord-blood-sdk-live" {
+            if parent.len() > 0 { std.sys.Stdio.eprintln("Ambiguous discord-blood-sdk-live categories"); return 2 }
             parent = c.id.clone()
         }
     }
     if parent.len() == 0 {
-        let .Some(v) = fetch_json(mut api,"POST",path,r#"{"name":"testinglive","type":4}"#) else { return 1 }
+        let .Some(v) = fetch_json(mut api,"POST",path,r#"{"name":"discord-blood-sdk-live","type":4}"#) else { return 1 }
         let .Some(c) = bdiscord.Channel.parse(v) else { return 1 }
         if c.guild != gid || c.kind != "4" { return 1 }
         parent = c.id.clone()
@@ -136,7 +136,7 @@ test "live check reuses a scoped channel reads back and edits only its own fixtu
         http.ClientStubCtrl.on_get("/api/v10/users/@me",200,r#"{"id":"1","bot":true}"#)
         http.ClientStubCtrl.on_get("/api/v10/guilds/3",200,r#"{"id":"3","roles":[]}"#)
         http.ClientStubCtrl.on_get("/api/v10/guilds/3/members/1",200,r#"{"user":{"id":"1","username":"test"}}"#)
-        http.ClientStubCtrl.on_get("/api/v10/guilds/3/channels",200,r#"[{"id":"4","name":"testinglive","type":4},{"id":"5","name":"discord-blood-sdk-tests","type":0,"parent_id":"4"}]"#)
+        http.ClientStubCtrl.on_get("/api/v10/guilds/3/channels",200,r#"[{"id":"4","name":"discord-blood-sdk-live","type":4},{"id":"5","name":"discord-blood-sdk-tests","type":0,"parent_id":"4"}]"#)
         http.ClientStubCtrl.on_get("/api/v10/channels/5",200,r#"{"id":"5","type":0,"parent_id":"4","guild_id":"3","name":"discord-blood-sdk-tests"}"#)
         http.ClientStubCtrl.on_post("/api/v10/channels/5/messages",200,r#"{"id":"6","channel_id":"5","author":{"id":"1"}}"#)
         http.ClientStubCtrl.on_get("/api/v10/channels/5/messages",200,r#"[{"id":"6","channel_id":"5","author":{"id":"1"}}]"#)

@@ -1,4 +1,4 @@
-﻿/// Button and modal workflow using a derived command and component routes.
+/// Button and modal workflow using a derived command and component routes.
 namespace m52_workflow;
 
 /// Open the feedback form.

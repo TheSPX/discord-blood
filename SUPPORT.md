@@ -19,7 +19,7 @@
 ## Security
 
 - Do not open public issues for security vulnerabilities.
-- Follow [SECURITY.md](SECURITY.md) for private reporting.
+- Follow [SECURITY.md](SECURITY.md) for security reporting guidance; do not post exploit details or sensitive data in public issues.
 - Do not post bot tokens, interaction tokens, private server/channel IDs, personal paths or unsanitized logs.
 
 ## Community

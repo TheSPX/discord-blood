@@ -7,10 +7,11 @@ Follow [docs/INSTALL.md](../../docs/INSTALL.md) for the exact commands. In short
 ```sh
 blood new mybot
 cd mybot
-blood pkg add github:ayoubboto/discord-blood@v0.15.0-preview --path apps/bdiscord --dry-run
+blood pkg add github:ayoubboto/discord-blood@v0.16.0-preview --path apps/bdiscord --dry-run
 # paste the printed Grant lines into package.blood, then:
-blood pkg add github:ayoubboto/discord-blood@v0.15.0-preview --path apps/bdiscord
-# add the caps list to the generated bdiscord dependency (see package.blood here)
+blood pkg add github:ayoubboto/discord-blood@v0.16.0-preview --path apps/bdiscord
+# add the caps list to the generated bdiscord dependency and, for Blood 0.0.26 code that
+# references http directly, add the direct http dependency shown in package.blood here
 blood pkg lock
 # copy main.blood from this folder
 blood check

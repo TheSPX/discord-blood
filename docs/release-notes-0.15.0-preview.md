@@ -15,7 +15,7 @@ Discord Blood is a Discord SDK and bot CLI written entirely in Blood. Version 0.
 
 ## Standalone bot migration
 
-The separate `blood-guild-bot` project (kept outside the SDK repository) migrated to the `v0.15.0-preview` release candidate and now composes the M1-M6 services together in its live path:
+The separate standalone bot project (kept outside the SDK repository) migrated to the `v0.15.0-preview` release candidate and now composes the M1-M6 services together in its live path:
 
 1. **Pooled transport:** `http.Client.Reactor` + `HttpPoolMetrics.Reactor` with `Client.run_report_controlled_effectful_with_pool_metrics`.
 2. **Journal state:** `StateBackend.Journal` with the default compaction, size, backup and sync settings.
@@ -59,7 +59,7 @@ The bot preserves its 63 tests and adds 8 M6 tests (71 total). See the bot repos
 
 ## Focused live verification
 
-Focused live verification was completed in the previously authorized test category `testinglive` with the dedicated test application/token. The controlled v0.14.0/v0.15.0 comparison used temporary instrumented builds outside the repositories; the repository SDK and bot source were not modified for instrumentation.
+Focused live verification was completed in a dedicated authorized test category with the dedicated test application/token. The controlled v0.14.0/v0.15.0 comparison used temporary instrumented builds outside the repositories; the repository SDK and bot source were not modified for instrumentation.
 
 - **Gateway stability and controlled RESUME:** 120 s sessions for both versions showed `connections=1 ready=1 acks=3 interrupted=false resume_sent=0 resumed=0 close=close_requested completion=stopped` with no unexpected reconnects. Controlled RESUME passed for both: v0.14.0 `connections=2 ready=1 acks=4 interrupted=true resume_sent=1 resumed=1 recovery_acks=2 completion=completed`; v0.15.0 `connections=2 ready=1 acks=5 interrupted=true resume_sent=1 resumed=1 recovery_acks=3 completion=completed`.
 - **HTTP connection pooling:** v0.15.0 REST probe (`http.Client.Reactor` + `HttpPoolMetrics.Reactor`) reported `available=true dials=1 reuses=10 idle=1 active=0` on each of 3 alternating runs; v0.14.0 (`ClientFetch`) exposes no pool counters. REST latency (10 `GET /users/@me` after one warm-up, 3 alternating pairs plus a pre-guided pair): v0.14.0 n=40 median 276.5 ms, p95 331 ms; v0.15.0 n=40 median 194.5 ms, p95 254 ms. Measured median REST latency reduction: **29.7%** (276.5 ms to 194.5 ms). The sample is small and the difference is consistent with connection reuse, not a statistically reliable p95 improvement claim; the 500 ms p95 target is not claimed achieved.

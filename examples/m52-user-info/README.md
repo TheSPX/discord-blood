@@ -1,4 +1,4 @@
-﻿# M5.2 user information command
+# M5.2 user information command
 
 Demonstrates a typed `UserRef` parameter. The option type, required flag and description are derived from the field and its doc comment.
 

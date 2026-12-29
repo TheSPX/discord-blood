@@ -1,4 +1,4 @@
-﻿<p align="center">
+<p align="center">
   <img src="apps/bdiscord/assets/dblood.png" width="160" alt="Discord Blood logo">
 </p>
 
@@ -85,9 +85,10 @@ blood pkg add github:ayoubboto/discord-blood@v0.16.0-preview --path apps/bdiscor
 blood pkg lock
 ```
 
-The resulting dependency entry looks like this:
+The resulting dependency entries look like this (Blood 0.0.26 requires the direct `http` dependency when your bot references `http` directly, as the quick-start code does):
 
 ```blood
+Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
 Dep {
     name: "bdiscord"
     source: .Git {
@@ -245,7 +246,7 @@ DISCORD_BOT_TOKEN=offline-placeholder ./bdiscord slash echo --option hello
 | [Documentation index](docs/index.md) | [Roadmap](docs/ROADMAP.md) · [History](docs/history/README.md) | [Performance](docs/PERFORMANCE.md) |
 | [Changelog](CHANGELOG.md) | [0.16.0 release notes](docs/release-notes-0.16.0-preview.md) | [License](LICENSE) |
 
-Additional guides: [0.16.0 live verification plan](docs/LIVE-VERIFICATION-0.16.0-PLAN.md), [M5.2 command declarations](docs/M5.2-COMMAND-DECLARATIONS.md), [M6 hardening](docs/M6-HARDENING.md), [threat model](docs/THREAT-MODEL.md), [platform support](docs/PLATFORM-SUPPORT.md), [endpoint coverage](docs/ENDPOINT-COVERAGE.md), [Gateway event coverage](docs/GATEWAY-EVENT-COVERAGE.md), [0.0.26 migration](docs/MIGRATION-0.0.26.md), and [0.15.0 live verification](docs/LIVE-VERIFICATION-0.15.0.md).
+Additional guides: [M5.2 command declarations](docs/M5.2-COMMAND-DECLARATIONS.md), [threat model](docs/THREAT-MODEL.md), [platform support](docs/PLATFORM-SUPPORT.md), [endpoint coverage](docs/ENDPOINT-COVERAGE.md), [Gateway event coverage](docs/GATEWAY-EVENT-COVERAGE.md), [0.0.26 migration](docs/MIGRATION-0.0.26.md), and [0.15.0 live verification](docs/LIVE-VERIFICATION-0.15.0.md). Private development records are kept outside the public repository; see [docs/index.md](docs/index.md) for public documentation.
 
 ## Repository layout
 
@@ -260,7 +261,8 @@ Additional guides: [0.16.0 live verification plan](docs/LIVE-VERIFICATION-0.16.0
 | `examples/` | Independent-project templates: minimal bot, derive examples, feature tour, management tour and developer-experience tour |
 | `docs/` | Guides, API reference, architecture, compatibility, testing, performance and release records |
 | `docs/history/` | Archived historical reports and older verification records |
-| `vendor/blood-6e78ffe/` | Preserved historical `std`/`pkg` snapshot (not used by the build) |
+| `tools/package-public.ps1` | Public source archive builder enforcing `.releaseignore` |
+| `licenses/` | Discord Blood license and preserved upstream Blood/Unicode notices |
 
 ## Security and limitations
 
@@ -278,6 +280,6 @@ Contributions are welcome. Keep the SDK and tests Blood-native, preserve existin
 
 ## License
 
-Discord Blood is released under the [MIT License](LICENSE). Upstream notices for bundled Blood dependencies are in [licenses/THIRD-PARTY-NOTICES.md](licenses/THIRD-PARTY-NOTICES.md) and [licenses/UNICODE-LICENSE.txt](licenses/UNICODE-LICENSE.txt). The historical `vendor/blood-6e78ffe/` snapshot is preserved for reference and attribution and is not part of the workspace build.
+Discord Blood is released under the [MIT License](LICENSE). Upstream notices for Blood and its dependencies are preserved in [licenses/THIRD-PARTY-NOTICES.md](licenses/THIRD-PARTY-NOTICES.md) and [licenses/UNICODE-LICENSE.txt](licenses/UNICODE-LICENSE.txt); the historical vendored source snapshot was removed from the current tree while those notices and attribution remain.
 
 Made with ♥ by Ayouboto.

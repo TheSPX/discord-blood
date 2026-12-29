@@ -1,4 +1,4 @@
-﻿Package {
+Package {
     name: "m52_user_info"
     version: "0.1.0"
     entry: "m52_user_info.main"

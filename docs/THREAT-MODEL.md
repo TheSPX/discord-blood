@@ -1,4 +1,4 @@
-# Threat model (0.16.0 M7-A)
+# Threat model (0.16.0-preview)
 
 This is a concise engineering threat model for the `v0.16.0-preview` release. It is not an independent security audit. Blood's `pkg/tls` and crypto packages remain unaudited.
 
@@ -20,7 +20,7 @@ This is a concise engineering threat model for the `v0.16.0-preview` release. It
 - `StateBackend.File` and `StateBackend.Journal` validate bounds, versions, checksums and sequence continuity. Corruption, incompatible versions and gaps fail closed and are never silently overwritten.
 - Journal recovery tolerates only an interrupted trailing append; it truncates that tail and can recover from retained backups when the primary snapshot is missing. Advisory file locking coordinates cooperating local processes only.
 - `file_security.blood` tightens private state, journal, manifest, backup and log files to `0600` on POSIX. Permission failures fail closed. Windows has no POSIX mode bits and the helper is a documented no-op.
-- Do not commit state stores, logs, `.env` files or credentials. Archives must exclude local stores and binaries unless explicitly documented.
+- Do not commit state stores, logs, `.env` files, credentials or private development records. Private records and internal live tooling belong outside the public repository. Public archives enforce `.releaseignore` via `tools/package-public.ps1` and `.gitattributes export-ignore` via `git archive`, and must exclude local stores, credentials and generated binaries unless explicitly documented.
 
 ## Networking
 

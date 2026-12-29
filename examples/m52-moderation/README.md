@@ -1,4 +1,4 @@
-﻿# M5.2 permission-gated moderation command
+# M5.2 permission-gated moderation command
 
 Demonstrates `@bdiscord.Command(permission: 8192)` on a derived command and a safe offline moderation stub. The simulator reports `denied` without the permission and `ok` with `--permissions 8192`.
 

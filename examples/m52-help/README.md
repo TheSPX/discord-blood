@@ -1,4 +1,4 @@
-﻿# M5.2 automatic help generation
+# M5.2 automatic help generation
 
 Demonstrates help text generated from derived command declarations and doc comments. `inspect --json` also exposes the generated schemas and read-only deployment plan.
 

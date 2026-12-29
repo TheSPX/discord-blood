@@ -1,4 +1,4 @@
-﻿/// Automatic help generation from command declarations.
+/// Automatic help generation from command declarations.
 namespace m52_help;
 
 /// Reply with Pong.

@@ -1,4 +1,4 @@
-﻿Package {
+Package {
     name: "m52_ping"
     version: "0.1.0"
     entry: "m52_ping.main"
