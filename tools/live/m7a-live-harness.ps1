@@ -53,7 +53,51 @@ function Invoke-Discord {
         $params["ContentType"] = "application/json"
         $params["Body"] = ($Body | ConvertTo-Json -Depth 30 -Compress)
     }
-    return Invoke-RestMethod @params
+    $attempt = 0
+    while ($true) {
+        try {
+            return Invoke-RestMethod @params
+        } catch {
+            $resp = $_.Exception.Response
+            if ($null -ne $resp -and [int]$resp.StatusCode -eq 429 -and $attempt -lt 5) {
+                $waitSeconds = 1.0
+                $retryHeader = $resp.Headers["Retry-After"]
+                if (-not [string]::IsNullOrWhiteSpace($retryHeader)) {
+                    [double]$parsed = 0
+                    if ([double]::TryParse($retryHeader, [ref]$parsed)) { $waitSeconds = $parsed }
+                } else {
+                    try {
+                        $stream = $resp.GetResponseStream()
+                        $reader = New-Object System.IO.StreamReader($stream)
+                        $bodyText = $reader.ReadToEnd()
+                        $bodyJson = $bodyText | ConvertFrom-Json
+                        if ($null -ne $bodyJson.retry_after) { $waitSeconds = [double]$bodyJson.retry_after }
+                    } catch { }
+                }
+                if ($waitSeconds -lt 0.25) { $waitSeconds = 0.25 }
+                if ($waitSeconds -gt 30.0) { $waitSeconds = 30.0 }
+                $sleepMs = [int]([math]::Ceiling($waitSeconds * 1000.0) + 250.0)
+                Write-Output "Discord 429 received; waiting $sleepMs ms before retry $($attempt + 1)/5 (no retry beyond bound)."
+                Start-Sleep -Milliseconds $sleepMs
+                $attempt += 1
+                continue
+            }
+            throw
+        }
+    }
+}
+
+function Invoke-DiscordList([string]$Path) {
+    $raw = Invoke-Discord -Method Get -Path $Path
+    $out = @()
+    foreach ($item in @($raw)) {
+        if ($item -is [System.Array]) {
+            foreach ($sub in $item) { $out += $sub }
+        } else {
+            $out += $item
+        }
+    }
+    return $out
 }
 
 function Read-Manifest([string]$Dir) {
@@ -70,12 +114,12 @@ function Save-Manifest([string]$Dir, [object]$Manifest) {
 function Get-Baseline {
     $app = Require-EnvValue "DISCORD_APPLICATION_ID"
     $guild = Require-EnvValue "BOT_GUILD_ID"
-    $commands = @(Invoke-Discord -Method Get -Path "/applications/$app/guilds/$guild/commands")
-    $channels = @(Invoke-Discord -Method Get -Path "/guilds/$guild/channels")
-    $roles = @(Invoke-Discord -Method Get -Path "/guilds/$guild/roles")
+    $commands = Invoke-DiscordList "/applications/$app/guilds/$guild/commands"
+    $channels = Invoke-DiscordList "/guilds/$guild/channels"
+    $roles = Invoke-DiscordList "/guilds/$guild/roles"
     $members = @()
     try {
-        $members = @(Invoke-Discord -Method Get -Path "/guilds/$guild/members?limit=1000")
+        $members = Invoke-DiscordList "/guilds/$guild/members?limit=1000"
     } catch {
         $members = @()
     }
@@ -289,7 +333,7 @@ switch ($Mode) {
         $guild = Require-EnvValue "BOT_GUILD_ID"
         $inspect = Invoke-BotInspect $manifest
         $desired = @($inspect.commands)
-        $existing = @(Invoke-Discord -Method Get -Path "/applications/$app/guilds/$guild/commands")
+        $existing = Invoke-DiscordList "/applications/$app/guilds/$guild/commands"
         $created = @($manifest.created_commands)
         foreach ($command in $desired) {
             $same = @($existing | Where-Object { $_.name -eq $command.name -and [int]$_.type -eq [int]$command.type })
@@ -299,6 +343,7 @@ switch ($Mode) {
             $manifest.created_commands = $created
             Save-Manifest $dir $manifest
             Write-Output "Created test command: $($createdBody.name)"
+            Start-Sleep -Milliseconds 350
         }
         $manifest.created_commands = $created
         Save-Manifest $dir $manifest
@@ -334,7 +379,7 @@ switch ($Mode) {
         }
         $baseline = Get-Content -LiteralPath $manifest.baseline_file -Raw | ConvertFrom-Json
         $baselineChannelIds = @($baseline.channels | ForEach-Object { [string]$_.id })
-        $currentChannels = @(Invoke-Discord -Method Get -Path "/guilds/$guild/channels")
+        $currentChannels = Invoke-DiscordList "/guilds/$guild/channels"
         $recordedChannelIds = @($manifest.created_channels | ForEach-Object { [string]$_.id })
         $discovered = @()
         foreach ($ch in $currentChannels) {

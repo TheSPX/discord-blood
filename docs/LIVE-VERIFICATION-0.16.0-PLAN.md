@@ -22,6 +22,7 @@
 - `guided`: starts the bot for the shorter guided session in the temporary interaction channel, prints the exact checklist of user interactions, waits for the operator to press Enter after interactions, then sends Ctrl-C and records diagnostics/logs.
 - `cleanup`: stops any recorded bot process, deletes only IDs recorded as test-created in the run manifest plus discovered ticket channels inside the authorized category that were absent from the baseline, then compares post-cleanup commands/channels/roles/members with the baseline and reports differences. It never deletes pre-existing resources.
 - `report`: scans all run evidence for exact token hits (must be 0) and summarizes manifest/evidence paths.
+- HTTP helper normalizes JSON list responses and handles a bounded Discord 429 response by waiting for the advertised retry interval before retrying (maximum 5 retries); command creation is paced. No deliberate rate-limit triggering is performed.
 
 The harness uses only explicit environment variables; it never embeds a token or guild/channel ID. The user performs only the Discord client interactions listed below.
 
