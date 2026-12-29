@@ -27,6 +27,32 @@ pub fn main() -> u8 {
 
 `ClientConfig.default()` requests only the `GUILDS` intent. `ClientConfig.guild_bot()` adds guild messages and the privileged message-content intent.
 
+## 1b. Simplified command declarations (M5.2)
+
+The opt-in `@derive(bdiscord.Command)` API generates the canonical `ApplicationCommandSpec` and a typed option decoder from a struct and its doc comments:
+
+```blood
+/// Greet a user.
+@derive(bdiscord.Command)
+pub struct Greet {
+    /// The user to greet.
+    pub user: bdiscord.UserRef,
+    /// Optional greeting text.
+    pub message: Option<str>,
+}
+
+priv fn greet(ctx: bdiscord.CommandContext, state: bdiscord.StateStore) -> Result<bdiscord.Reply, bdiscord.CommandError> {
+    let _ = state.len()
+    let args = Greet.from_context(ctx)?
+    .Ok(bdiscord.reply("Hello ${args.user.id}"))
+}
+
+let bot = bdiscord.Client {}
+bot.command_decl<Greet>(greet)
+```
+
+Enums declare subcommands and subcommand groups; see [M5.2-COMMAND-DECLARATIONS.md](M5.2-COMMAND-DECLARATIONS.md) and the eight `examples/m52-*` workspace examples. Existing `ApplicationCommandSpec`/`command_spec_typed`/`command`/`slash` APIs remain unchanged.
+
 ## 2. Validate configuration and register a typed command
 
 ```blood

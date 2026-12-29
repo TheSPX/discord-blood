@@ -9,6 +9,7 @@ Blood 0.0.26 is required on `develop/0.16.0` after integrating `migration/blood-
 - **Dependency entries are not roots:** dependency `entry` functions are no longer program roots. Consumer/bot packages run their own tests; dependency tests are covered by the SDK suite.
 - **Pattern matching:** `{ CONST }` in struct/variant patterns now binds a local; write `{ CONST: CONST }` to match a constant or unit variant. The SDK audit found no reliance on the old shorthand.
 - **Gateway cache:** partial `MESSAGE_UPDATE` payloads are shallow-merged into the cached message snapshot so omitted fields are preserved.
+- **M5.2 command declarations:** `@derive(bdiscord.Command)` is opt-in and additive; existing `ApplicationCommandSpec`/`command_spec_typed`/`command`/`slash` APIs remain unchanged. See [M5.2-COMMAND-DECLARATIONS.md](M5.2-COMMAND-DECLARATIONS.md).
 - **Unchanged limitations:** Gateway WebSocket compression remains unsupported; no Linux/live/authenticated verification was performed; `blood rewrite` is unavailable on Windows and migration rules were reviewed manually.
 
 ## Migrating to 0.16.0 M3.1 (development checkpoint)

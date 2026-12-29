@@ -1,5 +1,25 @@
 # Testing
 
+## 0.16.0 M5.2 simplified command declarations checkpoint (Windows x86-64, Blood 0.0.26)
+
+Branch `develop/0.16.0` after integrating Blood 0.0.26 (`e7b345a`) and adding M5.2 (`a65abfe`). Full guide: [M5.2-COMMAND-DECLARATIONS.md](M5.2-COMMAND-DECLARATIONS.md). No authenticated Discord operations, publication, pushes, release tags, billing changes or upstream compiler changes were performed; M6 has not started.
+
+| Check | Result |
+| --- | --- |
+| `blood check` SDK/CLI/hello/bench packages + `examples/commands-tour` + all eight `examples/m52-*` | `ok: check` |
+| `blood lint` same packages/examples | `0 lint findings` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=718 executed=718 passed=718 failed=0 skipped=0 refused=0` (713 baseline preserved + 5 M5.2) |
+| Benchmarks | 57 (55 preserved + `bench_derived_command_registration` and `bench_derived_command_dispatch`) |
+| Examples | all eight `examples/m52-*` independently build and run offline; `m52-ping` includes legacy and derived commands; `m52-help` test passes |
+| Simulator/CLI | `try`/`inspect`/`doctor` verified with derived commands, choices/constraints, permission denial, modal/button workflow and `--subcommand` |
+| Independent consumer | Candidate tag `v0.16.0-m5.2-candidate`: check ok, lint 0, **9/9** tests including a derived command, build/run ok |
+| Standalone bot | Copy against M5.2 candidate: check ok, lint 0, **67/67** bot-owned tests, build ok; four dependency tests remain in SDK suite |
+| Malformed declarations | Isolated compile-time checks verified unsupported types, missing descriptions, choices on user options, min on strings, min > max, invalid integer choices, mixed subcommands/groups and nested groups |
+| Live verification | Not performed; no authenticated Discord operations |
+| Linux verification | Not possible in this environment; live Linux networking remains unverified |
+
+**M5.2 scope delivered:** opt-in `@derive(bdiscord.Command)` for struct slash commands and enum subcommands/groups, typed option decoding, doc-comment descriptions, type mapping, choices/constraints/localizations, `Client`/`CommandModule` `command_decl` registration through the existing `command_spec_typed` path, simulator `--subcommand` support, eight independently buildable examples and two derived-command benchmarks. Existing command APIs, deployment planning, authorization, middleware, cooldown, acknowledgement and effectful handler infrastructure are preserved; no automatic deployment or destructive synchronization is performed.
+
 ## 0.16.0 Blood 0.0.26 toolchain migration checkpoint (Windows x86-64, Blood 0.0.26)
 
 Migration branch `migration/blood-0.0.26` from `dee7c6a`, integrated into `develop/0.16.0` at `0345490`; the previous Blood 0.0.25 baseline is preserved at `dee7c6a` / `baseline/blood-0.0.25`. Full compatibility review and evidence are in [MIGRATION-0.0.26.md](MIGRATION-0.0.26.md). No authenticated Discord operations, publication, pushes, release tags, billing changes or upstream compiler changes were performed; M6 has not started.

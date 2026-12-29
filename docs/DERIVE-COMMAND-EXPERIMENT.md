@@ -69,4 +69,6 @@ Result: `blood test --engine native .` → `ok listed=0 picked=1 executed=1 pass
 
 ## Decision
 
-M5 keeps `ApplicationCommandSpec` as the canonical typed command model and adds `Client.command_spec_typed` / `CommandModule.command_spec_typed` plus metadata/help helpers. A derive-based command declaration is feasible on Blood 0.0.25 but is **not committed** in M5: it would require a new attribute schema, a compiler-coupled deriver, and a second declaration path to maintain. It is recorded as a future developer-experience option after the canonical typed path is documented and exercised by consumers.
+M5 keeps `ApplicationCommandSpec` as the canonical typed command model and adds `Client.command_spec_typed` / `CommandModule.command_spec_typed` plus metadata/help helpers. A derive-based command declaration is feasible on Blood 0.0.25 but was **not committed** in M5: it would require a new attribute schema, a compiler-coupled deriver, and a second declaration path to maintain. It is recorded as a future developer-experience option after the canonical typed path is documented and exercised by consumers.
+
+**M5.2 update:** the experiment was rerun under Blood 0.0.26 and passed `1/1`. M5.2 now implements the opt-in `@derive(bdiscord.Command)` API on top of `ApplicationCommandSpec`; see [M5.2-COMMAND-DECLARATIONS.md](M5.2-COMMAND-DECLARATIONS.md).

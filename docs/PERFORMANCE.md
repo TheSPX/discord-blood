@@ -2,6 +2,16 @@
 
 This document records reproducible native Blood measurements for the SDK hot paths. It is a baseline, not a cross-machine comparison. Re-run on the same machine and compiler before comparing changes.
 
+## 0.16.0 M5.2 checkpoint (57 benchmarks; 55 preserved + 2 derived-command benchmarks)
+
+Raw targeted results: [`performance-baseline-0.16.0-m5.2-derived.json`](performance-baseline-0.16.0-m5.2-derived.json). Environment: Windows x86-64, Blood 0.0.26, `blood bench apps/bdiscord-bench -k bench_derived_command --samples 10 --min-ms 200 --json` (three runs; medians below).
+
+- All 55 M4-M5.1 benchmarks are preserved; M5.2 adds `bench_derived_command_registration` and `bench_derived_command_dispatch` (57 total).
+- `bench_derived_command_registration`: **2,231.15 ns/iter** median (39 allocs/iter; 12,264 heap bytes) for constructing a client and registering a derived command through `command_decl`.
+- `bench_derived_command_dispatch`: **1,857.73 ns/iter** median (12 allocs/iter; 1,288 heap bytes) for dispatching a derived command with typed `UserRef` + optional `str` decoding.
+- A full-suite run during this checkpoint was heavily affected by host load (all benchmarks roughly 2x slower, including unchanged dispatch benchmarks); targeted reruns of the new benchmarks were stable across three runs. No performance improvement is claimed for M5.2.
+- M5.2 changes are on the new derive declaration module, simulator subcommand support and examples; existing benchmark paths were not rewritten. No authenticated live verification was performed.
+
 ## 0.16.0 Blood 0.0.26 migration comparison (55 benchmarks preserved)
 
 Raw results: [`performance-baseline-0.16.0-migration-0.0.25-baseline.json`](performance-baseline-0.16.0-migration-0.0.25-baseline.json) (Blood 0.0.25, `dee7c6a`) and [`performance-baseline-0.16.0-migration-0.0.26-candidate.json`](performance-baseline-0.16.0-migration-0.0.26-candidate.json) (Blood 0.0.26, migration branch). Environment: Windows x86-64, `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler --samples 10 --min-ms 200 --json`.

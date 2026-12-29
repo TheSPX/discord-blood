@@ -1,6 +1,16 @@
 # Changelog
 
-## 0.16.0 Blood 0.0.26 toolchain migration (isolated verification checkpoint)
+## 0.16.0 M5.2 (unpublished offline simplified command declarations)
+
+- **Derive API:** added opt-in `@derive(bdiscord.Command)` for struct slash commands and enum subcommands/groups. The deriver uses Blood 0.0.26 `@deriver`/`std.meta` to generate `Command.command_spec()` (canonical `ApplicationCommandSpec`) and `Command.from_context(ctx)` (typed option decoding). Descriptions come from doc comments; `CommandAttrs` supports name/description overrides, permissions, NSFW, DM permission, contexts, integration types, localizations, choices, numeric/string bounds, channel types and autocomplete.
+- **Type mapping:** `str`, `bool`, signed/unsigned integers, `f32`/`f64`, `UserRef`, `ChannelRef`, `Role`, `Attachment` and `Option<T>`; unsupported types and malformed declarations are refused at compile time with field-specific errors.
+- **Registration and integration:** `Client.command_decl`/`command_decl_policy` and `CommandModule.command_decl`/`command_decl_policy` register through the existing `command_spec_typed` path, preserving deployment planning, authorization, checks, middleware, cooldowns, acknowledgement and effectful handlers. No automatic deployment or destructive synchronization is performed. `bdiscord try`/`inspect`/`doctor` and the simulator support generated commands; `--subcommand`/`simulate_slash_sub` support subcommand paths.
+- **Examples:** added eight independently buildable workspace examples (`examples/m52-ping`, `m52-user-info`, `m52-options`, `m52-moderation`, `m52-panel`, `m52-workflow`, `m52-groups`, `m52-help`), including a side-by-side legacy `ApplicationCommandSpec` command in `m52-ping`.
+- **Tests/benchmarks:** added `apps/bdiscord/m5_2_v016_tests.blood` (5 tests) and two benchmarks (`bench_derived_command_registration`, `bench_derived_command_dispatch`), bringing the suite to **718** tests and **57** benchmarks.
+- **Verification:** `blood check` ok; `blood lint` 0 findings; **718/718** SDK tests (713 baseline preserved + 5 M5.2); **57** benchmarks (55 preserved + 2 new); all eight examples check/lint/build/run offline; independent consumer **9/9** tests including a derived command; standalone bot copy **67/67** bot-owned tests and build; malformed declarations/unsupported types verified with isolated compile-time checks. Windows x86-64, Blood 0.0.26.
+- **Status:** unpublished offline checkpoint on `develop/0.16.0`; no M6/release preparation, authenticated Discord operations, publication, pushes, release tags, billing/security changes or upstream compiler changes.
+
+## 0.16.0 Blood 0.0.26 toolchain migration (integrated verification checkpoint)
 
 - **Toolchain:** downloaded and SHA-256 verified official Blood 0.0.26; preserved 0.0.25 for baseline comparisons. `blood pkg update` moved 6 locked dependencies to `5e39bf1df33b` (`v0.0.26`); `blood pkg lock` reports 6 verified dependencies. `blood rewrite` is unavailable on Windows, so `UPGRADE.md`, `api-diff.txt` and `to-0.0.26.blood` were reviewed manually; no source rewrite was required.
 - **Compatibility review:** audited silent pattern changes, `http.ClientReactor`/pooling, Gateway `WsConn`, TLS providers, JSON parsing, journal persistence/hashing, async logging/workers/cancellation, credential redaction, CLI simulator/collectors/event dispatch and package capabilities. State backend uses CRC32 (not wyhash); synthetic 0.0.25 journal/snapshot/manifest and v1 file state loaded and updated under 0.0.26.
