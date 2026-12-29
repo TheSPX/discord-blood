@@ -2,7 +2,7 @@
 
 ## 0.16.0 M7-A final offline release-candidate checkpoint (Windows x86-64, Blood 0.0.26)
 
-Branch `develop/0.16.0` from M6 `fec450e`; M7-A commits `9ca7791` (REST path consistency), `f692071` (command-permission/CI/badge reconciliation) and `219bd55` (release notes, live plan/harness and status docs), plus local release artifacts. Full notes: [release-notes-0.16.0-preview.md](release-notes-0.16.0-preview.md), [LIVE-VERIFICATION-0.16.0-PLAN.md](LIVE-VERIFICATION-0.16.0-PLAN.md), [PLATFORM-SUPPORT.md](PLATFORM-SUPPORT.md). No authenticated Discord operations, publication, pushes, release tags, billing/account changes, repository security-setting changes or upstream compiler changes were performed. No v0.17.0 work; stopped at live-verification authorization checkpoint.
+Branch `develop/0.16.0` from M6 `fec450e`; M7-A commit series `9ca7791` through `9c9a1ab` (REST path consistency, command-permission/CI/badge reconciliation, release notes/live plan/harness, benchmark record and final lint-clean regression), plus local release artifacts. Full notes: [release-notes-0.16.0-preview.md](release-notes-0.16.0-preview.md), [LIVE-VERIFICATION-0.16.0-PLAN.md](LIVE-VERIFICATION-0.16.0-PLAN.md), [PLATFORM-SUPPORT.md](PLATFORM-SUPPORT.md). No authenticated Discord operations, publication, pushes, release tags, billing/account changes, repository security-setting changes or upstream compiler changes were performed. No v0.17.0 work; stopped at live-verification authorization checkpoint.
 
 | Check | Result |
 | --- | --- |
