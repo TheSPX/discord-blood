@@ -68,6 +68,7 @@ try {
         Copy-Item -LiteralPath $src -Destination $dst -Force
     }
 
+    Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $zipPath = Join-Path $OutputDir "$rootName-source.zip"
     if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
