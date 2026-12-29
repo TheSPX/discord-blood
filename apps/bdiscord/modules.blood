@@ -228,6 +228,12 @@ pub fn CommandModule.command_spec_typed(mut m: CommandModule, spec: ApplicationC
         .Ok(data) => data,
         .Err(reason) => { m.invalid = true; return .Err(reason) },
     }
+    for existing in m.routes.view_of() {
+        if existing.kind == "slash" && existing.key == spec.name {
+            m.invalid = true
+            return .Err("duplicate slash command")
+        }
+    }
     m.routes.push(Route {
         kind: "slash",
         key: spec.name.clone(),

@@ -33,6 +33,18 @@ pub struct CommandAttrs {
     pub autocomplete: bool = false,
 }
 
+/// Runtime option constraints carried into generated decoders.
+@derive(std.Eq, std.Show)
+pub struct CommandOptionRules {
+    pub choices: str = "",
+    pub min: str = "",
+    pub max: str = "",
+}
+
+pub fn command_option_rules(choices: str, min_value: str, max_value: str) -> CommandOptionRules {
+    CommandOptionRules { choices: choices.clone(), min: min_value.clone(), max: max_value.clone() }
+}
+
 /// Decode a generated command JSON document into the canonical typed model and validate it.
 pub fn command_spec_from_json(json: str) -> Result<ApplicationCommandSpec, str> {
     let .Ok(v) = decode_json(json) else { return .Err("invalid generated command spec") }
@@ -154,6 +166,157 @@ pub fn command_option_opt_attachment(ctx: CommandContext, name: str) -> Result<O
     }
 }
 
+priv fn decl_choice_match_str(raw: str, value: str) -> bool {
+    if raw.trim().len() == 0u64 { return true }
+    for part in raw.split(",") {
+        let pair = part.split("=")
+        if pair[0].trim() == value { return true }
+    }
+    false
+}
+
+priv fn decl_choice_match_i64(raw: str, value: i64) -> bool {
+    if raw.trim().len() == 0u64 { return true }
+    for part in raw.split(",") {
+        let pair = part.split("=")
+        if decl_parse_i64(pair[0].trim()) is .Some(n) {
+            if n == value { return true }
+        }
+    }
+    false
+}
+
+priv fn decl_choice_match_u64(raw: str, value: u64) -> bool {
+    if raw.trim().len() == 0u64 { return true }
+    for part in raw.split(",") {
+        let pair = part.split("=")
+        if decl_parse_i64(pair[0].trim()) is .Some(n) {
+            if n >= 0i64 && n.to_u64() == value { return true }
+        }
+    }
+    false
+}
+
+priv fn decl_runtime_parse_f64(text: str) -> Option<f64> {
+    let parsed: Result<f64, str> = try { .Ok(std.num.parse_f64(text)?) } catch { _ => .Err("bad") }
+    match parsed {
+        .Ok(v) => .Some(v),
+        .Err(_) => .None,
+    }
+}
+
+priv fn decl_choice_match_f64(raw: str, value: f64) -> bool {
+    if raw.trim().len() == 0u64 { return true }
+    for part in raw.split(",") {
+        let pair = part.split("=")
+        if decl_runtime_parse_f64(pair[0].trim()) is .Some(n) {
+            if n == value { return true }
+        }
+    }
+    false
+}
+
+pub fn command_option_str_checked(ctx: CommandContext, name: str, rules: CommandOptionRules) -> Result<str, CommandError> {
+    let value = command_option_str(ctx, name)?
+    let choices = rules.choices
+    let min_length = rules.min
+    let max_length = rules.max
+    if choices.trim().len() > 0u64 && !decl_choice_match_str(choices, value) {
+        return .Err(CommandError.validation(name, "Option is not an allowed choice: ${name}"))
+    }
+    let chars = std.text.char_count(value)
+    if min_length.len() > 0u64 {
+        let .Some(lo) = decl_parse_u64(min_length) else { return .Err(CommandError.validation(name, "Invalid option lower bound: ${name}")) }
+        if chars < lo { return .Err(CommandError.validation(name, "Option is too short: ${name}")) }
+    }
+    if max_length.len() > 0u64 {
+        let .Some(hi) = decl_parse_u64(max_length) else { return .Err(CommandError.validation(name, "Invalid option upper bound: ${name}")) }
+        if chars > hi { return .Err(CommandError.validation(name, "Option is too long: ${name}")) }
+    }
+    .Ok(value)
+}
+
+pub fn command_option_opt_str_checked(ctx: CommandContext, name: str, rules: CommandOptionRules) -> Result<Option<str>, CommandError> {
+    if !ctx.options.has(name) { return .Ok(.None) }
+    let value = command_option_str_checked(ctx, name, rules)?
+    .Ok(.Some(value))
+}
+
+pub fn command_option_i64_checked(ctx: CommandContext, name: str, rules: CommandOptionRules) -> Result<i64, CommandError> {
+    let value = command_option_i64(ctx, name)?
+    let choices = rules.choices
+    let min_value = rules.min
+    let max_value = rules.max
+    if choices.trim().len() > 0u64 && !decl_choice_match_i64(choices, value) {
+        return .Err(CommandError.validation(name, "Option is not an allowed choice: ${name}"))
+    }
+    if min_value.len() > 0u64 {
+        let .Some(lo) = decl_parse_i64(min_value) else { return .Err(CommandError.validation(name, "Invalid option lower bound: ${name}")) }
+        if value < lo { return .Err(CommandError.validation(name, "Option is below the minimum: ${name}")) }
+    }
+    if max_value.len() > 0u64 {
+        let .Some(hi) = decl_parse_i64(max_value) else { return .Err(CommandError.validation(name, "Invalid option upper bound: ${name}")) }
+        if value > hi { return .Err(CommandError.validation(name, "Option is above the maximum: ${name}")) }
+    }
+    .Ok(value)
+}
+
+pub fn command_option_opt_i64_checked(ctx: CommandContext, name: str, rules: CommandOptionRules) -> Result<Option<i64>, CommandError> {
+    if !ctx.options.has(name) { return .Ok(.None) }
+    let value = command_option_i64_checked(ctx, name, rules)?
+    .Ok(.Some(value))
+}
+
+pub fn command_option_u64_checked(ctx: CommandContext, name: str, rules: CommandOptionRules) -> Result<u64, CommandError> {
+    let value = command_option_u64(ctx, name)?
+    let choices = rules.choices
+    let min_value = rules.min
+    let max_value = rules.max
+    if choices.trim().len() > 0u64 && !decl_choice_match_u64(choices, value) {
+        return .Err(CommandError.validation(name, "Option is not an allowed choice: ${name}"))
+    }
+    if min_value.len() > 0u64 {
+        let .Some(lo) = decl_parse_i64(min_value) else { return .Err(CommandError.validation(name, "Invalid option lower bound: ${name}")) }
+        if lo > 0i64 && value < lo.to_u64() { return .Err(CommandError.validation(name, "Option is below the minimum: ${name}")) }
+    }
+    if max_value.len() > 0u64 {
+        let .Some(hi) = decl_parse_i64(max_value) else { return .Err(CommandError.validation(name, "Invalid option upper bound: ${name}")) }
+        if hi < 0i64 || value > hi.to_u64() { return .Err(CommandError.validation(name, "Option is above the maximum: ${name}")) }
+    }
+    .Ok(value)
+}
+
+pub fn command_option_opt_u64_checked(ctx: CommandContext, name: str, rules: CommandOptionRules) -> Result<Option<u64>, CommandError> {
+    if !ctx.options.has(name) { return .Ok(.None) }
+    let value = command_option_u64_checked(ctx, name, rules)?
+    .Ok(.Some(value))
+}
+
+pub fn command_option_f64_checked(ctx: CommandContext, name: str, rules: CommandOptionRules) -> Result<f64, CommandError> {
+    let value = command_option_f64(ctx, name)?
+    let choices = rules.choices
+    let min_value = rules.min
+    let max_value = rules.max
+    if choices.trim().len() > 0u64 && !decl_choice_match_f64(choices, value) {
+        return .Err(CommandError.validation(name, "Option is not an allowed choice: ${name}"))
+    }
+    if min_value.len() > 0u64 {
+        let .Some(lo) = decl_parse_i64(min_value) else { return .Err(CommandError.validation(name, "Invalid option lower bound: ${name}")) }
+        if value < lo.to_f64() { return .Err(CommandError.validation(name, "Option is below the minimum: ${name}")) }
+    }
+    if max_value.len() > 0u64 {
+        let .Some(hi) = decl_parse_i64(max_value) else { return .Err(CommandError.validation(name, "Invalid option upper bound: ${name}")) }
+        if value > hi.to_f64() { return .Err(CommandError.validation(name, "Option is above the maximum: ${name}")) }
+    }
+    .Ok(value)
+}
+
+pub fn command_option_opt_f64_checked(ctx: CommandContext, name: str, rules: CommandOptionRules) -> Result<Option<f64>, CommandError> {
+    if !ctx.options.has(name) { return .Ok(.None) }
+    let value = command_option_f64_checked(ctx, name, rules)?
+    .Ok(.Some(value))
+}
+
 pub fn command_unknown_subcommand(ctx: CommandContext) -> CommandError {
     let sub = if ctx.subcommand.len() > 0u64 { ctx.subcommand.clone() } else { "missing" }
     CommandError.validation("subcommand", "Unknown subcommand: ${sub}")
@@ -169,6 +332,11 @@ pub fn command_unknown_subcommand(ctx: CommandContext) -> CommandError {
         command_option_i64, command_option_opt_i64,
         command_option_u64, command_option_opt_u64,
         command_option_f64, command_option_opt_f64,
+        command_option_str_checked, command_option_opt_str_checked,
+        command_option_i64_checked, command_option_opt_i64_checked,
+        command_option_u64_checked, command_option_opt_u64_checked,
+        command_option_f64_checked, command_option_opt_f64_checked,
+        command_option_rules,
         command_option_bool, command_option_opt_bool,
         command_option_user, command_option_opt_user,
         command_option_channel, command_option_opt_channel,
@@ -611,9 +779,27 @@ priv fn decl_field_inits(mut b: std.meta.Builder, s: std.meta.Schema, fields: Ve
         let .Some(t) = decl_type_of(s, f.ty)? else {
             fail std.meta.Refused { field: f.name.clone(), reason: "unsupported option type for `${f.name}`; use str, bool, i64, u64, f64, UserRef, ChannelRef, Role, Attachment or Option<T>" }
         }
-        let helper = std.meta.declared_use(s, decl_helper_path(t))?
+        let checked = t.kind == COMMAND_OPTION_STRING || t.kind == COMMAND_OPTION_INTEGER || t.kind == COMMAND_OPTION_NUMBER
+        let helper_name = if checked {
+            if t.optional { "bdiscord.command_option_opt_${t.base}_checked" } else { "bdiscord.command_option_${t.base}_checked" }
+        } else {
+            decl_helper_path(t)
+        }
+        let helper = std.meta.declared_use(s, helper_name)?
         let fname = f.name.clone()
-        let value = quote { $helper($ctx, $fname)? }
+        let value = if checked {
+            let choices = std.meta.attr_str(f.attrs, "choices", "")?
+            let min_key = if t.kind == COMMAND_OPTION_STRING { "min_length" } else { "min" }
+            let max_key = if t.kind == COMMAND_OPTION_STRING { "max_length" } else { "max" }
+            let min_attr = decl_attr_int_opt(f.attrs, min_key)?
+            let max_attr = decl_attr_int_opt(f.attrs, max_key)?
+            let min_text = match min_attr { .Some(v) => "${v}", .None => "" }
+            let max_text = match max_attr { .Some(v) => "${v}", .None => "" }
+            let rules_fn = std.meta.declared_use(s, "bdiscord.command_option_rules")?
+            quote { $helper($ctx, $fname, $rules_fn($choices, $min_text, $max_text))? }
+        } else {
+            quote { $helper($ctx, $fname)? }
+        }
         inits.push(std.meta.FieldInit { name: fname, value })
     }
     inits
