@@ -2,7 +2,7 @@
 
 ## 0.16.0 M6 release-candidate hardening checkpoint (Windows x86-64, Blood 0.0.26)
 
-Branch `develop/0.16.0` from M5.2 checkpoint `d799955`; M6 code/test commits `cfeca32`, `f5e70ab`, `95ecc0e`, `983adf0`. Full notes: [M6-HARDENING.md](M6-HARDENING.md), [THREAT-MODEL.md](THREAT-MODEL.md), [PLATFORM-SUPPORT.md](PLATFORM-SUPPORT.md) and [NETWORKING-0.0.26-ASSESSMENT.md](NETWORKING-0.0.26-ASSESSMENT.md). No authenticated Discord operations, publication, pushes, release tags, billing/account changes, repository security-setting changes or upstream compiler changes were performed; M7 has not started.
+Branch `develop/0.16.0` from M5.2 checkpoint `d799955`; M6 code/test commits `cfeca32`, `f5e70ab`, `95ecc0e`, `983adf0` and docs commit `6e572e2`. Full notes: [M6-HARDENING.md](M6-HARDENING.md), [THREAT-MODEL.md](THREAT-MODEL.md), [PLATFORM-SUPPORT.md](PLATFORM-SUPPORT.md) and [NETWORKING-0.0.26-ASSESSMENT.md](NETWORKING-0.0.26-ASSESSMENT.md). No authenticated Discord operations, publication, pushes, release tags, billing/account changes, repository security-setting changes or upstream compiler changes were performed; M7 has not started.
 
 | Check | Result |
 | --- | --- |
