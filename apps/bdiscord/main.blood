@@ -2,7 +2,7 @@
 /// and a gateway WebSocket loop that identifies, heartbeats and answers messages.
 namespace bdiscord;
 
-pub const VERSION_TRIPLE: str = "0.15.0"
+pub const VERSION_TRIPLE: str = "0.16.0"
 priv const BDISCORD_VERSION: str = "bdiscord ${VERSION_TRIPLE}"
 
 /// `bdiscord`: control a Discord bot from the command line.
@@ -303,7 +303,7 @@ pub fn exec_words(words: Vec<str>) -> u8 needs {
     match cmd {
         Cmd.Whoami => match rest_call(RestRequest { token: token, method: "GET", path: "/users/@me", body: "" }) {
             .Ok(reply) => if reply.status != 200u16 {
-                std.sys.Stdio.eprintln("bdiscord: HTTP ${reply.status}: ${sanitize_terminal(reply.body)}")
+                std.sys.Stdio.eprintln("bdiscord: HTTP ${reply.status}: ${redact_sensitive_text(reply.body)}")
                 1u8
             } else {
                 match decode_json(reply.body) {
@@ -326,7 +326,7 @@ pub fn exec_words(words: Vec<str>) -> u8 needs {
         },
         Cmd.Guilds => match rest_call(RestRequest { token: token, method: "GET", path: "/users/@me/guilds", body: "" }) {
             .Ok(reply) => if reply.status != 200u16 {
-                std.sys.Stdio.eprintln("bdiscord: HTTP ${reply.status}: ${sanitize_terminal(reply.body)}")
+                std.sys.Stdio.eprintln("bdiscord: HTTP ${reply.status}: ${redact_sensitive_text(reply.body)}")
                 1u8
             } else {
                 match decode_json(reply.body) {
@@ -360,7 +360,7 @@ pub fn exec_words(words: Vec<str>) -> u8 needs {
             let path: str = "/guilds/${guild}/channels"
             let api = Rest.new(token); match api.get_cached(path, now_ms()) {
                 .Ok(reply) => if reply.status != 200u16 {
-                    std.sys.Stdio.eprintln("bdiscord: HTTP ${reply.status}: ${sanitize_terminal(reply.body)}")
+                    std.sys.Stdio.eprintln("bdiscord: HTTP ${reply.status}: ${redact_sensitive_text(reply.body)}")
                     1u8
                 } else {
                     match decode_json(reply.body) {
@@ -403,7 +403,7 @@ pub fn exec_words(words: Vec<str>) -> u8 needs {
             let path: str = "/channels/${id}"
             let api = Rest.new(token); match api.get_cached(path, now_ms()) {
                 .Ok(reply) => if reply.status != 200u16 {
-                    std.sys.Stdio.eprintln("bdiscord: HTTP ${reply.status}: ${sanitize_terminal(reply.body)}")
+                    std.sys.Stdio.eprintln("bdiscord: HTTP ${reply.status}: ${redact_sensitive_text(reply.body)}")
                     1u8
                 } else {
                     match decode_json(reply.body) {
@@ -443,7 +443,7 @@ pub fn exec_words(words: Vec<str>) -> u8 needs {
             let path: str = "/guilds/${guild}/channels"
             match rest_call(RestRequest { token: token, method: "POST", path: path, body: body }) {
                 .Ok(reply) => if reply.status != 201u16 && reply.status != 200u16 {
-                    std.sys.Stdio.eprintln("bdiscord: HTTP ${reply.status}: ${sanitize_terminal(reply.body)}")
+                    std.sys.Stdio.eprintln("bdiscord: HTTP ${reply.status}: ${redact_sensitive_text(reply.body)}")
                     1u8
                 } else {
                     match decode_json(reply.body) {
@@ -468,7 +468,7 @@ pub fn exec_words(words: Vec<str>) -> u8 needs {
         Cmd.Send { channel, text } => {
             let api = Rest.new(token); match api.send(channel, Card { content: text }) {
                 .Ok(reply) => if reply.status != 200u16 {
-                    std.sys.Stdio.eprintln("bdiscord: HTTP ${reply.status}: ${sanitize_terminal(reply.body)}")
+                    std.sys.Stdio.eprintln("bdiscord: HTTP ${reply.status}: ${redact_sensitive_text(reply.body)}")
                     1u8
                 } else {
                     match decode_json(reply.body) {
@@ -494,7 +494,7 @@ pub fn exec_words(words: Vec<str>) -> u8 needs {
             let path: str = "/channels/${channel}/messages"
             match rest_call(RestRequest { token: token, method: "POST", path: path, body: body }) {
                 .Ok(reply) => if reply.status != 200u16 {
-                    std.sys.Stdio.eprintln("bdiscord: HTTP ${reply.status}: ${sanitize_terminal(reply.body)}")
+                    std.sys.Stdio.eprintln("bdiscord: HTTP ${reply.status}: ${redact_sensitive_text(reply.body)}")
                     1u8
                 } else {
                     match decode_json(reply.body) {
@@ -518,7 +518,7 @@ pub fn exec_words(words: Vec<str>) -> u8 needs {
         Cmd.Edit { channel, message, text } => {
             let api = Rest.new(token); match api.edit(channel,message,text) {
                 .Ok(reply) => if reply.status != 200u16 {
-                    std.sys.Stdio.eprintln("bdiscord: HTTP ${reply.status}: ${sanitize_terminal(reply.body)}")
+                    std.sys.Stdio.eprintln("bdiscord: HTTP ${reply.status}: ${redact_sensitive_text(reply.body)}")
                     1u8
                 } else {
                     match decode_json(reply.body) {
@@ -542,7 +542,7 @@ pub fn exec_words(words: Vec<str>) -> u8 needs {
         Cmd.Delete { channel, message } => {
             let api = Rest.new(token); match api.delete_message(channel,message) {
                 .Ok(reply) => if reply.status != 204u16 && reply.status != 200u16 {
-                    std.sys.Stdio.eprintln("bdiscord: HTTP ${reply.status}: ${sanitize_terminal(reply.body)}")
+                    std.sys.Stdio.eprintln("bdiscord: HTTP ${reply.status}: ${redact_sensitive_text(reply.body)}")
                     1u8
                 } else {
                     print_out("deleted message ${message}\n")
@@ -572,7 +572,7 @@ pub fn exec_words(words: Vec<str>) -> u8 needs {
             let path: str = "/channels/${channel}/messages?limit=10"
             let api = Rest.new(token); match api.get_cached(path, now_ms()) {
                 .Ok(reply) => if reply.status != 200u16 {
-                    std.sys.Stdio.eprintln("bdiscord: HTTP ${reply.status}: ${sanitize_terminal(reply.body)}")
+                    std.sys.Stdio.eprintln("bdiscord: HTTP ${reply.status}: ${redact_sensitive_text(reply.body)}")
                     1u8
                 } else {
                     match decode_json(reply.body) {
@@ -613,7 +613,7 @@ pub fn exec_words(words: Vec<str>) -> u8 needs {
             let app_path: str = "/applications/@me"
             match rest_call(RestRequest { token: token.clone(), method: "GET", path: app_path, body: "" }) {
                 .Ok(reply) => if reply.status != 200u16 {
-                    std.sys.Stdio.eprintln("bdiscord: HTTP ${reply.status}: ${sanitize_terminal(reply.body)}")
+                    std.sys.Stdio.eprintln("bdiscord: HTTP ${reply.status}: ${redact_sensitive_text(reply.body)}")
                     1u8
                 } else {
                     match decode_json(reply.body) {
@@ -622,7 +622,7 @@ pub fn exec_words(words: Vec<str>) -> u8 needs {
                             let path: str = "/applications/${app_id}/guilds/${guild}/commands"
                             match rest_call(RestRequest { token: token.clone(), method: "PUT", path: path, body: slash_commands_json() }) {
                                 .Ok(r) => if r.status != 200u16 {
-                                    std.sys.Stdio.eprintln("bdiscord: HTTP ${r.status}: ${sanitize_terminal(r.body)}")
+                                    std.sys.Stdio.eprintln("bdiscord: HTTP ${r.status}: ${redact_sensitive_text(r.body)}")
                                     1u8
                                 } else {
                                     print_out("registered ${json_array_len(r.body)} slash commands for guild ${sanitize_terminal(guild)} (HTTP ${r.status})\n")
@@ -650,7 +650,7 @@ pub fn exec_words(words: Vec<str>) -> u8 needs {
             let app_path: str = "/applications/@me"
             match rest_call(RestRequest { token: token.clone(), method: "GET", path: app_path, body: "" }) {
                 .Ok(reply) => if reply.status != 200u16 {
-                    std.sys.Stdio.eprintln("bdiscord: HTTP ${reply.status}: ${sanitize_terminal(reply.body)}")
+                    std.sys.Stdio.eprintln("bdiscord: HTTP ${reply.status}: ${redact_sensitive_text(reply.body)}")
                     1u8
                 } else {
                     match decode_json(reply.body) {
@@ -659,7 +659,7 @@ pub fn exec_words(words: Vec<str>) -> u8 needs {
                             let path: str = "/applications/${app_id}/guilds/${guild}/commands"
                             match rest_call(RestRequest { token: token.clone(), method: "GET", path: path, body: "" }) {
                                 .Ok(r) => if r.status != 200u16 {
-                                    std.sys.Stdio.eprintln("bdiscord: HTTP ${r.status}: ${sanitize_terminal(r.body)}")
+                                    std.sys.Stdio.eprintln("bdiscord: HTTP ${r.status}: ${redact_sensitive_text(r.body)}")
                                     1u8
                                 } else {
                                     match decode_json(r.body) {
@@ -706,7 +706,7 @@ pub fn exec_words(words: Vec<str>) -> u8 needs {
             let path: str = "/guilds/${guild}/roles"
             match rest_call(RestRequest { token: token.clone(), method: "GET", path: path, body: "" }) {
                 .Ok(reply) => if reply.status != 200u16 {
-                    std.sys.Stdio.eprintln("bdiscord: HTTP ${reply.status}: ${sanitize_terminal(reply.body)}")
+                    std.sys.Stdio.eprintln("bdiscord: HTTP ${reply.status}: ${redact_sensitive_text(reply.body)}")
                     1u8
                 } else {
                     match decode_json(reply.body) {
@@ -746,7 +746,7 @@ pub fn exec_words(words: Vec<str>) -> u8 needs {
             let path: str = "/guilds/${guild}/roles"
             match rest_call(RestRequest { token: token.clone(), method: "POST", path: path, body: body }) {
                 .Ok(reply) => if reply.status != 200u16 && reply.status != 201u16 {
-                    std.sys.Stdio.eprintln("bdiscord: HTTP ${reply.status}: ${sanitize_terminal(reply.body)}")
+                    std.sys.Stdio.eprintln("bdiscord: HTTP ${reply.status}: ${redact_sensitive_text(reply.body)}")
                     1u8
                 } else {
                     match decode_json(reply.body) {
@@ -770,7 +770,7 @@ pub fn exec_words(words: Vec<str>) -> u8 needs {
             let path: str = "/guilds/${guild}/roles/${role}"
             match rest_call(RestRequest { token: token.clone(), method: "DELETE", path: path, body: "" }) {
                 .Ok(reply) => if reply.status != 204u16 && reply.status != 200u16 {
-                    std.sys.Stdio.eprintln("bdiscord: HTTP ${reply.status}: ${sanitize_terminal(reply.body)}")
+                    std.sys.Stdio.eprintln("bdiscord: HTTP ${reply.status}: ${redact_sensitive_text(reply.body)}")
                     1u8
                 } else {
                     print_out("deleted role ${role}\n")
@@ -787,7 +787,7 @@ pub fn exec_words(words: Vec<str>) -> u8 needs {
             let path: str = "/channels/${channel}"
             match rest_call(RestRequest { token: token.clone(), method: "PATCH", path: path, body: body }) {
                 .Ok(reply) => if reply.status != 200u16 {
-                    std.sys.Stdio.eprintln("bdiscord: HTTP ${reply.status}: ${sanitize_terminal(reply.body)}")
+                    std.sys.Stdio.eprintln("bdiscord: HTTP ${reply.status}: ${redact_sensitive_text(reply.body)}")
                     1u8
                 } else {
                     match decode_json(reply.body) {
@@ -811,7 +811,7 @@ pub fn exec_words(words: Vec<str>) -> u8 needs {
             let path: str = "/channels/${channel}"
             match rest_call(RestRequest { token: token.clone(), method: "DELETE", path: path, body: "" }) {
                 .Ok(reply) => if reply.status != 204u16 && reply.status != 200u16 {
-                    std.sys.Stdio.eprintln("bdiscord: HTTP ${reply.status}: ${sanitize_terminal(reply.body)}")
+                    std.sys.Stdio.eprintln("bdiscord: HTTP ${reply.status}: ${redact_sensitive_text(reply.body)}")
                     1u8
                 } else {
                     print_out("deleted channel ${channel}\n")
@@ -884,12 +884,12 @@ pub fn exec_words(words: Vec<str>) -> u8 needs {
 priv fn rest_print(call: RestRequest) -> u8 needs { std.sys.Stdio, std.sys.Clock, http.Client } {
     match rest_call(call) {
         .Ok(reply) => if reply.status >= 400u16 {
-            std.sys.Stdio.eprintln("bdiscord: HTTP ${reply.status}: ${sanitize_terminal(reply.body)}")
+            std.sys.Stdio.eprintln("bdiscord: HTTP ${reply.status}: ${redact_sensitive_text(reply.body)}")
             1u8
         } else {
             let out: str = std.text.with_capacity(reply.body.len() + 24u64)
             out.push("HTTP ${reply.status}\n")
-            if reply.body.len() > 0u64 { out.push("${sanitize_terminal(reply.body)}\n") }
+            if reply.body.len() > 0u64 { out.push("${redact_sensitive_text(reply.body)}\n") }
             print_out(out)
             0u8
         },

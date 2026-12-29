@@ -136,9 +136,13 @@ priv fn webhook_token_path(path: str) -> bool {
     true
 }
 
+priv fn hex_lower_ascii(c: u8) -> u8 {
+    if c >= 'A' && c <= 'F' { c + 32u8 } else { c }
+}
+
 /// Whether `path` is a safe relative Discord REST path: starts with one `/`, has no `//` or
-/// `..` traversal, and contains no control characters (including UTF-8 C1 controls) or
-/// backslashes.
+/// `..` traversal, and contains no control characters (including UTF-8 C1 controls),
+/// backslashes or percent-encoded traversal/separator bytes.
 priv fn valid_rest_path(path: str) -> bool {
     if !path.starts_with("/") || path.starts_with("//") || path.contains("..") { return false }
     for i in 0..path.len() {
@@ -147,6 +151,11 @@ priv fn valid_rest_path(path: str) -> bool {
         if c == 0xC2u8 && i + 1u64 < path.len() {
             let next = path.byte(i + 1u64)
             if next >= 0x80u8 && next <= 0x9Fu8 { return false }
+        }
+        if c == '%' && i + 2u64 < path.len() {
+            let a = hex_lower_ascii(path.byte(i + 1u64))
+            let b = hex_lower_ascii(path.byte(i + 2u64))
+            if (a == '2' && (b == 'e' || b == 'f')) || (a == '5' && b == 'c') || (a == '0' && b == '0') { return false }
         }
     }
     true

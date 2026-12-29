@@ -288,6 +288,12 @@ priv fn safe_error_text(s: str) -> str {
     truncate_error_chars(redacted, ERROR_MESSAGE_MAX_CHARS)
 }
 
+/// Sanitizes terminal control characters and redacts common credential forms from text that
+/// may have come from a transport or server response. Intended for CLI output and diagnostics.
+pub fn redact_sensitive_text(s: str) -> str {
+    redact_error_text(sanitize_terminal(s))
+}
+
 priv fn safe_error_code(s: str) -> str {
     truncate_error_chars(sanitize_terminal(s), ERROR_CODE_MAX_CHARS)
 }
