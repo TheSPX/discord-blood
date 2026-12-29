@@ -1,0 +1,27 @@
+/// User information command using a typed UserRef parameter.
+namespace m52_user_info;
+
+/// Show information about a user.
+@derive(bdiscord.Command)
+pub struct UserInfo {
+    /// The user to inspect.
+    pub user: bdiscord.UserRef,
+}
+
+priv fn user_info_handler(ctx: bdiscord.CommandContext, state: bdiscord.StateStore) -> Result<bdiscord.Reply, bdiscord.CommandError> {
+    let _ = state.len()
+    let args = UserInfo.from_context(ctx)?
+    .Ok(bdiscord.reply("User id: ${args.user.id}"))
+}
+
+pub fn app() -> bdiscord.Client {
+    let bot = bdiscord.Client {}
+    let _ = bot.command_decl<UserInfo>(user_info_handler)
+    bot
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+        bdiscord.simulator_main(app)
+    }
+}

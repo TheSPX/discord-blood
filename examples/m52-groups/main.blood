@@ -1,0 +1,57 @@
+/// Command groups and subcommands declared with an enum.
+namespace m52_groups;
+
+/// Administrative commands.
+@derive(bdiscord.Command)
+@bdiscord.Command(name: "admin")
+pub enum Admin {
+    /// Member administration.
+    Member(MemberAdmin),
+    /// Role administration.
+    Role(RoleAdmin),
+}
+
+/// Member administration commands.
+@derive(bdiscord.Command)
+@bdiscord.Command(name: "member")
+pub enum MemberAdmin {
+    /// Show a member.
+    Show {
+        /// Member to inspect.
+        user: bdiscord.UserRef,
+    },
+}
+
+/// Role administration commands.
+@derive(bdiscord.Command)
+@bdiscord.Command(name: "role")
+pub enum RoleAdmin {
+    /// Add a role.
+    Add {
+        /// Member to update.
+        user: bdiscord.UserRef,
+        /// Role to add.
+        role: bdiscord.Role,
+    },
+}
+
+priv fn admin_handler(ctx: bdiscord.CommandContext, state: bdiscord.StateStore) -> Result<bdiscord.Reply, bdiscord.CommandError> {
+    let _ = state.len()
+    let args = Admin.from_context(ctx)?
+    match args {
+        Admin.Member(MemberAdmin.Show { user }) => .Ok(bdiscord.reply("Show member ${user.id}")),
+        Admin.Role(RoleAdmin.Add { user, role }) => .Ok(bdiscord.reply("Add role ${role.id} to ${user.id}")),
+    }
+}
+
+pub fn app() -> bdiscord.Client {
+    let bot = bdiscord.Client {}
+    let _ = bot.command_decl<Admin>(admin_handler)
+    bot
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+        bdiscord.simulator_main(app)
+    }
+}

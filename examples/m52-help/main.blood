@@ -1,0 +1,47 @@
+﻿/// Automatic help generation from command declarations.
+namespace m52_help;
+
+/// Reply with Pong.
+@derive(Copy, bdiscord.Command)
+pub struct Ping {
+}
+
+/// Show the current status.
+@derive(Copy, bdiscord.Command)
+pub struct Status {
+    /// Include detailed counters.
+    pub detailed: Option<bool>,
+}
+
+priv fn ping_handler(ctx: bdiscord.CommandContext, state: bdiscord.StateStore) -> Result<bdiscord.Reply, bdiscord.CommandError> {
+    let _ = ctx
+    let _ = state.len()
+    .Ok(bdiscord.reply("Pong!"))
+}
+
+priv fn status_handler(ctx: bdiscord.CommandContext, state: bdiscord.StateStore) -> Result<bdiscord.Reply, bdiscord.CommandError> {
+    let _ = state.len()
+    let args = Status.from_context(ctx)?
+    .Ok(bdiscord.reply("Status detailed=${args.detailed ?? false}"))
+}
+
+pub fn app() -> bdiscord.Client {
+    let bot = bdiscord.Client {}
+    let _ = bot.command_decl<Ping>(ping_handler)
+    let _ = bot.command_decl<Status>(status_handler)
+    bot
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+        bdiscord.simulator_main(app)
+    }
+}
+
+test "help text is generated from command declarations" {
+    let help = app().help_text()
+    assert help.contains("/ping - Reply with Pong.")
+    assert help.contains("/status - Show the current status.")
+}
+
+

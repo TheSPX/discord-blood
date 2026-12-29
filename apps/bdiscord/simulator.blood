@@ -126,10 +126,11 @@ priv fn sim_dispatch(bot: Client, mut state: DispatchState, e: Event, opts: Simu
     }
 }
 
-priv fn sim_slash_event(name: str, options: Vec<(str, str)>, opts: SimulatorOptions) -> Event {
+priv fn sim_slash_event(name: str, subcommand: str, options: Vec<(str, str)>, opts: SimulatorOptions) -> Event {
     let e = Event {
         kind: "slash",
         name: name.clone(),
+        subcommand: subcommand.clone(),
         id: "900000000000000001",
         application_id: "1",
         interaction_type: 2u64,
@@ -149,7 +150,13 @@ priv fn sim_slash_event(name: str, options: Vec<(str, str)>, opts: SimulatorOpti
 
 pub fn simulate_slash(bot: Client, name: str, options: Vec<(str, str)>, opts: SimulatorOptions) -> SimulatorResult {
     let state = DispatchState { capacity: 4096u64 }
-    sim_dispatch(bot, mut state, sim_slash_event(name, options, opts), opts)
+    sim_dispatch(bot, mut state, sim_slash_event(name, "", options, opts), opts)
+}
+
+/// Simulate a slash command with a subcommand path such as `"role add"`.
+pub fn simulate_slash_sub(bot: Client, name: str, subcommand: str, options: Vec<(str, str)>, opts: SimulatorOptions) -> SimulatorResult {
+    let state = DispatchState { capacity: 4096u64 }
+    sim_dispatch(bot, mut state, sim_slash_event(name, subcommand, options, opts), opts)
 }
 
 priv fn sim_button_event(custom_id: str, source_message: str, origin_id: str, opts: SimulatorOptions) -> Event {
@@ -296,8 +303,9 @@ pub fn simulate_script(bot: Client, script_json: str, opts: SimulatorOptions) ->
         if json_field(step, "rest_status") is .Some(_) { o.rest_status = strict_decimal(json_number(step, "rest_status")).to_u16() }
         let source = json_str(step, "source_message")
         let origin = json_str(step, "origin_id")
+        let subcommand = json_str(step, "subcommand")
         let result = if kind == "slash" {
-            sim_dispatch(bot, mut state, sim_slash_event(name, sim_parse_pairs(step, "options"), o), o)
+            sim_dispatch(bot, mut state, sim_slash_event(name, subcommand, sim_parse_pairs(step, "options"), o), o)
         } else if kind == "button" {
             sim_dispatch(bot, mut state, sim_button_event(name, source, origin, o), o)
         } else if kind == "select" {
@@ -508,7 +516,7 @@ priv fn sim_read_file(path: str) -> Result<str, str> needs { std.sys.Fs } {
 /// Execute `try`, `inspect` or `doctor` against a compiled application's route factory.
 pub fn simulator_exec_words(words: Vec<str>, app: fn() -> Client) -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
     if words.len() == 0u64 || words[0] == "help" || words[0] == "--help" || words[0] == "-h" {
-        std.sys.Stdio.eprintln("usage: bdiscord try <command> [--option key=value]... [--button|--select|--modal] [--json]\n       bdiscord inspect [--json] [--remote JSON]\n       bdiscord doctor [--json]")
+        std.sys.Stdio.eprintln("usage: bdiscord try <command> [--subcommand PATH] [--option key=value]... [--button|--select|--modal] [--json]\n       bdiscord inspect [--json] [--remote JSON]\n       bdiscord doctor [--json]")
         return 0u8
     }
     let cmd = words[0].clone()
@@ -516,6 +524,7 @@ pub fn simulator_exec_words(words: Vec<str>, app: fn() -> Client) -> u8 needs { 
     if cmd == "try" {
         let opts = SimulatorOptions.new()
         let name = ""
+        let subcommand = ""
         let kind = "slash"
         let options: Vec<(str, str)> = []
         let values: Vec<str> = []
@@ -530,6 +539,7 @@ pub fn simulator_exec_words(words: Vec<str>, app: fn() -> Client) -> u8 needs { 
             if w == "--button" { kind = "button"; i += 1u64; continue }
             if w == "--select" { kind = "select"; i += 1u64; continue }
             if w == "--modal" { kind = "modal"; i += 1u64; continue }
+            if w == "--subcommand" && i + 1u64 < words.len() { subcommand = words[i + 1u64].clone(); i += 2u64; continue }
             if w == "--option" && i + 1u64 < words.len() {
                 let pair = sim_parse_pair(words[i + 1u64].clone())
                 options.push(pair)
@@ -575,7 +585,7 @@ pub fn simulator_exec_words(words: Vec<str>, app: fn() -> Client) -> u8 needs { 
         } else if kind == "modal" {
             simulate_modal(bot, name, fields, source, origin, opts)
         } else {
-            simulate_slash(bot, name, options, opts)
+            simulate_slash_sub(bot, name, subcommand, options, opts)
         }
         if opts.json {
             std.sys.Stdio.write_out_or_broken_pipe("${result.json()}\n") ?? false

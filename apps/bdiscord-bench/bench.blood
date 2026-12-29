@@ -478,3 +478,40 @@ pub fn bench_simulator_slash(mut b: std.perf.Bencher) -> u64 {
     }
     acc
 }
+
+/// Benchmark command declaration.
+@derive(bdiscord.Command)
+@bdiscord.Command(name: "bench-derived")
+pub struct BenchDerived {
+    /// User to inspect.
+    pub user: bdiscord.UserRef,
+    /// Optional text.
+    pub text: Option<str>,
+}
+
+priv fn bench_derived_handler(ctx: bdiscord.CommandContext, state: bdiscord.StateStore) -> Result<bdiscord.Reply, bdiscord.CommandError> {
+    let _ = state.len()
+    let args = BenchDerived.from_context(ctx)?
+    .Ok(bdiscord.reply("ok ${args.user.id}"))
+}
+
+pub fn bench_derived_command_registration(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0u64
+    while b.step() {
+        let bot = bdiscord.Client {}
+        if bot.command_decl<BenchDerived>(bench_derived_handler).is_ok() { acc = acc.wrapping_add(bot.routes.len()) }
+    }
+    acc
+}
+
+pub fn bench_derived_command_dispatch(mut b: std.perf.Bencher) -> u64 {
+    let bot = bdiscord.Client {}
+    let _ = bot.command_decl<BenchDerived>(bench_derived_handler)
+    let e = bdiscord.Event { kind: "slash", name: "bench-derived", user_id: "2", guild: "7", keys: ["user", "text"], values: ["3", "hi"] }
+    let state = bdiscord.DispatchState.new()
+    let acc: u64 = 0u64
+    while b.step() {
+        if bot.dispatch_at(mut state, e, 0u64) is .Some(r) { acc = acc.wrapping_add(r.data.len()) }
+    }
+    acc
+}

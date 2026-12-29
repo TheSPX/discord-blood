@@ -1,0 +1,33 @@
+﻿/// Interactive Components V2 panel command.
+namespace m52_panel;
+
+/// Open the community panel.
+@derive(Copy, bdiscord.Command)
+pub struct Panel {
+}
+
+priv fn panel_handler(ctx: bdiscord.CommandContext, state: bdiscord.StateStore) -> Result<bdiscord.Reply, bdiscord.CommandError> {
+    let _ = ctx
+    let _ = state.len()
+    let p = bdiscord.PanelBuilder.new()
+    p.text("Choose an action below.")
+    p.section("Open the feedback form", "feedback:open", "Feedback")
+    p.ephemeral(true)
+    let m = bdiscord.MessageBuilder.new()
+    m.panel(p)
+    m.ephemeral()
+    .Ok(m.reply())
+}
+
+pub fn app() -> bdiscord.Client {
+    let bot = bdiscord.Client {}
+    let _ = bot.command_decl<Panel>(panel_handler)
+    bot
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+        bdiscord.simulator_main(app)
+    }
+}
+
