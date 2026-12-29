@@ -188,7 +188,7 @@ test "m0v16 existing enums and lifecycle values remain compatible" {
     assert CommandErrorKind.User is CommandErrorKind.User && CommandErrorKind.Validation is CommandErrorKind.Validation && CommandErrorKind.Permission is CommandErrorKind.Permission
     assert CommandErrorKind.Guard is CommandErrorKind.Guard && CommandErrorKind.Cooldown is CommandErrorKind.Cooldown && CommandErrorKind.Capacity is CommandErrorKind.Capacity
     assert CommandErrorKind.Internal is CommandErrorKind.Internal && CommandErrorKind.Cancelled is CommandErrorKind.Cancelled
-    assert AckStrategy.Defer is AckStrategy.Defer && AckStrategy.DeferUpdate is AckStrategy.DeferUpdate && AckStrategy.Autocomplete is AckStrategy.Autocomplete && AckStrategy.Immediate is AckStrategy.Immediate
+    assert AckStrategy.Defer is AckStrategy.Defer && AckStrategy.DeferUpdate is AckStrategy.DeferUpdate && AckStrategy.DeferEphemeral is AckStrategy.DeferEphemeral && AckStrategy.Autocomplete is AckStrategy.Autocomplete && AckStrategy.Immediate is AckStrategy.Immediate
     assert RestOutcome.ConfirmedSuccess is RestOutcome.ConfirmedSuccess && RestOutcome.ConfirmedFailure is RestOutcome.ConfirmedFailure && RestOutcome.Ambiguous is RestOutcome.Ambiguous && RestOutcome.NotSent is RestOutcome.NotSent
     assert BackgroundJobOutcome.Completed is BackgroundJobOutcome.Completed && BackgroundJobOutcome.Cancelled is BackgroundJobOutcome.Cancelled
     let reply = Reply { kind: 5 }
