@@ -1,5 +1,27 @@
 # Testing
 
+## 0.16.0 Blood 0.0.26 toolchain migration checkpoint (Windows x86-64, Blood 0.0.26)
+
+Isolated branch `migration/blood-0.0.26` from `dee7c6a`; baseline `develop/0.16.0` remains on Blood 0.0.25. Full compatibility review and evidence are in [MIGRATION-0.0.26.md](MIGRATION-0.0.26.md). No authenticated Discord operations, publication, pushes, release tags, billing changes or upstream compiler changes were performed; M6 has not started.
+
+| Check | Result |
+| --- | --- |
+| Official toolchain | `blood-0.0.26-windows-x86_64.zip`, `UPGRADE.md`, `api-diff.txt`, `SHA256SUMS.txt` SHA-256 verified against release notes |
+| Dependency lock | `blood pkg update` moved 6 deps to `5e39bf1df33b` (`v0.0.26`); `blood pkg lock` reports 6 verified dependencies |
+| `blood check` SDK/CLI/hello/bench packages + `examples/commands-tour` | `ok: check` |
+| `blood lint` same packages | `0 lint findings` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=713 executed=713 passed=713 failed=0 skipped=0 refused=0` (707 baseline preserved + 6 migration/follow-up) |
+| Benchmarks | 55/55 preserved; alternating 3-pair comparison pair medians **-0.28%**, **+3.22%**, **+2.67%**; 3-run per-benchmark median **+5.51%** (17 faster/38 slower); allocations and heap bytes unchanged on all 55; host variance visible |
+| CLI/showcase | `bdiscord 0.15.0`; `showcase --demo` exit 0; `try`/`inspect`/`doctor` and scripted scenario verified |
+| Offline example | `examples/commands-tour` check/run exit 0 |
+| Independent consumer | Candidate tag `v0.16.0-migration-0.0.26-candidate`: check ok, lint 0, **8/8** consumer tests, build/run ok, `try`/`inspect`/`doctor` verified |
+| Standalone bot | Copy against candidate tag with direct `http` dep: check ok, lint 0, **67/67** bot-owned tests, build ok; the 4 dependency tests previously counted in 71 are covered by the SDK 713 suite |
+| Cross-version state | Synthetic 0.0.25 journal snapshot/manifest and v1 file state loaded, updated and rehydrated under 0.0.26 |
+| Live verification | Not performed; no authenticated Discord operations |
+| Linux verification | Not possible in this environment; live Linux networking remains unverified |
+
+**Migration findings:** `blood rewrite` is unavailable on Windows (manual rule review); 0.0.26 rejects undeclared package references (standalone bot copy needed a direct `http` dep and removal of a conflicting grant); dependency `entry` is no longer a root (consumer/bot test counts now count own tests; dependency tests remain in the SDK suite); partial `MESSAGE_UPDATE` cache snapshots are now merged; Gateway compression remains unsupported because `http.WsConn` exposes no WebSocket compression negotiation.
+
 ## 0.16.0 M4-M5.1 offline checkpoint (Windows x86-64, Blood 0.0.25)
 
 Branch `develop/0.16.0` from M3.1 commit `d0cd738`. M4 adds Gateway event coverage/intents/cache, M5 improves collectors and developer APIs, and M5.1 adds the offline `try`/`inspect`/`doctor` simulator. No M6/release preparation, authenticated Discord operations, publication, push, release tags, billing/security changes or upstream Blood changes were performed. Gateway coverage is recorded in [GATEWAY-EVENT-COVERAGE.md](GATEWAY-EVENT-COVERAGE.md); the derive experiment is recorded in [DERIVE-COMMAND-EXPERIMENT.md](DERIVE-COMMAND-EXPERIMENT.md).

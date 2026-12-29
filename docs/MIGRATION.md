@@ -1,5 +1,16 @@
 # Migration guide
 
+## Migrating to Blood 0.0.26 (isolated toolchain migration branch)
+
+Blood 0.0.26 is required on the isolated `migration/blood-0.0.26` branch; the `develop/0.16.0` checkpoint remains on 0.0.25. See [MIGRATION-0.0.26.md](MIGRATION-0.0.26.md) for the full compatibility review and verification record.
+
+- **Dependencies:** run `blood pkg update` and `blood pkg lock`; the lock moves `html`, `http`, `schedule`, `tls`, `tls.io` and `verify` to `5e39bf1df33b` (`v0.0.26`).
+- **Package manifests:** 0.0.26 rejects undeclared package references. Packages that reference `http` directly must declare `Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }` and remove any conflicting `Grant { via: ["bdiscord", "http"], ... }`. The SDK, CLI and workspace examples already declare their direct deps; the separate standalone bot copy needed this manifest update.
+- **Dependency entries are not roots:** dependency `entry` functions are no longer program roots. Consumer/bot packages run their own tests; dependency tests are covered by the SDK suite.
+- **Pattern matching:** `{ CONST }` in struct/variant patterns now binds a local; write `{ CONST: CONST }` to match a constant or unit variant. The SDK audit found no reliance on the old shorthand.
+- **Gateway cache:** partial `MESSAGE_UPDATE` payloads are shallow-merged into the cached message snapshot so omitted fields are preserved.
+- **Unchanged limitations:** Gateway WebSocket compression remains unsupported; no Linux/live/authenticated verification was performed; `blood rewrite` is unavailable on Windows and migration rules were reviewed manually.
+
 ## Migrating to 0.16.0 M3.1 (development checkpoint)
 
 0.16.0 M3.1 is additive for 0.16.0 M3 and `v0.15.0-preview` applications. Existing public APIs, literals, handlers, `SyncMode` and diagnostics remain source-compatible; new public struct fields have defaults. Blood 0.0.25 is required. **Status:** unpublished offline checkpoint on `develop/0.16.0`; no M4 work, authenticated Discord operations, publication or push was performed. The full endpoint status matrix is in [ENDPOINT-COVERAGE.md](ENDPOINT-COVERAGE.md).

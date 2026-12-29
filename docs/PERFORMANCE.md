@@ -2,6 +2,19 @@
 
 This document records reproducible native Blood measurements for the SDK hot paths. It is a baseline, not a cross-machine comparison. Re-run on the same machine and compiler before comparing changes.
 
+## 0.16.0 Blood 0.0.26 migration comparison (55 benchmarks preserved)
+
+Raw results: [`performance-baseline-0.16.0-migration-0.0.25-baseline.json`](performance-baseline-0.16.0-migration-0.0.25-baseline.json) (Blood 0.0.25, `dee7c6a`) and [`performance-baseline-0.16.0-migration-0.0.26-candidate.json`](performance-baseline-0.16.0-migration-0.0.26-candidate.json) (Blood 0.0.26, migration branch). Environment: Windows x86-64, `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler --samples 10 --min-ms 200 --json`.
+
+- All 55 M4-M5.1 benchmarks are preserved; no benchmark was removed or renamed.
+- Alternating baseline/candidate 3-pair comparison: pair median deltas **-0.28%**, **+3.22%**, **+2.67%**; 3-run per-benchmark median **+5.51%** (17 faster, 38 slower). Host variance is visible; no performance improvement is claimed.
+- Allocations and heap bytes are unchanged on all 55 benchmarks.
+- Targeted reruns of the largest full-run outliers (`bench_percent_encode`, `bench_collector_filter`, `bench_permission_calc`, `bench_effective_permissions`, `bench_state_journal_put`, `bench_rest_result_show`) did not reproduce a consistent regression; individual runs varied widely with host load.
+- Benchmark median RSS 4,411,392 -> 4,444,160 bytes (+0.7%); max RSS 12,218,368 -> 12,234,752 (+0.1%); max peak RSS 26,091,520 -> 26,116,096 (+0.1%).
+- Executable sizes: `bdiscord.exe` 6,161,408 -> 5,745,152 (-6.76%); `showcase.exe` 5,121,536 -> 4,738,048 (-7.49%); consumer 2,036,736 -> 1,964,544 (-3.54%); bot 7,093,248 -> 6,695,936 (-5.60%).
+- Build times (3-run median, incremental): CLI 1,841.0 -> 1,961.3 ms (+6.53%); showcase 4,462.1 -> 2,981.9 ms (-33.17%); host variance visible, no reproducible regression.
+- Migration changes are on the dependency lock, partial `MESSAGE_UPDATE` cache merge and migration tests; existing benchmark paths were not rewritten. No authenticated live verification was performed.
+
 ## 0.16.0 M4-M5.1 checkpoint (55 benchmarks; 51 preserved + 4 new)
 
 Raw results: [`docs/performance-baseline-0.16.0-m4-m5-candidate.json`](performance-baseline-0.16.0-m4-m5-candidate.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler --samples 10 --min-ms 200 --json`.
