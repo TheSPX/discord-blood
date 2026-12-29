@@ -1,6 +1,6 @@
 # Focused live verification - Discord Blood v0.16.0-preview
 
-**Status:** M7-B focused live verification executed on 2026-12-29 (UTC) for the unpublished `v0.16.0-preview` candidate. Live defects were found, fixed and re-verified offline; a final focused guided interaction retest was then executed against exact corrected candidate `e5cabf5` and its pinned standalone bot. The supervised retest captured interaction counters and acknowledgement latency for `/runtime-status`, public/private `/sdk-echo` and cooldown; the operator then asked to skip the remaining interactive steps. No publication, push, release tag or v0.17.0 work was performed.
+**Status:** published as part of the `v0.16.0-preview` GitHub pre-release. M7-B focused live verification was executed on 2026-12-29 (UTC). Live defects were found, fixed and re-verified offline; a final focused guided interaction retest was then executed against exact corrected implementation `e5cabf5` and its pinned standalone bot. The supervised retest captured interaction counters and acknowledgement latency for `/runtime-status`, public/private `/sdk-echo` and cooldown; the operator then asked to skip the remaining interactive steps. No v0.17.0 work is included.
 
 - Environment: Windows x86-64, Blood 0.0.26
 - SDK candidate: `develop/0.16.0`, local candidate tag `v0.16.0-m7a-candidate`

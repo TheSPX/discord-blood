@@ -122,4 +122,4 @@ Do not claim live verification complete unless cleanup reports no unexpected bas
 
 ## Authorization gate
 
-Phases B-F were explicitly authorized for the dedicated test application and `testinglive` category and executed for M7-B. Publication, push, release tags and v0.17.0 work remain unauthorized and were not performed. See [LIVE-VERIFICATION-0.16.0.md](LIVE-VERIFICATION-0.16.0.md) for actual results and the remaining live-retest limitation.
+Phases B-F were explicitly authorized for the dedicated test application and `testinglive` category and executed for M7-B. The release was subsequently published as the `v0.16.0-preview` GitHub pre-release; no v0.17.0 work is included. See [LIVE-VERIFICATION-0.16.0.md](LIVE-VERIFICATION-0.16.0.md) for actual results and the remaining live-retest limitation.

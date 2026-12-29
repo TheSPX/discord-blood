@@ -1,8 +1,8 @@
 # Migration guide
 
-## Migrating to 0.16.0 M7-A (unpublished release candidate)
+## Migrating to v0.16.0-preview (published pre-release)
 
-M7-A/M7-B is additive and source-compatible for 0.16.0 M6 and `v0.15.0-preview` applications. M7-B adds `CommandPolicy.defer_ephemeral` and `ComponentRoute.defer_ephemeral` with default `false`; `AckStrategy` keeps its original four variants. Blood 0.0.26 remains required; no release tag or publication exists.
+M7-A/M7-B is additive and source-compatible for 0.16.0 M6 and `v0.15.0-preview` applications. M7-B adds `CommandPolicy.defer_ephemeral` and `ComponentRoute.defer_ephemeral` with default `false`; `AckStrategy` keeps its original four variants. Blood 0.0.26 is required; `v0.16.0-preview` is published as a GitHub pre-release with annotated tag `v0.16.0-preview`.
 
 - **REST path validation:** traversal/separator checks apply only to the path component; legitimate encoded query parameters (`...`, `%2F`, `%2E`, `%25`) are accepted again. Percent-encoded traversal/separators in the path component and `%00` everywhere remain rejected. Callers should not encode path separators or dot segments.
 - **Command permissions / OAuth2:** per-command guild command-permission REST endpoints (`Rest.guild_command_permissions`, `Rest.command_permissions`, `Rest.edit_command_permissions`) remain available; PUT requires a caller-supplied Bearer token and documents `applications.commands.permissions.update`. OAuth2 authorization flows, token acquisition/refresh and local scope verification are not implemented; the batch edit endpoint is disabled by Discord and not implemented.

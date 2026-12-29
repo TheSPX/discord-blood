@@ -4,14 +4,14 @@
 
 | Platform | Offline build/test | Live Discord networking | Status |
 | --- | --- | --- | --- |
-| Windows x86-64 | Verified with Blood 0.0.26 (`blood check`, `lint`, 736 tests, 57 benchmarks, CLI/showcase, examples) | M7-B focused live verification executed on 2026-12-29 for the 0.16.0 candidate (defects fixed; final focused guided retest executed against `e5cabf5`); historical `v0.15.0-preview` record remains | Current offline release-candidate platform |
+| Windows x86-64 | Verified with Blood 0.0.26 (`blood check`, `lint`, 736 tests, 57 benchmarks, CLI/showcase, examples) | M7-B focused live verification executed on 2026-12-29 for `v0.16.0-preview` (defects fixed; final focused guided retest executed against `e5cabf5`); historical `v0.15.0-preview` record remains | Current supported release platform |
 | Linux x86-64 | **Not verified** | **Not verified** | Unsupported claim pending execution |
 | macOS x86-64/arm64 | **Not verified** | **Not verified** | Unsupported claim pending execution |
 | Other architectures | **Not verified** | **Not verified** | Not claimed |
 
 The SDK is Blood-native and has no external language runtime. Package installation, file modes, signals, sockets and paths must still be verified on each claimed platform.
 
-## Exact Linux blocker at the M7-A checkpoint
+## Exact Linux blocker at v0.16.0-preview
 
 Host: Windows 11 Professionnel 10.0.26300 x86-64. Investigation found:
 

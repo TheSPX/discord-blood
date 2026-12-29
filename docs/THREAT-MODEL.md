@@ -1,6 +1,6 @@
 # Threat model (0.16.0 M7-A)
 
-This is a concise engineering threat model for the offline `develop/0.16.0` release candidate. It is not an independent security audit. Blood's `pkg/tls` and crypto packages remain unaudited.
+This is a concise engineering threat model for the `v0.16.0-preview` release. It is not an independent security audit. Blood's `pkg/tls` and crypto packages remain unaudited.
 
 ## Assets and trust boundaries
 

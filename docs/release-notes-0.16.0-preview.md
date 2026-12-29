@@ -1,8 +1,8 @@
-# Discord Blood v0.16.0-preview - M7-A/M7-B release candidate
+# Discord Blood v0.16.0-preview
 
-> **Status:** unpublished local release candidate on `develop/0.16.0`, built with Blood 0.0.26. No release tag, publication, push or v0.17.0 work has been performed. M7-B focused live verification was executed on 2026-12-29; live defects were fixed and re-verified offline, and a final focused guided retest against exact corrected candidate `e5cabf5` verified the runtime panel, public/private echo, cooldown, admin panel, confirmation prompt and panel feedback flows. The supervised retest captured counters/latency for runtime-status, echo and cooldown before the operator skipped the remaining steps; remaining steps were confirmed in the earlier guided attempt without final diagnostics. Windows x86-64 offline verification completed; Linux x86-64 remains pending. Documentation and artifacts remain in release-candidate status until publication is explicitly authorized.
+> **Status:** published as the `v0.16.0-preview` GitHub pre-release on top of `v0.15.0-preview`. Built with Blood 0.0.26. M7-B focused live verification was executed on 2026-12-29; live defects were fixed and re-verified offline, and a final focused guided retest against exact corrected implementation `e5cabf5` verified the runtime panel, public/private echo, cooldown, admin panel, confirmation prompt and panel feedback flows. The supervised retest captured counters/latency for runtime-status, echo and cooldown before the operator skipped the remaining steps; remaining steps were confirmed in the earlier guided attempt without final diagnostics. Windows x86-64 offline verification completed; Linux and macOS remain unverified. See [Verification](#verification), [Release artifacts](#release-artifacts), [Known limitations](#known-limitations) and [LIVE-VERIFICATION-0.16.0.md](LIVE-VERIFICATION-0.16.0.md).
 
-Discord Blood is a Discord SDK and bot CLI written entirely in Blood. The v0.16.0-preview candidate is additive for `v0.15.0-preview` and 0.16.0 M0-M6 applications. Existing public APIs, literals, handlers, `SyncMode` and diagnostics remain source-compatible. Blood 0.0.26 is required.
+Discord Blood is a Discord SDK and bot CLI written entirely in Blood. Version 0.16.0-preview is additive for `v0.15.0-preview` and 0.16.0 M0-M6 applications. Existing public APIs, literals, handlers, `SyncMode` and diagnostics remain source-compatible. Blood 0.0.26 is required.
 
 ## Highlights
 
@@ -16,7 +16,7 @@ Discord Blood is a Discord SDK and bot CLI written entirely in Blood. The v0.16.
 
 ## Standalone bot integration
 
-The private `blood-guild-bot` repository was upgraded on separate branch `feature/m7a-0.16.0` to the exact local candidate tag (not published):
+The private `blood-guild-bot` repository was upgraded on separate branch `feature/m7a-0.16.0` to the exact corrected implementation; it is preserved separately and is not included in any public release archive:
 
 - Derived `/sdk-echo` typed options/choices and ephemeral visibility; `/sdk-admin cache show` derived subcommand group with permission/cooldown; `/sdk-confirm` Confirmation prompt with owner-bound Confirm/Cancel buttons.
 - Read-only deployment planning summary via the simulator stub.
@@ -43,26 +43,26 @@ The private `blood-guild-bot` repository was upgraded on separate branch `featur
 
 ## Release artifacts
 
-Prepared locally in the release-candidate directory (not published):
+Published in the `v0.16.0-preview` GitHub pre-release:
 
 - `discord-blood-0.16.0-preview-source.zip` - source tree, no binaries, credentials or local stores.
 - `discord-blood-0.16.0-preview-source.tar.gz` - source tree in tar.gz form.
 - `discord-blood-0.16.0-preview-windows-x86_64.zip` - Windows x86-64 `bdiscord.exe`, `showcase.exe`, source workspace, docs, examples, licenses and `PACKAGE-README.txt`.
 - `SHA256SUMS` and `SHA256SUMS.txt` - SHA-256 checksums for the three archives.
 
-Verify checksums from the directory containing `SHA256SUMS`:
+The archives were regenerated from the final published tree and verified by fresh extraction before upload. Verify checksums from the directory containing `SHA256SUMS`:
 
 - PowerShell: `Get-FileHash <file> -Algorithm SHA256`
 - Linux/macOS: `sha256sum -c SHA256SUMS`
 
-## Known limitations and release blockers
+## Known limitations
 
 - **Final guided retest scope:** the supervised retest captured counters/latency for `/runtime-status`, public/private `/sdk-echo` and cooldown; the operator asked to skip `/sdk-admin`, `/sdk-confirm` and `/panel` after those steps. Those remaining steps were confirmed in the earlier guided attempt (responses and public/private visibility) but that attempt's process ended before final diagnostics were captured. Deterministic effectful-runtime/simulator tests cover all steps.
-- **Synthetic warning coverage only:** the operator skipped live `/warn`; warning/audit persistence was verified with isolated synthetic data only. No destructive moderation was performed live.
-- **REST latency sample is small:** n=30 per version; the v0.16 median was 2.9% slower in this run and no improvement or p95 target is claimed.
-- **Linux/macOS unverified:** Linux offline execution unavailable on this host; reproducible procedure in [PLATFORM-SUPPORT.md](PLATFORM-SUPPORT.md).
+- **Synthetic warning coverage only:** the operator skipped live `/warn`; warning/audit persistence was verified with isolated synthetic data only. No destructive live moderation verification was performed.
+- **REST latency sample is small:** n=30 per version; the v0.16 median was 2.9% slower in this run. No performance improvement or 500 ms p95 objective is claimed achieved.
+- **Linux/macOS unverified:** Linux offline execution was unavailable on this host (no WSL, Docker, bash/sh, QEMU or Multipass) and macOS is unverified; GitHub Actions remains blocked by the existing billing restriction. Reproducible procedure in [PLATFORM-SUPPORT.md](PLATFORM-SUPPORT.md).
 - **TLS/crypto unaudited:** Blood `pkg/tls` and crypto remain pre-alpha. No audited TLS/crypto, HTTP interaction signature verification or voice/DAVE support is claimed.
 - **OAuth2 command permissions:** per-command guild command-permission REST endpoints are implemented and offline-tested; `Rest.edit_command_permissions` requires a caller-supplied Bearer token and documents `applications.commands.permissions.update`. OAuth2 authorization flows, token acquisition/refresh and local scope verification are not implemented; the batch edit-permissions endpoint is disabled by Discord.
 - **Derive limits:** context-menu/entry-point derivation, `Mentionable` mapping, autocomplete callback generation and nested attribute-list syntax are not implemented.
 - **Platform/runtime limits:** POSIX private modes are no-ops on Windows; cross-process shard coordination, leader election and exactly-once scheduled jobs are not provided; Gateway WebSocket compression is unsupported.
-- **No M7-B publication:** no release tag, push, publication or v0.17.0 work was performed.
+- **No v0.17.0 work:** no v0.17.0 changes are included.

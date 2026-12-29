@@ -2,11 +2,11 @@
 
 This guide installs the `bdiscord` library from the repository tag into a new Blood project. It does not clone the development workspace and does not use workspace or local-path dependencies.
 
-> **Release tag:** `v0.15.0-preview` is the current published pre-release (annotated tag on the final merged tree). `v0.14.0-preview` is the previous published pre-release; `v0.13.2-preview` is the earlier published pre-release (Blood 0.0.25 toolchain compatibility). The `develop/0.16.0` M7-A/M7-B release candidate is unpublished and has no release tag; evaluate it from the local candidate archives or candidate commit. Do not change published-tag installation examples until publication is explicitly authorized. See [QUICKSTART.md](QUICKSTART.md) for the feature tour, [CHANGELOG.md](../CHANGELOG.md) for candidate changes, [0.16.0 release notes](release-notes-0.16.0-preview.md), [0.15.0 release notes](release-notes-0.15.0-preview.md), [live verification record](LIVE-VERIFICATION-0.15.0.md), [0.16.0 live plan](LIVE-VERIFICATION-0.16.0-PLAN.md), [M6 hardening](M6-HARDENING.md) and [platform support](PLATFORM-SUPPORT.md) for verification results and known limitations.
+> **Release tag:** `v0.16.0-preview` is the current published pre-release (annotated tag on the final merged tree). `v0.15.0-preview` is the previous published pre-release; `v0.14.0-preview` is the earlier one. See [QUICKSTART.md](QUICKSTART.md) for the feature tour, [CHANGELOG.md](../CHANGELOG.md) for changes, [0.16.0 release notes](release-notes-0.16.0-preview.md), [0.15.0 release notes](release-notes-0.15.0-preview.md), [0.16.0 live verification](LIVE-VERIFICATION-0.16.0.md), [live verification record](LIVE-VERIFICATION-0.15.0.md), [0.16.0 live plan](LIVE-VERIFICATION-0.16.0-PLAN.md), [M6 hardening](M6-HARDENING.md) and [platform support](PLATFORM-SUPPORT.md) for verification results and known limitations.
 
 ## Requirements
 
-- [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26) for the current `develop/0.16.0` checkpoint (the published `v0.15.0-preview` release used Blood 0.0.25)
+- [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26) for the current `v0.16.0-preview` release (the previous `v0.15.0-preview` release used Blood 0.0.25)
 - A native linker toolchain (Clang/lld on Linux, MSVC on Windows)
 - Git (used by `blood pkg add` to fetch the tagged package)
 
@@ -22,13 +22,13 @@ cd mybot
 First ask Blood what the dependency needs. This prints the exact `Grant` lines and does not modify files:
 
 ```sh
-blood pkg add github:ayoubboto/discord-blood@v0.15.0-preview --path apps/bdiscord --dry-run
+blood pkg add github:ayoubboto/discord-blood@v0.16.0-preview --path apps/bdiscord --dry-run
 ```
 
 Paste the printed `Grant` lines into `package.blood` (or `workspace.blood` if the project has a workspace). Then install for real:
 
 ```sh
-blood pkg add github:ayoubboto/discord-blood@v0.15.0-preview --path apps/bdiscord
+blood pkg add github:ayoubboto/discord-blood@v0.16.0-preview --path apps/bdiscord
 ```
 
 `blood pkg add` writes the `Dep` line. Add the `caps` list to that dependency so the library's functions are allowed to use the services they declare. The final `package.blood` should look like this:
@@ -41,7 +41,7 @@ Package {
     deps: [
         Dep {
             name: "bdiscord"
-            source: .Git { url: "https://github.com/ayoubboto/discord-blood.git", tag: "v0.15.0-preview", path: "apps/bdiscord" }
+            source: .Git { url: "https://github.com/ayoubboto/discord-blood.git", tag: "v0.16.0-preview", path: "apps/bdiscord" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
     ]
@@ -61,7 +61,7 @@ Notes:
 - The exact `Grant` lines are always the ones printed by `blood pkg add --dry-run` for the selected tag.
 - `http.ClientFetch` remains supported and is used by the minimal example. For lower interaction latency, provide `http.Client.Live` or `http.Client.Reactor` instead; `HttpPoolMetrics.Reactor` can record connection dials/reuses when paired with `http.Client.Reactor`. The 500 ms p95 target is a measurement objective, not a guarantee.
 - On POSIX, private state/journal/log files are tightened to owner-only permissions (`0600`); Windows has no POSIX mode bits and the helpers are no-ops there. See [SECURITY.md](../SECURITY.md) and [API.md](API.md) for application permissions, credential redaction and storage file permissions.
-- The `v0.15.0-preview` tag is published on GitHub; `v0.14.0-preview` remains available as the previous published pre-release.
+- The `v0.16.0-preview` tag is published on GitHub; `v0.15.0-preview` remains available as the previous published pre-release.
 
 Pin the resolved commit and content hashes:
 

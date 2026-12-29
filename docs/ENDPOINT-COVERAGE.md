@@ -1,4 +1,4 @@
-# Discord REST endpoint coverage (v0.16.0 M7-A release candidate)
+# Discord REST endpoint coverage (v0.16.0-preview)
 
 Verified against the official Discord developer documentation at `docs.discord.com` on 2026-12-28. Status values:
 

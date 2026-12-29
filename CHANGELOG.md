@@ -1,9 +1,9 @@
 # Changelog
 
-## 0.16.0 M7-A/M7-B (unpublished release candidate)
+## 0.16.0-preview (published pre-release)
 
 - **M7-B focused live verification and fixes:** executed a 30-minute stability session with durable test configuration (30 scheduled announcements succeeded, no rate limits or unfinished work), controlled RESUME, REST pooling/latency comparison, isolated synthetic warning/audit persistence and restart recovery. Live testing found missing derived-command dispatch and public deferred-ephemeral replies; fixed with runtime dispatch and additive `CommandPolicy.defer_ephemeral`/`ComponentRoute.defer_ephemeral` fields (no `AckStrategy` enum change). Added 7 SDK regressions and 3 standalone bot tests.
-- **Verification:** SDK **736/736** tests (all 729 M7-A tests preserved), bot **76/76**, independent consumer **9/9**, exhaustive-match consumer `compat-ok`, 57 benchmarks preserved; live cleanup restored baseline (0 missing/extra resources; 0 token hits). Final focused guided retest against corrected candidate `e5cabf5` verified runtime-status, public/private echo, cooldown, admin panel, confirm/cancel and panel feedback; supervised retest captured counters/latency (`ack_succeeded=7 ack_failed=0 jobs_completed=7 jobs_failed=0 cooldown_denied=1 duplicates=0 expired=0`) before remaining steps were skipped. Release archives rebuilt and re-verified.
+- **Verification:** SDK **736/736** tests (all 729 M7-A tests preserved), bot **76/76**, independent consumer **9/9**, exhaustive-match consumer `compat-ok`, 57 benchmarks preserved; live cleanup restored baseline (0 missing/extra resources; 0 token hits). Final focused guided retest against corrected implementation `e5cabf5` verified runtime-status, public/private echo, cooldown, admin panel, confirm/cancel and panel feedback; supervised retest captured counters/latency (`ack_succeeded=7 ack_failed=0 jobs_completed=7 jobs_failed=0 cooldown_denied=1 duplicates=0 expired=0`) before remaining steps were skipped. Release archives regenerated from the final published tree and verified.
 
 ## 0.16.0 M7-A (unpublished offline release candidate preparation)
 
