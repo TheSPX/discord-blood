@@ -1,0 +1,67 @@
+# Threat model (0.16.0 M6)
+
+This is a concise engineering threat model for the offline `develop/0.16.0` release candidate. It is not an independent security audit. Blood's `pkg/tls` and crypto packages remain unaudited.
+
+## Assets and trust boundaries
+
+| Asset | Boundary | Primary controls | Residual risk |
+| --- | --- | --- | --- |
+| Bot token | Process environment -> SDK memory -> HTTPS Authorization header / Gateway IDENTIFY/RESUME | Environment-only lookup; no file/log write; `RestRequest`/`Rest` are not printable; transport failures are reduced to static stage labels; CLI response/error text is redacted | Caller can print a token explicitly or put it in `message` text/raw payloads; host process memory and environment are trusted |
+| Bearer token | Caller -> `Rest.new_bearer` -> Authorization header | Same redaction and transport controls; permission edits require Bearer client | Caller controls token lifetime and scope; OAuth2 permission management is not implemented |
+| Webhook token | Caller/URL -> `Webhook`/`WebhookInfo` -> webhook execution path | `Show` redacts tokens; token syntax rejects path/query/control characters; execution paths omit Authorization; `get_cached` excludes webhook paths | Raw webhook URLs and request bodies remain caller responsibility |
+| Interaction token | Gateway interaction -> in-memory worker job -> callback/follow-up | Token stays in worker job paths; `Delivery` is not printable; diagnostics contain counters/classifications; `RestReply` Show redacts bodies | Caller-provided logs/messages and raw follow-up payloads are not automatically sanitized |
+| Guild/channel/user data | Discord API -> models/cache/state | Bounded caches/collectors/rate books; partial update merge; private storage mode helpers; no automatic mention parsing in built-in builders | Caller-owned durable state and raw payloads need their own access controls |
+| Stored state and logs | Process -> filesystem | Bounded file/journal formats, checksum validation, fail-closed corruption handling, advisory lock, owner-only POSIX `0600` mode, redacted structured fields | Windows has no POSIX mode bits; cross-process coordination is advisory and not a distributed lock; log `message` text is unsanitized |
+| Command deployment | Bot configuration -> Discord command API | Read-only planning by default; writes require explicit `apply` and non-plan mode; prune/bulk replace require explicit opt-ins; Bearer required for permission edits; generated commands use the same typed path | An operator who explicitly enables writes/prune/bulk replace can still mutate remote commands; no automatic deployment occurs at startup |
+
+## Storage
+
+- `StateStore` is fixed-size in-memory only; cleared rows are zeroed.
+- `StateBackend.File` and `StateBackend.Journal` validate bounds, versions, checksums and sequence continuity. Corruption, incompatible versions and gaps fail closed and are never silently overwritten.
+- Journal recovery tolerates only an interrupted trailing append; it truncates that tail and can recover from retained backups when the primary snapshot is missing. Advisory file locking coordinates cooperating local processes only.
+- `file_security.blood` tightens private state, journal, manifest, backup and log files to `0600` on POSIX. Permission failures fail closed. Windows has no POSIX mode bits and the helper is a documented no-op.
+- Do not commit state stores, logs, `.env` files or credentials. Archives must exclude local stores and binaries unless explicitly documented.
+
+## Networking
+
+- REST paths reject raw and percent-encoded traversal/separators, double slashes, backslashes, control characters and invalid methods. Webhook token paths are syntax-validated and never cached.
+- Gateway live transport accepts only trusted Discord `wss://` gateway URLs; non-Discord URLs fail closed. WebSocket compression is unsupported because `http.WsConn` exposes no negotiation.
+- REST requests have bounded connect/header/total/idle timeouts; interaction callbacks use a tighter deadline. Rate-limit reservations are atomic, bounded and isolate bot/interaction/webhook books.
+- HTTP and TLS implementation is supplied by Blood. The SDK does not claim audited TLS/crypto or live Linux networking verification.
+
+## Credentials and logging
+
+- `LogRecord.redacted()` redacts credential-like field keys; `LogRecord.json` and `LogRecord` `Show` redact those fields even when called directly.
+- Caller-provided `LogRecord.message` text is **not** automatically redacted; keep secrets out of messages and raw payloads.
+- CLI output uses terminal sanitization and redacts common credential forms (`Bot`, `Bearer`, `Authorization`, token parameters, webhook paths) in response bodies.
+- `ApiError`, `FieldError`, `RestReply`, `Webhook`, `WebhookInfo` and `GroupDmRecipient` Show implementations redact sensitive values and sanitize terminal controls.
+- The bot token is never written to files or logs by the SDK. Interaction tokens remain in memory in worker job paths.
+
+## Permissions and authorization
+
+- Permission checks fail closed on missing/malformed bitfields. Administrator implies permissions only where explicitly documented.
+- Member permissions (`member.permissions`) and application permissions (`app_permissions`) are parsed separately; checks evaluate the intended source.
+- Parameterized component routes enforce permission, route checks, module guards/middleware, route guards/middleware, ownership and failure handlers before the handler. Exact component routes rely on module guards or handler checks.
+- Slash/context routes evaluate permission, checks, guards, middleware and cooldown before the handler. Autocomplete evaluates parent permission, checks, guards and middleware; cooldown is not consumed by autocomplete.
+- Handlers must still verify resource ownership and authorization for domain resources; custom-id parameters are routing data only.
+- Duplicate interaction protection is bounded and time-limited; rejected interactions do not run handlers or protected REST actions.
+
+## Deployment
+
+- `Client.plan_commands`/`plan_command_specs` and `bdiscord inspect` are read-only by default.
+- Writes require explicit `apply = true` and a non-plan mode. Pruning requires `prune = true` with explicit `prune_names`; bulk replacement requires `bulk_replace = true` with `Replace` mode and `apply = true`.
+- Derived commands register through the existing `command_spec_typed` path and never deploy or synchronize automatically. Invalid specs and duplicate names fail explicitly.
+- Command permission edits require a Bearer token; the batch edit permissions endpoint is disabled by Discord.
+
+## Logging and diagnostics
+
+- Structured logs redact credential-like keys. Diagnostics (`RunReport.diagnostics_json`, `RateLimits` diagnostics, `doctor_json`, ack/pool metrics) are identifier-free and contain counters/classifications only.
+- Async file logging uses a bounded queue; saturation increments explicit drop counters; `flush`/`shutdown` are explicit barriers and must not be called from Gateway/acknowledgement paths.
+- Terminal output strips control/bidi/zero-width characters and normalizes invalid UTF-8.
+
+## Out of scope and known limitations
+
+- No independent security audit, audited TLS/crypto, HTTP interaction signature verification, OAuth2 command permissions or voice/DAVE support.
+- No cross-process shard coordination, leader election, shared IDENTIFY budget or exactly-once scheduled jobs.
+- No live Linux/macOS verification; GitHub Actions remains blocked by the existing billing restriction.
+- No production credentials or production guilds should be used with this pre-release.

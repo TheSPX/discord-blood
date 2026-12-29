@@ -1,5 +1,28 @@
 # Testing
 
+## 0.16.0 M6 release-candidate hardening checkpoint (Windows x86-64, Blood 0.0.26)
+
+Branch `develop/0.16.0` from M5.2 checkpoint `d799955`; M6 code/test commits `cfeca32`, `f5e70ab`, `95ecc0e`, `983adf0`. Full notes: [M6-HARDENING.md](M6-HARDENING.md), [THREAT-MODEL.md](THREAT-MODEL.md), [PLATFORM-SUPPORT.md](PLATFORM-SUPPORT.md) and [NETWORKING-0.0.26-ASSESSMENT.md](NETWORKING-0.0.26-ASSESSMENT.md). No authenticated Discord operations, publication, pushes, release tags, billing/account changes, repository security-setting changes or upstream compiler changes were performed; M7 has not started.
+
+| Check | Result |
+| --- | --- |
+| `blood check` SDK/CLI/hello/bench packages + `examples/commands-tour` + all eight `examples/m52-*` | `ok: check` |
+| `blood lint` same packages/examples | `0 lint findings` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=727 executed=727 passed=727 failed=0 skipped=0 refused=0` (718 M5.2 baseline preserved + 9 M6 tests) |
+| Benchmarks | **57** preserved; final baseline `docs/performance-baseline-0.16.0-m6.json`; M5.2-vs-pre-M5.2 alternating pair medians +1.82%, -0.90%, +0.66%, three-run median +0.06% (28 faster/27 slower); M6-vs-M5.2 median +2.34% with host variance; allocations unchanged except prior logging floating rounding |
+| Examples | all eight `examples/m52-*` check/lint/build/run offline; `m52-help` test passes; `examples/commands-tour` and showcase verified |
+| Derived-command follow-up | Generated schema equals equivalent manual spec; required/optional, invalid choices, malformed numbers, length/numeric bounds, duplicate client/module registration, permission/middleware/cooldown/autocomplete and script subcommand verified |
+| Security | `LogRecord` Show/json direct redaction, CLI `redact_sensitive_text`, encoded REST traversal rejection and credential-free simulator verified with synthetic fixtures; no independent audit or audited TLS/crypto claimed |
+| Reliability | 100-attempt rate-limit contention (3 grants/97 denies, in-flight cleanup) and 256-collector expiry/cancel cleanup added; existing Gateway/worker/queue/cache/logging/journal/scheduler/shard tests preserved |
+| Networking assessment | Isolated loopback package: `Client.Reactor` + `max_in_flight` and `Client.ReactorWithTls` + `ClientTls.Native` both passed 2/2 with `dials=1`, `reuses=1`; no transport replacement |
+| Independent consumer | Candidate commit/archive: check ok, lint 0, **9/9** tests, build/run ok |
+| Standalone bot | Candidate commit/archive: check ok, lint 0, **67/67** bot-owned tests, build ok; four dependency tests remain in SDK suite |
+| CLI/showcase | Builds ok; `bdiscord --version` reports `0.16.0`; `showcase --demo` exit 0 |
+| Linux x86-64 offline | **Not performed**: no WSL, Docker, bash/sh, QEMU or Multipass on host; GitHub Actions blocked by existing billing restriction. Procedure in [PLATFORM-SUPPORT.md](PLATFORM-SUPPORT.md) |
+| Live verification | Not performed for M6; historical focused live verification remains `v0.15.0-preview` |
+
+**M6 scope delivered:** derive runtime constraint enforcement and module duplicate registration; defensive log/CLI/REST-path corrections; 9 bounded security/reliability/derive regressions; networking capability assessment; final 57-benchmark baseline; release-candidate version bump; threat model, supported-platform matrix and Linux verification procedure; documentation refresh across current guides. **Not changed:** transport defaults, TLS provider defaults, voice/RPC/MCP, cross-process coordination, billing/account settings, release tags/publication.
+
 ## 0.16.0 M5.2 simplified command declarations checkpoint (Windows x86-64, Blood 0.0.26)
 
 Branch `develop/0.16.0` after integrating Blood 0.0.26 (`e7b345a`) and adding M5.2 (`a65abfe`). Full guide: [M5.2-COMMAND-DECLARATIONS.md](M5.2-COMMAND-DECLARATIONS.md). No authenticated Discord operations, publication, pushes, release tags, billing changes or upstream compiler changes were performed; M6 has not started.

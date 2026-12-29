@@ -1,6 +1,6 @@
-# Gateway event coverage (0.16.0 M4)
+# Gateway event coverage (0.16.0 M6 release candidate)
 
-Coverage audited against the official Discord Gateway event list for the 0.16.0 M4 checkpoint (2026-12-29). The SDK keeps the existing Gateway loop, heartbeat priority, RESUME, session-start budgets and rate limiting unchanged. M4 adds typed event models/accessors, intent metadata/filtering, bounded cache consistency and safe handling of unknown or optional fields.
+Coverage audited against the official Discord Gateway event list for the 0.16.0 M4 checkpoint (2026-12-29) and rechecked for the M6 release candidate. The SDK keeps the existing Gateway loop, heartbeat priority, RESUME, session-start budgets and rate limiting unchanged. M4 adds typed event models/accessors, intent metadata/filtering, bounded cache consistency and safe handling of unknown or optional fields. The Blood 0.0.26 migration fixed partial `MESSAGE_UPDATE`/`GUILD_UPDATE` cache merges, and M6 retains bounded cache/collector cleanup and malformed-event regressions. Gateway WebSocket compression remains unsupported because `http.WsConn` exposes no compression negotiation.
 
 ## Event matrix
 

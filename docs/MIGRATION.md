@@ -1,5 +1,16 @@
 # Migration guide
 
+## Migrating to 0.16.0 M6 (unpublished release candidate)
+
+M6 is additive and source-compatible for 0.16.0 M5.2 and `v0.15.0-preview` applications; existing public APIs, literals, handlers, deployment defaults and diagnostics remain unchanged. Blood 0.0.26 remains required.
+
+- **Derived commands:** generated `from_context` now enforces declared choices, string length bounds and numeric bounds. Commands that previously accepted out-of-range/invalid values in offline simulation now receive `CommandError.validation`; Discord already enforced these schema constraints server-side. `CommandOptionRules` and `command_option_rules` are additive; `command_option_*_checked` helpers are additive. Module duplicate slash registration now fails at registration and marks the module invalid.
+- **Logging/CLI:** `LogRecord` Show and `LogRecord.json` redact credential-like fields directly; `LogRecord.json` still preserves the existing allocation profile for `record.redacted().json()`. CLI response bodies use `redact_sensitive_text` (terminal sanitization plus credential redaction). Do not rely on direct `LogRecord` output containing raw credential-like fields.
+- **REST paths:** percent-encoded traversal/separators (`%2e`, `%2f`, `%5c`, `%00`) are rejected. Callers should not encode path separators or dot segments.
+- **Version:** package/CLI/showcase/benchmark versions are `0.16.0` for the unpublished candidate; no release tag exists. Published `v0.15.0-preview` remains on `0.15.0`.
+- **Networking:** no transport replacement; existing `ClientFetch` and optional `Client.Reactor` + `HttpPoolMetrics.Reactor` remain valid. See [NETWORKING-0.0.26-ASSESSMENT.md](NETWORKING-0.0.26-ASSESSMENT.md).
+- **Platform:** Windows x86-64 offline verified; Linux/macOS remain unverified. See [PLATFORM-SUPPORT.md](PLATFORM-SUPPORT.md) and [THREAT-MODEL.md](THREAT-MODEL.md).
+
 ## Migrating to Blood 0.0.26 (integrated toolchain migration)
 
 Blood 0.0.26 is required on `develop/0.16.0` after integrating `migration/blood-0.0.26` at `0345490`; the previous 0.0.25 baseline is preserved at `dee7c6a` / `baseline/blood-0.0.25`. See [MIGRATION-0.0.26.md](MIGRATION-0.0.26.md) for the full compatibility review and verification record.

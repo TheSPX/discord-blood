@@ -1,6 +1,6 @@
-# Quickstart (v0.15.0-preview)
+# Quickstart (0.16.0 M6 release candidate; published v0.15.0-preview)
 
-This guide shows the smallest useful Discord Blood bot and the main 0.14/0.15 developer-experience features. Install the package first with [INSTALL.md](INSTALL.md). Blood 0.0.26 is required for the current `develop/0.16.0` checkpoint; the published `v0.15.0-preview` release used Blood 0.0.25. `v0.15.0-preview` is the current published pre-release; `v0.14.0-preview` is the previous published pre-release.
+This guide shows the smallest useful Discord Blood bot and the main 0.14/0.15 developer-experience features plus the 0.16.0 M5.2/M6 additions. Install the package first with [INSTALL.md](INSTALL.md). Blood 0.0.26 is required for the current `develop/0.16.0` M6 release candidate; the published `v0.15.0-preview` release used Blood 0.0.25. `v0.15.0-preview` is the current published pre-release; `v0.14.0-preview` is the previous published pre-release. The M6 candidate is unpublished and has no release tag; see [M6-HARDENING.md](M6-HARDENING.md) and [PLATFORM-SUPPORT.md](PLATFORM-SUPPORT.md).
 
 ## 1. Minimal bot
 
@@ -276,5 +276,5 @@ See `examples/commands-tour` for a complete offline tour. `docs/ENDPOINT-COVERAG
 - `DispatchState` uses a bounded try-lock; contended dispatch returns `Busy. Try again shortly.` instead of deadlocking. Slow handlers should use `Reply.defer_plan`.
 - No arbitrary background callbacks or forced task termination.
 - No voice/DAVE, HTTP interaction signature verification, or TLS/crypto audit. Command permission edits require a Bearer token; the batch edit permissions endpoint is disabled by Discord.
-- v0.15.0-preview is published after offline and focused live verification; the measured live REST median latency reduction was 29.7% (v0.14.0 median 276.5 ms vs v0.15.0 median 194.5 ms, n=40 each), while the 500 ms p95 target is not claimed achieved. Linux offline verification was not possible in this environment and live Linux networking remains unverified.
+- v0.15.0-preview is published after offline and focused live verification; the measured live REST median latency reduction was 29.7% (v0.14.0 median 276.5 ms vs v0.15.0 median 194.5 ms, n=40 each), while the 500 ms p95 target is not claimed achieved. The unpublished 0.16.0 M6 candidate is Windows x86-64 offline-verified (727 tests, 57 benchmarks) and does not repeat live verification. Linux offline verification was not possible in this environment (no WSL/Docker/bash/Linux host) and live Linux networking remains unverified; see [PLATFORM-SUPPORT.md](PLATFORM-SUPPORT.md).
 - Live verification is a separate, explicitly authorized step; see [LIVE-VERIFICATION.md](LIVE-VERIFICATION.md).

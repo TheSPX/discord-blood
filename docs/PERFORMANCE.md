@@ -2,6 +2,18 @@
 
 This document records reproducible native Blood measurements for the SDK hot paths. It is a baseline, not a cross-machine comparison. Re-run on the same machine and compiler before comparing changes.
 
+## 0.16.0 M6 release-candidate checkpoint (57 benchmarks preserved)
+
+Raw final baseline: [`performance-baseline-0.16.0-m6.json`](performance-baseline-0.16.0-m6.json). Environment: Windows x86-64, Blood 0.0.26, `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler --samples 10 --min-ms 200 --json`, three runs. Host load varied; no speed improvement is claimed from noisy measurements.
+
+- All **57** benchmarks are preserved (M5.2's 55 + 2 derived-command benchmarks).
+- **M5.2 vs pre-M5.2 on Blood 0.0.26** (pre-M5.2 `e7b345a`, M5.2 `a65abfe`, alternating three pairs): pair medians **+1.82%**, **-0.90%**, **+0.66%**; three-run per-benchmark median **+0.06%** (28 faster, 27 slower). Allocations/heap unchanged except the prior `bench_log_file_append` floating rounding (`17.0055786` -> `17.0055908`). This shows no measurable M5.2 overhead beyond noise.
+- **M6 vs M5.2**: median **+2.34%** (18 faster, 39 slower), with host variance visible; allocations unchanged apart from the same logging rounding. Derived-command dispatch now validates declared choices/bounds, so its higher median is an intentional correctness cost. New M6 medians: `bench_derived_command_registration` **2,498.09 ns/iter** (39 allocs; 12,264 heap bytes), `bench_derived_command_dispatch` **2,038.93 ns/iter** (12 allocs; 1,288 heap bytes); `bench_log_redacted_json` remained 2 allocs/464 heap bytes.
+- **Cross-toolchain reference vs published `v0.15.0-preview` recorded baseline** (51 common benchmarks, Blood 0.0.25 vs 0.0.26): median **-4.17%** (36 faster, 15 slower). This mixes compiler and host changes and is not claimed as an SDK speed improvement.
+- **Memory:** benchmark median RSS pre-M5.2 **4,444,160** bytes; M5.2 **4,423,680**; M6 **4,448,256**. M6 max RSS **12,210,176** bytes; max peak RSS **26,152,960** bytes.
+- **Executable sizes (M6):** `bdiscord.exe` **5,747,712** bytes; `showcase.exe` **4,739,072** bytes. M6 incremental build probe: CLI 4,369.6 ms; showcase 3,527.5 ms (single run, host-load dependent).
+- M6 code changes are on derived-command validation, log redaction, CLI output redaction and REST path validation; existing benchmark paths were not rewritten. A later post-refactor full-suite rerun was heavily host-load affected (roughly 2x slower on unchanged benchmarks, with 100% CPU load observed); it is not used as the baseline. Targeted post-refactor runs preserved the same allocation counts (registration 39, dispatch 12, log redaction 2) but had unstable timings. No authenticated live verification was performed.
+
 ## 0.16.0 M5.2 checkpoint (57 benchmarks; 55 preserved + 2 derived-command benchmarks)
 
 Raw targeted results: [`performance-baseline-0.16.0-m5.2-derived.json`](performance-baseline-0.16.0-m5.2-derived.json). Environment: Windows x86-64, Blood 0.0.26, `blood bench apps/bdiscord-bench -k bench_derived_command --samples 10 --min-ms 200 --json` (three runs; medians below).
