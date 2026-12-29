@@ -55,7 +55,7 @@ jobs:
           git config user.name ci
           git add -A
           git commit -q -m "ci package snapshot"
-          git tag v0.13.1-preview-ci
+          git tag v0.16.0-preview-ci
           cd "$RUNNER_TEMP"
           blood new mybot
           cd mybot
@@ -72,14 +72,14 @@ jobs:
               ]
           }
           EOF
-          blood pkg add "file://$RUNNER_TEMP/pkg-src" --tag v0.13.1-preview-ci --path apps/bdiscord
+          blood pkg add "file://$RUNNER_TEMP/pkg-src" --tag v0.16.0-preview-ci --path apps/bdiscord
           cat > package.blood <<EOF
           Package {
               name: "mybot"
               version: "0.1.0"
               entry: "mybot.main"
               deps: [
-                  Dep { name: "bdiscord", source: .Git { url: "file://$RUNNER_TEMP/pkg-src", tag: "v0.13.1-preview-ci", path: "apps/bdiscord" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+                  Dep { name: "bdiscord", source: .Git { url: "file://$RUNNER_TEMP/pkg-src", tag: "v0.16.0-preview-ci", path: "apps/bdiscord" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
               ]
               grants: [
                   Grant { via: ["bdiscord", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
@@ -167,7 +167,7 @@ jobs:
           git config user.name ci
           git add -A
           git commit -q -m "ci package snapshot"
-          git tag v0.13.1-preview-ci
+          git tag v0.16.0-preview-ci
           Pop-Location
           $bot = Join-Path $env:RUNNER_TEMP "mybot"
           blood new $bot
@@ -186,14 +186,14 @@ jobs:
           }
           '@ | Set-Content package.blood -Encoding utf8
           $url = "file:///" + ($pkg -replace '\\', '/')
-          blood pkg add $url --tag v0.13.1-preview-ci --path apps/bdiscord
+          blood pkg add $url --tag v0.16.0-preview-ci --path apps/bdiscord
           @"
           Package {
               name: "mybot"
               version: "0.1.0"
               entry: "mybot.main"
               deps: [
-                  Dep { name: "bdiscord", source: .Git { url: "$url", tag: "v0.13.1-preview-ci", path: "apps/bdiscord" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+                  Dep { name: "bdiscord", source: .Git { url: "$url", tag: "v0.16.0-preview-ci", path: "apps/bdiscord" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
               ]
               grants: [
                   Grant { via: ["bdiscord", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }

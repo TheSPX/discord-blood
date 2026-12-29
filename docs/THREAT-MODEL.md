@@ -61,7 +61,7 @@ This is a concise engineering threat model for the offline `develop/0.16.0` rele
 
 ## Out of scope and known limitations
 
-- No independent security audit, audited TLS/crypto, HTTP interaction signature verification, OAuth2 command permissions or voice/DAVE support.
+- No independent security audit, audited TLS/crypto, HTTP interaction signature verification or voice/DAVE support. Per-command guild application-command permission REST endpoints are implemented and offline-tested; the PUT requires a caller-supplied Bearer token with documented `applications.commands.permissions.update` scope. OAuth2 authorization flows, token acquisition/refresh and local scope verification are not implemented; the batch edit-permissions endpoint is disabled by Discord and not implemented; no live verification was performed.
 - No cross-process shard coordination, leader election, shared IDENTIFY budget or exactly-once scheduled jobs.
 - No live Linux/macOS verification; GitHub Actions remains blocked by the existing billing restriction.
 - No production credentials or production guilds should be used with this pre-release.

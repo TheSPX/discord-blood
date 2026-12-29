@@ -12,7 +12,7 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-yellow.svg?style=flat-square" alt="License: MIT"></a>
   <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26"><img src="docs/assets/badges/blood-0.0.26.svg" alt="Blood 0.0.26"></a>
-  <a href="CHANGELOG.md"><img src="docs/assets/badges/version-v0.15.0-preview.svg" alt="Version v0.15.0-preview"></a>
+  <a href="CHANGELOG.md"><img src="docs/assets/badges/version-v0.16.0-preview-candidate.svg" alt="Version v0.16.0-preview release candidate (unpublished)"></a>
   <a href="docs/TESTING.md"><img src="https://img.shields.io/badge/native%20tests-727%20passing-brightgreen.svg?style=flat-square" alt="727 native tests passing"></a>
   <a href="docs/TESTING.md"><img src="https://img.shields.io/badge/verified-Windows%20x86--64-lightgrey.svg?style=flat-square" alt="Verified on Windows x86-64"></a>
 </p>
@@ -206,7 +206,7 @@ DISCORD_BOT_TOKEN=offline-placeholder ./bdiscord slash echo --option hello
 - On POSIX, private state/journal/manifest/backup/log files are tightened to owner-only permissions (`0600`) and permission failures fail closed; Windows has no POSIX mode bits and the helpers are no-ops there.
 - Application permissions (`app_permissions`) are parsed and checked separately from member `permissions`; missing or malformed bitfields fail closed.
 - Blood's `pkg/tls` implementation is unaudited. Use an isolated development application and guild; do not use production credentials, administrator grants or real moderation data in tests.
-- No HTTP interaction signature verification, voice/DAVE support or live Linux networking verification is claimed. Command permission edits require a Bearer token (`Rest.new_bearer`); the batch edit permissions endpoint is disabled by Discord.
+- No HTTP interaction signature verification, voice/DAVE support or live Linux networking verification is claimed. Per-command guild application-command permission REST endpoints are implemented and offline-tested; `Rest.edit_command_permissions` requires a caller-supplied Bearer token (`Rest.new_bearer`) with documented `applications.commands.permissions.update` scope. OAuth2 authorization flows, token acquisition/refresh and local scope verification are not implemented; the batch edit-permissions endpoint is disabled by Discord.
 - v0.15.0-preview is published as a pre-release after focused live verification in the authorized test category. The measured live REST median latency reduction was 29.7% (v0.14.0 median 276.5 ms vs v0.15.0 median 194.5 ms, n=40 each); the 500 ms p95 target is not claimed achieved. The v0.15.0 guided interaction sample is small (n=12), the v0.14.0 guided interaction sequence was skipped, and p95 is not statistically reliable. The 0.14.0-preview release remains verified by the offline checks and final guided live verification recorded in [docs/TESTING.md](docs/TESTING.md) and [docs/LIVE-VERIFICATION.md](docs/LIVE-VERIFICATION.md). Linux offline verification was not possible in this environment; Linux networking and GitHub Actions remain unverified because the existing billing restriction is unresolved; TLS/crypto remain unaudited. See [SECURITY.md](SECURITY.md) and [docs/LIVE-VERIFICATION-0.15.0.md](docs/LIVE-VERIFICATION-0.15.0.md) for limitations.
 
 ## Contributing

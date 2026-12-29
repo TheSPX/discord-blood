@@ -85,7 +85,7 @@ Raw final baseline: [`performance-baseline-0.16.0-m6.json`](performance-baseline
 
 ## Remaining limitations
 
-- No independent security audit or audited cryptography/TLS; no HTTP interaction signature verification, OAuth2 command permissions or voice/DAVE support.
+- No independent security audit or audited cryptography/TLS; no HTTP interaction signature verification or voice/DAVE support. Per-command guild application-command permission REST endpoints (`Rest.guild_command_permissions`, `Rest.command_permissions`, `Rest.edit_command_permissions`) are implemented and offline-tested; the PUT requires a caller-supplied Bearer token with documented `applications.commands.permissions.update` scope. OAuth2 authorization flows, token acquisition/refresh and local scope verification are not implemented; the batch edit-permissions endpoint is disabled by Discord and not implemented; no live verification was performed.
 - Linux/macOS offline and live verification remain unperformed; Windows live verification is historical (v0.15.0-preview) and was not repeated.
 - Gateway WebSocket compression remains unsupported.
 - Derive API still does not derive context-menu/entry-point commands, `Mentionable` mapping, autocomplete callbacks or nested attribute-list syntax.
