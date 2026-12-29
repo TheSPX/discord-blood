@@ -1,6 +1,6 @@
 # Quickstart (v0.15.0-preview)
 
-This guide shows the smallest useful Discord Blood bot and the main 0.14/0.15 developer-experience features. Install the package first with [INSTALL.md](INSTALL.md). Blood 0.0.25 is required. `v0.15.0-preview` is the current published pre-release; `v0.14.0-preview` is the previous published pre-release.
+This guide shows the smallest useful Discord Blood bot and the main 0.14/0.15 developer-experience features. Install the package first with [INSTALL.md](INSTALL.md). Blood 0.0.26 is required for the current `develop/0.16.0` checkpoint; the published `v0.15.0-preview` release used Blood 0.0.25. `v0.15.0-preview` is the current published pre-release; `v0.14.0-preview` is the previous published pre-release.
 
 ## 1. Minimal bot
 
@@ -104,7 +104,7 @@ Patterns are colon-delimited; `{name}` captures one segment and a final `*` capt
 
 ## 5. Acknowledgement-first deferred plans
 
-Blood 0.0.25 function pointers cannot cross the bounded worker queues, so deferred work is a bounded `DeferredPlan` rather than an arbitrary callback:
+Blood function pointers cannot cross the bounded worker queues, so deferred work is a bounded `DeferredPlan` rather than an arbitrary callback:
 
 ```blood
 priv fn slow(ctx: bdiscord.CommandContext, state: bdiscord.StateStore) -> Result<bdiscord.Reply, bdiscord.CommandError> {

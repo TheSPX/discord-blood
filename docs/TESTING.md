@@ -2,7 +2,7 @@
 
 ## 0.16.0 Blood 0.0.26 toolchain migration checkpoint (Windows x86-64, Blood 0.0.26)
 
-Isolated branch `migration/blood-0.0.26` from `dee7c6a`; baseline `develop/0.16.0` remains on Blood 0.0.25. Full compatibility review and evidence are in [MIGRATION-0.0.26.md](MIGRATION-0.0.26.md). No authenticated Discord operations, publication, pushes, release tags, billing changes or upstream compiler changes were performed; M6 has not started.
+Migration branch `migration/blood-0.0.26` from `dee7c6a`, integrated into `develop/0.16.0` at `0345490`; the previous Blood 0.0.25 baseline is preserved at `dee7c6a` / `baseline/blood-0.0.25`. Full compatibility review and evidence are in [MIGRATION-0.0.26.md](MIGRATION-0.0.26.md). No authenticated Discord operations, publication, pushes, release tags, billing changes or upstream compiler changes were performed; M6 has not started.
 
 | Check | Result |
 | --- | --- |

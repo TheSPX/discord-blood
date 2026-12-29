@@ -1,8 +1,8 @@
 # Migration guide
 
-## Migrating to Blood 0.0.26 (isolated toolchain migration branch)
+## Migrating to Blood 0.0.26 (integrated toolchain migration)
 
-Blood 0.0.26 is required on the isolated `migration/blood-0.0.26` branch; the `develop/0.16.0` checkpoint remains on 0.0.25. See [MIGRATION-0.0.26.md](MIGRATION-0.0.26.md) for the full compatibility review and verification record.
+Blood 0.0.26 is required on `develop/0.16.0` after integrating `migration/blood-0.0.26` at `0345490`; the previous 0.0.25 baseline is preserved at `dee7c6a` / `baseline/blood-0.0.25`. See [MIGRATION-0.0.26.md](MIGRATION-0.0.26.md) for the full compatibility review and verification record.
 
 - **Dependencies:** run `blood pkg update` and `blood pkg lock`; the lock moves `html`, `http`, `schedule`, `tls`, `tls.io` and `verify` to `5e39bf1df33b` (`v0.0.26`).
 - **Package manifests:** 0.0.26 rejects undeclared package references. Packages that reference `http` directly must declare `Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }` and remove any conflicting `Grant { via: ["bdiscord", "http"], ... }`. The SDK, CLI and workspace examples already declare their direct deps; the separate standalone bot copy needed this manifest update.

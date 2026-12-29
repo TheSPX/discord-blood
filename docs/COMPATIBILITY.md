@@ -1,5 +1,7 @@
 # Compatibility guardrails
 
+**Current toolchain (develop/0.16.0):** Blood 0.0.26. The 0.0.26 migration is integrated on `develop/0.16.0`; the previous 0.0.25 baseline is preserved at commit `dee7c6a` / branch `baseline/blood-0.0.25`. Historical release records below remain on Blood 0.0.25 and are not rewritten.
+
 **Baseline:** `v0.12.1-preview`, merge commit `3120dd984c00daf79d1c43cba7bb9de3a5a5a9ce`, 441 native tests.
 
 **v0.13.1-preview hotfix baseline:** `v0.13.0-preview`, commit `994db5047b5d31a2521bdf562dfb47188ba02a83`, 492 native tests. The 0.13.1 hotfix keeps all 492 tests and adds 15 Blood-native security regression tests (507 total). Public API changes are additive: `ComponentRoute` gains defaulted `guards`, `middleware` and `failure_handler` fields; `Rest.request_multipart_reason` and `MAX_COLLECTORS` are new; `RestReply` keeps `std.Show` but redacts its body and sanitizes the bucket.
@@ -39,7 +41,7 @@
 5. **Existing diagnostics keys stay present.** `RunReport.diagnostics_json` may add keys but must not remove or rename existing ones.
 6. **No test deletions.** All 441 baseline tests remain present and passing. New tests are additive.
 7. **No new runtime dependency or language.** SDK and test implementation remain Blood; no Studio application and no upstream `std`/`pkg` changes.
-8. **Feasibility adaptations are documented.** Blood 0.0.25 stored handlers cannot carry `needs`, so typed handlers receive `StateStore` explicitly and plan REST work with `Reply.action`; the worker executes actions with the shared rate book.
+8. **Feasibility adaptations are documented.** Blood stored handlers cannot carry `needs`, so typed handlers receive `StateStore` explicitly and plan REST work with `Reply.action`; the worker executes actions with the shared rate book.
 
 ## Scope correction
 
@@ -70,7 +72,7 @@ Discord Blood is a universal Discord SDK. v0.13.0 does not include a reference b
 
 ## Deferred work feasibility
 
-Blood 0.0.25 function pointers are not `Portable` and cannot cross the bounded worker queues. Acknowledgement-first deferred work is therefore a bounded `DeferredPlan` (edit, delete, follow-ups, REST actions) applied only after the callback POST succeeds. It never sends a second acknowledgement and never carries the interaction token.
+Blood function pointers are not `Portable` and cannot cross the bounded worker queues. Acknowledgement-first deferred work is therefore a bounded `DeferredPlan` (edit, delete, follow-ups, REST actions) applied only after the callback POST succeeds. It never sends a second acknowledgement and never carries the interaction token.
 
 ## Component authorization
 
@@ -78,7 +80,7 @@ Blood 0.0.25 function pointers are not `Portable` and cannot cross the bounded w
 
 ## Scheduled tasks (M5)
 
-Blood 0.0.25 function pointers are neither `Shareable` nor `Portable`; they cannot be captured by a concurrent task or stored in the bounded worker queues. Scheduled work is therefore a bounded, declarative `TaskSpec` of REST actions executed by the existing delivery worker, not an arbitrary background callback.
+Blood function pointers are neither `Shareable` nor `Portable`; they cannot be captured by a concurrent task or stored in the bounded worker queues. Scheduled work is therefore a bounded, declarative `TaskSpec` of REST actions executed by the existing delivery worker, not an arbitrary background callback.
 
 - At most 32 tasks per client; at most 8 REST actions per task.
 - `TaskScheduler.tick` is non-blocking: it only uses `try_send` into the bounded delivery queue, so Gateway heartbeats and urgent acknowledgements are not blocked.

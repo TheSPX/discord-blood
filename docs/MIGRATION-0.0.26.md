@@ -1,6 +1,6 @@
 # Blood 0.0.26 compatibility migration and verification
 
-Date: 2026-12-29. Branch: `migration/blood-0.0.26` (isolated worktree from `dee7c6a`). Baseline preserved on `develop/0.16.0` at `dee7c6a` with Blood 0.0.25. No authenticated Discord operations, publication, pushes, release tags, billing changes or upstream compiler changes were performed. This is a migration verification checkpoint; it has not been integrated into `develop/0.16.0` and M6 has not started.
+Date: 2026-12-29. Migration branch: `migration/blood-0.0.26` from `dee7c6a`, integrated into `develop/0.16.0` at `0345490`. The previous Blood 0.0.25 baseline is preserved at `dee7c6a` and branch `baseline/blood-0.0.25`. No authenticated Discord operations, publication, pushes, release tags, billing changes or upstream compiler changes were performed. M6 has not started.
 
 ## 1. Toolchain migration
 
@@ -79,4 +79,4 @@ Raw benchmark JSON: [`performance-baseline-0.16.0-migration-0.0.25-baseline.json
 
 - `blood rewrite` is unavailable on Windows; migration rules were reviewed manually.
 - No Linux, live Discord, authenticated, publication, push, release-tag, billing or upstream compiler work was performed.
-- The migration branch is isolated and committed locally; it has not been integrated into `develop/0.16.0` and M6 has not started.
+- The migration branch is integrated into `develop/0.16.0` locally; M6 has not started.

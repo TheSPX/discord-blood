@@ -1,4 +1,4 @@
-<p align="center">
+﻿<p align="center">
   <img src="apps/bdiscord/assets/dblood.png" width="160" alt="Discord Blood logo">
 </p>
 
@@ -11,29 +11,29 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-yellow.svg?style=flat-square" alt="License: MIT"></a>
-  <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.25"><img src="docs/assets/badges/blood-0.0.25.svg" alt="Blood 0.0.25"></a>
+  <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.26"><img src="docs/assets/badges/blood-0.0.26.svg" alt="Blood 0.0.26"></a>
   <a href="CHANGELOG.md"><img src="docs/assets/badges/version-v0.15.0-preview.svg" alt="Version v0.15.0-preview"></a>
   <a href="docs/TESTING.md"><img src="https://img.shields.io/badge/native%20tests-696%20passing-brightgreen.svg?style=flat-square" alt="696 native tests passing"></a>
   <a href="docs/TESTING.md"><img src="https://img.shields.io/badge/verified-Windows%20x86--64-lightgrey.svg?style=flat-square" alt="Verified on Windows x86-64"></a>
 </p>
 
 <p align="center">
-  <a href="docs/INSTALL.md">Install</a> ·
-  <a href="docs/QUICKSTART.md">Quickstart</a> ·
-  <a href="docs/API.md">API</a> ·
-  <a href="docs/ARCHITECTURE.md">Architecture</a> ·
-  <a href="docs/COMPATIBILITY.md">Compatibility</a> ·
-  <a href="docs/TESTING.md">Testing</a> ·
-  <a href="docs/history/README.md">History</a> ·
-  <a href="SECURITY.md">Security</a> ·
-  <a href="CONTRIBUTING.md">Contributing</a> ·
+  <a href="docs/INSTALL.md">Install</a> Â·
+  <a href="docs/QUICKSTART.md">Quickstart</a> Â·
+  <a href="docs/API.md">API</a> Â·
+  <a href="docs/ARCHITECTURE.md">Architecture</a> Â·
+  <a href="docs/COMPATIBILITY.md">Compatibility</a> Â·
+  <a href="docs/TESTING.md">Testing</a> Â·
+  <a href="docs/history/README.md">History</a> Â·
+  <a href="SECURITY.md">Security</a> Â·
+  <a href="CONTRIBUTING.md">Contributing</a> Â·
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
 > [!NOTE]
-> **Release status:** `v0.15.0-preview` is the current published pre-release, adding acknowledgement metrics, atomic rate-limit reservations, an append-only journal state backend, non-blocking structured logging, single-process shard supervision, application permissions, broader credential redaction and private storage file permissions. The unpublished `develop/0.16.0` M0-M3.1 checkpoint adds bounded structured API errors, reusable cursor pagination, expanded REST coverage, typed application commands/permissions, hardened read-only-by-default safe deployment, interaction metadata/resolved data and modern Components V2 builders/validation; it preserves all 642 v0.15.0-preview baseline tests and adds 54 tests (696 total), preserves all 51 benchmarks, and keeps the standalone bot at 71 tests. Windows x86-64 offline verification completed with Blood 0.0.25; focused live verification completed for `v0.15.0-preview` (measured live REST median latency reduction 29.7%, v0.14.0 median 276.5 ms vs v0.15.0 median 194.5 ms, n=40 each; the 500 ms p95 target is not claimed achieved). Linux offline verification was not possible in this environment and live Linux networking remains unverified. See the [0.15.0 release notes](docs/release-notes-0.15.0-preview.md), [live verification record](docs/LIVE-VERIFICATION-0.15.0.md), [changelog](CHANGELOG.md) and [testing record](docs/TESTING.md) for results and known limitations.
+> **Release status:** `v0.15.0-preview` is the current published pre-release, adding acknowledgement metrics, atomic rate-limit reservations, an append-only journal state backend, non-blocking structured logging, single-process shard supervision, application permissions, broader credential redaction and private storage file permissions. The unpublished `develop/0.16.0` M0-M5.1 checkpoint adds bounded structured API errors, reusable cursor pagination, expanded REST coverage, typed application commands/permissions, hardened read-only-by-default safe deployment, interaction metadata/resolved data, modern Components V2 builders/validation, typed Gateway events/intents/cache, collector/developer APIs and the offline `try`/`inspect`/`doctor` simulator; it preserves all 642 v0.15.0-preview baseline tests and adds 71 tests (713 total), preserves all 55 benchmarks, and keeps the standalone bot at 67 bot-owned tests plus 4 dependency tests in the SDK suite. The checkpoint is integrated on Blood 0.0.26; Windows x86-64 offline verification completed with Blood 0.0.26, while focused live verification remains recorded for `v0.15.0-preview` (measured live REST median latency reduction 29.7%, v0.14.0 median 276.5 ms vs v0.15.0 median 194.5 ms, n=40 each; the 500 ms p95 target is not claimed achieved). Linux offline verification was not possible in this environment and live Linux networking remains unverified. See the [0.15.0 release notes](docs/release-notes-0.15.0-preview.md), [live verification record](docs/LIVE-VERIFICATION-0.15.0.md), [changelog](CHANGELOG.md), [testing record](docs/TESTING.md) and [0.0.26 migration record](docs/MIGRATION-0.0.26.md) for results and known limitations.
 
-Discord Blood is a Blood-native SDK for building Discord bots and tools. It provides typed slash commands, Components V2 panels, modals, collectors, REST and Gateway clients, bounded workers, structured logging, scheduled tasks and management/moderation helpers — with deterministic offline tests and no external language runtime.
+Discord Blood is a Blood-native SDK for building Discord bots and tools. It provides typed slash commands, Components V2 panels, modals, collectors, REST and Gateway clients, bounded workers, structured logging, scheduled tasks and management/moderation helpers â€” with deterministic offline tests and no external language runtime.
 
 ## Why Discord Blood?
 
@@ -56,11 +56,11 @@ Discord Blood is a Blood-native SDK for building Discord bots and tools. It prov
 
 ## Requirements
 
-- [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25)
+- [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26)
 - A native linker toolchain (Clang/lld on Linux, MSVC on Windows)
 - Git for independent package installation
 
-All SDK, example and test source is Blood. Windows builds import `VCRUNTIME140.dll` and the Universal CRT; install the Microsoft Visual C++ Redistributable 2015–2022 (x64) if those DLLs are not already present.
+All SDK, example and test source is Blood. Windows builds import `VCRUNTIME140.dll` and the Universal CRT; install the Microsoft Visual C++ Redistributable 2015â€“2022 (x64) if those DLLs are not already present.
 
 ## Installation
 
@@ -183,7 +183,7 @@ DISCORD_BOT_TOKEN=offline-placeholder ./bdiscord slash echo --option hello
 | [Examples](examples/) | [Compatibility](docs/COMPATIBILITY.md) | [Code of Conduct](CODE_OF_CONDUCT.md) |
 | [Studio guide](docs/STUDIO.md) | [Migration](docs/MIGRATION.md) | [Support](SUPPORT.md) |
 | [Workshop](docs/WORKSHOP.md) | [Live verification](docs/LIVE-VERIFICATION.md) | [Testing](docs/TESTING.md) |
-| [Documentation index](docs/index.md) | [Roadmap](docs/ROADMAP.md) · [History](docs/history/README.md) | [Performance](docs/PERFORMANCE.md) |
+| [Documentation index](docs/index.md) | [Roadmap](docs/ROADMAP.md) Â· [History](docs/history/README.md) | [Performance](docs/PERFORMANCE.md) |
 | [Changelog](CHANGELOG.md) | [0.15.0 release notes](docs/release-notes-0.15.0-preview.md) | [License](LICENSE) |
 
 ## Repository layout
@@ -217,4 +217,5 @@ Contributions are welcome. Keep the SDK and tests Blood-native, preserve existin
 
 Discord Blood is released under the [MIT License](LICENSE). Upstream notices for bundled Blood dependencies are in [licenses/THIRD-PARTY-NOTICES.md](licenses/THIRD-PARTY-NOTICES.md) and [licenses/UNICODE-LICENSE.txt](licenses/UNICODE-LICENSE.txt). The historical `vendor/blood-6e78ffe/` snapshot is preserved for reference and attribution and is not part of the workspace build.
 
-Made with ♥ by Ayouboto.
+Made with â™¥ by Ayouboto.
+

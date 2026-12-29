@@ -23,7 +23,7 @@ pub layer HttpPoolMetrics.Noop: HttpPoolMetrics {
     fn snapshot() -> HttpPoolSnapshot { HttpPoolSnapshot {} }
 }
 
-/// Reads the counters exposed by Blood 0.0.25's `http.ClientReactorCtrl`.
+/// Reads the counters exposed by Blood's `http.ClientReactorCtrl`.
 pub layer HttpPoolMetrics.Reactor: HttpPoolMetrics needs { http.ClientReactorCtrl } {
     fn snapshot() -> HttpPoolSnapshot {
         HttpPoolSnapshot {

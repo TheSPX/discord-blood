@@ -6,7 +6,7 @@ This guide installs the `bdiscord` library from the repository tag into a new Bl
 
 ## Requirements
 
-- [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25)
+- [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26) for the current `develop/0.16.0` checkpoint (the published `v0.15.0-preview` release used Blood 0.0.25)
 - A native linker toolchain (Clang/lld on Linux, MSVC on Windows)
 - Git (used by `blood pkg add` to fetch the tagged package)
 

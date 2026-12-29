@@ -1,4 +1,4 @@
-# Contributing
+﻿# Contributing
 
 Thanks for helping improve Discord Blood. The SDK, examples and tests are Blood-native, and contributions of all kinds are welcome: bug reports, documentation fixes, examples, tests and SDK improvements.
 
@@ -25,7 +25,7 @@ Thanks for helping improve Discord Blood. The SDK, examples and tests are Blood-
 
 Requirements:
 
-- [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25)
+- [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26)
 - A native linker toolchain (Clang/lld on Linux, MSVC on Windows)
 - Git
 
@@ -90,3 +90,4 @@ Release preparation is a separate, reviewed step:
 ## Community standards
 
 Participation is governed by the [Code of Conduct](CODE_OF_CONDUCT.md). For support options, see [SUPPORT.md](SUPPORT.md).
+

@@ -68,7 +68,7 @@ Do not test against production credentials, production guilds or real moderation
 
 ## Dependency and release integrity
 
-- Blood 0.0.25 is required for `v0.15.0-preview`, `v0.14.0-preview` and `v0.13.2-preview`; `v0.13.1-preview` used Blood 0.0.24. The workspace uses official `.Blood` packages pinned in `package.lock`; the historical `vendor/blood-6e78ffe/` snapshot is preserved for reference and attribution and is not part of the workspace build.
+- Blood 0.0.26 is required for the current `develop/0.16.0` checkpoint. Blood 0.0.25 is required for the historical `v0.15.0-preview`, `v0.14.0-preview` and `v0.13.2-preview` releases; `v0.13.1-preview` used Blood 0.0.24. The workspace uses official `.Blood` packages pinned in `package.lock`; the historical `vendor/blood-6e78ffe/` snapshot is preserved for reference and attribution and is not part of the workspace build.
 - The `v0.15.0-preview` tag is a local annotated release-candidate tag until publication; release-candidate archives and `SHA256SUMS` are prepared locally and verified before publication.
 - The SDK, examples and tests are Blood-native and require no external language runtime.
 - Source archives exclude binaries, credentials and local stores. Windows packages contain the compiled `bdiscord.exe` and `showcase.exe` binaries, source workspace, documentation, examples and licenses.

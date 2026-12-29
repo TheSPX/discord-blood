@@ -4,7 +4,7 @@
 
 [Overview](../README.md) · [Install](INSTALL.md) · [Quickstart](QUICKSTART.md) · [API](API.md) · [Architecture](ARCHITECTURE.md) · [Compatibility](COMPATIBILITY.md) · [Roadmap](ROADMAP.md) · [Upgrade](MIGRATION.md) · [Tests](TESTING.md) · [Performance](PERFORMANCE.md) · [Live verification](LIVE-VERIFICATION.md) · [History](history/README.md) · [Security](../SECURITY.md) · [Contributing](../CONTRIBUTING.md) · [Changelog](../CHANGELOG.md)
 
-> **Status:** `v0.15.0-preview` is the current published pre-release. Windows x86-64 offline verification and focused live verification completed with Blood 0.0.25; the measured live REST median latency reduction was 29.7% (v0.14.0 median 276.5 ms vs v0.15.0 median 194.5 ms, n=40 each), while the 500 ms p95 target is not claimed achieved. Linux offline verification was not possible in this environment and live Linux networking remains unverified. See the [project overview](../README.md), [0.15.0 release notes](release-notes-0.15.0-preview.md) and [live verification record](LIVE-VERIFICATION-0.15.0.md).
+> **Status:** `v0.15.0-preview` is the current published pre-release. The unpublished `develop/0.16.0` checkpoint is integrated on Blood 0.0.26; Windows x86-64 offline verification completed with Blood 0.0.26, while focused live verification remains recorded for `v0.15.0-preview` on Blood 0.0.25 (measured live REST median latency reduction 29.7%, v0.14.0 median 276.5 ms vs v0.15.0 median 194.5 ms, n=40 each; the 500 ms p95 target is not claimed achieved). Linux offline verification was not possible in this environment and live Linux networking remains unverified. See the [project overview](../README.md), [0.15.0 release notes](release-notes-0.15.0-preview.md), [live verification record](LIVE-VERIFICATION-0.15.0.md) and [0.0.26 migration record](MIGRATION-0.0.26.md).
 
 ## Choose a starting point
 
@@ -33,7 +33,7 @@
 
 ## Run your first example
 
-Install Blood 0.0.25 and a native linker. Extract the workspace to its own directory. Run these commands from the folder containing `workspace.blood`.
+Install Blood 0.0.26 and a native linker. Extract the workspace to its own directory. Run these commands from the folder containing `workspace.blood`.
 
 ```sh
 blood build --dev apps/hello -o showcase

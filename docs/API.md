@@ -1,6 +1,6 @@
 # API reference (v0.15.0-preview; 0.16.0 M5.1 checkpoint)
 
-> **Packaging note:** the SDK is the `bdiscord` library package in `apps/bdiscord`; the `bdiscord` executable is built from the separate `apps/bdiscord-cli` package. Independent projects install the library with `blood pkg add github:ayoubboto/discord-blood@v0.15.0-preview --path apps/bdiscord`; see [Installation](INSTALL.md). The public `bdiscord` namespace and API are additive from 0.12.1. Blood 0.0.25 is required. See [QUICKSTART.md](QUICKSTART.md) for runnable examples. **Status:** `v0.15.0-preview` is the current published pre-release; `develop/0.16.0` M0-M5.1 is an unpublished offline checkpoint. Windows x86-64 offline verification and focused live verification completed for v0.15.0-preview; the measured live REST median latency reduction was 29.7% (v0.14.0 median 276.5 ms vs v0.15.0 median 194.5 ms, n=40 each), while the 500 ms p95 target is not claimed achieved. Linux and GitHub Actions remain unverified because the existing billing restriction is unresolved.
+> **Packaging note:** the SDK is the `bdiscord` library package in `apps/bdiscord`; the `bdiscord` executable is built from the separate `apps/bdiscord-cli` package. Independent projects install the library with `blood pkg add github:ayoubboto/discord-blood@v0.15.0-preview --path apps/bdiscord`; see [Installation](INSTALL.md). The public `bdiscord` namespace and API are additive from 0.12.1. Blood 0.0.26 is required for the current `develop/0.16.0` checkpoint; the published `v0.15.0-preview` release used Blood 0.0.25. See [QUICKSTART.md](QUICKSTART.md) for runnable examples. **Status:** `v0.15.0-preview` is the current published pre-release; `develop/0.16.0` M0-M5.1 is an unpublished offline checkpoint integrated on Blood 0.0.26. Windows x86-64 offline verification completed with Blood 0.0.26; focused live verification completed for v0.15.0-preview on Blood 0.0.25; the measured live REST median latency reduction was 29.7% (v0.14.0 median 276.5 ms vs v0.15.0 median 194.5 ms, n=40 each), while the 500 ms p95 target is not claimed achieved. Linux and GitHub Actions remain unverified because the existing billing restriction is unresolved.
 
 ## 0.16.0 M4-M5.1 additions (unpublished checkpoint)
 
@@ -873,7 +873,7 @@ The public API is the set of Blood functions and types another app imports from 
 
 ## First run
 
-Open the directory containing workspace.blood. Install Blood 0.0.25 and a compatible native linker. Start with apps/hello/package.blood for the dependency declaration and apps/hello/main.blood for the providers required by Client.start. Build the example using the README commands. Run the offline demo before using credentials.
+Open the directory containing workspace.blood. Install Blood 0.0.26 and a compatible native linker. Start with apps/hello/package.blood for the dependency declaration and apps/hello/main.blood for the providers required by Client.start. Build the example using the README commands. Run the offline demo before using credentials.
 
 ## Add a typed command
 
@@ -911,7 +911,7 @@ This preview has no hosted API, full object model, or guarantee of feature parit
 
 ## Preview features and live modes
 
-All SDK, application and test sources are Blood. Run from the workspace root with Blood 0.0.25 and a native linker. No external service is required for offline checks. See TESTING.md.
+All SDK, application and test sources are Blood. Run from the workspace root with Blood 0.0.26 and a native linker. No external service is required for offline checks. See TESTING.md.
 
 ## Run the example
 

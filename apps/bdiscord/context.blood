@@ -530,7 +530,7 @@ pub fn ComponentContext.owner_matches(c: ComponentContext) -> bool {
     false
 }
 
-/// Portable acknowledgement-first deferred plan. Blood 0.0.25 function pointers are not
+/// Portable acknowledgement-first deferred plan. Blood function pointers are not
 /// `Portable` and cannot cross the bounded worker queues, so deferred work is expressed as a
 /// bounded plan of edits/follow-ups/REST actions rather than an arbitrary callback.
 pub struct DeferredPlan {

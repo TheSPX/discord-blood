@@ -7,7 +7,7 @@
 - **Gateway cache fix:** partial `MESSAGE_UPDATE` payloads now shallow-merge into the cached message snapshot, preserving omitted fields such as author and timestamp.
 - **Regression coverage:** added `apps/bdiscord/migration_v016_tests.blood` (6 tests) covering 0.0.25 persisted state, partial/unknown/malformed gateway events, collector idle cleanup/selective cancellation, interaction-session authorization and offline credential-safe simulator behavior.
 - **Verification:** `blood check` ok; `blood lint` 0 findings; **713/713** SDK tests (707 baseline preserved + 6 migration/follow-up); **55/55** benchmarks preserved with alternating 3-pair comparison (pair medians -0.28%, +3.22%, +2.67%; 3-run per-benchmark median +5.51%, 17 faster/38 slower; allocations/heap unchanged on all 55; host variance visible); CLI/showcase/`commands-tour`/simulator verified; independent consumer 8/8 tests/build/run; standalone bot copy 67/67 bot-owned tests/build (the 4 dependency tests previously counted in 71 are in the SDK suite). Windows x86-64, Blood 0.0.26.
-- **Status:** isolated `migration/blood-0.0.26` branch from `dee7c6a`; not integrated into `develop/0.16.0`; no M6/release preparation, authenticated Discord operations, publication, pushes, release tags, billing/security changes or upstream compiler changes.
+- **Status:** migration branch `migration/blood-0.0.26` from `dee7c6a`, integrated into `develop/0.16.0` at `0345490`; previous 0.0.25 baseline preserved at `dee7c6a` / `baseline/blood-0.0.25`; no M6/release preparation, authenticated Discord operations, publication, pushes, release tags, billing/security changes or upstream compiler changes.
 
 ## 0.16.0 M5.1 (unpublished offline developer-experience checkpoint)
 
