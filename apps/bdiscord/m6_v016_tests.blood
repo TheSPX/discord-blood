@@ -1,0 +1,374 @@
+namespace bdiscord;
+
+// M6: derive follow-up, defensive security and bounded reliability regressions.
+
+/// Search entries.
+@derive(Command)
+@Command(name: "m6-search", permission: 8192, nsfw: true, dm_permission: false, contexts: "0,1", integration_types: "0", name_localizations: "fr=Rechercher", description_localizations: "fr=Rechercher des elements")
+pub struct M6Search {
+    /// Query text.
+    @Command(choices: "all=Everything,open=Open", min_length: 2, max_length: 8, name_localizations: "fr=requete")
+    pub query: str,
+    /// Result limit.
+    @Command(min: 1, max: 5)
+    pub limit: Option<u64>,
+    /// Signed offset.
+    @Command(min: -2, max: 2)
+    pub offset: Option<i64>,
+    /// Ratio.
+    @Command(choices: "0.5=Half,1.5=One and a half", min: 0, max: 2)
+    pub ratio: Option<f64>,
+    /// Filter text.
+    @Command(autocomplete: true)
+    pub filter: Option<str>,
+}
+
+/// Greet a user.
+@derive(Command)
+@Command(name: "m6-greet", permission: 8192)
+pub struct M6Greet {
+    /// Target user.
+    pub user: UserRef,
+}
+
+/// Moderation probe with an autocomplete option.
+@derive(Command)
+@Command(name: "m6-mod", permission: 8192)
+pub struct M6Mod {
+    /// Filter query.
+    @Command(autocomplete: true)
+    pub query: Option<str>,
+}
+
+/// Administrative commands.
+@derive(Command)
+@Command(name: "m6-admin")
+pub enum M6Admin {
+    /// Role administration.
+    Role(M6RoleAdmin),
+}
+
+/// Role administration commands.
+@derive(Command)
+@Command(name: "role")
+pub enum M6RoleAdmin {
+    /// Add a role.
+    Add {
+        /// Member to update.
+        user: UserRef,
+        /// Role to add.
+        role: Role,
+    },
+}
+
+priv fn m6_search_handler(ctx: CommandContext, state: StateStore) -> Result<Reply, CommandError> {
+    let _ = state.len()
+    let args = M6Search.from_context(ctx)?
+    .Ok(reply("m6-search ${args.query}"))
+}
+
+priv fn m6_greet_handler(ctx: CommandContext, state: StateStore) -> Result<Reply, CommandError> {
+    let _ = state.len()
+    let args = M6Greet.from_context(ctx)?
+    .Ok(reply("m6-greet ${args.user.id}"))
+}
+
+priv fn m6_mod_handler(ctx: CommandContext, state: StateStore) -> Result<Reply, CommandError> {
+    let _ = state.len()
+    let args = M6Mod.from_context(ctx)?
+    .Ok(reply("m6-mod ${args.query ?? "none"}"))
+}
+
+priv fn m6_admin_handler(ctx: CommandContext, state: StateStore) -> Result<Reply, CommandError> {
+    let _ = state.len()
+    let args = M6Admin.from_context(ctx)?
+    match args {
+        M6Admin.Role(M6RoleAdmin.Add { user, role }) => .Ok(reply("Add role ${role.id} to ${user.id}")),
+    }
+}
+
+priv fn m6_mw_block(ctx: CommandContext, state: StateStore) -> Result<(), CommandError> {
+    let _ = ctx
+    let _ = state.len()
+    .Err(CommandError.guard("blocked by m6 middleware"))
+}
+
+priv fn m6_mw_allow(ctx: CommandContext, state: StateStore) -> Result<(), CommandError> {
+    let _ = ctx
+    let _ = state.len()
+    .Ok(())
+}
+
+priv fn m6_auto(e: Event) -> Reply {
+    let _ = e
+    suggestions(["m6-auto"])
+}
+
+priv fn m6_app() -> Client {
+    let bot = Client {}
+    let _ = bot.command_decl<M6Search>(m6_search_handler)
+    bot
+}
+
+priv fn m6_manual_search_spec() -> ApplicationCommandSpec {
+    let spec = ApplicationCommandSpec.new(COMMAND_TYPE_CHAT_INPUT, "m6-search", "Search entries.")
+    spec.default_member_permissions = "8192"
+    spec.nsfw = true
+    spec.dm_permission = .Some(false)
+    spec.contexts = [0u64, 1u64]
+    spec.integration_types = [0u64]
+    spec.name_localizations = [("fr", "Rechercher")]
+    spec.description_localizations = [("fr", "Rechercher des elements")]
+    let query = ApplicationCommandOption.new(COMMAND_OPTION_STRING, "query", "Query text.")
+    query.required = true
+    query.min_length = .Some(2u64)
+    query.max_length = .Some(8u64)
+    query.choices.push(ApplicationCommandChoice { name: "Everything", value: "all" })
+    query.choices.push(ApplicationCommandChoice { name: "Open", value: "open" })
+    query.name_localizations = [("fr", "requete")]
+    spec.options.push(query)
+    let limit = ApplicationCommandOption.new(COMMAND_OPTION_INTEGER, "limit", "Result limit.")
+    limit.min_value = .Some(1.0)
+    limit.max_value = .Some(5.0)
+    spec.options.push(limit)
+    let offset = ApplicationCommandOption.new(COMMAND_OPTION_INTEGER, "offset", "Signed offset.")
+    offset.min_value = .Some(-2.0)
+    offset.max_value = .Some(2.0)
+    spec.options.push(offset)
+    let ratio = ApplicationCommandOption.new(COMMAND_OPTION_NUMBER, "ratio", "Ratio.")
+    ratio.choices.push(ApplicationCommandChoice { name: "Half", value: "0.5" })
+    ratio.choices.push(ApplicationCommandChoice { name: "One and a half", value: "1.5" })
+    ratio.min_value = .Some(0.0)
+    ratio.max_value = .Some(2.0)
+    spec.options.push(ratio)
+    let filter = ApplicationCommandOption.new(COMMAND_OPTION_STRING, "filter", "Filter text.")
+    filter.autocomplete = true
+    spec.options.push(filter)
+    spec
+}
+
+test "m6 derived schema matches manual spec and enforces choices and bounds" {
+    let .Ok(generated) = M6Search.command_spec() else { assert false; return }
+    let .Ok(gen_json) = generated.build() else { assert false; return }
+    let .Ok(man_json) = m6_manual_search_spec().build() else { assert false; return }
+    assert gen_json == man_json
+
+    let ok_event = Event { kind: "slash", name: "m6-search", keys: ["query", "limit", "offset", "ratio", "filter"], values: ["all", "3", "-2", "1.5", "abc"] }
+    let .Ok(args) = M6Search.from_context(ok_event.context()) else { assert false; return }
+    let ratio_ok = match args.ratio {
+        .Some(v) => v == 1.5,
+        .None => false,
+    }
+    assert args.query == "all" && args.limit is .Some(3u64) && args.offset is .Some(-2i64) && ratio_ok && args.filter is .Some("abc")
+
+    let minimal = Event { kind: "slash", name: "m6-search", keys: ["query"], values: ["open"] }
+    let .Ok(min_args) = M6Search.from_context(minimal.context()) else { assert false; return }
+    assert min_args.limit is .None && min_args.offset is .None && min_args.ratio is .None && min_args.filter is .None
+
+    let missing = Event { kind: "slash", name: "m6-search", keys: [], values: [] }
+    assert M6Search.from_context(missing.context()).is_err()
+    let bad_choice = Event { kind: "slash", name: "m6-search", keys: ["query"], values: ["closed"] }
+    assert M6Search.from_context(bad_choice.context()).is_err()
+    let too_short = Event { kind: "slash", name: "m6-search", keys: ["query"], values: ["a"] }
+    assert M6Search.from_context(too_short.context()).is_err()
+    let too_long = Event { kind: "slash", name: "m6-search", keys: ["query"], values: ["abcdefghi"] }
+    assert M6Search.from_context(too_long.context()).is_err()
+    let below_min = Event { kind: "slash", name: "m6-search", keys: ["query", "limit"], values: ["all", "0"] }
+    assert M6Search.from_context(below_min.context()).is_err()
+    let above_max = Event { kind: "slash", name: "m6-search", keys: ["query", "limit"], values: ["all", "6"] }
+    assert M6Search.from_context(above_max.context()).is_err()
+    let bad_offset = Event { kind: "slash", name: "m6-search", keys: ["query", "offset"], values: ["all", "-3"] }
+    assert M6Search.from_context(bad_offset.context()).is_err()
+    let bad_ratio_choice = Event { kind: "slash", name: "m6-search", keys: ["query", "ratio"], values: ["all", "1.0"] }
+    assert M6Search.from_context(bad_ratio_choice.context()).is_err()
+    let bad_ratio_range = Event { kind: "slash", name: "m6-search", keys: ["query", "ratio"], values: ["all", "2.5"] }
+    assert M6Search.from_context(bad_ratio_range.context()).is_err()
+    let malformed = Event { kind: "slash", name: "m6-search", keys: ["query", "limit"], values: ["all", "abc"] }
+    assert M6Search.from_context(malformed.context()).is_err()
+}
+
+test "m6 derived registration failures are explicit and module duplicates rejected" {
+    let bot = Client {}
+    assert bot.command_decl<M6Greet>(m6_greet_handler).is_ok()
+    assert bot.routes.len() == 1u64
+    assert bot.command_decl<M6Greet>(m6_greet_handler).is_err()
+    assert bot.routes.len() == 1u64
+
+    let bad_policy = Client {}
+    assert bad_policy.command_decl_policy<M6Greet>(CommandPolicy { cooldown: Cooldown { ms: 86_400_001u64, scope: "user" } }, m6_greet_handler).is_err()
+    assert bad_policy.routes.len() == 0u64
+
+    let m = CommandModule.new("m6dup")
+    assert m.command_decl<M6Greet>(m6_greet_handler).is_ok()
+    assert m.command_decl<M6Greet>(m6_greet_handler).is_err()
+    let mount_bot = Client {}
+    assert mount_bot.mount(m).is_err()
+    assert mount_bot.routes.len() == 0u64
+}
+
+test "m6 derived commands preserve permission middleware cooldown and autocomplete" {
+    let bot = Client {}
+    let policy = CommandPolicy {
+        cooldown: Cooldown { ms: 1000u64, scope: "user" },
+        checks: [Check.guild_only()],
+        middleware: [Middleware { name: "allow", run: m6_mw_allow }],
+    }
+    assert bot.command_decl_policy<M6Mod>(policy, m6_mod_handler).is_ok()
+    let state = DispatchState.new()
+    let no_guild = Event { kind: "slash", name: "m6-mod", user_id: "2", channel: "3", permissions: 8192u64 }
+    let .Some(denied_guard) = bot.dispatch_at(mut state, no_guild, 0u64) else { assert false; return }
+    assert !denied_guard.data.contains("m6-mod") && denied_guard.data.contains("unavailable")
+
+    let no_perm = Event { kind: "slash", name: "m6-mod", user_id: "2", guild: "7", channel: "3" }
+    let .Some(denied_perm) = bot.dispatch_at(mut state, no_perm, 0u64) else { assert false; return }
+    assert !denied_perm.data.contains("m6-mod") && denied_perm.data.contains("Missing permission")
+
+    let allowed = Event { kind: "slash", name: "m6-mod", user_id: "2", guild: "7", channel: "3", permissions: 8192u64 }
+    let .Some(ok1) = bot.dispatch_at(mut state, allowed, 0u64) else { assert false; return }
+    assert ok1.data.contains("m6-mod none")
+    let .Some(cool) = bot.dispatch_at(mut state, allowed, 500u64) else { assert false; return }
+    assert cool.data.contains("Try again")
+    let .Some(ok2) = bot.dispatch_at(mut state, allowed, 1000u64) else { assert false; return }
+    assert ok2.data.contains("m6-mod none")
+
+    let blocked = Client {}
+    assert blocked.command_decl_policy<M6Mod>(CommandPolicy { middleware: [Middleware { name: "block", run: m6_mw_block }] }, m6_mod_handler).is_ok()
+    let blocked_state = DispatchState.new()
+    let .Some(rb) = blocked.dispatch_at(mut blocked_state, allowed, 0u64) else { assert false; return }
+    assert !rb.data.contains("m6-mod") && rb.data.contains("blocked by m6 middleware")
+
+    let auto_bot = Client {}
+    assert auto_bot.command_decl_policy<M6Mod>(CommandPolicy { checks: [Check.guild_only()], middleware: [Middleware { name: "allow", run: m6_mw_allow }] }, m6_mod_handler).is_ok()
+    auto_bot.on("autocomplete", "m6-mod", m6_auto)
+    let auto_denied = Event { kind: "autocomplete", name: "m6-mod", user_id: "2", guild: "7", channel: "3" }
+    let .Some(a1) = auto_bot.dispatch(auto_denied) else { assert false; return }
+    assert a1.kind == 8u64 && !a1.data.contains("m6-auto")
+    let auto_allowed = Event { kind: "autocomplete", name: "m6-mod", user_id: "2", guild: "7", channel: "3", permissions: 8192u64 }
+    let .Some(a2) = auto_bot.dispatch(auto_allowed) else { assert false; return }
+    assert a2.kind == 8u64 && a2.data.contains("m6-auto")
+}
+
+test "m6 derived subcommand groups work through script subcommand" {
+    let bot = Client {}
+    assert bot.command_decl<M6Admin>(m6_admin_handler).is_ok()
+    let script = r#"[{"kind":"slash","name":"m6-admin","subcommand":"role add","options":{"user":"123","role":"456"}}]"#
+    let report = simulate_script(bot, script, SimulatorOptions.new())
+    assert report.ok && report.results.len() == 1u64
+    assert report.results[0].ok && report.results[0].reply_data.contains("Add role 456 to 123")
+}
+
+test "m6 log record show and json redact credential fields" {
+    let record = LogRecord {
+        level: LogLevel.Info,
+        target: "m6",
+        message: "m6-message",
+        fields: [
+            ("token", "m6-token-secret"),
+            ("authorization", "Bearer m6-auth-secret"),
+            ("webhook", "https://discord.com/api/webhooks/1/m6-hook-secret"),
+            ("safe", "m6-ok"),
+        ],
+    }
+    let shown = "${record}"
+    assert shown.contains("[redacted]") && shown.contains("m6-ok") && shown.contains("m6-message")
+    assert !shown.contains("m6-token-secret") && !shown.contains("m6-auth-secret") && !shown.contains("m6-hook-secret")
+    let encoded = LogRecord.json(record)
+    assert encoded.contains("[redacted]") && encoded.contains("m6-ok")
+    assert !encoded.contains("m6-token-secret") && !encoded.contains("m6-auth-secret") && !encoded.contains("m6-hook-secret")
+}
+
+test "m6 terminal text redaction and encoded REST traversal rejection" {
+    let text = "Bot m6-bot-secret Bearer m6-bearer-secret Authorization: Bearer m6-auth-secret token=m6-token-secret /webhooks/123/m6-webhook-secret/messages/9\u{009B}31m"
+    let clean = redact_sensitive_text(text)
+    assert clean.contains("[redacted]") && !clean.contains("m6-bot-secret") && !clean.contains("m6-bearer-secret")
+    assert !clean.contains("m6-auth-secret") && !clean.contains("m6-token-secret") && !clean.contains("m6-webhook-secret")
+    assert !clean.contains("\u{009B}")
+
+    assert valid_rest_path("/channels/2/messages?limit=1")
+    assert valid_rest_path("/channels/2/messages/%F0%9F%98%80")
+    assert !valid_rest_path("/channels/%2e%2e/users")
+    assert !valid_rest_path("/channels/%2E%2E/users")
+    assert !valid_rest_path("/channels/2%2fusers")
+    assert !valid_rest_path("/channels/2%5Cusers")
+    assert !valid_rest_path("/channels/2%00users")
+    assert !rest_action_valid(RestAction { method: "GET", path: "/channels/%2e%2e/users" })
+}
+
+test "m6 simulator stays credential-free with a derived command" {
+    let env = std.sys.EnvMap.from_in(.Exact, [("DISCORD_BOT_TOKEN", "m6-synthetic-token-secret")])?
+    provide { std.sys.Stdio.Capture, std.sys.Env.Fixed(move env), std.sys.Fs.Empty } {
+        let code = simulator_exec_words(["try", "m6-search", "--option", "query=all", "--permissions", "8192", "--json"], m6_app)
+        assert code == 0u8
+        let out = std.sys.Stdio.Capture.stdout_text()?
+        assert out.contains("m6-search all") && !out.contains("m6-synthetic-token-secret")
+        std.sys.Stdio.Capture.clear_stdout()
+        let icode = simulator_exec_words(["inspect", "--json"], m6_app)
+        assert icode == 0u8
+        let iout = std.sys.Stdio.Capture.stdout_text()?
+        assert iout.contains("\"name\":\"m6-search\"") && !iout.contains("m6-synthetic-token-secret")
+        std.sys.Stdio.Capture.clear_stdout()
+        let dcode = simulator_exec_words(["doctor", "--json"], m6_app)
+        assert dcode == 0u8
+        let dout = std.sys.Stdio.Capture.stdout_text()?
+        assert dout.contains("\"token_present\":true") && !dout.contains("m6-synthetic-token-secret")
+    }
+}
+
+test "m6 rate-limit contention preserves capacity and releases in-flight reservations" {
+    provide { RateLimits.Local, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let probe = RateLimits.reserve("GET", "/channels/6001/messages", 0u64, 0u64)
+        assert probe.granted
+        RateLimits.complete(probe, RestReply { status: 200u16, bucket: "M6", limit: 3i64, remaining: 3i64, reset_after_ms: 5000u64 }, 0u64)
+        let results = std.sync.Channel.new<RateReservation>(128)
+        scope {
+            let t1 = fork { for i in 0..25u64 { let r = RateLimits.reserve("GET", "/channels/6001/messages", 0u64, 0u64); let _ = results.try_send(r) } }
+            let t2 = fork { for i in 0..25u64 { let r = RateLimits.reserve("GET", "/channels/6001/messages", 0u64, 0u64); let _ = results.try_send(r) } }
+            let t3 = fork { for i in 0..25u64 { let r = RateLimits.reserve("GET", "/channels/6001/messages", 0u64, 0u64); let _ = results.try_send(r) } }
+            let t4 = fork { for i in 0..25u64 { let r = RateLimits.reserve("GET", "/channels/6001/messages", 0u64, 0u64); let _ = results.try_send(r) } }
+            let _ = std.tasks.Task.join(move t1)
+            let _ = std.tasks.Task.join(move t2)
+            let _ = std.tasks.Task.join(move t3)
+            let _ = std.tasks.Task.join(move t4)
+        }
+        results.close()
+        let all = std.sync.Channel.into_vec(move results)
+        let granted: u64 = 0u64
+        let denied: u64 = 0u64
+        let winners: Vec<RateReservation> = []
+        for r in all.view_of() {
+            if r.granted {
+                granted += 1u64
+                winners.push(r.clone())
+            } else {
+                denied += 1u64
+                assert r.wait_ms > 0u64
+            }
+        }
+        assert all.len() == 100u64 && granted == 3u64 && denied == 97u64
+        for w in winners.view_of() { RateLimits.complete_ambiguous(w, 0u64) }
+        let snap = RateLimits.snapshot()
+        let .Some(idx) = bucket_find(snap.bot, "channels/6001#M6") else { assert false; return }
+        assert snap.bot.buckets[idx].remaining == 0u64 && snap.bot.buckets[idx].in_flight == 0u64
+        assert snap.bot.in_flight.len() == 0u64
+    }
+}
+
+test "m6 collector expiry cancellation and cleanup stay bounded" {
+    let scope = CollectorScope { channel: "2", author: "3", guild: "1" }
+    let state = StreamState {}
+    for i in 0..MAX_COLLECTORS {
+        let c = Collector.new("button", "m6-${i}", scope, 100u64, 1u64)
+        state.collectors.push(c)
+    }
+    assert state.collectors.len() == MAX_COLLECTORS
+    for i in 0..state.collectors.len() {
+        state.collectors[i].ids.push("m6-${i}")
+        state.collectors[i].texts.push("payload-${i}")
+    }
+    assert state.sweep(100u64) == MAX_COLLECTORS
+    for c in state.collectors.view_of() {
+        assert c.ids.len() == 0u64 && c.texts.len() == 0u64 && c.keys.len() == 0u64
+    }
+    state.cancel_all()
+    for c in state.collectors.view_of() { assert c.cancelled }
+}
