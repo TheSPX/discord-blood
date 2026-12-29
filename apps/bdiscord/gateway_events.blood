@@ -539,6 +539,41 @@ priv fn ge_key(prefix: str, scope: str, id: str) -> str {
     "${prefix}:${scope}:${id}"
 }
 
+/// Shallow object merge for partial Gateway updates (notably MESSAGE_UPDATE): fields present in
+/// `patch` replace the cached values, while omitted fields keep their previous snapshot.
+priv fn ge_merge_object(base: str, patch: std.json.Value) -> str {
+    let .Ok(base_v) = decode_json(base) else { return patch.encode() }
+    let .Object { keys: base_keys, values: base_values } = base_v else { return patch.encode() }
+    let .Object { keys: patch_keys, values: patch_values } = patch else { return patch.encode() }
+    let keys = std.buf.new<str>()
+    let values = std.buf.new<std.json.Value>()
+    for i in 0..std.buf.len(base_keys) {
+        let key = std.buf.get(base_keys, i).clone()
+        let found = for j in 0..std.buf.len(patch_keys) {
+            if std.buf.get(patch_keys, j) == key {
+                std.buf.push(mut keys, key.clone())
+                std.buf.push(mut values, std.buf.get(patch_values, j).clone())
+                break true
+            }
+        } else { false }
+        if !found {
+            std.buf.push(mut keys, key.clone())
+            std.buf.push(mut values, std.buf.get(base_values, i).clone())
+        }
+    }
+    for j in 0..std.buf.len(patch_keys) {
+        let key = std.buf.get(patch_keys, j).clone()
+        let exists = for i in 0..std.buf.len(base_keys) {
+            if std.buf.get(base_keys, i) == key { break true }
+        } else { false }
+        if !exists {
+            std.buf.push(mut keys, key.clone())
+            std.buf.push(mut values, std.buf.get(patch_values, j).clone())
+        }
+    }
+    std.json.Value.Object { keys, values }.encode()
+}
+
 pub fn GatewayCache.apply(mut c: GatewayCache, t: str, d: std.json.Value, e: Event, now: u64) {
     if t == "READY" || t == "GUILD_DELETE" {
         c.clear()
@@ -637,8 +672,16 @@ pub fn GatewayCache.apply(mut c: GatewayCache, t: str, d: std.json.Value, e: Eve
         }
         return
     }
-    if t == "MESSAGE_CREATE" || t == "MESSAGE_UPDATE" {
+    if t == "MESSAGE_CREATE" {
         if valid_id(e.channel) && valid_id(e.id) { c.messages.put(ge_key("msg", e.channel, e.id), d.encode(), now) }
+        return
+    }
+    if t == "MESSAGE_UPDATE" {
+        if valid_id(e.channel) && valid_id(e.id) {
+            let key = ge_key("msg", e.channel, e.id)
+            let body = if c.messages.get(key, now) is .Some(old) { ge_merge_object(old, d) } else { d.encode() }
+            c.messages.put(key, body, now)
+        }
         return
     }
     if t == "MESSAGE_DELETE" {
