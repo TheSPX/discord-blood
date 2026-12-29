@@ -141,10 +141,14 @@ priv fn hex_lower_ascii(c: u8) -> u8 {
 }
 
 /// Whether `path` is a safe relative Discord REST path: starts with one `/`, has no `//` or
-/// `..` traversal, and contains no control characters (including UTF-8 C1 controls),
-/// backslashes or percent-encoded traversal/separator bytes.
+/// `..` traversal in the path component, and contains no control characters (including UTF-8
+/// C1 controls), backslashes or NUL escapes. Percent-encoded dots/slashes are rejected only in
+/// the path component so legitimate encoded query parameters remain usable.
 priv fn valid_rest_path(path: str) -> bool {
-    if !path.starts_with("/") || path.starts_with("//") || path.contains("..") { return false }
+    if !path.starts_with("/") || path.starts_with("//") { return false }
+    let query_at = std.text.find(path, "?") ?? path.len()
+    let path_part = path[0u64..query_at].clone()
+    if path_part.len() == 0u64 || path_part.contains("..") || path_part.contains("//") { return false }
     for i in 0..path.len() {
         let c = path.byte(i)
         if c < 0x20u8 || c == 0x7Fu8 || c == '\\' { return false }
@@ -155,7 +159,8 @@ priv fn valid_rest_path(path: str) -> bool {
         if c == '%' && i + 2u64 < path.len() {
             let a = hex_lower_ascii(path.byte(i + 1u64))
             let b = hex_lower_ascii(path.byte(i + 2u64))
-            if (a == '2' && (b == 'e' || b == 'f')) || (a == '5' && b == 'c') || (a == '0' && b == '0') { return false }
+            if a == '0' && b == '0' { return false }
+            if i < query_at && ((a == '2' && (b == 'e' || b == 'f')) || (a == '5' && b == 'c')) { return false }
         }
     }
     true

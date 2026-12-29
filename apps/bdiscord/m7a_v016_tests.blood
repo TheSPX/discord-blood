@@ -1,0 +1,44 @@
+namespace bdiscord;
+
+// M7-A: final consistency and release-candidate regressions.
+
+test "m7a REST path validation preserves encoded query parameters" {
+    assert valid_rest_path("/channels/2/messages?limit=10")
+    assert valid_rest_path("/channels/2/messages?before=...&limit=10")
+    assert valid_rest_path("/guilds/1/messages/search?content=a%2Fb%2Ec")
+    assert valid_rest_path("/channels/2/messages?q=100%25")
+    assert valid_rest_path("/applications/1/commands?with_localizations=true")
+    assert !valid_rest_path("/channels/%2e%2e/users")
+    assert !valid_rest_path("/channels/2%2fusers")
+    assert !valid_rest_path("/channels/2%5Cusers")
+    assert !valid_rest_path("/channels/2/messages?q=%00")
+    assert rest_action_valid(RestAction { method: "GET", path: "/guilds/1/messages/search?content=a%2Fb%2Ec" })
+
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_get("/api/v10/channels/2/messages", 200, "[]")
+        let api = Rest.new("fixture")
+        let .Ok(reply) = api.request("GET", "/channels/2/messages?limit=10", "") else { assert false; return }
+        assert reply.status == 200u16 && http.ClientStubCtrl.request_count() == 1u64
+    }
+}
+
+test "m7a bearer command permission endpoint requires caller supplied bearer token" {
+    assert OAUTH_SCOPE_APPLICATIONS_COMMANDS_UPDATE == "applications.commands.update"
+    assert OAUTH_SCOPE_APPLICATIONS_COMMANDS_PERMISSIONS_UPDATE == "applications.commands.permissions.update"
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        let bot_api = Rest.new("bot-token")
+        let perms: Vec<ApplicationCommandPermission> = [ApplicationCommandPermission { id: "7", kind: COMMAND_PERMISSION_ROLE, permission: true }]
+        let .Err(e) = bot_api.edit_command_permissions("1", "2", "3", perms.clone()) else { assert false; return }
+        assert e.kind == "validation" && http.ClientStubCtrl.request_count() == 0u64
+
+        http.ClientStubCtrl.on_put("/api/v10/applications/1/guilds/2/commands/3/permissions", 200, r#"{"id":"3","application_id":"1","guild_id":"2","permissions":[{"id":"7","type":1,"permission":true}]}"#)
+        let bearer = Rest.new_bearer("oauth-token")
+        let .Ok(updated) = bearer.edit_command_permissions("1", "2", "3", perms) else { assert false; return }
+        assert updated.id == "3" && updated.permissions.len() == 1u64 && updated.permissions[0].permission
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 1u64
+        assert sent[0].headers.get("authorization") == .Some("Bearer oauth-token")
+    }
+}
