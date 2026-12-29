@@ -16,12 +16,12 @@
 `tools/live/m7a-live-harness.ps1` prepares and automates the non-user parts:
 
 - `preflight`: checks required environment variable presence (never values), toolchain, built binaries and offline artifacts; prints a redacted summary.
-- `prepare`: snapshots existing guild commands, channels, roles and members to a local baseline file; inspects bot command schemas offline; refuses to proceed if a test command name already exists unless recorded in the run manifest.
-- `register`: registers only missing test commands through the guild application-command endpoint, records created command IDs in the run manifest, and never edits/deletes pre-existing commands. (Run only after authorization.)
-- `stability`: starts the bot with `BOT_MODE=run` for a 30-minute session, captures stdout/stderr and the async log, sends Ctrl-C at the end, and records `run:`/`run_diagnostics:` lines and log stats.
-- `guided`: starts the bot for the shorter guided session, prints the exact checklist of user interactions, waits for the operator to press Enter after interactions, then sends Ctrl-C and records diagnostics/logs.
-- `cleanup`: deletes only IDs recorded as test-created in the run manifest, then compares the post-cleanup snapshot with the baseline and reports differences. It never deletes pre-existing resources.
-- `report`: summarizes token-hit count (must be 0), diagnostic counters, cleanup status and evidence file paths.
+- `prepare`: verifies bot identity, guild and authorized category; snapshots existing guild commands, channels, roles and members to a local baseline file; creates temporary interaction and announcement channels inside the authorized category and records them in the run manifest.
+- `register`: inspects bot command schemas offline, registers only missing test commands through the guild application-command endpoint, skips existing name/type collisions (including `/help` if present), records created command IDs in the run manifest, and never edits/deletes pre-existing commands. (Run only after authorization.)
+- `stability`: starts the bot with `BOT_MODE=run` for a 30-minute session using the temporary channels and isolated state/log files, captures stdout/stderr and the async log, sends Ctrl-C at the end, and records `run:`/`run_diagnostics:` lines and log stats.
+- `guided`: starts the bot for the shorter guided session in the temporary interaction channel, prints the exact checklist of user interactions, waits for the operator to press Enter after interactions, then sends Ctrl-C and records diagnostics/logs.
+- `cleanup`: stops any recorded bot process, deletes only IDs recorded as test-created in the run manifest plus discovered ticket channels inside the authorized category that were absent from the baseline, then compares post-cleanup commands/channels/roles/members with the baseline and reports differences. It never deletes pre-existing resources.
+- `report`: scans all run evidence for exact token hits (must be 0) and summarizes manifest/evidence paths.
 
 The harness uses only explicit environment variables; it never embeds a token or guild/channel ID. The user performs only the Discord client interactions listed below.
 
@@ -30,10 +30,9 @@ The harness uses only explicit environment variables; it never embeds a token or
 - `DISCORD_BOT_TOKEN` - dedicated test bot token.
 - `DISCORD_APPLICATION_ID` - dedicated test application id.
 - `BOT_GUILD_ID` - isolated test guild id.
-- `BOT_INTERACTION_CHANNEL_ID` - dedicated test interaction channel.
+- `BOT_AUTHORIZED_CATEGORY_ID` - previously authorized `testinglive` category; temporary interaction/announcement/ticket channels are created inside it.
 - `BOT_WELCOME_CHANNEL_ID` - test welcome channel (if welcome enabled).
-- `BOT_ANNOUNCEMENT_CHANNEL_ID` - test announcement channel.
-- `BOT_TICKET_CATEGORY_ID` - test ticket category.
+- `BOT_TICKET_CATEGORY_ID` - set by the harness from the authorized category.
 - `BOT_STATE_PATH`, `BOT_LOG_PATH` - temporary run files (harness sets defaults under `%TEMP%`).
 - `BOT_LIVE_TEST_USER_ID` - the authorized real user who will perform interactions.
 - `BOT_LIVE_SECOND_USER_ID` - optional second test user without Manage Server for denial checks.
