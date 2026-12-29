@@ -4,14 +4,14 @@
 
 | Platform | Offline build/test | Live Discord networking | Status |
 | --- | --- | --- | --- |
-| Windows x86-64 | Verified with Blood 0.0.26 (`blood check`, `lint`, 727 tests, 57 benchmarks, CLI/showcase, examples) | Historical focused live verification on `v0.15.0-preview` only; not repeated for 0.16.0 M6 | Current offline release-candidate platform |
+| Windows x86-64 | Verified with Blood 0.0.26 (`blood check`, `lint`, 729 tests, 57 benchmarks, CLI/showcase, examples) | Historical focused live verification on `v0.15.0-preview` only; not repeated for 0.16.0 M7-A | Current offline release-candidate platform |
 | Linux x86-64 | **Not verified** | **Not verified** | Unsupported claim pending execution |
 | macOS x86-64/arm64 | **Not verified** | **Not verified** | Unsupported claim pending execution |
 | Other architectures | **Not verified** | **Not verified** | Not claimed |
 
 The SDK is Blood-native and has no external language runtime. Package installation, file modes, signals, sockets and paths must still be verified on each claimed platform.
 
-## Exact Linux blocker at the M6 checkpoint
+## Exact Linux blocker at the M7-A checkpoint
 
 Host: Windows 11 Professionnel 10.0.26300 x86-64. Investigation found:
 
@@ -38,7 +38,7 @@ Run on a real Linux x86-64 host or an authorized Linux VM/container. Do not run 
    blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello
    ```
 
-   Expected at this checkpoint: `ok: check`, `0 lint findings`, and `picked=727 executed=727 passed=727 failed=0 skipped=0 refused=0`.
+   Expected at this checkpoint: `ok: check`, `0 lint findings`, and `picked=729 executed=729 passed=729 failed=0 skipped=0 refused=0`.
 
 4. Run the benchmark suite and preserve the raw JSON:
 
@@ -72,5 +72,5 @@ Run on a real Linux x86-64 host or an authorized Linux VM/container. Do not run 
    ```
 
 7. Verify private POSIX permissions on Linux: create a `Log.File` and `StateBackend.Journal` under a temporary directory and check `stat -c '%a'` reports `600` for active/retained files. The Windows suite cannot exercise this path.
-8. Verify independent consumer and standalone bot compatibility in their own repositories against the same candidate commit, including their own test counts (expected 9/9 and 67/67 at this checkpoint).
+8. Verify independent consumer and standalone bot compatibility in their own repositories against the same candidate commit, including their own test counts (expected 9/9 and 73/73 at this checkpoint).
 9. Record the Linux host/compiler version, exact commit, command outputs, raw benchmark JSON and any permission/signal/socket observations. Do not claim live networking until a separately authorized live run is completed.

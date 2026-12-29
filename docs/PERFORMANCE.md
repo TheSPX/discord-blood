@@ -2,6 +2,10 @@
 
 This document records reproducible native Blood measurements for the SDK hot paths. It is a baseline, not a cross-machine comparison. Re-run on the same machine and compiler before comparing changes.
 
+## 0.16.0 M7-A release-candidate checkpoint (57 benchmarks preserved)
+
+M7-A changes are limited to REST path validation, command-permission documentation, standalone bot integration and packaging; no benchmark path was rewritten. All **57** benchmarks remain present and the final offline baseline remains [`performance-baseline-0.16.0-m6.json`](performance-baseline-0.16.0-m6.json) (M6-vs-M5.2 three-run median +2.34% with host variance; M5.2-vs-pre-M5.2 median +0.06%; allocations unchanged except prior logging floating rounding). M7-A did not claim a performance improvement. The M7-A full-suite benchmark run was retained as verification of all 57 benchmarks; host-load caveats from M6 still apply. No authenticated live latency measurement was performed.
+
 ## 0.16.0 M6 release-candidate checkpoint (57 benchmarks preserved)
 
 Raw final baseline: [`performance-baseline-0.16.0-m6.json`](performance-baseline-0.16.0-m6.json). Environment: Windows x86-64, Blood 0.0.26, `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler --samples 10 --min-ms 200 --json`, three runs. Host load varied; no speed improvement is claimed from noisy measurements.

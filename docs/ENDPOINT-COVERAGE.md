@@ -1,4 +1,4 @@
-# Discord REST endpoint coverage (v0.16.0 M6 release candidate)
+# Discord REST endpoint coverage (v0.16.0 M7-A release candidate)
 
 Verified against the official Discord developer documentation at `docs.discord.com` on 2026-12-28. Status values:
 
@@ -177,7 +177,7 @@ M3 adds typed application command CRUD, command permissions and safe deployment 
 | `PUT /applications/{application.id}/guilds/{guild.id}/commands` | New (M3/M3.1) | `Rest.bulk_overwrite_guild_commands`; requires `confirm = true`; rejects empty lists and entry-point commands; enforces per-type limits; overwrites all command types. |
 | `GET /applications/{application.id}/guilds/{guild.id}/commands/permissions` | New (M3) | `Rest.guild_command_permissions`; returns `GuildApplicationCommandPermissions` list. |
 | `GET /applications/{application.id}/guilds/{guild.id}/commands/{command.id}/permissions` | New (M3) | `Rest.command_permissions`. |
-| `PUT /applications/{application.id}/guilds/{guild.id}/commands/{command.id}/permissions` | New (M3) | `Rest.edit_command_permissions`; **Bearer token required** with `applications.commands.permissions.update` scope; bot tokens are rejected locally; up to 100 unique permission overwrites. |
+| `PUT /applications/{application.id}/guilds/{guild.id}/commands/{command.id}/permissions` | New (M3) | `Rest.edit_command_permissions`; **Bearer token required** with `applications.commands.permissions.update` scope (caller-supplied token; OAuth2 authorization flow/token acquisition and local scope verification are not implemented); bot tokens are rejected locally; up to 100 unique permission overwrites. |
 | `PUT /applications/{application.id}/guilds/{guild.id}/commands/permissions` (batch edit) | Deferred | Disabled by Discord with Permissions v2; edit each command's permissions instead. |
 | Safe command deployment | New (M3/M3.1) | `Client.plan_commands` / `deploy_commands` and guild/global wrappers; default read-only planning; explicit `apply`, `prune_names` and `bulk_replace` opt-ins; conflicting options rejected; partial reports with planned/attempted/confirmed/failed/ambiguous/unattempted counts and item status; remote IDs populated; schema normalization prevents churn; direct typed-spec planning/deployment; legacy `SyncMode` preserved. |
 

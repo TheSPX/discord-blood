@@ -1,5 +1,25 @@
 # Testing
 
+## 0.16.0 M7-A final offline release-candidate checkpoint (Windows x86-64, Blood 0.0.26)
+
+Branch `develop/0.16.0` from M6 `fec450e`; M7-A fixes `9ca7791`, `f692071` plus release documentation/artifacts. Full notes: [release-notes-0.16.0-preview.md](release-notes-0.16.0-preview.md), [LIVE-VERIFICATION-0.16.0-PLAN.md](LIVE-VERIFICATION-0.16.0-PLAN.md), [PLATFORM-SUPPORT.md](PLATFORM-SUPPORT.md). No authenticated Discord operations, publication, pushes, release tags, billing/account changes, repository security-setting changes or upstream compiler changes were performed. No v0.17.0 work; stopped at live-verification authorization checkpoint.
+
+| Check | Result |
+| --- | --- |
+| `blood check` SDK/CLI/showcase/benchmarks/tours and all eight `examples/m52-*` | `ok: check` |
+| `blood lint` same set | `0 lint findings` |
+| `blood test --engine native apps/bdiscord apps/bdiscord-cli apps/hello` | `picked=729 executed=729 passed=729 failed=0 skipped=0 refused=0` (727 M6 preserved + 2 M7-A) |
+| Benchmarks | **57** preserved; baseline `docs/performance-baseline-0.16.0-m6.json`; repeated timing/concurrency checks pass |
+| Eight M5.2 examples | All check/lint/build/run offline; `m52-help` test passes |
+| CLI/showcase/simulator | Built; `bdiscord 0.16.0`; `showcase --demo` exit 0; `try`/`inspect`/`doctor` verified |
+| Standalone bot | Branch `feature/m7a-0.16.0`: **73/73** bot-owned tests (67 preserved + 6 M7-A), check ok, lint 0, build ok; offline demo/inspect/doctor verified |
+| Independent consumer | **9/9** tests, check ok, lint 0, build/run ok against final candidate |
+| Release archives | Source zip/tar.gz and Windows zip prepared; fresh extraction check/lint/tests/builds/executable versions/simulator/checksums verified; standalone bot excluded |
+| Linux x86-64 offline | Not performed: no WSL, Docker, bash/sh, QEMU or Multipass; GitHub Actions billing restriction unresolved |
+| Live verification | Not performed for M7-A; harness and plan prepared; historical `v0.15.0-preview` record remains |
+
+**M7-A scope delivered:** REST path validation preserves legitimate encoded query parameters while still rejecting encoded path traversal; command-permission/OAuth2 wording reconciled; CI candidate tag and README badge refreshed; standalone bot upgraded on separate branch with derived commands/typed options/read-only plan/collectors-confirmation-session/cache-typed events/top-level V2/offline inspect-doctor-help; local source/Windows archives and SHA-256 checksums prepared and verified; detailed live plan and automated harness prepared without authenticated execution.
+
 ## 0.16.0 M6 release-candidate hardening checkpoint (Windows x86-64, Blood 0.0.26)
 
 Branch `develop/0.16.0` from M5.2 checkpoint `d799955`; M6 code/test commits `cfeca32`, `f5e70ab`, `95ecc0e`, `983adf0` and docs commit `6e572e2`. Full notes: [M6-HARDENING.md](M6-HARDENING.md), [THREAT-MODEL.md](THREAT-MODEL.md), [PLATFORM-SUPPORT.md](PLATFORM-SUPPORT.md) and [NETWORKING-0.0.26-ASSESSMENT.md](NETWORKING-0.0.26-ASSESSMENT.md). No authenticated Discord operations, publication, pushes, release tags, billing/account changes, repository security-setting changes or upstream compiler changes were performed; M7 has not started.
