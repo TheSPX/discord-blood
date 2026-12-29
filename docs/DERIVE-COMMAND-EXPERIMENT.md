@@ -1,6 +1,6 @@
 # Derive-based command declaration experiment (0.16.0 M5)
 
-Date: 2026-12-29. Toolchain: Blood 0.0.25, Windows x86-64. The experiment ran in an isolated temporary package (`C:\Users\PC\AppData\Local\Temp\blood-derive-experiment`) and did not modify the SDK or compiler.
+Date: 2026-12-29. Toolchain: Blood 0.0.25, Windows x86-64. The experiment ran in an isolated temporary package (`<temp>/blood-derive-experiment`) and did not modify the SDK or compiler.
 
 ## Question
 

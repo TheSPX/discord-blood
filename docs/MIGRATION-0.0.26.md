@@ -10,7 +10,7 @@ Date: 2026-12-29. Migration branch: `migration/blood-0.0.26` from `dee7c6a`, int
   - `UPGRADE.md`: `0b8aa0b5bac3c93c7c3550a361444dba860bc60936816bb17f07aaf27b014502`
   - `api-diff.txt`: `18cadcf90bf281d384d3d525e2fe5a5cbe29308ec6c487a2bd3aa9a9fef6b2ae`
   - `SHA256SUMS.txt`: `52d9e93dadad7a858957e3ec37fc831cbd6251f8b777c04eb5026dcd41285f61`
-- Preserved Blood 0.0.25 at `C:\Users\PC\AppData\Local\Temp\blood-0.0.25` for baseline comparisons; 0.0.26 extracted at `C:\Users\PC\AppData\Local\Temp\blood-0.0.26\extracted`.
+- Preserved Blood 0.0.25 under a local temporary toolchain directory for baseline comparisons; Blood 0.0.26 was extracted under a separate temporary toolchain directory.
 - Read the complete release notes, `UPGRADE.md`, `api-diff.txt` (1,752 lines: 544 removed, 197 changed, 807 added) and the installed `to-0.0.26.blood` migration rules.
 - Ran `blood pkg update` with 0.0.26: updated 6 locked dependencies (`html`, `http`, `schedule`, `tls`, `tls.io`, `verify`) from `427981f4d5a5` to `5e39bf1df33b` and `http`/`verify` refs to `refs/tags/v0.0.26`. `blood pkg lock` reports `6 verified dependencies`.
 - `blood rewrite --to 0.0.26 --from 0.0.25` could not run on this host: the tool requires Linux or macOS on a live filesystem. The migration rules were reviewed manually instead; no source rewrite was required because `blood check`, `blood lint` and the full test suite passed after the lock update.
