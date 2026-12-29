@@ -4,7 +4,6 @@ This directory preserves historical reports and verification records that are no
 
 ## Archived reports
 
-- [v0.10 roadmap proposal](roadmap-0.10-proposal.md) — full historical roadmap, competitive comparison, design proposals and milestone records.
 - [Testing records 0.4–0.12](testing-0.4-to-0.12.md) — historical offline and live verification records for releases before 0.13.0.
 - [API verification records 0.7–0.9](api-verification-0.7-to-0.9.md) — historical API review fixes and live verification notes.
 - [Live verification record 0.13.0](live-verification-0.13.0.md) — recorded 60-minute soak results and the original checklist.
