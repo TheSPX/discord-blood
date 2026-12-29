@@ -1,0 +1,33 @@
+/// Optional parameters, choices and numeric/string constraints.
+namespace m52_options;
+
+/// Search the catalog.
+@derive(bdiscord.Command)
+pub struct Search {
+    /// Search query.
+    @bdiscord.Command(choices: "all=Everything,open=Open,closed=Closed", min_length: 1, max_length: 40)
+    pub query: str,
+    /// Maximum number of results.
+    @bdiscord.Command(min: 1, max: 25)
+    pub limit: Option<u64>,
+    /// Include archived entries.
+    pub archived: Option<bool>,
+}
+
+priv fn search_handler(ctx: bdiscord.CommandContext, state: bdiscord.StateStore) -> Result<bdiscord.Reply, bdiscord.CommandError> {
+    let _ = state.len()
+    let args = Search.from_context(ctx)?
+    .Ok(bdiscord.reply("Search ${args.query} limit=${args.limit ?? 10u64} archived=${args.archived ?? false}"))
+}
+
+pub fn app() -> bdiscord.Client {
+    let bot = bdiscord.Client {}
+    let _ = bot.command_decl<Search>(search_handler)
+    bot
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+        bdiscord.simulator_main(app)
+    }
+}

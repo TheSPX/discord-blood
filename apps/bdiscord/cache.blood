@@ -62,6 +62,22 @@ pub fn Cache.put(mut c: Cache, key: str, value: str, now_ms: u64) {
     c.entries = next
 }
 
+/// Removes one key from the cache. Returns true when the key was present.
+pub fn Cache.remove(mut c: Cache, key: str) -> bool {
+    let before = c.entries.len()
+    let kept: Vec<CacheEntry> = []
+    for e in c.entries.view_of() {
+        if e.key != key { kept.push(e.clone()) }
+    }
+    c.entries = kept
+    c.entries.len() != before
+}
+
+/// Drops every cached entry.
+pub fn Cache.clear(mut c: Cache) {
+    c.entries = []
+}
+
 /// Reclaim expired snapshots even while there are no new writes.
 pub fn Cache.prune(mut c: Cache,now_ms: u64) -> u64 {
     let before = c.entries.len()

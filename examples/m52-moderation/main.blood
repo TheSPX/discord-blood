@@ -1,0 +1,31 @@
+/// Permission-gated moderation command using a safe offline stub.
+namespace m52_moderation;
+
+/// Warn a member (safe stub).
+@derive(bdiscord.Command)
+@bdiscord.Command(name: "warn", permission: 8192)
+pub struct Warn {
+    /// Member to warn.
+    pub user: bdiscord.UserRef,
+    /// Optional reason.
+    pub reason: Option<str>,
+}
+
+priv fn warn_handler(ctx: bdiscord.CommandContext, state: bdiscord.StateStore) -> Result<bdiscord.Reply, bdiscord.CommandError> {
+    let _ = state.len()
+    let args = Warn.from_context(ctx)?
+    let reason = args.reason ?? "no reason"
+    .Ok(bdiscord.reply("Would warn ${args.user.id}: ${reason}"))
+}
+
+pub fn app() -> bdiscord.Client {
+    let bot = bdiscord.Client {}
+    let _ = bot.command_decl<Warn>(warn_handler)
+    bot
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+        bdiscord.simulator_main(app)
+    }
+}

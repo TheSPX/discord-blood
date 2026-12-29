@@ -41,6 +41,44 @@ priv fn SeBuf.finish(b: SeBuf) -> str {
 }
 
 @derive(std.Eq, std.Show)
+pub struct RecurrenceRule {
+    pub start: str = "",
+    pub end: str = "",
+    pub frequency: u64 = 0u64,
+    pub interval: u64 = 1u64,
+    pub by_weekday: Vec<u64> = [],
+    pub by_n_weekday: str = "",
+    pub by_month: Vec<u64> = [],
+    pub by_month_day: Vec<u64> = [],
+    pub by_year_day: Vec<u64> = [],
+    pub by_week: Vec<u64> = [],
+    pub by_hour: Vec<u64> = [],
+    pub by_minute: Vec<u64> = [],
+    pub by_second: Vec<u64> = [],
+    pub count: u64 = 0u64,
+}
+
+pub fn RecurrenceRule.parse(d: std.json.Value) -> RecurrenceRule {
+    let interval = strict_decimal(json_number(d,"interval"))
+    RecurrenceRule {
+        start: json_str(d,"start"),
+        end: json_str(d,"end"),
+        frequency: strict_decimal(json_number(d,"frequency")),
+        interval: if interval > 0u64 { interval } else { 1u64 },
+        by_weekday: json_u64_list(d,"by_weekday"),
+        by_n_weekday: if json_field(d,"by_n_weekday") is .Some(v) { v.encode() } else { "" },
+        by_month: json_u64_list(d,"by_month"),
+        by_month_day: json_u64_list(d,"by_month_day"),
+        by_year_day: json_u64_list(d,"by_year_day"),
+        by_week: json_u64_list(d,"by_week"),
+        by_hour: json_u64_list(d,"by_hour"),
+        by_minute: json_u64_list(d,"by_minute"),
+        by_second: json_u64_list(d,"by_second"),
+        count: strict_decimal(json_number(d,"count")),
+    }
+}
+
+@derive(std.Eq, std.Show)
 pub struct ScheduledEvent {
     pub id: str,
     pub guild: str,
@@ -58,6 +96,8 @@ pub struct ScheduledEvent {
     pub user_count: u64 = 0u64,
     pub image: str = "",
     pub recurrence_rule: str = "",
+    pub recurrence: Option<RecurrenceRule> = .None,
+    pub creator: Option<User> = .None,
 }
 
 pub fn ScheduledEvent.parse(d: std.json.Value) -> Option<ScheduledEvent> {
@@ -66,6 +106,8 @@ pub fn ScheduledEvent.parse(d: std.json.Value) -> Option<ScheduledEvent> {
     if !valid_id(id) || !valid_id(guild) { return .None }
     let entity_metadata = if json_field(d,"entity_metadata") is .Some(v) { v.encode() } else { "" }
     let recurrence_rule = if json_field(d,"recurrence_rule") is .Some(v) { v.encode() } else { "" }
+    let recurrence: Option<RecurrenceRule> = if json_field(d,"recurrence_rule") is .Some(v) { Option.Some(RecurrenceRule.parse(v)) } else { Option.None }
+    let creator: Option<User> = if json_field(d,"creator") is .Some(v) { User.parse(v) } else { Option.None }
     .Some(ScheduledEvent {
         id:id,
         guild:guild,
@@ -83,6 +125,8 @@ pub fn ScheduledEvent.parse(d: std.json.Value) -> Option<ScheduledEvent> {
         user_count:strict_decimal(json_number(d,"user_count")),
         image:json_str(d,"image"),
         recurrence_rule:recurrence_rule,
+        recurrence:recurrence,
+        creator:creator,
     })
 }
 

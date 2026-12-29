@@ -1,4 +1,4 @@
-/// Bounded, declarative scheduled tasks. Blood 0.0.25 function pointers are not `Shareable`
+/// Bounded, declarative scheduled tasks. Blood function pointers are not `Shareable`
 /// or `Portable`, so scheduled work is a bounded list of REST actions executed by the existing
 /// delivery worker rather than an arbitrary background callback.
 namespace bdiscord;

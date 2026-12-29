@@ -1,0 +1,50 @@
+/// Developer-facing metadata and help helpers derived from registered routes.
+namespace bdiscord;
+
+/// JSON array of registered command/component routes with their schema and policy metadata.
+pub fn Client.command_metadata_json(bot: Client) -> str {
+    let out = std.text.with_capacity(512u64 + bot.routes.len() * 128u64)
+    out.push("[")
+    let first = true
+    for i in 0..bot.routes.len() {
+        let r = bot.routes[i].clone()
+        if r.kind != "slash" && r.kind != "user_command" && r.kind != "message_command" && r.kind != "button" && r.kind != "select" && r.kind != "modal" && r.kind != "autocomplete" { continue }
+        if !first { out.push(",") }
+        first = false
+        out.push("{\"kind\":${json_string(r.kind)},\"name\":${json_string(r.key)},\"description\":${json_string(r.description)},\"permission\":${r.permission},\"cooldown_ms\":${r.cooldown.ms},\"cooldown_scope\":${json_string(r.cooldown.scope)},\"typed\":${if r.typed is .Some(_) || r.typed_event is .Some(_) || r.typed_menu is .Some(_) { "true" } else { "false" }},\"checked\":${if r.checked is .Some(_) { "true" } else { "false" }},\"schema\":${json_string(r.schema)}}")
+    }
+    out.push("]")
+    out
+}
+
+/// Human-readable help text generated from registered routes. No credentials or environment
+/// values are included.
+pub fn Client.help_text(bot: Client) -> str {
+    let out = std.text.with_capacity(256u64 + bot.routes.len() * 96u64)
+    let count: u64 = 0u64
+    for i in 0..bot.routes.len() {
+        let r = bot.routes[i].clone()
+        if r.kind != "slash" && r.kind != "user_command" && r.kind != "message_command" { continue }
+        if count > 0u64 { out.push("\n") }
+        count += 1u64
+        let prefix = if r.kind == "slash" { "/" } else if r.kind == "user_command" { "user:" } else { "message:" }
+        out.push("${prefix}${r.key}")
+        if r.description.len() > 0u64 { out.push(" - ${r.description}") }
+        if r.permission != 0u64 { out.push(" [permission ${r.permission}]") }
+        if r.cooldown.ms > 0u64 { out.push(" [cooldown ${r.cooldown.ms} ms ${r.cooldown.scope}]") }
+    }
+    out
+}
+
+/// JSON summary of registered component routes (kind, pattern, permission, owner parameter).
+pub fn Client.component_metadata_json(bot: Client) -> str {
+    let out = std.text.with_capacity(256u64 + bot.component_routes.len() * 96u64)
+    out.push("[")
+    for i in 0..bot.component_routes.len() {
+        let r = bot.component_routes[i].clone()
+        if i > 0u64 { out.push(",") }
+        out.push("{\"kind\":${json_string(r.kind)},\"pattern\":${json_string(r.pattern)},\"permission\":${r.require_permission},\"owner_param\":${json_string(r.owner_param)},\"cooldown_ms\":${r.cooldown.ms}}")
+    }
+    out.push("]")
+    out
+}

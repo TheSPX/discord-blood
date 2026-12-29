@@ -32,8 +32,9 @@ pub fn LogLevel.allows(min: LogLevel, level: LogLevel) -> bool {
 }
 
 /// One structured log record. `fields` are key/value pairs; `redacted` removes values for
-/// credential-like keys before a sink sees them.
-@derive(std.Eq, std.Show)
+/// credential-like keys before a sink sees them. `Show` and `json` also redact fields so a
+/// record cannot leak credential-like field values when printed or serialized directly.
+@derive(std.Eq)
 pub struct LogRecord {
     pub level: LogLevel = LogLevel.Info,
     pub target: str = "",
@@ -63,6 +64,26 @@ pub fn LogRecord.redacted(r: LogRecord) -> LogRecord {
     }
 }
 
+impl std.Show for LogRecord {
+    fn show(x: LogRecord, mut s: str) {
+        let safe = x.redacted()
+        s.push("LogRecord { level: ")
+        s.push(LogLevel.name(safe.level))
+        s.push(", target: ")
+        s.push(sanitize_terminal(safe.target))
+        s.push(", message: ")
+        s.push(sanitize_terminal(safe.message))
+        s.push(", fields: {")
+        for i in 0..safe.fields.len() {
+            if i > 0u64 { s.push(", ") }
+            s.push(sanitize_terminal(safe.fields[i].0))
+            s.push(": ")
+            s.push(sanitize_terminal(safe.fields[i].1))
+        }
+        s.push("}, timestamp_ms: ${safe.timestamp_ms} }")
+    }
+}
+
 pub fn LogRecord.json(r: LogRecord) -> str {
     let out: str = std.text.with_capacity(256u64)
     out.push("{\"level\":${json_string(LogLevel.name(r.level))}")
@@ -72,7 +93,9 @@ pub fn LogRecord.json(r: LogRecord) -> str {
     out.push(",\"fields\":{")
     for i in 0..r.fields.len() {
         if i > 0u64 { out.push(",") }
-        out.push("${json_string(r.fields[i].0)}:${json_string(r.fields[i].1)}")
+        let key = r.fields[i].0.clone()
+        let value = if secret_key(key) { "[redacted]" } else { r.fields[i].1.clone() }
+        out.push("${json_string(key)}:${json_string(value)}")
     }
     out.push("}}")
     out

@@ -2,6 +2,28 @@
 namespace bdiscord;
 
 @derive(std.Eq, std.Show)
+pub struct ThreadMetadata {
+    pub archived: bool = false,
+    pub auto_archive_duration: u64 = 1440u64,
+    pub archive_timestamp: str = "",
+    pub locked: bool = false,
+    pub invitable: bool = true,
+    pub create_timestamp: str = "",
+}
+
+pub fn ThreadMetadata.parse(d: std.json.Value) -> ThreadMetadata {
+    let dur = strict_decimal(json_number(d,"auto_archive_duration"))
+    ThreadMetadata {
+        archived: json_bool(d,"archived"),
+        auto_archive_duration: if dur > 0u64 { dur } else { 1440u64 },
+        archive_timestamp: json_str(d,"archive_timestamp"),
+        locked: json_bool(d,"locked"),
+        invitable: if d.get_view("invitable") is .Some(_) { json_bool(d,"invitable") } else { true },
+        create_timestamp: json_str(d,"create_timestamp"),
+    }
+}
+
+@derive(std.Eq, std.Show)
 pub struct Thread {
     pub id: str,
     pub guild: str,
@@ -15,6 +37,11 @@ pub struct Thread {
     pub applied_tags: Vec<str> = [],
     pub message_count: u64 = 0u64,
     pub member_count: u64 = 0u64,
+    pub thread_metadata: Option<ThreadMetadata> = .None,
+    pub rate_limit_per_user: u64 = 0u64,
+    pub flags: u64 = 0u64,
+    pub total_message_sent: u64 = 0u64,
+    pub last_message_id: str = "",
 }
 
 pub fn Thread.parse(d: std.json.Value) -> Option<Thread> {
@@ -29,12 +56,17 @@ pub fn Thread.parse(d: std.json.Value) -> Option<Thread> {
         name:json_str(d,"name"),
         owner:json_str(d,"owner_id"),
         kind:kind,
+        rate_limit_per_user:strict_decimal(json_number(d,"rate_limit_per_user")),
+        flags:strict_decimal(json_number(d,"flags")),
+        total_message_sent:strict_decimal(json_number(d,"total_message_sent")),
+        last_message_id:json_str(d,"last_message_id"),
     }
     if json_field(d,"thread_metadata") is .Some(meta) {
-        t.archived = json_bool(meta,"archived")
-        t.locked = json_bool(meta,"locked")
-        let dur = strict_decimal(json_number(meta,"auto_archive_duration"))
-        if dur > 0u64 { t.auto_archive_duration = dur }
+        let parsed = ThreadMetadata.parse(meta)
+        t.archived = parsed.archived
+        t.locked = parsed.locked
+        t.auto_archive_duration = parsed.auto_archive_duration
+        t.thread_metadata = .Some(parsed)
     }
     if json_field(d,"applied_tags") is .Some(list) {
         if list is .List {items} {
@@ -118,6 +150,129 @@ pub struct ThreadEdit {
     pub auto_archive_duration: u64 = 1440u64,
     pub rate_limit_per_user: Option<u64> = .None,
     pub applied_tags: Option<Vec<str>> = .None,
+    pub reason: str = "",
+}
+
+/// Options for `POST /channels/{channel.id}/threads` without a source message.
+@derive(std.Eq, std.Show)
+pub struct ThreadStartOptions {
+    pub name: str,
+    pub kind: str = "public",
+    pub auto_archive_duration: u64 = 1440u64,
+    pub invitable: Option<bool> = .None,
+    pub rate_limit_per_user: Option<u64> = .None,
+    pub reason: str = "",
+}
+
+pub fn ThreadStartOptions.new(name: str) -> ThreadStartOptions {
+    ThreadStartOptions { name: name.clone() }
+}
+
+/// Options for `POST /channels/{channel.id}/messages/{message.id}/threads`.
+@derive(std.Eq, std.Show)
+pub struct ThreadFromMessageOptions {
+    pub name: str,
+    pub auto_archive_duration: u64 = 1440u64,
+    pub rate_limit_per_user: Option<u64> = .None,
+    pub reason: str = "",
+}
+
+pub fn ThreadFromMessageOptions.new(name: str) -> ThreadFromMessageOptions {
+    ThreadFromMessageOptions { name: name.clone() }
+}
+
+/// Options for `POST /channels/{channel.id}/threads` in a forum or media channel.
+@derive(std.Eq, std.Show)
+pub struct ForumThreadCreate {
+    pub name: str,
+    pub auto_archive_duration: u64 = 1440u64,
+    pub rate_limit_per_user: Option<u64> = .None,
+    pub applied_tags: Vec<str> = [],
+    pub message: MessageBuilder = MessageBuilder {},
+    pub reason: str = "",
+}
+
+pub fn ForumThreadCreate.new(name: str, message: MessageBuilder) -> ForumThreadCreate {
+    ForumThreadCreate { name: name.clone(), message: message.clone() }
+}
+
+/// Response of `GET /guilds/{guild.id}/threads/active`.
+@derive(std.Eq, std.Show)
+pub struct ActiveThreads {
+    pub threads: Vec<Thread> = [],
+    pub members: Vec<ThreadMember> = [],
+}
+
+pub fn Channel.start_thread_options(mut c: Channel, mut api: Rest, options: ThreadStartOptions) -> Result<Thread, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(c.id) || std.text.char_count(options.name) == 0u64 || std.text.char_count(options.name) > 100u64 || !valid_auto_archive(options.auto_archive_duration) {
+        return .Err(ApiError { kind: "validation" })
+    }
+    if options.kind != "public" && options.kind != "private" { return .Err(ApiError { kind: "validation" }) }
+    if options.kind != "private" && options.invitable is .Some(_) { return .Err(ApiError { kind: "validation" }) }
+    if options.rate_limit_per_user is .Some(v) { if v > 21600u64 { return .Err(ApiError { kind: "validation" }) } }
+    let t: u64 = if options.kind == "private" { 12u64 } else { 11u64 }
+    let body = std.text.with_capacity(256u64)
+    body.push("{\"name\":${json_string(options.name)},\"type\":${t},\"auto_archive_duration\":${options.auto_archive_duration}")
+    if options.invitable is .Some(v) { body.push(",\"invitable\":${if v { "true" } else { "false" }}") }
+    if options.rate_limit_per_user is .Some(v) { body.push(",\"rate_limit_per_user\":${v}") }
+    body.push("}")
+    let reply = match api.checked_reason("POST", "/channels/${c.id}/threads", body, optional_reason(options.reason)) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    thread_from_reply(reply)
+}
+
+pub fn Channel.start_thread_from_message_options(mut c: Channel, mut api: Rest, message_id: str, options: ThreadFromMessageOptions) -> Result<Thread, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(c.id) || !valid_id(message_id) || std.text.char_count(options.name) == 0u64 || std.text.char_count(options.name) > 100u64 || !valid_auto_archive(options.auto_archive_duration) {
+        return .Err(ApiError { kind: "validation" })
+    }
+    if options.rate_limit_per_user is .Some(v) { if v > 21600u64 { return .Err(ApiError { kind: "validation" }) } }
+    let body = std.text.with_capacity(192u64)
+    body.push("{\"name\":${json_string(options.name)},\"auto_archive_duration\":${options.auto_archive_duration}")
+    if options.rate_limit_per_user is .Some(v) { body.push(",\"rate_limit_per_user\":${v}") }
+    body.push("}")
+    let reply = match api.checked_reason("POST", "/channels/${c.id}/messages/${message_id}/threads", body, optional_reason(options.reason)) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    thread_from_reply(reply)
+}
+
+pub fn Channel.start_forum_thread_options(mut c: Channel, mut api: Rest, spec: ForumThreadCreate) -> Result<Thread, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(c.id) || std.text.char_count(spec.name) == 0u64 || std.text.char_count(spec.name) > 100u64 || !valid_auto_archive(spec.auto_archive_duration) {
+        return .Err(ApiError { kind: "validation" })
+    }
+    if spec.rate_limit_per_user is .Some(v) { if v > 21600u64 { return .Err(ApiError { kind: "validation" }) } }
+    if (c.flags & 16u64) != 0u64 && spec.applied_tags.len() == 0u64 { return .Err(ApiError { kind: "validation" }) }
+    for i in 0..spec.applied_tags.len() {
+        if !valid_id(spec.applied_tags[i]) { return .Err(ApiError { kind: "validation" }) }
+        for j in 0..i { if spec.applied_tags[i] == spec.applied_tags[j] { return .Err(ApiError { kind: "validation" }) } }
+    }
+    if spec.message.invalid || spec.message.ephemeral || spec.message.reply_to.len() > 0u64 || spec.message.forward || spec.message.poll.len() > 0u64 || spec.message.shared_client_theme.len() > 0u64 || spec.message.kept_attachments.len() > 0u64 {
+        return .Err(ApiError { kind: "validation" })
+    }
+    let message_json = match spec.message.build() {
+        .Ok(v) => v,
+        .Err(_) => return .Err(ApiError { kind: "validation" }),
+    }
+    let body = std.text.with_capacity(spec.name.len() + message_json.len() + 256u64)
+    body.push("{\"name\":${json_string(spec.name)},\"auto_archive_duration\":${spec.auto_archive_duration}")
+    if spec.rate_limit_per_user is .Some(v) { body.push(",\"rate_limit_per_user\":${v}") }
+    if spec.applied_tags.len() > 0u64 {
+        body.push(",\"applied_tags\":[")
+        for i in 0..spec.applied_tags.len() {
+            if i > 0u64 { body.push(",") }
+            body.push(json_string(spec.applied_tags[i]))
+        }
+        body.push("]")
+    }
+    body.push(",\"message\":${message_json}}")
+    let reply = match api.checked_reason("POST", "/channels/${c.id}/threads", body, optional_reason(spec.reason)) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    thread_from_reply(reply)
 }
 
 pub fn Thread.edit(mut t: Thread, mut api: Rest, spec: ThreadEdit) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
@@ -143,7 +298,7 @@ pub fn Thread.edit(mut t: Thread, mut api: Rest, spec: ThreadEdit) -> Result<Res
         body.push("]")
     }
     body.push("}")
-    api.checked("PATCH", "/channels/${t.id}", body)
+    api.checked_reason("PATCH", "/channels/${t.id}", body, optional_reason(spec.reason))
 }
 
 pub fn Thread.join(mut t: Thread, mut api: Rest) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
@@ -180,6 +335,62 @@ pub fn Channel.active_threads(mut c: Channel, mut api: Rest) -> Result<Vec<Threa
         if Thread.parse(items.get(i).clone()) is .Some(t) { out.push(t) }
     }
     .Ok(out)
+}
+
+pub fn Channel.active_threads_full(mut c: Channel, mut api: Rest) -> Result<ActiveThreads, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(c.guild) { return .Err(ApiError { kind: "validation" }) }
+    let reply = match api.checked("GET", "/guilds/${c.guild}/threads/active", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(reply.body) else { return .Err(ApiError { kind: "parse" }) }
+    let .Some(list) = json_field(v, "threads") else { return .Err(ApiError { kind: "parse" }) }
+    let .List { items } = list else { return .Err(ApiError { kind: "parse" }) }
+    let out = ActiveThreads {}
+    for i in 0..items.len() {
+        let .Some(t) = Thread.parse(items.get(i).clone()) else { return .Err(ApiError { kind: "parse" }) }
+        out.threads.push(t)
+    }
+    if json_field(v, "members") is .Some(members) {
+        let .List { items: member_items } = members else { return .Err(ApiError { kind: "parse" }) }
+        for i in 0..member_items.len() {
+            let .Some(m) = ThreadMember.parse(member_items.get(i).clone()) else { return .Err(ApiError { kind: "parse" }) }
+            out.members.push(m)
+        }
+    }
+    .Ok(out)
+}
+
+pub fn Thread.member_with_member(mut t: Thread, mut api: Rest, user: str, with_member: bool) -> Result<ThreadMember, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(t.id) || !valid_id(user) { return .Err(ApiError { kind: "validation" }) }
+    let path = "/channels/${t.id}/thread-members/${user}?with_member=${if with_member { "true" } else { "false" }}"
+    let r = match api.checked("GET", path, "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    match ThreadMember.parse(v) {
+        .Some(m) => .Ok(m),
+        .None => .Err(ApiError { kind: "parse" }),
+    }
+}
+
+pub fn Thread.members_page_with_member(mut t: Thread, mut api: Rest, limit: u64, after: str, with_member: bool) -> Result<CursorPage<ThreadMember>, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(t.id) || limit == 0u64 || limit > 100u64 || (after.len() > 0u64 && !valid_id(after)) {
+        return .Err(ApiError { kind: "validation" })
+    }
+    let path = std.text.with_capacity(192u64)
+    path.push("/channels/${t.id}/thread-members?with_member=${if with_member { "true" } else { "false" }}&limit=${limit}")
+    if after.len() > 0u64 { path.push("&after=${after}") }
+    let r = match api.checked("GET", path, "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let page = match parse_cursor_page<ThreadMember>(r.body, limit, "", page_parse_thread_member, page_thread_member_id) {
+        .Ok(p) => p,
+        .Err(e) => return .Err(e),
+    }
+    finish_after_page<ThreadMember>(page, after, page_thread_member_id)
 }
 
 pub fn Channel.archived_threads(mut c: Channel, mut api: Rest, kind: str, before: str, limit: u64) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {

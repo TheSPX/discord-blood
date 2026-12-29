@@ -1,0 +1,40 @@
+﻿/// Button and modal workflow using a derived command and component routes.
+namespace m52_workflow;
+
+/// Open the feedback form.
+@derive(Copy, bdiscord.Command)
+pub struct Feedback {
+}
+
+priv fn feedback_handler(ctx: bdiscord.CommandContext, state: bdiscord.StateStore) -> Result<bdiscord.Reply, bdiscord.CommandError> {
+    let _ = ctx
+    let _ = state.len()
+    let modal = bdiscord.ModalBuilder.new("feedback:form", "Feedback")
+    modal.input("message", "Message", 1u64, true, 200u64)
+    .Ok(modal.reply())
+}
+
+priv fn feedback_button(ctx: bdiscord.ComponentContext, state: bdiscord.StateStore) -> Result<bdiscord.Reply, bdiscord.CommandError> {
+    let _ = state.len()
+    .Ok(bdiscord.ephemeral("Button ${ctx.event.name} clicked"))
+}
+
+priv fn feedback_modal(ctx: bdiscord.ComponentContext, state: bdiscord.StateStore) -> Result<bdiscord.Reply, bdiscord.CommandError> {
+    let _ = state.len()
+    .Ok(bdiscord.ephemeral("Submitted: ${ctx.event.option("message")}"))
+}
+
+pub fn app() -> bdiscord.Client {
+    let bot = bdiscord.Client {}
+    let _ = bot.command_decl<Feedback>(feedback_handler)
+    let _ = bot.component_route(bdiscord.ComponentRoute.new("button", "feedback:open:{id}", feedback_button))
+    let _ = bot.component_route(bdiscord.ComponentRoute.new("modal", "feedback:{id}", feedback_modal))
+    bot
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+        bdiscord.simulator_main(app)
+    }
+}
+

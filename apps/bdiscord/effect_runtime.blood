@@ -209,6 +209,8 @@ pub service AppHandlers {
 
 /// Explicit acknowledgement strategy for an interaction. Autocomplete is never deferred; modal
 /// and component interactions use a deferred update only when they carry a source message.
+/// Commands that need a private deferred acknowledgement set `CommandPolicy.defer_ephemeral`
+/// instead of extending this enum, preserving exhaustive matches in existing consumers.
 @derive(Copy, std.Eq, std.Show)
 pub enum AckStrategy { Defer, DeferUpdate, Autocomplete, Immediate }
 
@@ -326,6 +328,7 @@ pub struct PreparedEffect {
     pub owner_param: str = "",
     pub cooldown_key: str = "",
     pub ack: AckStrategy = AckStrategy.Defer,
+    pub defer_ephemeral: bool = false,
 }
 
 pub struct EffectJob {
@@ -339,6 +342,7 @@ pub struct EffectJob {
     pub delivery: Delivery = Delivery {},
     pub cooldown_key: str = "",
     pub ack: AckStrategy = AckStrategy.Defer,
+    pub defer_ephemeral: bool = false,
 }
 
 priv fn effect_delivery_for_reply(e: Event, r: Reply, app: str, secret: str, now: u64) -> Option<Delivery> {
@@ -415,10 +419,15 @@ priv fn effect_failure_delivery(job: EffectJob, text: str) -> Delivery {
     }
 }
 
-priv fn effect_ack_delivery(job: EffectJob, kind: u64) -> Delivery {
+priv fn effect_ack_delivery(job: EffectJob, kind: u64, ephemeral: bool) -> Delivery {
+    let body = if ephemeral {
+        "{\"type\":${kind},\"flags\":64}"
+    } else {
+        "{\"type\":${kind}}"
+    }
     Delivery {
         path: job.delivery.path.clone(),
-        body: "{\"type\":${kind}}",
+        body: body,
         expires: job.delivery.expires,
     }
 }
@@ -562,6 +571,7 @@ priv fn enqueue_effectful(bot: Client, token: str, t: str, d: std.json.Value, ap
         delivery: delivery.clone(),
         cooldown_key: prepared.cooldown_key.clone(),
         ack: strategy,
+        defer_ephemeral: prepared.defer_ephemeral,
     }
     if strategy is .Autocomplete {
         if autocomplete_jobs.try_send(job.clone()).is_err() {
@@ -599,8 +609,9 @@ priv fn enqueue_effectful(bot: Client, token: str, t: str, d: std.json.Value, ap
         return
     }
     let ack_kind: u64 = if strategy is .DeferUpdate { 6u64 } else { 5u64 }
+    let ack_ephemeral = job.defer_ephemeral && strategy is .Defer
     EffectAckGate.reset(e.id)
-    let ack = effect_ack_delivery(job, ack_kind)
+    let ack = effect_ack_delivery(job, ack_kind, ack_ephemeral)
     ack.effect_id = e.id.clone()
     ack.enqueued_ns = now
     if urgent.try_send(ack).is_err() {

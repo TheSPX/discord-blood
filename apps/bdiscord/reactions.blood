@@ -1,11 +1,46 @@
 /// Reaction operations beyond adding the bot's own reaction.
 namespace bdiscord;
 
+pub const REACTION_NORMAL: u64 = 0u64;
+pub const REACTION_BURST: u64 = 1u64;
+
 @derive(std.Eq, std.Show)
 pub struct Reaction {
     pub emoji: str,
     pub count: u64,
     pub me: bool = false,
+    pub count_details: str = "",
+    pub me_burst: bool = false,
+    pub burst: bool = false,
+    pub burst_colors: Vec<str> = [],
+    pub emoji_id: str = "",
+    pub emoji_name: str = "",
+    pub emoji_animated: bool = false,
+}
+
+pub fn Reaction.parse(d: std.json.Value) -> Option<Reaction> {
+    let emoji_id = if json_field(d,"emoji") is .Some(e) { json_str(e,"id") } else { "" }
+    let emoji_name = if json_field(d,"emoji") is .Some(e) { json_str(e,"name") } else { "" }
+    let emoji_animated = if json_field(d,"emoji") is .Some(e) { json_bool(e,"animated") } else { false }
+    let emoji = if emoji_id.len() > 0u64 {
+        if emoji_name.len() > 0u64 { "${emoji_name}:${emoji_id}" } else { emoji_id.clone() }
+    } else {
+        emoji_name.clone()
+    }
+    if emoji.len() == 0u64 { return .None }
+    let count_details = if json_field(d,"count_details") is .Some(v) { v.encode() } else { "" }
+    .Some(Reaction {
+        emoji:emoji,
+        count:strict_decimal(json_number(d,"count")),
+        me:json_bool(d,"me"),
+        count_details:count_details,
+        me_burst:json_bool(d,"me_burst"),
+        burst:json_bool(d,"burst"),
+        burst_colors:json_str_list(d,"burst_colors"),
+        emoji_id:emoji_id,
+        emoji_name:emoji_name,
+        emoji_animated:emoji_animated,
+    })
 }
 
 @derive(std.Eq, std.Show)
@@ -45,4 +80,24 @@ pub fn Rest.reaction_users(mut api: Rest, target: ReactionTarget, after: str, li
         "/channels/${target.channel}/messages/${target.message}/reactions/${percent_encode(target.emoji)}?limit=${limit}"
     }
     api.request("GET", path, "")
+}
+
+/// Typed reaction-user page with Discord's `type` filter (`REACTION_NORMAL` or `REACTION_BURST`).
+pub fn Rest.reaction_users_page_type(mut api: Rest, target: ReactionTarget, after: str, limit: u64, kind: u64) -> Result<CursorPage<User>, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(target.channel) || !valid_id(target.message) || target.emoji.len() == 0u64 || limit == 0u64 || limit > 100u64 || (after.len() > 0u64 && !valid_id(after)) {
+        return .Err(ApiError { kind: "validation" })
+    }
+    if kind != REACTION_NORMAL && kind != REACTION_BURST { return .Err(ApiError { kind: "validation" }) }
+    let path = std.text.with_capacity(220u64)
+    path.push("/channels/${target.channel}/messages/${target.message}/reactions/${percent_encode(target.emoji)}?limit=${limit}&type=${kind}")
+    if after.len() > 0u64 { path.push("&after=${after}") }
+    let r = match api.checked("GET", path, "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let page = match parse_cursor_page<User>(r.body, limit, "", page_parse_user, page_user_id) {
+        .Ok(p) => p,
+        .Err(e) => return .Err(e),
+    }
+    finish_after_page<User>(page, after, page_user_id)
 }

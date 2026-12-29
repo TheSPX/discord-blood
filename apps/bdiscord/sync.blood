@@ -1,19 +1,137 @@
 namespace bdiscord;
 
+priv fn schema_localizations_text(v: std.json.Value, key: str) -> str {
+    match json_field(v, key) {
+        Option.None => "{}",
+        Option.Some(x) => {
+            if x is .Null { return "{}" }
+            let .Object { keys, values } = x else { return "invalid" }
+            let pairs: Vec<(str, str)> = []
+            for i in 0..keys.len() {
+                let val = values.get(i).clone()
+                let .Str { value } = val else { return "invalid" }
+                pairs.push((keys.get(i).clone(), value.clone()))
+            }
+            for i in 1..pairs.len() {
+                let j = i
+                while j > 0u64 && pairs[j - 1u64].0 > pairs[j].0 {
+                    let tmp = pairs[j - 1u64].clone()
+                    let cur = pairs[j].clone()
+                    pairs[j - 1u64] = cur
+                    pairs[j] = tmp
+                    j -= 1u64
+                }
+            }
+            let out = std.text.with_capacity(32u64 + pairs.len() * 24u64)
+            out.push("{")
+            for i in 0..pairs.len() {
+                if i > 0u64 { out.push(",") }
+                out.push(json_string(pairs[i].0))
+                out.push(":")
+                out.push(json_string(pairs[i].1))
+            }
+            out.push("}")
+            out
+        },
+    }
+}
+
+priv fn schema_u64_array_text(v: std.json.Value, key: str, defaults: Vec<u64>) -> str {
+    let vals: Vec<u64> = []
+    match json_field(v, key) {
+        Option.None => { vals = defaults.clone() },
+        Option.Some(x) => {
+            if x is .Null {
+                vals = defaults.clone()
+            } else {
+                let .List { items } = x else { return "invalid" }
+                if items.len() == 0u64 {
+                    vals = defaults.clone()
+                } else {
+                    for i in 0..items.len() {
+                        let item = items.get(i).clone()
+                        let .Number { value } = item else { return "invalid" }
+                        let n = strict_decimal(value.text)
+                        if "${n}" != value.text { return "invalid" }
+                        vals.push(n)
+                    }
+                }
+            }
+        },
+    }
+    for i in 1..vals.len() {
+        let j = i
+        while j > 0u64 && vals[j - 1u64] > vals[j] {
+            let tmp = vals[j - 1u64]
+            let cur = vals[j]
+            vals[j - 1u64] = cur
+            vals[j] = tmp
+            j -= 1u64
+        }
+    }
+    let out = std.text.with_capacity(16u64 + vals.len() * 8u64)
+    out.push("[")
+    for i in 0..vals.len() {
+        if i > 0u64 { out.push(",") }
+        out.push("${vals[i]}")
+    }
+    out.push("]")
+    out
+}
+
+priv fn schema_choice_value_text(choice: std.json.Value) -> str {
+    match json_field(choice, "value") {
+        Option.None => "invalid",
+        Option.Some(x) => match x {
+            std.json.Value.Str { value } => json_string(value),
+            std.json.Value.Number { value } => value.text.clone(),
+            _ => "invalid",
+        },
+    }
+}
+
+priv fn schema_choices_text(v: std.json.Value, key: str) -> str {
+    match json_field(v, key) {
+        Option.None => "[]",
+        Option.Some(x) => {
+            if x is .Null { return "[]" }
+            let .List { items } = x else { return "invalid" }
+            if items.len() == 0u64 { return "[]" }
+            let out = std.text.with_capacity(64u64 + items.len() * 96u64)
+            out.push("[")
+            for i in 0..items.len() {
+                let c = items.get(i).clone()
+                if !(c is .Object) { return "invalid" }
+                if i > 0u64 { out.push(",") }
+                out.push("{\"name\":${json_string(json_str(c, "name"))},\"value\":${schema_choice_value_text(c)},\"name_localizations\":${schema_localizations_text(c, "name_localizations")}}")
+            }
+            out.push("]")
+            out
+        },
+    }
+}
+
 /// Compare only schema fields owned by the command builders. Ignore Discord-generated metadata.
+/// Absent/empty contexts and integration_types normalize to Discord's documented defaults
+/// (`[0,1,2]` and `[0]`), and nested choices/localizations compare canonically so repeated
+/// deployments do not churn.
 priv fn field_text(v: std.json.Value,k: str) -> str {
+    if k == "choices" { return schema_choices_text(v, k) }
+    if k == "contexts" { return schema_u64_array_text(v, k, [0u64, 1u64, 2u64]) }
+    if k == "integration_types" { return schema_u64_array_text(v, k, [0u64]) }
+    if k == "name_localizations" || k == "description_localizations" { return schema_localizations_text(v, k) }
     if json_field(v,k) is .Some(value) {
         if !(value is .Null) { return value.encode() }
     }
     if k == "autocomplete" || k == "required" || k == "nsfw" { return "false" }
-    if k == "choices" || k == "channel_types" || k == "contexts" || k == "integration_types" { return "[]" }
-    if k == "name_localizations" || k == "description_localizations" { return "{}" }
+    if k == "dm_permission" || k == "default_permission" { return "true" }
+    if k == "channel_types" || k == "file_types" { return "[]" }
     "null"
 }
 
 priv fn same_schema(a: std.json.Value,b: std.json.Value,depth: u64) -> bool {
     if depth > 3 || !(a is .Object) || !(b is .Object) { return false }
-    for k in ["type","name","description","default_member_permissions","nsfw","required","autocomplete","choices","channel_types","min_length","max_length","min_value","max_value","contexts","integration_types","name_localizations","description_localizations"] {
+    for k in ["type","name","description","default_member_permissions","nsfw","required","autocomplete","choices","channel_types","min_length","max_length","min_value","max_value","contexts","integration_types","name_localizations","description_localizations","file_types","handler","dm_permission","default_permission"] {
         if field_text(a,k) != field_text(b,k) { return false }
     }
     let left = json_field(a,"options")
@@ -52,7 +170,9 @@ pub enum SyncMode { Replace, CreateOnly, PlanOnly }
 
 /// One command that could not be created or updated safely.
 /// `reason` is `schema_diff` (same name+type, different schema), `type_mismatch` (same name,
-/// different command type) or `concurrent_upsert` (a create POST returned HTTP 200).
+/// different command type), `missing_remote` (UpdateOnly found no remote command) or
+/// `concurrent_upsert` (a create POST returned HTTP 200).
+@derive(std.Eq, std.Show)
 pub struct CommandCollision {
     pub name: str = "",
     pub kind: str = "",

@@ -21,9 +21,14 @@ test "advanced panel builds spoiler action row and section accessories" {
 }
 
 test "panel enforces 40 components and 4000 aggregate text characters" {
+    // Discord counts the Container itself toward the 40-component message limit. This baseline
+    // expectation was corrected in M3.1: 12 sections (36) + one text display (1) + Container (1)
+    // = 38 components; two separators bring it to 40 and a third exceeds the limit.
     let p = PanelBuilder.new()
-    for i in 0..13u64 { p.section("Section ${i}", "b${i}", "B") }
+    for i in 0..12u64 { p.section("Section ${i}", "b${i}", "B") }
     p.text("Last")
+    p.separator(true, 1u64)
+    p.separator(true, 1u64)
     assert p.build().is_ok()
     p.separator(true, 1u64)
     assert p.build().is_err()

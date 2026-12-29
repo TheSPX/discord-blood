@@ -1,0 +1,537 @@
+/// Structured Discord API errors with bounded, credential-safe parsing.
+namespace bdiscord;
+
+/// Maximum response body size considered for structured error parsing. Larger bodies are never
+/// decoded or retained; callers get a generic bounded error instead.
+pub const ERROR_BODY_MAX_BYTES: u64 = 65_536u64;
+/// Maximum nesting depth walked in Discord's `errors` object.
+pub const ERROR_MAX_DEPTH: u64 = 8u64;
+/// Maximum JSON nesting depth accepted while decoding an error body. This leaves room for the
+/// envelope and `errors` object around the field tree bounded by [[ERROR_MAX_DEPTH]].
+pub const ERROR_JSON_MAX_DEPTH: u64 = 16u64;
+/// Maximum number of flattened field errors retained.
+pub const ERROR_MAX_FIELDS: u64 = 64u64;
+/// Maximum characters retained for the top-level error message.
+pub const ERROR_MESSAGE_MAX_CHARS: u64 = 512u64;
+/// Maximum characters retained for a field path.
+pub const ERROR_PATH_MAX_CHARS: u64 = 256u64;
+/// Maximum characters retained for a field error code.
+pub const ERROR_CODE_MAX_CHARS: u64 = 64u64;
+
+/// One flattened Discord validation error. `path` is a bounded field path such as
+/// `embeds.0.title`; `code` is Discord's field error code (for example `BASE_TYPE_MAX_LENGTH`);
+/// `message` is bounded and sanitized. No raw response body is stored.
+@derive(std.Eq)
+pub struct FieldError {
+    pub path: str = "",
+    pub code: str = "",
+    pub message: str = "",
+}
+
+impl std.Show for FieldError {
+    fn show(x: FieldError, mut s: str) {
+        s.push("FieldError { path: ")
+        s.push(redact_error_text(sanitize_terminal(x.path)))
+        s.push(", code: ")
+        s.push(redact_error_text(sanitize_terminal(x.code)))
+        s.push(", message: ")
+        s.push(redact_error_text(sanitize_terminal(x.message)))
+        s.push(" }")
+    }
+}
+
+impl std.Show for ApiError {
+    fn show(x: ApiError, mut s: str) {
+        s.push("ApiError { kind: ")
+        s.push(sanitize_terminal(x.kind))
+        s.push(", status: ${x.status}, code: ${x.code}, retry_ms: ${x.retry_ms}, message: ")
+        s.push(redact_error_text(sanitize_terminal(x.message)))
+        s.push(", errors: ${x.errors.len()}, truncated: ${if x.truncated { "true" } else { "false" }} }")
+    }
+}
+
+/// Whether the error is an authentication failure (HTTP 401).
+pub fn ApiError.is_auth(e: ApiError) -> bool { e.status == 401u16 }
+/// Whether the error is a permission failure (HTTP 403).
+pub fn ApiError.is_permission(e: ApiError) -> bool { e.status == 403u16 }
+/// Whether the error is a conflict (HTTP 409).
+pub fn ApiError.is_conflict(e: ApiError) -> bool { e.status == 409u16 }
+/// Whether the error is a validation failure (local validation or HTTP 400/422).
+pub fn ApiError.is_validation(e: ApiError) -> bool { e.kind == "validation" || e.status == 400u16 || e.status == 422u16 }
+/// Whether any flattened Discord field errors were retained.
+pub fn ApiError.has_field_errors(e: ApiError) -> bool { e.errors.len() > 0u64 }
+/// The first retained field error at `path`, if any.
+pub fn ApiError.field_error(e: ApiError, path: str) -> Option<FieldError> {
+    for i in 0..e.errors.len() {
+        if e.errors[i].path == path { return .Some(e.errors[i].clone()) }
+    }
+    .None
+}
+
+/// The stable name for a Discord JSON error code, or `"unknown"` for an unrecognized code.
+pub fn error_code_name(code: u64) -> str {
+    if code == 0u64 { return "general" }
+    if code == 10001u64 { return "unknown_account" }
+    if code == 10002u64 { return "unknown_application" }
+    if code == 10003u64 { return "unknown_channel" }
+    if code == 10004u64 { return "unknown_guild" }
+    if code == 10005u64 { return "unknown_integration" }
+    if code == 10006u64 { return "unknown_invite" }
+    if code == 10007u64 { return "unknown_member" }
+    if code == 10008u64 { return "unknown_message" }
+    if code == 10009u64 { return "unknown_permission_overwrite" }
+    if code == 10011u64 { return "unknown_role" }
+    if code == 10012u64 { return "unknown_token" }
+    if code == 10013u64 { return "unknown_user" }
+    if code == 10014u64 { return "unknown_emoji" }
+    if code == 10015u64 { return "unknown_webhook" }
+    if code == 10026u64 { return "unknown_ban" }
+    if code == 10027u64 { return "unknown_sku" }
+    if code == 10029u64 { return "unknown_entitlement" }
+    if code == 10062u64 { return "unknown_interaction" }
+    if code == 10063u64 { return "unknown_application_command" }
+    if code == 10065u64 { return "unknown_voice_state" }
+    if code == 10066u64 { return "unknown_application_command_permissions" }
+    if code == 10067u64 { return "unknown_stage_instance" }
+    if code == 10069u64 { return "unknown_guild_welcome_screen" }
+    if code == 10070u64 { return "unknown_guild_scheduled_event" }
+    if code == 10071u64 { return "unknown_guild_scheduled_event_user" }
+    if code == 20001u64 { return "bots_cannot_use_endpoint" }
+    if code == 20002u64 { return "only_bots_can_use_endpoint" }
+    if code == 30001u64 { return "max_guilds" }
+    if code == 30003u64 { return "max_pins" }
+    if code == 30005u64 { return "max_roles" }
+    if code == 30007u64 { return "max_webhooks" }
+    if code == 30008u64 { return "max_emojis" }
+    if code == 30010u64 { return "max_reactions" }
+    if code == 30013u64 { return "max_channels" }
+    if code == 30015u64 { return "max_attachments" }
+    if code == 30016u64 { return "max_invites" }
+    if code == 30032u64 { return "max_application_commands" }
+    if code == 40001u64 { return "unauthorized" }
+    if code == 40002u64 { return "verify_account" }
+    if code == 40003u64 { return "dms_too_fast" }
+    if code == 40004u64 { return "send_messages_disabled" }
+    if code == 40005u64 { return "request_entity_too_large" }
+    if code == 40006u64 { return "feature_disabled" }
+    if code == 40007u64 { return "user_banned" }
+    if code == 40009u64 { return "only_one_channel_parent" }
+    if code == 40032u64 { return "target_not_connected_to_voice" }
+    if code == 40033u64 { return "already_crossposted" }
+    if code == 40041u64 { return "command_name_exists" }
+    if code == 40043u64 { return "interaction_failed_to_send" }
+    if code == 40058u64 { return "cannot_send_in_forum" }
+    if code == 40060u64 { return "interaction_already_acknowledged" }
+    if code == 40061u64 { return "tag_names_unique" }
+    if code == 40062u64 { return "service_resource_rate_limited" }
+    if code == 40066u64 { return "no_tags_available" }
+    if code == 40067u64 { return "tag_required" }
+    if code == 40074u64 { return "entitlement_already_granted" }
+    if code == 40094u64 { return "max_followup_messages" }
+    if code == 50005u64 { return "cannot_edit_other_user_message" }
+    if code == 50006u64 { return "cannot_send_empty_message" }
+    if code == 50007u64 { return "cannot_send_to_user" }
+    if code == 50008u64 { return "cannot_send_in_non_text_channel" }
+    if code == 50013u64 { return "missing_permissions" }
+    if code == 50016u64 { return "invalid_bulk_delete_count" }
+    if code == 50019u64 { return "pin_wrong_channel" }
+    if code == 50020u64 { return "invite_invalid_or_taken" }
+    if code == 50021u64 { return "cannot_execute_on_system_message" }
+    if code == 50034u64 { return "message_too_old_to_bulk_delete" }
+    if code == 50035u64 { return "invalid_form_body" }
+    if code == 50068u64 { return "invalid_message_type" }
+    if code == 50080u64 { return "cannot_edit_stickers" }
+    if code == 50083u64 { return "archived_thread" }
+    if code == 50159u64 { return "voice_message_content" }
+    if code == 50160u64 { return "voice_message_attachment" }
+    if code == 50161u64 { return "voice_message_metadata" }
+    if code == 50162u64 { return "voice_message_edit" }
+    if code == 50173u64 { return "voice_messages_channel" }
+    if code == 50278u64 { return "no_mutual_guilds" }
+    if code == 160002u64 { return "reply_without_history" }
+    if code == 160004u64 { return "thread_already_created" }
+    if code == 160009u64 { return "reference_without_history" }
+    if code == 160010u64 { return "nsfw_reference" }
+    if code == 160014u64 { return "forward_unreadable" }
+    if code == 240000u64 { return "harmful_links" }
+    "unknown"
+}
+
+/// The stable name for this error's Discord JSON code.
+pub fn ApiError.code_name(e: ApiError) -> str { error_code_name(e.code) }
+
+priv struct ErrorCollector {
+    pub fields: Vec<FieldError> = [],
+    pub truncated: bool = false,
+}
+
+/// Cut valid UTF-8 text to at most `max` characters without adding an ellipsis.
+priv fn truncate_error_chars(s: str, max: u64) -> str {
+    if std.text.char_count(s) <= max { return s.clone() }
+    let out: str = std.text.with_capacity(s.len())
+    let chars: u64 = 0u64
+    let i: u64 = 0u64
+    while i < s.len() && chars < max {
+        let c = s.byte(i)
+        let len: u64 = if c < 0x80u8 {
+            1u64
+        } else if (c & 0xE0u8) == 0xC0u8 {
+            2u64
+        } else if (c & 0xF0u8) == 0xE0u8 {
+            3u64
+        } else {
+            4u64
+        }
+        let end: u64 = if i + len > s.len() { s.len() } else { i + len }
+        out.push(s[i..end].clone())
+        i = end
+        chars += 1u64
+    }
+    out
+}
+
+priv fn error_path_join(path: str, key: str) -> str {
+    if path.len() == 0u64 { key.clone() } else { "${path}.${key}" }
+}
+
+priv fn error_path_index(path: str, index: u64) -> str {
+    if path.len() == 0u64 { "[${index}]" } else { "${path}[${index}]" }
+}
+
+priv fn redact_after_prefix(s: str, prefix: str) -> str {
+    if !s.contains(prefix) { return s.clone() }
+    let out: str = std.text.with_capacity(s.len())
+    let pos: u64 = 0u64
+    while pos < s.len() {
+        let at = std.text.find_from(s, prefix, pos) ?? s.len()
+        if at >= s.len() {
+            out.push(s[pos..s.len()].clone())
+            break
+        }
+        out.push(s[pos..at].clone())
+        out.push(prefix)
+        out.push("[redacted]")
+        let j = at + prefix.len()
+        while j < s.len() {
+            let c = s.byte(j)
+            if c <= 32u8 || c == '"' || c == '\'' || c == ')' || c == ']' || c == '}' || c == ',' || c == ';' { break }
+            j += 1u64
+        }
+        pos = j
+    }
+    out
+}
+
+priv fn redact_webhook_tokens(s: str) -> str {
+    if !s.contains("/webhooks/") { return s.clone() }
+    let out: str = std.text.with_capacity(s.len())
+    let pos: u64 = 0u64
+    while pos < s.len() {
+        let at = std.text.find_from(s, "/webhooks/", pos) ?? s.len()
+        if at >= s.len() {
+            out.push(s[pos..s.len()].clone())
+            break
+        }
+        let after = at + 10u64
+        let slash = std.text.find_from(s, "/", after) ?? s.len()
+        if slash >= s.len() {
+            out.push(s[pos..s.len()].clone())
+            break
+        }
+        let token_start = slash + 1u64
+        let j = token_start
+        while j < s.len() {
+            let c = s.byte(j)
+            if c <= 32u8 || c == '"' || c == '\'' || c == '?' || c == '#' || c == ')' || c == ']' || c == '}' || c == ',' || c == ';' { break }
+            j += 1u64
+        }
+        out.push(s[pos..token_start].clone())
+        out.push("[redacted]")
+        pos = j
+    }
+    out
+}
+
+priv fn redact_authorization_header(s: str, prefix: str) -> str {
+    if !s.contains(prefix) { return s.clone() }
+    let out: str = std.text.with_capacity(s.len())
+    let pos: u64 = 0u64
+    while pos < s.len() {
+        let at = std.text.find_from(s, prefix, pos) ?? s.len()
+        if at >= s.len() {
+            out.push(s[pos..s.len()].clone())
+            break
+        }
+        out.push(s[pos..at].clone())
+        out.push(prefix)
+        out.push("[redacted]")
+        break
+    }
+    out
+}
+
+priv fn redact_error_text(s: str) -> str {
+    let a = redact_after_prefix(s, "Bot ")
+    let b = redact_after_prefix(a, "Bearer ")
+    let c = redact_after_prefix(b, "token=")
+    let d = redact_after_prefix(c, "access_token=")
+    let e = redact_after_prefix(d, "refresh_token=")
+    let f = redact_after_prefix(e, "client_secret=")
+    let g = redact_authorization_header(f, "Authorization:")
+    let h = redact_authorization_header(g, "authorization:")
+    redact_webhook_tokens(h)
+}
+
+priv fn safe_error_text(s: str) -> str {
+    let clean = sanitize_terminal(s)
+    let redacted = redact_error_text(clean)
+    truncate_error_chars(redacted, ERROR_MESSAGE_MAX_CHARS)
+}
+
+/// Sanitizes terminal control characters and redacts common credential forms from text that
+/// may have come from a transport or server response. Intended for CLI output and diagnostics.
+pub fn redact_sensitive_text(s: str) -> str {
+    redact_error_text(sanitize_terminal(s))
+}
+
+priv fn safe_error_code(s: str) -> str {
+    truncate_error_chars(sanitize_terminal(s), ERROR_CODE_MAX_CHARS)
+}
+
+priv fn error_scalar_text(v: std.json.Value, key: str) -> str {
+    let text = json_str(v, key)
+    if text.len() > 0u64 { return text }
+    json_number(v, key)
+}
+
+priv fn push_field_error(mut out: ErrorCollector, path: str, code: str, message: str) {
+    if out.fields.len() >= ERROR_MAX_FIELDS {
+        out.truncated = true
+        return
+    }
+    let clean_path = sanitize_terminal(path)
+    let clean_code = sanitize_terminal(code)
+    let clean_message = sanitize_terminal(message)
+    let safe_path = truncate_error_chars(clean_path, ERROR_PATH_MAX_CHARS)
+    let safe_code = truncate_error_chars(clean_code, ERROR_CODE_MAX_CHARS)
+    let safe_message = truncate_error_chars(redact_error_text(clean_message), ERROR_MESSAGE_MAX_CHARS)
+    if std.text.char_count(clean_path) > ERROR_PATH_MAX_CHARS || std.text.char_count(clean_code) > ERROR_CODE_MAX_CHARS || std.text.char_count(clean_message) > ERROR_MESSAGE_MAX_CHARS || std.text.char_count(safe_message) < std.text.char_count(clean_message) {
+        out.truncated = true
+    }
+    out.fields.push(FieldError { path: safe_path, code: safe_code, message: safe_message })
+}
+
+priv fn collect_error_list(mut out: ErrorCollector, node: std.json.Value, path: str) {
+    if node is .List { items } {
+        for i in 0..items.len() {
+            if out.fields.len() >= ERROR_MAX_FIELDS { out.truncated = true; return }
+            let item = items.get(i).clone()
+            if item is .Object {
+                let code = error_scalar_text(item, "code")
+                let message = json_str(item, "message")
+                push_field_error(mut out, path, code, if message.len() > 0u64 { message } else { "validation error" })
+            } else if item is .Str { value } {
+                push_field_error(mut out, path, "", value)
+            } else {
+                push_field_error(mut out, path, "", "invalid error entry")
+            }
+        }
+    } else if node is .Str { value } {
+        push_field_error(mut out, path, "", value)
+    } else if node is .Object {
+        let code = error_scalar_text(node, "code")
+        let message = json_str(node, "message")
+        push_field_error(mut out, path, code, if message.len() > 0u64 { message } else { "validation error" })
+    } else {
+        push_field_error(mut out, path, "", "invalid error entry")
+    }
+}
+
+priv fn collect_error_node(mut out: ErrorCollector, node: std.json.Value, path: str, depth: u64) {
+    if depth > ERROR_MAX_DEPTH {
+        out.truncated = true
+        return
+    }
+    if out.fields.len() >= ERROR_MAX_FIELDS {
+        out.truncated = true
+        return
+    }
+    if node is .Object { keys, values } {
+        let errors_index: Option<u64> = .None
+        for i in 0..keys.len() {
+            if keys.get(i).clone() == "_errors" { errors_index = .Some(i); break }
+        }
+        if errors_index is .Some(i) {
+            collect_error_list(mut out, values.get(i).clone(), path)
+        }
+        for i in 0..keys.len() {
+            if out.fields.len() >= ERROR_MAX_FIELDS { out.truncated = true; return }
+            let key = keys.get(i).clone()
+            if key == "_errors" { continue }
+            let child = values.get(i).clone()
+            let child_path = error_path_join(path, key)
+            if child is .Object || child is .List {
+                collect_error_node(mut out, child, child_path, depth + 1u64)
+            } else if child is .Str { value } {
+                push_field_error(mut out, child_path, "", value)
+            }
+        }
+    } else if node is .List { items } {
+        for i in 0..items.len() {
+            if out.fields.len() >= ERROR_MAX_FIELDS { out.truncated = true; return }
+            collect_error_node(mut out, items.get(i).clone(), error_path_index(path, i), depth + 1u64)
+        }
+    } else if node is .Str { value } {
+        push_field_error(mut out, path, "", value)
+    }
+}
+
+/// Parse a Discord error body into a bounded [[ApiError]]. The raw body is never stored; only a
+/// bounded top-level message and flattened field errors are retained. Bodies larger than
+/// [[ERROR_BODY_MAX_BYTES]] are rejected without decoding.
+pub fn parse_api_error_body(status: u16, body: str, retry_ms: u64) -> ApiError {
+    let kind: str = if status == 429u16 { "rate_limit" } else { "http" }
+    let err = ApiError { kind: kind, status: status, retry_ms: retry_ms }
+    if body.len() > ERROR_BODY_MAX_BYTES {
+        err.message = "error response too large"
+        err.truncated = true
+        return err
+    }
+    let decoded: Result<std.json.Value, str> = try {
+        .Ok(std.json.decode_value_bytes(body, ERROR_JSON_MAX_DEPTH)?)
+    } catch {
+        std.json.Bad { .. } => .Err("bad json"),
+    }
+    let .Ok(root) = decoded else {
+        err.message = "malformed error response"
+        return err
+    }
+    if !(root is .Object) {
+        err.message = "malformed error response"
+        return err
+    }
+    let raw_message = json_str(root, "message")
+    let clean_message = sanitize_terminal(raw_message)
+    let safe_message = safe_error_text(raw_message)
+    if std.text.char_count(raw_message) > ERROR_MESSAGE_MAX_CHARS || std.text.char_count(safe_message) < std.text.char_count(clean_message) {
+        err.truncated = true
+    }
+    err.message = safe_message
+    let raw_code = error_scalar_text(root, "code")
+    err.code = strict_decimal(raw_code)
+    if json_field(root, "errors") is .Some(node) {
+        let out = ErrorCollector {}
+        collect_error_node(mut out, node, "", 0u64)
+        err.errors = out.fields
+        if out.truncated { err.truncated = true }
+    }
+    err
+}
+
+/// Build a structured error from a non-2xx [[RestReply]]. The raw response body is never stored.
+pub fn api_error_from_reply(r: RestReply) -> ApiError {
+    let retry_ms: u64 = if r.status == 429u16 { rate_limit_wait_ms(r) } else { r.retry_after_ms }
+    parse_api_error_body(r.status, r.body, retry_ms)
+}
+
+/// Typed JSON helper: performs [[Rest.checked]] and decodes the successful body. A malformed
+/// success body becomes a bounded `parse` error with no raw body retained.
+pub fn Rest.checked_json(mut api: Rest, method: str, path: str, body: str) -> Result<std.json.Value, ApiError> needs { http.Client, std.sys.Clock } {
+    let r = match api.checked(method, path, body) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse", status: r.status }) }
+    .Ok(v)
+}
+
+/// Like [[Rest.checked_json]], with an optional audit-log reason.
+pub fn Rest.checked_json_reason(mut api: Rest, method: str, path: str, body: str, reason: Option<str>) -> Result<std.json.Value, ApiError> needs { http.Client, std.sys.Clock } {
+    let r = match api.checked_reason(method, path, body, reason) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse", status: r.status }) }
+    .Ok(v)
+}
+
+/// Typed multipart helper: performs a multipart request and returns a structured [[ApiError]]
+/// for non-2xx replies. The raw response body is never retained.
+pub fn Rest.checked_multipart(mut api: Rest, method: str, path: str, body: str, multipart: Vec<u8>) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    let r = match api.request_multipart(method, path, body, multipart) {
+        .Ok(r) => r,
+        .Err(stage) => return .Err(ApiError { kind: stage }),
+    }
+    if r.status >= 200u16 && r.status < 300u16 { return .Ok(r) }
+    .Err(api_error_from_reply(r))
+}
+
+/// Like [[Rest.checked_multipart]], with an optional audit-log reason.
+pub fn Rest.checked_multipart_reason(mut api: Rest, method: str, path: str, body: str, multipart: Vec<u8>, reason: Option<str>) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    let r = match api.request_multipart_reason(method, path, body, multipart, reason) {
+        .Ok(r) => r,
+        .Err(stage) => return .Err(ApiError { kind: stage }),
+    }
+    if r.status >= 200u16 && r.status < 300u16 { return .Ok(r) }
+    .Err(api_error_from_reply(r))
+}
+
+/// Shared-rate-limit variant of [[Rest.checked]].
+pub fn Rest.checked_shared(mut api: Rest, method: str, path: str, body: str) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock, RateLimits } {
+    let r = match api.request_shared(method, path, body) {
+        .Ok(r) => r,
+        .Err(stage) => return .Err(ApiError { kind: stage }),
+    }
+    if r.status >= 200u16 && r.status < 300u16 { return .Ok(r) }
+    .Err(api_error_from_reply(r))
+}
+
+/// Shared-rate-limit variant of [[Rest.checked_reason]].
+pub fn Rest.checked_reason_shared(mut api: Rest, method: str, path: str, body: str, reason: Option<str>) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock, RateLimits } {
+    let r = match api.request_reason_shared(method, path, body, reason) {
+        .Ok(r) => r,
+        .Err(stage) => return .Err(ApiError { kind: stage }),
+    }
+    if r.status >= 200u16 && r.status < 300u16 { return .Ok(r) }
+    .Err(api_error_from_reply(r))
+}
+
+/// Shared-rate-limit variant of [[Rest.checked_multipart]].
+pub fn Rest.checked_multipart_shared(mut api: Rest, method: str, path: str, body: str, multipart: Vec<u8>) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock, RateLimits } {
+    let r = match api.request_multipart_shared(method, path, body, multipart) {
+        .Ok(r) => r,
+        .Err(stage) => return .Err(ApiError { kind: stage }),
+    }
+    if r.status >= 200u16 && r.status < 300u16 { return .Ok(r) }
+    .Err(api_error_from_reply(r))
+}
+
+/// Shared-rate-limit variant of [[Rest.checked_multipart_reason]].
+pub fn Rest.checked_multipart_reason_shared(mut api: Rest, method: str, path: str, body: str, multipart: Vec<u8>, reason: Option<str>) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock, RateLimits } {
+    let r = match api.request_multipart_reason_shared(method, path, body, multipart, reason) {
+        .Ok(r) => r,
+        .Err(stage) => return .Err(ApiError { kind: stage }),
+    }
+    if r.status >= 200u16 && r.status < 300u16 { return .Ok(r) }
+    .Err(api_error_from_reply(r))
+}
+
+/// Shared-rate-limit variant of [[Rest.checked_json]].
+pub fn Rest.checked_json_shared(mut api: Rest, method: str, path: str, body: str) -> Result<std.json.Value, ApiError> needs { http.Client, std.sys.Clock, RateLimits } {
+    let r = match api.checked_shared(method, path, body) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse", status: r.status }) }
+    .Ok(v)
+}
+
+/// Shared-rate-limit variant of [[Rest.checked_json_reason]].
+pub fn Rest.checked_json_reason_shared(mut api: Rest, method: str, path: str, body: str, reason: Option<str>) -> Result<std.json.Value, ApiError> needs { http.Client, std.sys.Clock, RateLimits } {
+    let r = match api.checked_reason_shared(method, path, body, reason) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse", status: r.status }) }
+    .Ok(v)
+}

@@ -153,13 +153,15 @@ pub struct GuildPreview {
     pub approximate_member_count: u64 = 0u64,
     pub approximate_presence_count: u64 = 0u64,
     pub emojis: str = "",
+    pub emoji_list: Vec<Emoji> = [],
+    pub stickers: Vec<Sticker> = [],
 }
 
 pub fn GuildPreview.parse(d: std.json.Value) -> Option<GuildPreview> {
     let id = json_str(d,"id")
     if !valid_id(id) { return .None }
     let emojis = if json_field(d,"emojis") is .Some(e) { e.encode() } else { "[]" }
-    .Some(GuildPreview {
+    let p = GuildPreview {
         id:id,
         name:json_str(d,"name"),
         description:json_str(d,"description"),
@@ -170,7 +172,22 @@ pub fn GuildPreview.parse(d: std.json.Value) -> Option<GuildPreview> {
         approximate_member_count:strict_decimal(json_number(d,"approximate_member_count")),
         approximate_presence_count:strict_decimal(json_number(d,"approximate_presence_count")),
         emojis:emojis,
-    })
+    }
+    if json_field(d,"emojis") is .Some(list) {
+        if list is .List {items} {
+            for i in 0..items.len() {
+                if Emoji.parse(items.get(i).clone()) is .Some(e) { p.emoji_list.push(e) }
+            }
+        }
+    }
+    if json_field(d,"stickers") is .Some(list) {
+        if list is .List {items} {
+            for i in 0..items.len() {
+                if Sticker.parse(items.get(i).clone()) is .Some(s) { p.stickers.push(s) }
+            }
+        }
+    }
+    .Some(p)
 }
 
 priv fn valid_name(value: str, min: u64, max: u64) -> bool {

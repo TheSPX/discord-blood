@@ -1,0 +1,267 @@
+namespace bdiscord;
+
+// M5.2: derive-based simplified command declarations.
+
+/// Greet a user.
+@derive(Command)
+@Command(name: "greet")
+pub struct GreetDecl {
+    /// The user to greet.
+    pub user: UserRef,
+    /// Optional greeting text.
+    pub message: Option<str>,
+}
+
+/// Manage members.
+@derive(Command)
+@Command(name: "member")
+pub enum MemberDecl {
+    /// Show a member.
+    Show {
+        /// Member to inspect.
+        user: UserRef,
+    },
+    /// Ban a member.
+    Ban {
+        /// Member to ban.
+        user: UserRef,
+        /// Optional reason.
+        reason: Option<str>,
+    },
+}
+
+/// Administrative groups.
+@derive(Command)
+@Command(name: "admin")
+pub enum AdminDecl {
+    /// Member administration.
+    Member(MemberAdminDecl),
+    /// Role administration.
+    Role(MemberRoleDecl),
+}
+
+/// Member administration commands.
+@derive(Command)
+@Command(name: "member-admin")
+pub enum MemberAdminDecl {
+    /// Show a member.
+    Show {
+        /// Member to inspect.
+        user: UserRef,
+    },
+}
+
+/// Member role commands.
+@derive(Command)
+@Command(name: "role")
+pub enum MemberRoleDecl {
+    /// Add a role.
+    Add {
+        /// Member to update.
+        user: UserRef,
+        /// Role to add.
+        role: Role,
+    },
+}
+
+/// Search items.
+@derive(Command)
+@Command(name: "search", permission: 8192, nsfw: true, dm_permission: false, contexts: "0,1", integration_types: "0", name_localizations: "fr=Rechercher", description_localizations: "fr=Rechercher des elements")
+pub struct SearchDecl {
+    /// Query text.
+    @Command(choices: "a=Alpha,b=Beta", min_length: 1, max_length: 20, name_localizations: "fr=requete")
+    pub query: str,
+    /// Maximum results.
+    @Command(min: 1, max: 10)
+    pub limit: Option<u64>,
+    /// Channel filter.
+    @Command(channel_types: "0,2")
+    pub channel: Option<ChannelRef>,
+    /// Attachment to inspect.
+    pub file: Option<Attachment>,
+    /// Role to mention.
+    pub role: Option<Role>,
+    /// Enable verbose output.
+    pub enabled: Option<bool>,
+    /// Ratio.
+    pub ratio: Option<f64>,
+    /// Signed offset.
+    pub offset: Option<i64>,
+    /// Filter text with autocomplete.
+    @Command(autocomplete: true)
+    pub filter: Option<str>,
+}
+
+priv fn m52_greet_handler(ctx: CommandContext, state: StateStore) -> Result<Reply, CommandError> {
+    let _ = state.len()
+    let args = GreetDecl.from_context(ctx)?
+    .Ok(reply("Hello ${args.user.id}"))
+}
+
+priv fn m52_search_handler(ctx: CommandContext, state: StateStore) -> Result<Reply, CommandError> {
+    let _ = state.len()
+    let args = SearchDecl.from_context(ctx)?
+    .Ok(reply("Search ${args.query} limit=${args.limit ?? 0u64}"))
+}
+
+priv fn m52_admin_handler(ctx: CommandContext, state: StateStore) -> Result<Reply, CommandError> {
+    let _ = state.len()
+    let args = AdminDecl.from_context(ctx)?
+    match args {
+        AdminDecl.Member(MemberAdminDecl.Show { user }) => .Ok(reply("Show ${user.id}")),
+        AdminDecl.Role(MemberRoleDecl.Add { user, role }) => .Ok(reply("Add ${role.id} to ${user.id}")),
+    }
+}
+
+test "m5v2 derive struct command spec and typed parsing" {
+    let .Ok(spec) = GreetDecl.command_spec() else { assert false; return }
+    assert spec.name == "greet" && spec.description == "Greet a user."
+    assert spec.options.len() == 2u64
+    assert spec.options[0].name == "user" && spec.options[0].kind == COMMAND_OPTION_USER && spec.options[0].required
+    assert spec.options[0].description == "The user to greet."
+    assert spec.options[1].name == "message" && spec.options[1].kind == COMMAND_OPTION_STRING && !spec.options[1].required
+    let e = Event { kind: "slash", name: "greet", keys: ["user", "message"], values: ["123", "hi"] }
+    let .Ok(args) = GreetDecl.from_context(e.context()) else { assert false; return }
+    assert args.user.id == "123" && args.message is .Some("hi")
+    let e2 = Event { kind: "slash", name: "greet", keys: ["user"], values: ["123"] }
+    let .Ok(args2) = GreetDecl.from_context(e2.context()) else { assert false; return }
+    assert args2.message is .None
+    let e3 = Event { kind: "slash", name: "greet", keys: [], values: [] }
+    assert GreetDecl.from_context(e3.context()).is_err()
+    let bot = Client {}
+    assert bot.command_decl<GreetDecl>(m52_greet_handler).is_ok()
+    assert bot.help_text().contains("/greet - Greet a user.")
+}
+
+test "m5v2 derive enum subcommands and groups" {
+    let .Ok(spec) = MemberDecl.command_spec() else { assert false; return }
+    assert spec.name == "member" && spec.options.len() == 2u64
+    assert spec.options[0].kind == COMMAND_OPTION_SUB_COMMAND && spec.options[0].name == "show"
+    assert spec.options[1].kind == COMMAND_OPTION_SUB_COMMAND && spec.options[1].name == "ban"
+    let e = Event { kind: "slash", name: "member", subcommand: "show", keys: ["user"], values: ["123"] }
+    let .Ok(parsed) = MemberDecl.from_context(e.context()) else { assert false; return }
+    assert parsed is MemberDecl.Show { user: UserRef { id: "123" } }
+    let e2 = Event { kind: "slash", name: "member", subcommand: "ban", keys: ["user", "reason"], values: ["123", "spam"] }
+    let .Ok(parsed2) = MemberDecl.from_context(e2.context()) else { assert false; return }
+    assert parsed2 is MemberDecl.Ban { user: UserRef { id: "123" }, reason: .Some("spam") }
+    let e3 = Event { kind: "slash", name: "member", subcommand: "missing", keys: [], values: [] }
+    assert MemberDecl.from_context(e3.context()).is_err()
+
+    let .Ok(admin) = AdminDecl.command_spec() else { assert false; return }
+    assert admin.name == "admin" && admin.options.len() == 2u64
+    assert admin.options[0].kind == COMMAND_OPTION_SUB_COMMAND_GROUP && admin.options[0].name == "member"
+    assert admin.options[0].options[0].name == "show"
+    assert admin.options[1].kind == COMMAND_OPTION_SUB_COMMAND_GROUP && admin.options[1].name == "role"
+    assert admin.options[1].options[0].name == "add"
+    let g = Event { kind: "slash", name: "admin", subcommand: "role add", keys: ["user", "role"], values: ["123", "456"] }
+    let .Ok(gparsed) = AdminDecl.from_context(g.context()) else { assert false; return }
+    assert gparsed is AdminDecl.Role(MemberRoleDecl.Add { user: UserRef { id: "123" }, role: Role { id: "456", name: "", bits: 0u64, position: "0" } })
+}
+
+test "m5v2 derive choices constraints localizations and option types" {
+    let .Ok(spec) = SearchDecl.command_spec() else { assert false; return }
+    assert spec.name == "search" && spec.description == "Search items."
+    assert spec.default_member_permissions == "8192" && spec.nsfw && spec.dm_permission == .Some(false)
+    assert spec.contexts == [0u64, 1u64] && spec.integration_types == [0u64]
+    assert spec.name_localizations.len() == 1u64 && spec.name_localizations[0].0 == "fr" && spec.name_localizations[0].1 == "Rechercher"
+    assert spec.description_localizations.len() == 1u64 && spec.description_localizations[0].1 == "Rechercher des elements"
+    assert spec.options.len() == 9u64
+    let query = spec.options[0]
+    assert query.kind == COMMAND_OPTION_STRING && query.required && query.choices.len() == 2u64
+    assert query.choices[0].name == "Alpha" && query.choices[0].value == "a"
+    assert query.min_length == .Some(1u64) && query.max_length == .Some(20u64)
+    assert query.name_localizations.len() == 1u64 && query.name_localizations[0].1 == "requete"
+    let limit = spec.options[1]
+    assert limit.kind == COMMAND_OPTION_INTEGER && !limit.required && limit.min_value == .Some(1.0) && limit.max_value == .Some(10.0)
+    let channel = spec.options[2]
+    assert channel.kind == COMMAND_OPTION_CHANNEL && channel.channel_types == [0u64, 2u64]
+    assert spec.options[3].kind == COMMAND_OPTION_ATTACHMENT
+    assert spec.options[4].kind == COMMAND_OPTION_ROLE
+    assert spec.options[5].kind == COMMAND_OPTION_BOOLEAN
+    assert spec.options[6].kind == COMMAND_OPTION_NUMBER
+    assert spec.options[7].kind == COMMAND_OPTION_INTEGER
+    assert spec.options[8].kind == COMMAND_OPTION_STRING && spec.options[8].autocomplete
+
+    let e = Event {
+        kind: "slash", name: "search",
+        keys: ["query", "limit", "channel", "file", "role", "enabled", "ratio", "offset", "filter"],
+        values: ["a", "5", "2", "9", "7", "true", "1.5", "-3", "abc"],
+        attachments_data: [Attachment { id: "9", filename: "a.txt" }],
+    }
+    let .Ok(args) = SearchDecl.from_context(e.context()) else { assert false; return }
+    assert args.query == "a" && args.limit == .Some(5u64) && args.channel is .Some(ChannelRef { id: "2" })
+    assert args.file is .Some(Attachment { id: "9", filename: "a.txt" }) && args.role is .Some(Role { id: "7", name: "", bits: 0u64, position: "0" })
+    assert args.enabled == .Some(true) && args.ratio == .Some(1.5) && args.offset == .Some(-3i64) && args.filter == .Some("abc")
+    let bad = Event { kind: "slash", name: "search", keys: ["query", "limit"], values: ["a", "-1"] }
+    assert SearchDecl.from_context(bad.context()).is_err()
+}
+
+test "m5v2 derived command registration planning simulator and policy" {
+    let bot = Client {}
+    assert bot.command_decl<SearchDecl>(m52_search_handler).is_ok()
+    let .Ok(commands) = bot.commands() else { assert false; return }
+    assert commands.contains("\"name\":\"search\"") && commands.contains("\"choices\":[{\"name\":\"Alpha\",\"value\":\"a\"}")
+    assert bot.help_text().contains("/search - Search items.")
+    let .Ok(plan) = simulate_plan(bot, "1", "1", CommandDeploymentConfig.new(), "[]") else { assert false; return }
+    assert plan.planned && plan.created_count == 1u64 && plan.written == 0u64
+    let denied = simulate_slash(bot, "search", [("query", "a")], SimulatorOptions.new())
+    assert !denied.ok && denied.status == "denied"
+    let allowed = simulate_slash(bot, "search", [("query", "a"), ("limit", "3")], SimulatorOptions { permissions: 8192u64 })
+    assert allowed.ok && allowed.reply_data.contains("Search a limit=3")
+    let inspected = inspect_json(bot, "1", "1", "[]")
+    assert inspected.contains("\"name\":\"search\"") && inspected.contains("\"created_count\":1")
+    let doctor = doctor_json(bot, DoctorEnvironment.new())
+    assert doctor.contains("\"routes\":1")
+
+    let policy_bot = Client {}
+    assert policy_bot.command_decl_policy<GreetDecl>(CommandPolicy { cooldown: Cooldown { ms: 1000u64, scope: "user" } }, m52_greet_handler).is_ok()
+    let script = r#"[{"kind":"slash","name":"greet","options":{"user":"123"},"now_ms":0},{"kind":"slash","name":"greet","options":{"user":"123"},"now_ms":500},{"kind":"slash","name":"greet","options":{"user":"123"},"now_ms":1000}]"#
+    let report = simulate_script(policy_bot, script, SimulatorOptions.new())
+    assert !report.ok && report.results[0].ok && report.results[1].status == "cooldown" && report.results[2].ok
+
+    let module = CommandModule.new("derived")
+    assert module.command_decl<GreetDecl>(m52_greet_handler).is_ok()
+    let mounted = Client {}
+    assert mounted.mount(module).is_ok()
+    assert mounted.help_text().contains("/greet - Greet a user.")
+
+    assert bot.command_decl<SearchDecl>(m52_search_handler).is_err()
+    assert command_spec_from_json("not json").is_err()
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    provide { std.sys.Stdio.Capture, std.sys.Env.Fixed(move env), std.sys.Fs.Empty } {
+        let code = simulator_exec_words(["try", "search", "--option", "query=a", "--permissions", "8192", "--json"], m52_app)
+        assert code == 0u8
+        let out = std.sys.Stdio.Capture.stdout_text()?
+        assert out.contains("Search a limit=0")
+        std.sys.Stdio.Capture.clear_stdout()
+        let icode = simulator_exec_words(["inspect", "--json"], m52_app)
+        assert icode == 0u8
+        let iout = std.sys.Stdio.Capture.stdout_text()?
+        assert iout.contains("\"name\":\"search\"") && iout.contains("\"created_count\":1")
+    }
+}
+
+priv fn m52_app() -> Client {
+    let bot = Client {}
+    let _ = bot.command_decl<SearchDecl>(m52_search_handler)
+    bot
+}
+
+priv fn m52_admin_app() -> Client {
+    let bot = Client {}
+    let _ = bot.command_decl<AdminDecl>(m52_admin_handler)
+    bot
+}
+
+test "m5v2 derived subcommands work through simulator and CLI" {
+    let bot = m52_admin_app()
+    let direct = simulate_slash_sub(bot, "admin", "role add", [("user", "123"), ("role", "456")], SimulatorOptions.new())
+    assert direct.ok && direct.reply_data.contains("Add 456 to 123")
+    let env = std.sys.EnvMap.from_in(.Exact, [])?
+    provide { std.sys.Stdio.Capture, std.sys.Env.Fixed(move env), std.sys.Fs.Empty } {
+        let code = simulator_exec_words(["try", "admin", "--subcommand", "role add", "--option", "user=123", "--option", "role=456", "--json"], m52_admin_app)
+        assert code == 0u8
+        let out = std.sys.Stdio.Capture.stdout_text()?
+        assert out.contains("Add 456 to 123")
+    }
+}

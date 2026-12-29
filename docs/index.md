@@ -1,10 +1,10 @@
 # Discord Blood SDK
 
-**v0.15.0-preview - Reliability, Application Permissions and Private Storage**
+**v0.16.0-preview - published; v0.15.0-preview - previous published pre-release**
 
 [Overview](../README.md) · [Install](INSTALL.md) · [Quickstart](QUICKSTART.md) · [API](API.md) · [Architecture](ARCHITECTURE.md) · [Compatibility](COMPATIBILITY.md) · [Roadmap](ROADMAP.md) · [Upgrade](MIGRATION.md) · [Tests](TESTING.md) · [Performance](PERFORMANCE.md) · [Live verification](LIVE-VERIFICATION.md) · [History](history/README.md) · [Security](../SECURITY.md) · [Contributing](../CONTRIBUTING.md) · [Changelog](../CHANGELOG.md)
 
-> **Status:** `v0.15.0-preview` is the current published pre-release. Windows x86-64 offline verification and focused live verification completed with Blood 0.0.25; the measured live REST median latency reduction was 29.7% (v0.14.0 median 276.5 ms vs v0.15.0 median 194.5 ms, n=40 each), while the 500 ms p95 target is not claimed achieved. Linux offline verification was not possible in this environment and live Linux networking remains unverified. See the [project overview](../README.md), [0.15.0 release notes](release-notes-0.15.0-preview.md) and [live verification record](LIVE-VERIFICATION-0.15.0.md).
+> **Status:** `v0.16.0-preview` is the current published pre-release, integrated on Blood 0.0.26; `v0.15.0-preview` is the previous published pre-release. Windows x86-64 offline verification completed with Blood 0.0.26 (**736** tests, **57** benchmarks), and M7-B focused live verification was executed on 2026-12-29 with live defects fixed and re-verified offline, followed by a final focused guided retest against corrected implementation `e5cabf5`. Focused live verification for `v0.15.0-preview` remains recorded on Blood 0.0.25. Linux and macOS remain unverified (Linux offline execution was not possible in this environment) and GitHub Actions remains blocked by the existing billing restriction. See the [project overview](../README.md), [0.16.0 release notes](release-notes-0.16.0-preview.md), [0.15.0 release notes](release-notes-0.15.0-preview.md), [0.16.0 live verification record](LIVE-VERIFICATION-0.16.0.md), [0.15.0 live verification record](LIVE-VERIFICATION-0.15.0.md), [0.16.0 live plan](LIVE-VERIFICATION-0.16.0-PLAN.md), [0.0.26 migration record](MIGRATION-0.0.26.md), [M5.2 command declarations](M5.2-COMMAND-DECLARATIONS.md), [M6 hardening](M6-HARDENING.md), [threat model](THREAT-MODEL.md) and [platform support](PLATFORM-SUPPORT.md).
 
 ## Choose a starting point
 
@@ -33,7 +33,7 @@
 
 ## Run your first example
 
-Install Blood 0.0.25 and a native linker. Extract the workspace to its own directory. Run these commands from the folder containing `workspace.blood`.
+Install Blood 0.0.26 and a native linker. Extract the workspace to its own directory. Run these commands from the folder containing `workspace.blood`.
 
 ```sh
 blood build --dev apps/hello -o showcase

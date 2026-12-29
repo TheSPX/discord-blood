@@ -1,0 +1,240 @@
+namespace bdiscord;
+
+// M4: Gateway event coverage, typed accessors, intent metadata and cache consistency.
+
+test "m4v16 gateway event models and accessors cover missing events" {
+    let .Ok(chunk_v) = decode_json(r#"{"guild_id":"1","members":[{"user":{"id":"2","username":"alice"},"nick":"Ali","roles":["7"]}],"chunk_index":0,"chunk_count":2,"nonce":"n1","not_found":["9"],"presences":[{"user":{"id":"2"},"status":"online","activities":[],"client_status":{"desktop":"online"}}]}"#) else { assert false; return }
+    let .Some(chunk_e) = event_from("GUILD_MEMBERS_CHUNK", chunk_v, "!") else { assert false; return }
+    assert chunk_e.guild == "1" && chunk_e.guild_members_chunk() is .Some(_)
+    let .Some(chunk) = chunk_e.guild_members_chunk() else { assert false; return }
+    assert chunk.members.len() == 1u64 && chunk.members[0].id == "2" && chunk.chunk_count == 2u64
+    assert chunk.nonce == "n1" && chunk.not_found[0] == "9" && chunk.presences.len() == 1u64
+
+    let .Ok(sync_v) = decode_json(r#"{"guild_id":"1","channel_ids":["2"],"threads":[{"id":"10","guild_id":"1","parent_id":"2","name":"thread","type":11}],"members":[{"id":"10","user_id":"3","join_timestamp":"2026","flags":0}]}"#) else { assert false; return }
+    let .Some(sync_e) = event_from("THREAD_LIST_SYNC", sync_v, "!") else { assert false; return }
+    let .Some(sync) = sync_e.thread_list_sync() else { assert false; return }
+    assert sync.guild == "1" && sync.channel_ids[0] == "2" && sync.threads.len() == 1u64 && sync.members.len() == 1u64
+
+    let .Ok(tm_v) = decode_json(r#"{"id":"10","guild_id":"1","user_id":"3","join_timestamp":"2026","flags":1}"#) else { assert false; return }
+    let .Some(tm_e) = event_from("THREAD_MEMBER_UPDATE", tm_v, "!") else { assert false; return }
+    assert tm_e.thread_member_update() is .Some(_)
+    let .Ok(tms_v) = decode_json(r#"{"id":"10","guild_id":"1","member_count":3,"added_members":[{"id":"10","user_id":"4","join_timestamp":"2026","flags":0}],"removed_member_ids":["5"]}"#) else { assert false; return }
+    let .Some(tms_e) = event_from("THREAD_MEMBERS_UPDATE", tms_v, "!") else { assert false; return }
+    let .Some(tms) = tms_e.thread_members_update() else { assert false; return }
+    assert tms.member_count == 3u64 && tms.added_members.len() == 1u64 && tms.removed_member_ids[0] == "5"
+
+    let .Ok(audit_v) = decode_json(r#"{"guild_id":"1","id":"20","action_type":1,"user_id":"3","target_id":"4","changes":[{"key":"name","new_value":"x"}]}"#) else { assert false; return }
+    let .Some(audit_e) = event_from("GUILD_AUDIT_LOG_ENTRY_CREATE", audit_v, "!") else { assert false; return }
+    let .Some(audit) = audit_e.audit_entry() else { assert false; return }
+    assert audit.id == "20" && audit.action_type == 1u64 && audit.changes.len() == 1u64
+
+    let .Ok(int_v) = decode_json(r#"{"guild_id":"1","id":"30","name":"twitch","type":"twitch","enabled":true}"#) else { assert false; return }
+    let .Some(int_e) = event_from("INTEGRATION_CREATE", int_v, "!") else { assert false; return }
+    let .Some(integ) = int_e.integration_event() else { assert false; return }
+    assert integ.id == "30" && integ.integration is .Some(_)
+    let .Ok(int_del_v) = decode_json(r#"{"guild_id":"1","id":"30","application_id":"40"}"#) else { assert false; return }
+    let .Some(int_del_e) = event_from("INTEGRATION_DELETE", int_del_v, "!") else { assert false; return }
+    let .Some(integ_del) = int_del_e.integration_event() else { assert false; return }
+    assert integ_del.application_id == "40" && integ_del.integration is .None
+
+    let .Ok(inv_v) = decode_json(r#"{"channel_id":"2","guild_id":"1","code":"abc","created_at":"2026","max_age":60,"max_uses":5,"temporary":false,"uses":0,"role_ids":["7"]}"#) else { assert false; return }
+    let .Some(inv_e) = event_from("INVITE_CREATE", inv_v, "!") else { assert false; return }
+    let .Some(inv) = inv_e.invite_event() else { assert false; return }
+    assert inv.code == "abc" && inv.channel == "2" && inv.role_ids[0] == "7"
+
+    let .Ok(vs_v) = decode_json(r#"{"guild_id":"1","token":"voice-secret","endpoint":"voice.example:2048"}"#) else { assert false; return }
+    let .Some(vs_e) = event_from("VOICE_SERVER_UPDATE", vs_v, "!") else { assert false; return }
+    let .Some(vs) = vs_e.voice_server() else { assert false; return }
+    assert vs.guild == "1" && vs.endpoint == "voice.example:2048" && !vs_e.voice_server_data.contains("voice-secret")
+
+    let .Ok(eff_v) = decode_json(r#"{"guild_id":"1","channel_id":"2","user_id":"3","emoji":{"name":"fire","id":"9"},"animation_type":1,"animation_id":5,"sound_id":"10","sound_volume":0.5}"#) else { assert false; return }
+    let .Some(eff_e) = event_from("VOICE_CHANNEL_EFFECT_SEND", eff_v, "!") else { assert false; return }
+    let .Some(eff) = eff_e.voice_channel_effect() else { assert false; return }
+    assert eff.emoji == "fire:9" && eff.animation_type == .Some(1u64) && eff.sound_id == "10" && eff.sound_volume is .Some(_)
+
+    let .Ok(poll_v) = decode_json(r#"{"guild_id":"1","channel_id":"2","message_id":"3","user_id":"4","answer_id":2}"#) else { assert false; return }
+    let .Some(poll_e) = event_from("MESSAGE_POLL_VOTE_ADD", poll_v, "!") else { assert false; return }
+    let .Some(poll) = poll_e.poll_vote() else { assert false; return }
+    assert poll.message_id == "3" && poll.answer_id == 2u64 && poll.user_id == "4"
+
+    let .Ok(rl_v) = decode_json(r#"{"opcode":8,"retry_after":1.5,"meta":{"guild_id":"1","nonce":"n"}}"#) else { assert false; return }
+    let .Some(rl_e) = event_from("RATE_LIMITED", rl_v, "!") else { assert false; return }
+    let .Some(rl) = rl_e.rate_limited() else { assert false; return }
+    assert rl.opcode == 8u64 && rl.retry_after_ms == 1500u64 && rl.guild == "1" && rl.nonce == "n"
+
+    let .Ok(ci_v) = decode_json(r#"{"guild_id":"1","channels":[{"id":"2","status":"Lobby","voice_start_time":123}]}"#) else { assert false; return }
+    let .Some(ci_e) = event_from("CHANNEL_INFO", ci_v, "!") else { assert false; return }
+    let .Some(ci) = ci_e.channel_info() else { assert false; return }
+    assert ci.channels.len() == 1u64 && ci.channels[0].status == "Lobby" && ci.channels[0].voice_start_time == .Some(123u64)
+
+    let .Ok(vst_v) = decode_json(r#"{"id":"2","guild_id":"1","voice_start_time":456}"#) else { assert false; return }
+    let .Some(vst_e) = event_from("VOICE_CHANNEL_START_TIME_UPDATE", vst_v, "!") else { assert false; return }
+    let .Some(vst) = vst_e.voice_channel_start_time() else { assert false; return }
+    assert vst.channel == "2" && vst.voice_start_time == .Some(456u64)
+
+    let .Ok(user_v) = decode_json(r#"{"id":"5","username":"new-name"}"#) else { assert false; return }
+    let .Some(user_e) = event_from("USER_UPDATE", user_v, "!") else { assert false; return }
+    let .Some(user) = user_e.user_snapshot() else { assert false; return }
+    assert user.id == "5" && user.username == "new-name"
+
+    let .Ok(perm_v) = decode_json(r#"{"id":"10","application_id":"1","guild_id":"2","permissions":[{"id":"7","type":1,"permission":true}]}"#) else { assert false; return }
+    let .Some(perm_e) = event_from("APPLICATION_COMMAND_PERMISSIONS_UPDATE", perm_v, "!") else { assert false; return }
+    let .Some(perms) = perm_e.command_permissions() else { assert false; return }
+    assert perms.id == "10" && perms.permissions.len() == 1u64
+
+    let .Ok(future_v) = decode_json(r#"{"id":"1","future":{"x":1}}"#) else { assert false; return }
+    let .Some(future_e) = event_from("FUTURE_EVENT", future_v, "!") else { assert false; return }
+    assert future_e.kind == "FUTURE_EVENT" && future_e.unknown && future_e.unknown_payload() is .Some(_)
+    assert event_from("GUILD_MEMBERS_CHUNK", future_v, "!") is .Some(_)
+}
+
+test "m4v16 gateway intent metadata and filtering" {
+    assert gateway_event_intents("MESSAGE_CREATE") == (INTENT_GUILD_MESSAGES | INTENT_DIRECT_MESSAGES)
+    assert gateway_event_intents("GUILD_MEMBERS_CHUNK") == INTENT_GUILD_MEMBERS
+    assert gateway_event_intents("AUTO_MODERATION_ACTION_EXECUTION") == INTENT_AUTO_MODERATION_EXECUTION
+    assert gateway_event_intents("READY") == 0u64
+    assert gateway_event_allowed(INTENT_GUILD_MESSAGES, "MESSAGE_CREATE")
+    assert !gateway_event_allowed(INTENT_GUILDS, "MESSAGE_CREATE")
+    assert gateway_event_allowed(0u64, "READY")
+    assert gateway_event_known("GUILD_MEMBERS_CHUNK") && gateway_event_known("MESSAGE_POLL_VOTE_ADD")
+    assert !gateway_event_known("FUTURE_EVENT")
+    assert gateway_intent_name(INTENT_GUILD_MEMBERS) == "GUILD_MEMBERS"
+    assert gateway_intent_privileged(INTENT_GUILD_MEMBERS) && gateway_intent_privileged(INTENT_MESSAGE_CONTENT)
+    assert !gateway_intent_privileged(INTENT_GUILDS)
+
+    let state = StreamState {}
+    let .Ok(d) = decode_json(r#"{"id":"10","channel_id":"2","author":{"id":"3"},"content":"hi","timestamp":"2026"}"#) else { assert false; return }
+    assert state.ingest_filtered("MESSAGE_CREATE", d, "!", 1u64, INTENT_GUILDS) is .None
+    assert state.rest_epoch == 0u64
+    let .Some(e) = state.ingest_filtered("MESSAGE_CREATE", d, "!", 1u64, INTENT_GUILD_MESSAGES) else { assert false; return }
+    assert e.kind == "MESSAGE_CREATE" && state.rest_epoch == 1u64
+}
+
+test "m4v16 gateway cache updates and invalidates consistently" {
+    let state = StreamState {}
+    let .Ok(guild_v) = decode_json(r#"{"id":"1","name":"Guild","owner_id":"9","channels":[{"id":"2","guild_id":"1","name":"general","type":0}],"roles":[{"id":"7","name":"Mod","permissions":"8192","position":1}],"members":[{"user":{"id":"3","username":"alice"},"nick":"Ali","roles":["7"]}]}"#) else { assert false; return }
+    let _ = state.ingest("GUILD_CREATE", guild_v, "!", 1u64)
+    assert state.cached_guild("1") is .Some(_)
+    assert state.cached_channel("1", "2") is .Some(_)
+    assert state.cached_role("1", "7") is .Some(_)
+    assert state.cached_member("1", "3") is .Some(_)
+
+    let .Ok(ch_v) = decode_json(r#"{"id":"2","guild_id":"1","name":"renamed","type":0}"#) else { assert false; return }
+    let _ = state.ingest("CHANNEL_UPDATE", ch_v, "!", 2u64)
+    let .Some(ch) = state.cached_channel("1", "2") else { assert false; return }
+    assert ch.name == "renamed"
+    let .Ok(ch_del) = decode_json(r#"{"id":"2","guild_id":"1"}"#) else { assert false; return }
+    let _ = state.ingest("CHANNEL_DELETE", ch_del, "!", 3u64)
+    assert state.cached_channel("1", "2") is .None
+
+    let .Ok(mem_v) = decode_json(r#"{"guild_id":"1","user":{"id":"3","username":"alice"},"nick":"New","roles":["7"]}"#) else { assert false; return }
+    let _ = state.ingest("GUILD_MEMBER_UPDATE", mem_v, "!", 4u64)
+    let .Some(mem) = state.cached_member("1", "3") else { assert false; return }
+    assert mem.nick == "New"
+    let .Ok(mem_del) = decode_json(r#"{"guild_id":"1","user":{"id":"3","username":"alice"}}"#) else { assert false; return }
+    let _ = state.ingest("GUILD_MEMBER_REMOVE", mem_del, "!", 5u64)
+    assert state.cached_member("1", "3") is .None
+
+    let .Ok(msg_v) = decode_json(r#"{"id":"10","channel_id":"2","guild_id":"1","author":{"id":"3"},"content":"hi","timestamp":"2026"}"#) else { assert false; return }
+    let _ = state.ingest("MESSAGE_CREATE", msg_v, "!", 6u64)
+    assert state.cached_message("2", "10") is .Some(_)
+    let .Ok(msg_up) = decode_json(r#"{"id":"10","channel_id":"2","guild_id":"1","author":{"id":"3"},"content":"edited","timestamp":"2026"}"#) else { assert false; return }
+    let _ = state.ingest("MESSAGE_UPDATE", msg_up, "!", 7u64)
+    let .Some(msg) = state.cached_message("2", "10") else { assert false; return }
+    assert msg.content == "edited"
+    let .Ok(msg_del) = decode_json(r#"{"id":"10","channel_id":"2","guild_id":"1"}"#) else { assert false; return }
+    let _ = state.ingest("MESSAGE_DELETE", msg_del, "!", 8u64)
+    assert state.cached_message("2", "10") is .None
+
+    let .Ok(th_v) = decode_json(r#"{"id":"20","guild_id":"1","parent_id":"2","name":"thread","type":11}"#) else { assert false; return }
+    let _ = state.ingest("THREAD_CREATE", th_v, "!", 9u64)
+    assert state.cached_thread("1", "20") is .Some(_)
+    let .Ok(th_del) = decode_json(r#"{"id":"20","guild_id":"1","parent_id":"2","type":11}"#) else { assert false; return }
+    let _ = state.ingest("THREAD_DELETE", th_del, "!", 10u64)
+    assert state.cached_thread("1", "20") is .None
+
+    let .Ok(role_v) = decode_json(r#"{"guild_id":"1","role":{"id":"7","name":"Mod","permissions":"8192","position":1}}"#) else { assert false; return }
+    let _ = state.ingest("GUILD_ROLE_UPDATE", role_v, "!", 11u64)
+    assert state.cached_role("1", "7") is .Some(_)
+    let .Ok(role_del) = decode_json(r#"{"guild_id":"1","role_id":"7"}"#) else { assert false; return }
+    let _ = state.ingest("GUILD_ROLE_DELETE", role_del, "!", 12u64)
+    assert state.cached_role("1", "7") is .None
+
+    let .Ok(pres_v) = decode_json(r#"{"guild_id":"1","user":{"id":"3"},"status":"idle","activities":[],"client_status":{"desktop":"idle"}}"#) else { assert false; return }
+    let _ = state.ingest("PRESENCE_UPDATE", pres_v, "!", 13u64)
+    assert state.cached_presence("1", "3") is .Some(_)
+    let .Ok(voice_v) = decode_json(r#"{"guild_id":"1","channel_id":"2","user_id":"3","session_id":"s"}"#) else { assert false; return }
+    let _ = state.ingest("VOICE_STATE_UPDATE", voice_v, "!", 14u64)
+    assert state.cached_voice_state("1", "3") is .Some(_)
+
+    let .Ok(se_v) = decode_json(r#"{"id":"30","guild_id":"1","name":"Night","scheduled_start_time":"2026-12-30T20:00:00Z","privacy_level":2,"status":1,"entity_type":3}"#) else { assert false; return }
+    let _ = state.ingest("GUILD_SCHEDULED_EVENT_CREATE", se_v, "!", 15u64)
+    assert state.cached_scheduled_event("1", "30") is .Some(_)
+    let .Ok(se_del) = decode_json(r#"{"id":"30","guild_id":"1"}"#) else { assert false; return }
+    let _ = state.ingest("GUILD_SCHEDULED_EVENT_DELETE", se_del, "!", 16u64)
+    assert state.cached_scheduled_event("1", "30") is .None
+
+    let .Ok(am_v) = decode_json(r#"{"id":"40","guild_id":"1","name":"Rule","creator_id":"3","event_type":1,"trigger_type":1,"actions":[],"enabled":true}"#) else { assert false; return }
+    let _ = state.ingest("AUTO_MODERATION_RULE_CREATE", am_v, "!", 17u64)
+    assert state.cached_automod_rule("1", "40") is .Some(_)
+    let .Ok(am_del) = decode_json(r#"{"id":"40","guild_id":"1"}"#) else { assert false; return }
+    let _ = state.ingest("AUTO_MODERATION_RULE_DELETE", am_del, "!", 18u64)
+    assert state.cached_automod_rule("1", "40") is .None
+
+    let .Ok(inv_v) = decode_json(r#"{"channel_id":"2","guild_id":"1","code":"abc","created_at":"2026","max_age":60,"max_uses":5,"temporary":false,"uses":0}"#) else { assert false; return }
+    let _ = state.ingest("INVITE_CREATE", inv_v, "!", 19u64)
+    assert state.cached_invite("abc") is .Some(_)
+    let .Ok(inv_del) = decode_json(r#"{"channel_id":"2","guild_id":"1","code":"abc"}"#) else { assert false; return }
+    let _ = state.ingest("INVITE_DELETE", inv_del, "!", 20u64)
+    assert state.cached_invite("abc") is .None
+
+    let .Ok(cp_v) = decode_json(r#"{"id":"10","application_id":"1","guild_id":"2","permissions":[{"id":"7","type":1,"permission":true}]}"#) else { assert false; return }
+    let _ = state.ingest("APPLICATION_COMMAND_PERMISSIONS_UPDATE", cp_v, "!", 21u64)
+    assert state.cached_command_permissions("2", "10") is .Some(_)
+
+    let .Ok(chunk_v) = decode_json(r#"{"guild_id":"1","members":[{"user":{"id":"5","username":"bob"},"roles":[]}],"chunk_index":0,"chunk_count":1}"#) else { assert false; return }
+    let _ = state.ingest("GUILD_MEMBERS_CHUNK", chunk_v, "!", 22u64)
+    assert state.cached_member("1", "5") is .Some(_)
+
+    let .Ok(gd) = decode_json(r#"{"id":"1"}"#) else { assert false; return }
+    let _ = state.ingest("GUILD_DELETE", gd, "!", 23u64)
+    assert state.cached_guild("1") is .None && state.cached_member("1", "5") is .None
+    assert state.rest_epoch > 0u64
+}
+
+test "m4v16 guild members request payload validates and encodes" {
+    let q = GuildMembersRequest.new("1")
+    q.query("", 0u64)
+    q.presences(true)
+    q.nonce("n1")
+    let .Ok(qj) = guild_members_request_payload(q) else { assert false; return }
+    assert qj.contains("\"op\":8") && qj.contains("\"guild_id\":\"1\"") && qj.contains("\"query\":\"\",\"limit\":0")
+    assert qj.contains("\"presences\":true") && qj.contains("\"nonce\":\"n1\"")
+    let u = GuildMembersRequest.new("1")
+    u.users(["2", "3"])
+    let .Ok(uj) = guild_members_request_payload(u) else { assert false; return }
+    assert uj.contains("\"user_ids\":[\"2\",\"3\"]") && !uj.contains("\"query\"")
+    assert guild_members_request_payload(GuildMembersRequest.new("bad")).is_err()
+    let bad_q = GuildMembersRequest.new("1")
+    bad_q.query("a", 0u64)
+    assert guild_members_request_payload(bad_q).is_err()
+    let bad_limit = GuildMembersRequest.new("1")
+    bad_limit.query("a", 1001u64)
+    assert guild_members_request_payload(bad_limit).is_err()
+    let dup = GuildMembersRequest.new("1")
+    dup.users(["2", "2"])
+    assert guild_members_request_payload(dup).is_err()
+    let both = GuildMembersRequest.new("1")
+    both.query("a", 1u64)
+    both.users(["2"])
+    assert guild_members_request_payload(both).is_err()
+    let too_many: Vec<str> = []
+    for i in 0..101u64 { too_many.push("${i + 1u64}") }
+    let many = GuildMembersRequest.new("1")
+    many.users(too_many)
+    assert guild_members_request_payload(many).is_err()
+    let long_nonce = GuildMembersRequest.new("1")
+    long_nonce.query("", 0u64)
+    long_nonce.nonce(std.text.repeat("x", 33u64))
+    assert guild_members_request_payload(long_nonce).is_err()
+}

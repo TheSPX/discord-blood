@@ -1,0 +1,799 @@
+namespace bdiscord;
+
+// M3: application commands, interactions, modern components and safe deployment.
+
+priv fn m3_reply(e: Event) -> Reply { reply("ok") }
+
+priv fn m3_cmd_json(id: str, name: str, desc: str, kind: u64) -> str {
+    "{\"id\":\"${id}\",\"application_id\":\"1\",\"name\":\"${name}\",\"description\":\"${desc}\",\"type\":${kind},\"version\":\"1\"}"
+}
+
+priv fn m3_perm_json() -> str {
+    "{\"id\":\"10\",\"application_id\":\"1\",\"guild_id\":\"2\",\"permissions\":[{\"id\":\"7\",\"type\":1,\"permission\":true},{\"id\":\"8\",\"type\":2,\"permission\":false}]}"
+}
+
+test "m3v16 application command specs validate options localization contexts and permissions" {
+    let spec = ApplicationCommandSpec.new(COMMAND_TYPE_CHAT_INPUT, "guide", "Guide")
+    spec.default_member_permissions = "8192"
+    spec.nsfw = true
+    spec.contexts = [0u64, 1u64]
+    spec.integration_types = [0u64, 1u64]
+    spec.name_localizations = [("fr", "Guide")]
+    spec.description_localizations = [("fr", "Aide")]
+    let group = ApplicationCommandOption.new(COMMAND_OPTION_SUB_COMMAND_GROUP, "admin", "Admin")
+    let sub = ApplicationCommandOption.new(COMMAND_OPTION_SUB_COMMAND, "ban", "Ban user")
+    let target = ApplicationCommandOption.new(COMMAND_OPTION_USER, "target", "Target user")
+    target.required = true
+    sub.options.push(target.clone())
+    group.options.push(sub.clone())
+    spec.options.push(group.clone())
+    let .Ok(json) = spec.build() else { assert false; return }
+    assert json.contains("\"type\":2,\"name\":\"admin\"")
+    assert json.contains("\"type\":1,\"name\":\"ban\"")
+    assert json.contains("\"type\":6,\"name\":\"target\",\"description\":\"Target user\",\"required\":true")
+    assert json.contains("\"contexts\":[0,1]")
+    assert json.contains("\"integration_types\":[0,1]")
+    assert json.contains("\"name_localizations\":{\"fr\":\"Guide\"}")
+    assert json.contains("\"description_localizations\":{\"fr\":\"Aide\"}")
+    assert json.contains("\"default_member_permissions\":\"8192\"")
+    assert json.contains("\"nsfw\":true")
+    let .Ok(parsed_v) = decode_json(json) else { assert false; return }
+    let .Some(parsed) = ApplicationCommandSpec.parse(parsed_v) else { assert false; return }
+    assert parsed.kind == 1u64 && parsed.options.len() == 1u64
+    assert parsed.options[0].options[0].options[0].name == "target"
+    assert parsed.contexts.len() == 2u64 && parsed.integration_types.len() == 2u64
+    assert parsed.name_localizations.len() == 1u64 && parsed.name_localizations[0].0 == "fr"
+
+    // Option type-specific fields and choices.
+    let rich = ApplicationCommandSpec.new(COMMAND_TYPE_CHAT_INPUT, "pick", "Pick")
+    let text = ApplicationCommandOption.new(COMMAND_OPTION_STRING, "color", "Color")
+    text.min_length = .Some(2u64)
+    text.max_length = .Some(20u64)
+    text.choices.push(ApplicationCommandChoice { name: "Red", value: "red", name_localizations: [("fr", "Rouge")] })
+    let number = ApplicationCommandOption.new(COMMAND_OPTION_NUMBER, "ratio", "Ratio")
+    number.min_value = .Some(0.5)
+    number.max_value = .Some(10.0)
+    let channel = ApplicationCommandOption.new(COMMAND_OPTION_CHANNEL, "where", "Where")
+    channel.channel_types = [0u64, 15u64]
+    let file = ApplicationCommandOption.new(COMMAND_OPTION_ATTACHMENT, "upload", "Upload")
+    file.file_types = ["image", ".pdf"]
+    let auto = ApplicationCommandOption.new(COMMAND_OPTION_STRING, "query", "Query")
+    auto.autocomplete = true
+    rich.options.push(text.clone())
+    rich.options.push(number.clone())
+    rich.options.push(channel.clone())
+    rich.options.push(file.clone())
+    rich.options.push(auto.clone())
+    let .Ok(rich_json) = rich.build() else { assert false; return }
+    assert rich_json.contains("\"min_length\":2,\"max_length\":20")
+    assert rich_json.contains("\"choices\":[{\"name\":\"Red\",\"value\":\"red\",\"name_localizations\":{\"fr\":\"Rouge\"}}]")
+    assert rich_json.contains("\"min_value\":0.5,\"max_value\":10")
+    assert rich_json.contains("\"channel_types\":[0,15]")
+    assert rich_json.contains("\"file_types\":[\"image\",\".pdf\"]")
+    assert rich_json.contains("\"autocomplete\":true")
+
+    // Invalid option trees and metadata.
+    let bad_group = ApplicationCommandOption.new(COMMAND_OPTION_SUB_COMMAND_GROUP, "g", "Group")
+    bad_group.options.push(ApplicationCommandOption.new(COMMAND_OPTION_SUB_COMMAND_GROUP, "inner", "Inner"))
+    let bad1 = ApplicationCommandSpec.new(COMMAND_TYPE_CHAT_INPUT, "bad1", "Bad")
+    bad1.options.push(bad_group)
+    assert bad1.build().is_err()
+    let bad_sub = ApplicationCommandOption.new(COMMAND_OPTION_SUB_COMMAND, "s", "Sub")
+    bad_sub.options.push(ApplicationCommandOption.new(COMMAND_OPTION_SUB_COMMAND, "nested", "Nested"))
+    let bad2 = ApplicationCommandSpec.new(COMMAND_TYPE_CHAT_INPUT, "bad2", "Bad")
+    bad2.options.push(bad_sub)
+    assert bad2.build().is_err()
+    let mixed = ApplicationCommandSpec.new(COMMAND_TYPE_CHAT_INPUT, "mixed", "Mixed")
+    mixed.options.push(ApplicationCommandOption.new(COMMAND_OPTION_SUB_COMMAND, "s", "Sub"))
+    mixed.options.push(ApplicationCommandOption.new(COMMAND_OPTION_STRING, "leaf", "Leaf"))
+    assert mixed.build().is_err()
+    let order = ApplicationCommandSpec.new(COMMAND_TYPE_CHAT_INPUT, "order", "Order")
+    let opt1 = ApplicationCommandOption.new(COMMAND_OPTION_STRING, "first", "First")
+    let opt2 = ApplicationCommandOption.new(COMMAND_OPTION_STRING, "second", "Second")
+    opt2.required = true
+    order.options.push(opt1)
+    order.options.push(opt2)
+    assert order.build().is_err()
+    let both = ApplicationCommandOption.new(COMMAND_OPTION_STRING, "both", "Both")
+    both.autocomplete = true
+    both.choices.push(ApplicationCommandChoice { name: "A", value: "a" })
+    let bad3 = ApplicationCommandSpec.new(COMMAND_TYPE_CHAT_INPUT, "bad3", "Bad")
+    bad3.options.push(both)
+    assert bad3.build().is_err()
+    let bad_file = ApplicationCommandOption.new(COMMAND_OPTION_ATTACHMENT, "upload", "Upload")
+    bad_file.file_types = ["exe"]
+    let bad4 = ApplicationCommandSpec.new(COMMAND_TYPE_CHAT_INPUT, "bad4", "Bad")
+    bad4.options.push(bad_file)
+    assert bad4.build().is_err()
+    let bad_int_choice = ApplicationCommandSpec.new(COMMAND_TYPE_CHAT_INPUT, "badintchoice", "Bad")
+    let int_choice_opt = ApplicationCommandOption.new(COMMAND_OPTION_INTEGER, "n", "N")
+    int_choice_opt.choices.push(ApplicationCommandChoice { name: "Half", value: "1.5" })
+    bad_int_choice.options.push(int_choice_opt)
+    assert bad_int_choice.build().is_err()
+    let bad_int_bound = ApplicationCommandSpec.new(COMMAND_TYPE_CHAT_INPUT, "badintbound", "Bad")
+    let int_bound_opt = ApplicationCommandOption.new(COMMAND_OPTION_INTEGER, "n", "N")
+    int_bound_opt.min_value = .Some(1.5)
+    bad_int_bound.options.push(int_bound_opt)
+    assert bad_int_bound.build().is_err()
+    let bad_loc = ApplicationCommandSpec.new(COMMAND_TYPE_CHAT_INPUT, "badloc", "Bad")
+    bad_loc.name_localizations = [("xx", "Bad")]
+    assert bad_loc.build().is_err()
+    let bad_ctx = ApplicationCommandSpec.new(COMMAND_TYPE_CHAT_INPUT, "badctx", "Bad")
+    bad_ctx.contexts = [3u64]
+    assert bad_ctx.build().is_err()
+    let bad_int = ApplicationCommandSpec.new(COMMAND_TYPE_CHAT_INPUT, "badint", "Bad")
+    bad_int.integration_types = [2u64]
+    assert bad_int.build().is_err()
+    let bad_perm = ApplicationCommandSpec.new(COMMAND_TYPE_CHAT_INPUT, "badperm", "Bad")
+    bad_perm.default_member_permissions = "not-a-bitfield"
+    assert bad_perm.build().is_err()
+    let bad_handler = ApplicationCommandSpec.new(COMMAND_TYPE_CHAT_INPUT, "badhandler", "Bad")
+    bad_handler.handler = .Some(1u64)
+    assert bad_handler.build().is_err()
+    let entry = ApplicationCommandSpec.new(COMMAND_TYPE_PRIMARY_ENTRY_POINT, "play", "Play")
+    entry.handler = .Some(2u64)
+    let .Ok(entry_json) = entry.build() else { assert false; return }
+    assert entry_json.contains("\"type\":4") && entry_json.contains("\"handler\":2")
+    let bad_menu = ApplicationCommandSpec.new(COMMAND_TYPE_USER, "Inspect", "Not allowed")
+    assert bad_menu.build().is_err()
+    let menu = ApplicationCommandSpec.new(COMMAND_TYPE_USER, "Inspect User", "")
+    let .Ok(menu_json) = menu.build() else { assert false; return }
+    assert menu_json.contains("\"type\":2,\"name\":\"Inspect User\"") && !menu_json.contains("description")
+
+    // Builders convert to specs; edits serialize and reject empty edits.
+    let slash = SlashBuilder.new("ping", "Latency")
+    slash.contexts([0u64])
+    let .Ok(from_slash) = ApplicationCommandSpec.from_slash(slash) else { assert false; return }
+    assert from_slash.name == "ping" && from_slash.contexts[0] == 0u64
+    let cm = ContextMenuBuilder.new("Quote Message", "message")
+    let .Ok(from_cm) = ApplicationCommandSpec.from_context_menu(cm) else { assert false; return }
+    assert from_cm.kind == COMMAND_TYPE_MESSAGE && from_cm.name == "Quote Message"
+    let edit = ApplicationCommandEdit.new()
+    assert edit.build().is_err()
+    edit.name = .Some("renamed")
+    edit.description = .Some("New description")
+    edit.default_member_permissions = .Some("")
+    edit.contexts = .Some([0u64, 1u64])
+    edit.name_localizations = .Some([("fr", "Renomme")])
+    let .Ok(edit_json) = edit.build() else { assert false; return }
+    assert edit_json.contains("\"name\":\"renamed\"")
+    assert edit_json.contains("\"default_member_permissions\":null")
+    assert edit_json.contains("\"contexts\":[0,1]")
+    assert edit_json.contains("\"name_localizations\":{\"fr\":\"Renomme\"}")
+
+    // Parsing rejects malformed command and permission payloads.
+    let .Ok(bad_cmd_v) = decode_json("{\"id\":\"bad\",\"application_id\":\"1\",\"name\":\"x\",\"type\":1}") else { assert false; return }
+    assert ApplicationCommand.parse(bad_cmd_v) is .None
+    let .Ok(bad_kind_v) = decode_json("{\"id\":\"10\",\"application_id\":\"1\",\"name\":\"x\",\"type\":9}") else { assert false; return }
+    assert ApplicationCommand.parse(bad_kind_v) is .None
+    let .Ok(bad_perm_v) = decode_json("{\"id\":\"7\",\"type\":9,\"permission\":true}") else { assert false; return }
+    assert ApplicationCommandPermission.parse(bad_perm_v) is .None
+    let .Ok(perm_v) = decode_json(m3_perm_json()) else { assert false; return }
+    let .Some(perms) = GuildApplicationCommandPermissions.parse(perm_v) else { assert false; return }
+    assert perms.id == "10" && perms.permissions.len() == 2u64
+    assert perms.permissions[0].kind == COMMAND_PERMISSION_ROLE && perms.permissions[1].kind == COMMAND_PERMISSION_USER
+    let .Ok(choice_v) = decode_json("{\"name\":\"One\",\"value\":1}") else { assert false; return }
+    let .Some(choice) = ApplicationCommandChoice.parse(choice_v) else { assert false; return }
+    assert choice.value == "1"
+}
+
+test "m3v16 command CRUD and permissions use exact endpoints and Bearer auth" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        let cmd = m3_cmd_json("10", "ping", "Latency", 1u64)
+        let perm = m3_perm_json()
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/applications/1/commands?with_localizations=true" }, 200, "[${cmd}]")
+        http.ClientStubCtrl.on_get("/api/v10/applications/1/commands", 200, "[${cmd}]")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/applications/1/guilds/2/commands?with_localizations=true" }, 200, "[${cmd}]")
+        http.ClientStubCtrl.on_get("/api/v10/applications/1/commands/10", 200, cmd)
+        http.ClientStubCtrl.on_get("/api/v10/applications/1/guilds/2/commands/10", 200, cmd)
+        http.ClientStubCtrl.on_post("/api/v10/applications/1/commands", 201, cmd)
+        http.ClientStubCtrl.on_post("/api/v10/applications/1/guilds/2/commands", 200, cmd)
+        http.ClientStubCtrl.on_patch("/api/v10/applications/1/commands/10", 200, cmd)
+        http.ClientStubCtrl.on_patch("/api/v10/applications/1/guilds/2/commands/10", 200, cmd)
+        http.ClientStubCtrl.on_delete("/api/v10/applications/1/commands/10", 204, "")
+        http.ClientStubCtrl.on_delete("/api/v10/applications/1/guilds/2/commands/10", 204, "")
+        http.ClientStubCtrl.on_put("/api/v10/applications/1/commands", 200, "[${cmd}]")
+        http.ClientStubCtrl.on_put("/api/v10/applications/1/guilds/2/commands", 200, "[${cmd}]")
+        http.ClientStubCtrl.on_get("/api/v10/applications/1/guilds/2/commands/permissions", 200, "[${perm}]")
+        http.ClientStubCtrl.on_get("/api/v10/applications/1/guilds/2/commands/10/permissions", 200, perm)
+        http.ClientStubCtrl.on_put("/api/v10/applications/1/guilds/2/commands/10/permissions", 200, perm)
+
+        let api = Rest.new("bot-token")
+        assert !api.is_bearer()
+        let .Ok(global) = api.global_commands("1", true) else { assert false; return }
+        assert global.len() == 1u64 && global[0].name == "ping" && global[0].id == "10"
+        let .Ok(global2) = api.global_commands("1", false) else { assert false; return }
+        assert global2.len() == 1u64
+        let .Ok(guild) = api.guild_commands("1", "2", true) else { assert false; return }
+        assert guild.len() == 1u64
+        let .Ok(one) = api.global_command("1", "10") else { assert false; return }
+        assert one.name == "ping"
+        let .Ok(gone) = api.guild_command("1", "2", "10") else { assert false; return }
+        assert gone.name == "ping"
+        let spec = ApplicationCommandSpec.new(COMMAND_TYPE_CHAT_INPUT, "ping", "Latency")
+        let .Ok(created) = api.create_global_command("1", spec) else { assert false; return }
+        assert created.created && !created.updated && created.command.id == "10"
+        let .Ok(upserted) = api.create_guild_command("1", "2", spec) else { assert false; return }
+        assert !upserted.created && upserted.updated
+        let edit = ApplicationCommandEdit.new()
+        edit.description = .Some("New latency")
+        let .Ok(edited) = api.edit_global_command("1", "10", edit) else { assert false; return }
+        assert edited.id == "10"
+        let .Ok(edited_guild) = api.edit_guild_command("1", "2", "10", edit) else { assert false; return }
+        assert edited_guild.id == "10"
+        let .Ok(deleted) = api.delete_global_command("1", "10") else { assert false; return }
+        assert deleted.status == 204u16
+        let .Ok(deleted_guild) = api.delete_guild_command("1", "2", "10") else { assert false; return }
+        assert deleted_guild.status == 204u16
+        let before = http.ClientStubCtrl.request_count()
+        assert api.bulk_overwrite_global_commands("1", [spec.clone()], false).is_err()
+        assert api.bulk_overwrite_guild_commands("1", "2", [spec.clone()], false).is_err()
+        assert http.ClientStubCtrl.request_count() == before
+        let .Ok(bulk) = api.bulk_overwrite_global_commands("1", [spec.clone()], true) else { assert false; return }
+        assert bulk.len() == 1u64
+        let .Ok(bulk_guild) = api.bulk_overwrite_guild_commands("1", "2", [spec.clone()], true) else { assert false; return }
+        assert bulk_guild.len() == 1u64
+        let .Ok(all_perms) = api.guild_command_permissions("1", "2") else { assert false; return }
+        assert all_perms.len() == 1u64 && all_perms[0].permissions.len() == 2u64
+        let .Ok(one_perm) = api.command_permissions("1", "2", "10") else { assert false; return }
+        assert one_perm.id == "10"
+        let before_perm = http.ClientStubCtrl.request_count()
+        let perms: Vec<ApplicationCommandPermission> = []
+        perms.push(ApplicationCommandPermission { id: "7", kind: COMMAND_PERMISSION_ROLE, permission: true })
+        assert api.edit_command_permissions("1", "2", "10", perms).is_err()
+        assert http.ClientStubCtrl.request_count() == before_perm
+        let bearer = Rest.new_bearer("oauth-token")
+        assert bearer.is_bearer()
+        let .Ok(edited_perm) = bearer.edit_command_permissions("1", "2", "10", perms) else { assert false; return }
+        assert edited_perm.id == "10"
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[0].headers.get("authorization") == .Some("Bot bot-token")
+        assert sent[sent.len() - 1u64].headers.get("authorization") == .Some("Bearer oauth-token")
+        assert auth_header("x") == "Bot x" && bearer_header("x") == "Bearer x"
+    }
+}
+
+test "m3v16 command deployment defaults to read-only planning and requires explicit opt-in" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        let api = Rest.new("fixture")
+        let bot = Client {}
+        bot.command("keep", "Keep", m3_reply)
+        bot.command("change", "Changed", m3_reply)
+        bot.command("new", "New", m3_reply)
+        let remote = r#"[{"id":"10","application_id":"1","name":"keep","description":"Keep","type":1},{"id":"11","application_id":"1","name":"change","description":"Old","type":1},{"id":"12","application_id":"1","name":"extra","description":"Extra","type":1}]"#
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/applications/1/guilds/2/commands?with_localizations=true" }, 200, remote)
+        let default_cfg = CommandDeploymentConfig.new()
+        assert default_cfg.mode is .Plan && !default_cfg.apply && !default_cfg.prune && !default_cfg.bulk_replace
+        let .Ok(plan) = bot.plan_commands(mut api, "1", "2", default_cfg) else { assert false; return }
+        assert plan.planned && !plan.bulk_replace && !plan.bulk_replaced
+        assert plan.created.len() == 1u64 && plan.created[0].name == "new"
+        assert plan.updated.len() == 1u64 && plan.updated[0].name == "change" && plan.updated[0].remote_id == "11"
+        assert plan.unchanged.len() == 1u64 && plan.unchanged[0].name == "keep"
+        assert plan.collisions.len() == 0u64 && plan.deleted.len() == 0u64
+        assert plan.preserved.len() == 1u64 && plan.preserved[0].name == "extra"
+        assert plan.written == 0u64 && plan.created_count == 1u64 && plan.updated_count == 1u64 && plan.unchanged_count == 1u64
+        assert http.ClientStubCtrl.request_count() == 1u64
+
+        // Defaults and incomplete opt-ins never write.
+        assert bot.deploy_commands(mut api, "1", "2", default_cfg).is_err()
+        assert bot.deploy_commands(mut api, "1", "2", CommandDeploymentConfig { mode: CommandDeploymentMode.CreateOnly, apply: false }).is_err()
+        assert bot.deploy_commands(mut api, "1", "2", CommandDeploymentConfig { mode: CommandDeploymentMode.Plan, apply: true }).is_err()
+        assert bot.deploy_commands(mut api, "1", "2", CommandDeploymentConfig { mode: CommandDeploymentMode.Replace, apply: true, prune: true }).is_err()
+        assert bot.deploy_commands(mut api, "1", "2", CommandDeploymentConfig { mode: CommandDeploymentMode.CreateOnly, apply: true, bulk_replace: true }).is_err()
+        assert http.ClientStubCtrl.request_count() == 1u64
+
+        // Explicit CreateOnly writes only the missing command.
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.clear_requests()
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/applications/1/guilds/2/commands?with_localizations=true" }, 200, remote)
+        http.ClientStubCtrl.on_post("/api/v10/applications/1/guilds/2/commands", 201, m3_cmd_json("13", "new", "New", 1u64))
+        let .Ok(created) = bot.deploy_commands(mut api, "1", "2", CommandDeploymentConfig { mode: CommandDeploymentMode.CreateOnly, apply: true }) else { assert false; return }
+        assert !created.planned && created.written == 1u64 && created.created_count == 1u64
+        assert created.created.len() == 1u64 && created.created[0].name == "new" && created.created[0].remote_id == "13"
+        assert created.updated.len() == 0u64 && created.collisions.len() == 1u64
+        assert created.collisions[0].reason == "schema_diff" && created.collisions[0].name == "change"
+        assert created.preserved.len() == 1u64 && created.preserved[0].name == "extra"
+        assert http.ClientStubCtrl.request_count() == 2u64
+        let sent = http.ClientStubCtrl.requests()
+        let .Json { data } = sent[1].body else { assert false; return }
+        assert data.contains("new") && !data.contains("change") && !data.contains("keep")
+
+        // Explicit UpdateOnly patches by remote id and reports missing_remote.
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.clear_requests()
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/applications/1/guilds/2/commands?with_localizations=true" }, 200, remote)
+        http.ClientStubCtrl.on_patch("/api/v10/applications/1/guilds/2/commands/11", 200, m3_cmd_json("11", "change", "Changed", 1u64))
+        let .Ok(updated) = bot.deploy_commands(mut api, "1", "2", CommandDeploymentConfig { mode: CommandDeploymentMode.UpdateOnly, apply: true }) else { assert false; return }
+        assert updated.written == 1u64 && updated.updated.len() == 1u64 && updated.updated[0].remote_id == "11"
+        assert updated.created.len() == 0u64 && updated.collisions.len() == 1u64
+        assert updated.collisions[0].reason == "missing_remote" && updated.collisions[0].name == "new"
+        assert http.ClientStubCtrl.request_count() == 2u64
+        let sent2 = http.ClientStubCtrl.requests()
+        let .Json { data: patch_data } = sent2[1].body else { assert false; return }
+        assert patch_data.contains("Changed")
+
+        // Explicit prune deletes only named remote commands that are not local.
+        let prune_bot = Client {}
+        prune_bot.command("keep", "Keep", m3_reply)
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.clear_requests()
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/applications/1/guilds/2/commands?with_localizations=true" }, 200, remote)
+        http.ClientStubCtrl.on_delete("/api/v10/applications/1/guilds/2/commands/12", 204, "")
+        let .Ok(pruned) = prune_bot.deploy_commands(mut api, "1", "2", CommandDeploymentConfig { mode: CommandDeploymentMode.Replace, apply: true, prune: true, prune_names: ["extra"] }) else { assert false; return }
+        assert pruned.deleted.len() == 1u64 && pruned.deleted[0].name == "extra" && pruned.deleted[0].remote_id == "12"
+        assert pruned.preserved.len() == 1u64 && pruned.preserved[0].name == "change" && pruned.written == 1u64
+        assert http.ClientStubCtrl.request_count() == 2u64
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.clear_requests()
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/applications/1/guilds/2/commands?with_localizations=true" }, 200, remote)
+        let .Ok(no_prune) = prune_bot.plan_commands(mut api, "1", "2", CommandDeploymentConfig { mode: CommandDeploymentMode.Replace, apply: true, prune: true, prune_names: ["keep"] }) else { assert false; return }
+        assert no_prune.deleted.len() == 0u64 && no_prune.preserved.len() == 2u64 && no_prune.preserved[0].name == "change" && no_prune.preserved[1].name == "extra"
+
+        // Explicit bulk replace uses PUT and reports replaced items.
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.clear_requests()
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/applications/1/guilds/2/commands?with_localizations=true" }, 200, remote)
+        // Discord's bulk overwrite response returns every command in the new list. The test
+        // response includes all three local commands so remote IDs can be populated.
+        let bulk_response = "[${m3_cmd_json("10", "keep", "Keep", 1u64)},${m3_cmd_json("11", "change", "Changed", 1u64)},${m3_cmd_json("13", "new", "New", 1u64)}]"
+        http.ClientStubCtrl.on_put("/api/v10/applications/1/guilds/2/commands", 200, bulk_response)
+        let .Ok(replaced) = bot.deploy_commands(mut api, "1", "2", CommandDeploymentConfig { mode: CommandDeploymentMode.Replace, apply: true, bulk_replace: true }) else { assert false; return }
+        assert replaced.bulk_replace && replaced.bulk_replaced && !replaced.planned
+        assert replaced.replaced.len() == 3u64 && replaced.written == 3u64
+        assert replaced.confirmed == 3u64 && replaced.attempted == 3u64 && replaced.unattempted == 0u64 && replaced.ok()
+        assert replaced.replaced[0].remote_id == "10" && replaced.replaced[1].remote_id == "11" && replaced.replaced[2].remote_id == "13"
+        assert http.ClientStubCtrl.request_count() == 2u64
+        let sent3 = http.ClientStubCtrl.requests()
+        let .Json { data: put_data } = sent3[1].body else { assert false; return }
+        assert put_data.starts_with("[") && put_data.contains("keep") && put_data.contains("change") && put_data.contains("new")
+
+        // Concurrent upsert stops further writes and is reported.
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.clear_requests()
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/applications/1/guilds/2/commands?with_localizations=true" }, 200, "[]")
+        http.ClientStubCtrl.on_post("/api/v10/applications/1/guilds/2/commands", 200, m3_cmd_json("20", "keep", "Keep", 1u64))
+        let .Ok(race) = bot.deploy_commands(mut api, "1", "2", CommandDeploymentConfig { mode: CommandDeploymentMode.CreateOnly, apply: true }) else { assert false; return }
+        assert race.concurrent_upserts == 1u64 && race.written == 1u64
+        assert race.collisions.len() == 1u64 && race.collisions[0].reason == "concurrent_upsert" && race.collisions[0].name == "keep"
+        assert http.ClientStubCtrl.request_count() == 2u64
+
+        // Type mismatch and malformed remote listings fail closed.
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.clear_requests()
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/applications/1/guilds/2/commands?with_localizations=true" }, 200, r#"[{"id":"30","application_id":"1","name":"keep","type":2}]"#)
+        let .Ok(mismatch) = bot.plan_commands(mut api, "1", "2", CommandDeploymentConfig { mode: CommandDeploymentMode.CreateOnly, apply: true }) else { assert false; return }
+        assert mismatch.collisions.len() == 1u64 && mismatch.collisions[0].reason == "type_mismatch" && mismatch.collisions[0].remote_id == "30"
+        assert mismatch.written == 0u64 && http.ClientStubCtrl.request_count() == 1u64
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.clear_requests()
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/applications/1/guilds/2/commands?with_localizations=true" }, 200, "[{}]")
+        assert bot.plan_commands(mut api, "1", "2", CommandDeploymentConfig.new()).is_err()
+        assert http.ClientStubCtrl.request_count() == 1u64
+
+        // Legacy sync mode remains available and read-only in PlanOnly.
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.clear_requests()
+        http.ClientStubCtrl.on_get("/api/v10/applications/1/guilds/2/commands", 200, remote)
+        let .Ok(legacy) = bot.sync_guild_mode(mut api, "1", "2", SyncMode.PlanOnly) else { assert false; return }
+        assert legacy.written == 0u64 && legacy.create.len() == 1u64 && legacy.update.len() == 1u64
+        assert http.ClientStubCtrl.request_count() == 1u64
+
+        // Global and guild deployment wrappers keep the same safe defaults.
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.clear_requests()
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/applications/1/commands?with_localizations=true" }, 200, "[]")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/applications/1/guilds/2/commands?with_localizations=true" }, 200, "[]")
+        let .Ok(global_plan) = bot.plan_global_commands(mut api, "1", CommandDeploymentConfig.new()) else { assert false; return }
+        assert global_plan.planned && global_plan.created.len() == 3u64 && global_plan.written == 0u64
+        assert bot.deploy_global_commands(mut api, "1", CommandDeploymentConfig.new()).is_err()
+        assert http.ClientStubCtrl.request_count() == 1u64
+        let .Ok(guild_plan) = bot.plan_guild_commands(mut api, "1", "2", CommandDeploymentConfig.new()) else { assert false; return }
+        assert guild_plan.planned && guild_plan.written == 0u64
+    }
+}
+
+test "m3v16 interaction metadata resolved data and menu action item parsing" {
+    let .Ok(d) = decode_json(r#"{"id":"100","application_id":"200","type":2,"token":"secret-interaction-token","guild_id":"1","channel_id":"2","locale":"fr","guild_locale":"en-US","context":0,"authorizing_integration_owners":{"0":"1","1":"9"},"entitlements":[{"id":"5","sku_id":"6","application_id":"200","user_id":"3","type":8}],"attachment_size_limit":10485760,"member":{"user":{"id":"3","username":"alice"},"permissions":"8192"},"app_permissions":"2048","data":{"id":"300","guild_id":"1","name":"inspect","type":1,"options":[{"name":"target","type":6,"value":"4"}],"resolved":{"users":{"4":{"id":"4","username":"bob"}},"members":{"4":{"nick":"Bobby","roles":["7"],"joined_at":"2026-01-01T00:00:00Z"}},"channels":{"2":{"id":"2","guild_id":"1","name":"general","type":0}},"roles":{"7":{"id":"7","name":"Mod","permissions":"0","position":1}},"messages":{"9":{"id":"9","channel_id":"2","author":{"id":"4"},"content":"hi","timestamp":"2026"}},"attachments":{"40":{"id":"40","filename":"a.txt","size":3,"url":"https://cdn/a","proxy_url":"https://media/a"}}}}}"#) else { assert false; return }
+    let .Some(e) = event_from("INTERACTION_CREATE", d, "!") else { assert false; return }
+    assert e.kind == "slash" && e.name == "inspect" && e.option("target") == "4"
+    assert e.application_id == "200" && e.interaction_type == 2u64
+    assert e.locale == "fr" && e.guild_locale == "en-US"
+    assert e.context is .Some(0u64)
+    assert e.authorizing_owner(0u64) == .Some("1") && e.authorizing_owner(1u64) == .Some("9")
+    assert e.authorizing_owner(2u64) is .None
+    assert e.entitlements().len() == 1u64 && e.entitlements()[0].id == "5"
+    assert e.attachment_size_limit == 10485760u64
+    assert e.command_id == "300" && e.command_guild_id == "1"
+    let .Some(resolved) = e.resolved() else { assert false; return }
+    assert resolved.users.len() == 1u64 && resolved.members.len() == 1u64 && resolved.channels.len() == 1u64
+    assert resolved.roles.len() == 1u64 && resolved.messages.len() == 1u64 && resolved.attachments.len() == 1u64
+    let .Some(user) = e.resolved_user("4") else { assert false; return }
+    assert user.username == "bob"
+    let .Some(member) = e.resolved_member("4") else { assert false; return }
+    assert member.nick == "Bobby"
+    let .Some(channel) = e.resolved_channel("2") else { assert false; return }
+    assert channel.name == "general"
+    let .Some(role) = e.resolved_role("7") else { assert false; return }
+    assert role.name == "Mod"
+    let .Some(message) = e.resolved_message("9") else { assert false; return }
+    assert message.content == "hi"
+    let .Some(attachment) = e.resolved_attachment("40") else { assert false; return }
+    assert attachment.filename == "a.txt"
+    assert e.resolved_user("bad") is .None && e.resolved_user("999") is .None
+    assert e.attachments().len() == 1u64
+
+    // Malformed metadata fails closed without rejecting the interaction.
+    let .Ok(bad) = decode_json(r#"{"id":"101","type":2,"data":{"name":"inspect","type":1,"resolved":"bad"},"entitlements":[{"id":"bad"}],"authorizing_integration_owners":{"x":"y"},"member":{"user":{"id":"3"}}}"#) else { assert false; return }
+    let .Some(be) = event_from("INTERACTION_CREATE", bad, "!") else { assert false; return }
+    assert be.resolved() is .None && be.resolved_user("4") is .None
+    assert be.entitlements().len() == 0u64 && be.authorizing_integration_owners.len() == 0u64
+    assert be.context is .None
+
+    // Menu Action Item component interactions are clickable button interactions.
+    let .Ok(menu) = decode_json(r#"{"id":"102","type":3,"data":{"component_type":26,"custom_id":"kick","id":3},"member":{"user":{"id":"3"}}}"#) else { assert false; return }
+    let .Some(me) = event_from("INTERACTION_CREATE", menu, "!") else { assert false; return }
+    assert me.kind == "button" && me.component_type == "26" && me.name == "kick"
+    let .Ok(overflow) = decode_json(r#"{"id":"103","type":3,"data":{"component_type":25,"custom_id":"menu"},"member":{"user":{"id":"3"}}}"#) else { assert false; return }
+    assert event_from("INTERACTION_CREATE", overflow, "!") is .None
+
+    // Autocomplete focused option and named suggestions.
+    let .Ok(auto) = decode_json(r#"{"id":"104","type":4,"data":{"name":"search","type":1,"options":[{"name":"query","type":3,"value":"ab","focused":true}]},"member":{"user":{"id":"3"}}}"#) else { assert false; return }
+    let .Some(ae) = event_from("INTERACTION_CREATE", auto, "!") else { assert false; return }
+    assert ae.kind == "autocomplete" && ae.focused == "query" && ae.option("query") == "ab"
+    let suggestions_reply = suggestions_pairs([("Alpha", "a"), ("Beta", "b"), ("", "skip"), ("Long", std.text.repeat("x", 101u64))])
+    assert suggestions_reply.kind == 8u64
+    assert suggestions_reply.data.contains("{\"name\":\"Alpha\",\"value\":\"a\"}")
+    assert suggestions_reply.data.contains("{\"name\":\"Beta\",\"value\":\"b\"}")
+    assert !suggestions_reply.data.contains("skip")
+    let many: Vec<(str, str)> = []
+    for i in 0..26u64 { many.push(("n${i}", "v${i}")) }
+    let capped = suggestions_pairs(many)
+    assert std.text.count(capped.data, "\"name\":") == 25u64
+    assert reply_valid_for(ae, suggestions_reply)
+
+    // Deferred ephemeral and builder-based modal helpers.
+    let slash = Event { kind: "slash", name: "x", user_id: "2", guild: "7" }
+    let deferred = Reply.defer_ephemeral()
+    assert deferred.kind == 5u64 && deferred.data.contains("\"flags\":64")
+    assert reply_valid_for(slash, deferred)
+    let plan = DeferredPlan.new()
+    let _ = plan.edit("done")
+    let deferred_plan = Reply.defer_ephemeral_plan(plan)
+    assert deferred_plan.kind == 5u64 && deferred_plan.data.contains("\"flags\":64") && deferred_plan.deferred_plan is .Some(_)
+    assert reply_valid_for(slash, deferred_plan)
+    let modal = ModalBuilder.new("m", "M")
+    modal.input("x", "X", 1u64, true, 10u64)
+    let modal_reply = Reply.modal(modal)
+    assert modal_reply.kind == 9u64 && reply_valid_for(slash, modal_reply)
+}
+
+test "m3v16 modal and reply builder helpers validate and serialize" {
+    let m = ModalBuilder.new("form", "Form")
+    m.text_display("Read this first")
+    m.input_with_description("name", "Name", "Your display name", 1u64, true, 100u64)
+    let .Ok(json) = m.build() else { assert false; return }
+    assert json.contains("\"type\":10,\"content\":\"Read this first\"")
+    assert json.contains("\"type\":18,\"label\":\"Name\",\"description\":\"Your display name\"")
+    assert callback_data_valid(9, json)
+    let .Ok(modal_v) = decode_json(json) else { assert false; return }
+    assert modal_data_valid(modal_v)
+
+    // Aggregate text display limit and 5-component modal limit.
+    let big = ModalBuilder.new("big", "Big")
+    big.text_display(std.text.repeat("a", 4000u64))
+    big.text_display("b")
+    assert big.build().is_err()
+    let many = ModalBuilder.new("many", "Many")
+    many.text_display("Intro")
+    for i in 0..5u64 { many.input("i${i}", "L", 1u64, false, 10u64) }
+    assert many.build().is_err()
+    let bad_desc = ModalBuilder.new("bad", "Bad")
+    bad_desc.input_with_description("x", "X", std.text.repeat("d", 101u64), 1u64, true, 10u64)
+    assert bad_desc.build().is_err()
+
+    // Modal submissions ignore text display components and still decode controls.
+    let .Ok(sub) = decode_json(r#"{"id":"5","type":5,"data":{"custom_id":"form","components":[{"type":10,"content":"Read"},{"type":18,"component":{"type":4,"custom_id":"name","value":"Alice"}}]},"member":{"user":{"id":"3"}}}"#) else { assert false; return }
+    let .Some(se) = event_from("INTERACTION_CREATE", sub, "!") else { assert false; return }
+    assert se.kind == "modal" && se.option("name") == "Alice"
+
+    let slash = Event { kind: "slash", name: "x", user_id: "2", guild: "7" }
+    let r = Reply.defer()
+    let mb = MessageBuilder.new()
+    mb.content("follow")
+    assert r.followup_builder(mb, true).is_ok()
+    assert r.followups.len() == 1u64 && r.followups[0].ephemeral && r.followups[0].data.contains("\"flags\":64")
+    let eb = EmbedBuilder.new()
+    eb.title("T")
+    assert r.followup_embed(eb, false).is_ok()
+    let row = RowBuilder.new()
+    row.button("ok", "OK", 1u64)
+    assert r.followup_row(row, false).is_ok()
+    let p = PanelBuilder.new()
+    p.text("Panel")
+    assert r.followup_panel(p, true).is_ok()
+    assert r.followups.len() == 4u64 && r.followups[3].ephemeral && r.followups[3].data.contains("\"flags\":32832")
+    assert reply_valid_for(slash, r)
+
+    let edit = Reply.defer()
+    let mb2 = MessageBuilder.new()
+    mb2.content("edited")
+    assert edit.edit_original_builder(mb2).is_ok()
+    let p2 = PanelBuilder.new()
+    p2.text("Edited panel")
+    assert edit.edit_original_panel(p2).is_ok()
+    let eb2 = EmbedBuilder.new()
+    eb2.title("Edited")
+    assert edit.edit_original_embed(eb2).is_ok()
+    let row2 = RowBuilder.new()
+    row2.button("ok", "OK", 1u64)
+    assert edit.edit_original_row(row2).is_ok()
+    assert reply_valid_for(slash, edit)
+
+    let bad = Reply.defer()
+    let empty = MessageBuilder.new()
+    assert bad.followup_builder(empty, false).is_err()
+    assert bad.followups.len() == 0u64
+    let bad_edit = Reply.defer()
+    let empty2 = MessageBuilder.new()
+    assert bad_edit.edit_original_builder(empty2).is_err()
+    assert bad_edit.edit_original is .None
+
+    let ep = PanelBuilder.new()
+    ep.text("Ephemeral")
+    ep.ephemeral(true)
+    let .Ok(ep_json) = ep.build_checked() else { assert false; return }
+    assert ep_json.contains("\"flags\":32832")
+    assert ep.reply().data.contains("\"flags\":32832")
+}
+
+test "m3v16 modern components builders and raw validation" {
+    let item = MenuActionItem.new("Kick", "kick")
+    item.description("Remove member")
+    item.emoji("👢")
+    item.disabled(true)
+    let .Ok(ij) = item.build() else { assert false; return }
+    assert ij.contains("\"type\":26,\"label\":\"Kick\",\"style\":1,\"custom_id\":\"kick\"")
+    assert ij.contains("\"description\":\"Remove member\"")
+    assert ij.contains("\"emoji\":{\"name\":\"👢\"}")
+    assert ij.contains("\"disabled\":true")
+    assert MenuActionItem.danger("Ban", "ban").build().is_ok()
+    let link = MenuActionItem.link("Docs", "https://discord.com/developers/docs")
+    let .Ok(lj) = link.build() else { assert false; return }
+    assert lj.contains("\"style\":3,\"url\":\"https://discord.com/developers/docs\"")
+    assert MenuActionItem.new("", "x").build().is_err()
+    assert MenuActionItem.link("Docs", "ftp://x").build().is_err()
+    let bad_link = MenuActionItem.link("Docs", "https://discord.com/developers/docs")
+    bad_link.custom_id = "x"
+    assert bad_link.build().is_err()
+    let bad_action = MenuActionItem.new("Kick", "kick")
+    bad_action.url = "https://discord.com/developers/docs"
+    assert bad_action.build().is_err()
+
+    let menu = OverflowMenuBuilder.new()
+    menu.group("Actions")
+    menu.item("Kick", "kick", false)
+    menu.item("Ban", "ban", true)
+    menu.group("Links")
+    menu.link("Docs", "https://discord.com/developers/docs")
+    let .Ok(mj) = menu.build() else { assert false; return }
+    assert mj.contains("\"type\":25,\"groups\":[")
+    assert mj.contains("\"label\":\"Actions\",\"components\":[")
+    assert mj.contains("\"type\":26,\"label\":\"Ban\",\"style\":2,\"custom_id\":\"ban\"")
+    assert mj.contains("\"style\":3,\"url\":\"https://discord.com/developers/docs\"")
+    assert menu.item_count == 3u64
+    let too_many = OverflowMenuBuilder.new()
+    for i in 0..9u64 { too_many.item("Item ${i}", "item${i}", false) }
+    assert too_many.build().is_err()
+    let too_many_groups = OverflowMenuBuilder.new()
+    for i in 0..9u64 { too_many_groups.group("G${i}") }
+    assert too_many_groups.build().is_err()
+    let empty_group = OverflowMenuBuilder.new()
+    empty_group.group("Empty")
+    assert empty_group.build().is_err()
+    assert OverflowMenuBuilder.new().build().is_err()
+
+    let row = RowBuilder.new()
+    row.button("ok", "OK", 1u64)
+    row.overflow(menu)
+    let .Ok(rj) = row.build() else { assert false; return }
+    assert rj.contains("\"type\":25") && row.extra_components == 3u64 && row.v2_only
+    let bad_row = RowBuilder.new()
+    bad_row.select("s", "Pick", ["A"])
+    bad_row.overflow(menu)
+    assert bad_row.build().is_err()
+    let legacy = MessageBuilder.new()
+    legacy.content("hi")
+    legacy.row(row)
+    assert legacy.build().is_err()
+
+    let p = PanelBuilder.new()
+    p.text("Release")
+    p.file("attachment://notes.pdf", true)
+    let thumb = ThumbnailSpec.new("https://cdn.discordapp.com/embed/avatars/0.png")
+    thumb.description("Avatar")
+    thumb.spoiler(true)
+    thumb.size(2u64)
+    p.section_thumbnail_spec("Read", thumb)
+    let g1 = MediaGalleryItem.new("https://cdn.discordapp.com/embed/avatars/0.png")
+    g1.description("One")
+    g1.spoiler(true)
+    let g2 = MediaGalleryItem.new("attachment://pic.png")
+    p.gallery_items([g1, g2])
+    let c = CollapsibleBuilder.new()
+    c.item("Details", "More", true)
+    c.text("Hidden text")
+    c.separator(true, 1u64)
+    let crow = RowBuilder.new()
+    crow.button("more", "More", 2u64)
+    c.action_row(crow)
+    p.collapsible(c)
+    let menu2 = OverflowMenuBuilder.new()
+    menu2.group("More")
+    menu2.item("Kick", "kick", false)
+    menu2.link("Docs", "https://discord.com/developers/docs")
+    p.section_overflow("Choose", menu2)
+    let .Ok(pj) = p.build_checked() else { assert false; return }
+    assert pj.contains("\"type\":13,\"file\":{\"url\":\"attachment://notes.pdf\"},\"spoiler\":true")
+    assert pj.contains("\"type\":11,\"media\":{\"url\":\"https://cdn.discordapp.com/embed/avatars/0.png\"},\"description\":\"Avatar\",\"spoiler\":true,\"size\":2")
+    assert pj.contains("\"type\":12,\"items\":[{\"media\":{\"url\":\"https://cdn.discordapp.com/embed/avatars/0.png\"},\"description\":\"One\",\"spoiler\":true}")
+    assert pj.contains("\"type\":24,\"items\":[{\"label\":\"Details\",\"description\":\"More\",\"expanded\":true")
+    assert pj.contains("\"type\":25,\"groups\":[")
+    // Attachment references require matching attachment metadata; this builder-only payload has
+    // none, so validate a separate attachment-free V2 message here. Attachment references are
+    // covered in the M3.1 regression tests.
+    let v2_ok = PanelBuilder.new()
+    v2_ok.text("Attachment-free panel")
+    let .Ok(v2_json) = v2_ok.build_checked() else { assert false; return }
+    assert message_data_valid(v2_json)
+    assert callback_data_valid(4, v2_json)
+    assert callback_data_valid(7, v2_json)
+
+    // Builder limits for new components.
+    let bad_file = PanelBuilder.new()
+    bad_file.file("https://cdn.discordapp.com/a.png", false)
+    assert bad_file.build().is_err()
+    let bad_thumb = PanelBuilder.new()
+    let bt = ThumbnailSpec.new("https://cdn.discordapp.com/embed/avatars/0.png")
+    bt.size(5u64)
+    bad_thumb.section_thumbnail_spec("Text", bt)
+    assert bad_thumb.build().is_err()
+    let bad_gallery = PanelBuilder.new()
+    let bg = MediaGalleryItem.new("https://cdn.discordapp.com/embed/avatars/0.png")
+    bg.description(std.text.repeat("d", 1025u64))
+    bad_gallery.gallery_items([bg])
+    assert bad_gallery.build().is_err()
+    let bad_collapsible = CollapsibleBuilder.new()
+    bad_collapsible.item("", "", false)
+    bad_collapsible.text("x")
+    assert bad_collapsible.build().is_err()
+    let empty_collapsible = CollapsibleBuilder.new()
+    empty_collapsible.item("Label", "", false)
+    assert empty_collapsible.build().is_err()
+    let many_items = CollapsibleBuilder.new()
+    for i in 0..11u64 {
+        many_items.item("Item ${i}", "", false)
+        many_items.text("x")
+    }
+    assert many_items.build().is_err()
+
+    // Component count includes collapsible children and overflow items.
+    let count_panel = PanelBuilder.new()
+    for i in 0..12u64 { count_panel.section("S${i}", "b${i}", "B") }
+    count_panel.text("Last")
+    let count_menu = OverflowMenuBuilder.new()
+    count_menu.group("G")
+    count_menu.item("A", "a", false)
+    count_menu.item("B", "b", false)
+    count_menu.item("C", "c", false)
+    let count_row = RowBuilder.new()
+    count_row.overflow(count_menu)
+    count_panel.action_row(count_row)
+    assert count_panel.build().is_err()
+    let text_panel = PanelBuilder.new()
+    text_panel.text(std.text.repeat("a", 3000u64))
+    let tc = CollapsibleBuilder.new()
+    tc.item("More", "", false)
+    tc.text(std.text.repeat("b", 1001u64))
+    text_panel.collapsible(tc)
+    assert text_panel.build_checked().is_err()
+
+    // Raw validation rejects malformed and incompatible payloads.
+    assert !message_data_valid("")
+    assert !message_data_valid("{bad")
+    assert !message_data_valid("[]")
+    assert !message_data_valid("\"text\"")
+    assert !message_data_valid(r#"{"flags":32768,"content":"x","components":[{"type":10,"content":"hi"}]}"#)
+    assert !message_data_valid(r#"{"flags":32768,"embeds":[{"title":"T"}],"components":[{"type":10,"content":"hi"}]}"#)
+    assert !message_data_valid(r#"{"flags":32768,"poll":{"question":{"text":"Q"}},"components":[{"type":10,"content":"hi"}]}"#)
+    assert !message_data_valid(r#"{"flags":32768,"stickers":["1"],"components":[{"type":10,"content":"hi"}]}"#)
+    assert !message_data_valid(r#"{"components":[{"type":1,"components":[{"type":25,"groups":[{"components":[{"type":26,"label":"A","custom_id":"a"}]}]}]}]}"#)
+    assert !message_data_valid(r#"{"flags":32768,"components":[{"type":25,"groups":[{"components":[{"type":26,"label":"A","custom_id":"a"}]}]}]}"#)
+    assert !message_data_valid(r#"{"flags":32768,"components":[{"type":9,"components":[{"type":2,"style":1,"label":"A","custom_id":"a"}],"accessory":{"type":11,"media":{"url":"https://cdn.discordapp.com/a.png"}}}]}"#)
+    assert !message_data_valid(r#"{"flags":32768,"components":[{"type":9,"components":[{"type":10,"content":"A"}],"accessory":{"type":10,"content":"B"}}]}"#)
+    assert !message_data_valid(r#"{"flags":32768,"components":[{"type":1,"components":[{"type":3,"custom_id":"s","options":[{"label":"A","value":"a"}]},{"type":2,"style":1,"label":"B","custom_id":"b"}]}]}"#)
+    assert !message_data_valid(r#"{"flags":32768,"components":[{"type":1,"components":[{"type":2,"style":1,"label":"A","custom_id":"a"},{"type":2,"style":1,"label":"B","custom_id":"b"},{"type":2,"style":1,"label":"C","custom_id":"c"},{"type":2,"style":1,"label":"D","custom_id":"d"},{"type":2,"style":1,"label":"E","custom_id":"e"},{"type":2,"style":1,"label":"F","custom_id":"f"}]}]}"#)
+    assert !message_data_valid(r#"{"flags":32768,"components":[{"type":24,"items":[{"label":"A","components":[{"type":24,"items":[{"label":"B","components":[{"type":10,"content":"x"}]}]}]}]}]}"#)
+    assert !message_data_valid(r#"{"flags":32768,"components":[{"type":24,"items":[{"label":"A","components":[]}]}]}"#)
+    assert !message_data_valid(r#"{"flags":32768,"components":[{"type":13,"file":{"url":"https://cdn.discordapp.com/a.png"}}]}"#)
+    assert !message_data_valid(r#"{"flags":32768,"components":[{"type":11,"media":{"url":"https://cdn.discordapp.com/a.png"}}]}"#)
+    assert !message_data_valid("{\"flags\":32768,\"components\":[{\"type\":10,\"content\":\"${std.text.repeat("a", 4001u64)}\"}]}")
+    assert !message_data_valid("{\"flags\":32768,\"components\":[{\"type\":10,\"content\":\"${std.text.repeat("a", 2000u64)}\"},{\"type\":10,\"content\":\"${std.text.repeat("b", 2001u64)}\"}]}")
+    assert message_data_valid("{\"flags\":32768,\"components\":[{\"type\":10,\"content\":\"${std.text.repeat("a", 2000u64)}\"},{\"type\":10,\"content\":\"${std.text.repeat("b", 2000u64)}\"}]}")
+    assert !message_data_valid(r#"{"flags":32768,"components":[{"type":99}]}"#)
+    assert message_data_valid(r#"{"content":"hi","components":[{"type":1,"components":[{"type":2,"style":1,"label":"OK","custom_id":"ok"}]}]}"#)
+    assert !callback_data_valid(4, r#"{"flags":32768,"content":"x","components":[{"type":10,"content":"hi"}]}"#)
+    assert callback_data_valid(5, "{\"flags\":64}")
+    assert !callback_data_valid(5, "{\"flags\":1}")
+    assert !callback_data_valid(5, "{\"content\":\"x\"}")
+    assert callback_data_valid(6, "{\"content\":\"x\"}")
+}
+
+test "m3v16 credential and interaction token redaction" {
+    let reply = RestReply { status: 401, body: "{\"message\":\"Bot secret-token Bearer oauth-token\"}" }
+    let shown = "${reply}"
+    assert shown.contains("<redacted>") && !shown.contains("secret-token") && !shown.contains("oauth-token")
+    let err = ApiError { kind: "http", status: 401, message: "Bearer oauth-token failed" }
+    let err_shown = "${err}"
+    assert err_shown.contains("[redacted]") && !err_shown.contains("oauth-token")
+    let hook = WebhookInfo { id: "1", token: "webhook-secret" }
+    let hook_shown = "${hook}"
+    assert hook_shown.contains("<redacted>") && !hook_shown.contains("webhook-secret")
+    let record = LogRecord { level: LogLevel.Info, target: "t", message: "m", fields: [("authorization", "Bearer oauth-token"), ("token", "secret-token"), ("safe", "ok")] }
+    let rr = record.redacted()
+    let redacted = rr.json()
+    assert !redacted.contains("oauth-token") && !redacted.contains("secret-token") && redacted.contains("ok")
+    let bearer = Rest.new_bearer("oauth-token")
+    assert bearer.is_bearer() && !Rest.new("bot-token").is_bearer()
+}
+
+test "m3v16 malformed command responses fail closed" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        let api = Rest.new("fixture")
+        http.ClientStubCtrl.on_get("/api/v10/applications/1/commands", 200, "not json")
+        http.ClientStubCtrl.on_get("/api/v10/applications/1/guilds/2/commands", 200, "[{}]")
+        http.ClientStubCtrl.on_get("/api/v10/applications/1/commands/10", 200, "{\"id\":\"bad\"}")
+        http.ClientStubCtrl.on_post("/api/v10/applications/1/commands", 201, "not json")
+        http.ClientStubCtrl.on_patch("/api/v10/applications/1/commands/10", 200, "not json")
+        http.ClientStubCtrl.on_put("/api/v10/applications/1/commands", 200, "not json")
+        http.ClientStubCtrl.on_get("/api/v10/applications/1/guilds/2/commands/permissions", 200, "not json")
+        http.ClientStubCtrl.on_get("/api/v10/applications/1/guilds/2/commands/10/permissions", 200, "[]")
+        let .Err(e1) = api.global_commands("1", false) else { assert false; return }
+        assert e1.kind == "parse"
+        let .Err(e2) = api.guild_commands("1", "2", false) else { assert false; return }
+        assert e2.kind == "parse"
+        let .Err(e3) = api.global_command("1", "10") else { assert false; return }
+        assert e3.kind == "parse"
+        let spec = ApplicationCommandSpec.new(COMMAND_TYPE_CHAT_INPUT, "ping", "Latency")
+        let .Err(e4) = api.create_global_command("1", spec) else { assert false; return }
+        assert e4.kind == "parse"
+        let edit = ApplicationCommandEdit.new()
+        edit.description = .Some("New")
+        let .Err(e5) = api.edit_global_command("1", "10", edit) else { assert false; return }
+        assert e5.kind == "parse"
+        let .Err(e6) = api.bulk_overwrite_global_commands("1", [spec.clone()], true) else { assert false; return }
+        assert e6.kind == "parse"
+        let .Err(e7) = api.guild_command_permissions("1", "2") else { assert false; return }
+        assert e7.kind == "parse"
+        let .Err(e8) = api.command_permissions("1", "2", "10") else { assert false; return }
+        assert e8.kind == "parse"
+        let before = http.ClientStubCtrl.request_count()
+        assert api.global_commands("bad", false).is_err()
+        assert api.guild_commands("1", "bad", false).is_err()
+        assert api.global_command("1", "bad").is_err()
+        assert api.create_global_command("1", ApplicationCommandSpec.new(COMMAND_TYPE_CHAT_INPUT, "Bad Name", "Bad")).is_err()
+        assert api.edit_global_command("1", "10", ApplicationCommandEdit.new()).is_err()
+        assert api.bulk_overwrite_global_commands("1", [], true).is_err()
+        assert api.bulk_overwrite_global_commands("1", [spec.clone()], false).is_err()
+        let perms: Vec<ApplicationCommandPermission> = []
+        assert api.edit_command_permissions("1", "2", "10", perms).is_err()
+        let dup_perms: Vec<ApplicationCommandPermission> = []
+        dup_perms.push(ApplicationCommandPermission { id: "7", kind: COMMAND_PERMISSION_ROLE, permission: true })
+        dup_perms.push(ApplicationCommandPermission { id: "7", kind: COMMAND_PERMISSION_ROLE, permission: false })
+        let bearer = Rest.new_bearer("oauth-token")
+        assert bearer.edit_command_permissions("1", "2", "10", dup_perms).is_err()
+        assert http.ClientStubCtrl.request_count() == before
+    }
+}

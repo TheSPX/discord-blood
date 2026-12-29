@@ -34,6 +34,43 @@ pub const MODAL_INPUTS_MAX: u64 = 5u64
 pub const COMPONENTS_V2_FLAG: u64 = 32_768u64
 /// Message flag: ephemeral (1 << 6).
 pub const EPHEMERAL_FLAG: u64 = 64u64
+
+pub const COMPONENT_ACTION_ROW: u64 = 1u64
+pub const COMPONENT_BUTTON: u64 = 2u64
+pub const COMPONENT_STRING_SELECT: u64 = 3u64
+pub const COMPONENT_TEXT_INPUT: u64 = 4u64
+pub const COMPONENT_USER_SELECT: u64 = 5u64
+pub const COMPONENT_ROLE_SELECT: u64 = 6u64
+pub const COMPONENT_MENTIONABLE_SELECT: u64 = 7u64
+pub const COMPONENT_CHANNEL_SELECT: u64 = 8u64
+pub const COMPONENT_SECTION: u64 = 9u64
+pub const COMPONENT_TEXT_DISPLAY: u64 = 10u64
+pub const COMPONENT_THUMBNAIL: u64 = 11u64
+pub const COMPONENT_MEDIA_GALLERY: u64 = 12u64
+pub const COMPONENT_FILE: u64 = 13u64
+pub const COMPONENT_SEPARATOR: u64 = 14u64
+pub const COMPONENT_CONTAINER: u64 = 17u64
+pub const COMPONENT_LABEL: u64 = 18u64
+pub const COMPONENT_FILE_UPLOAD: u64 = 19u64
+pub const COMPONENT_RADIO_GROUP: u64 = 21u64
+pub const COMPONENT_CHECKBOX_GROUP: u64 = 22u64
+pub const COMPONENT_CHECKBOX: u64 = 23u64
+pub const COMPONENT_COLLAPSIBLE: u64 = 24u64
+pub const COMPONENT_OVERFLOW_MENU: u64 = 25u64
+pub const COMPONENT_MENU_ACTION_ITEM: u64 = 26u64
+pub const COMPONENT_COLOR_PICKER: u64 = 28u64
+
+pub const COMPONENTS_V2_MAX: u64 = 40u64
+pub const COLLAPSIBLE_ITEMS_MAX: u64 = 10u64
+pub const OVERFLOW_GROUPS_MAX: u64 = 8u64
+pub const OVERFLOW_ITEMS_MAX: u64 = 8u64
+pub const GALLERY_ITEMS_MAX: u64 = 10u64
+pub const THUMBNAIL_DESCRIPTION_MAX: u64 = 1024u64
+pub const MENU_ACTION_ITEM_LABEL_MAX: u64 = 80u64
+pub const MENU_ACTION_ITEM_DESCRIPTION_MAX: u64 = 100u64
+pub const OVERFLOW_GROUP_LABEL_MAX: u64 = 80u64
+pub const COLLAPSIBLE_LABEL_MAX: u64 = 100u64
+pub const COLLAPSIBLE_DESCRIPTION_MAX: u64 = 100u64
 /// Text display limit (Components V2).
 pub const TEXT_DISPLAY_MAX: u64 = 4000u64
 /// URL limit.
@@ -43,6 +80,24 @@ pub const URL_MAX: u64 = 2048u64
 pub fn valid_url(url: str) -> bool {
     if url.len() == 0u64 || url.len() > URL_MAX { return false }
     url.starts_with("https://") || url.starts_with("http://")
+}
+
+/// Whether `url` is an `attachment://<filename>` reference to an uploaded file.
+pub fn valid_attachment_url(url: str) -> bool {
+    if !url.starts_with("attachment://") { return false }
+    let name = url[13..url.len()]
+    if name.len() == 0u64 || name.len() > 256u64 { return false }
+    if name.contains("/") || name.contains("\\") || name.contains("..") { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if c < 32u8 || c == 127u8 { return false }
+    }
+    true
+}
+
+/// Whether `url` is valid for media components: an http(s) URL or an `attachment://` reference.
+pub fn valid_media_url(url: str) -> bool {
+    valid_url(url) || valid_attachment_url(url)
 }
 
 /// Whether `s` is a usable custom id (1..=100 characters).
@@ -211,6 +266,8 @@ pub fn EmbedBuilder.build(e: EmbedBuilder) -> Result<str, str> {
 pub struct RowBuilder {
     pub parts: Vec<str> = [],
     pub has_select: bool = false,
+    pub extra_components: u64 = 0u64,
+    pub v2_only: bool = false,
     pub invalid: bool = false,
     pub reason: str = "",
 }
@@ -318,6 +375,7 @@ pub struct ModalBuilder {
     pub id: str = "",
     pub title: str = "",
     pub inputs: Vec<str> = [],
+    pub text_chars: u64 = 0u64,
     pub invalid: bool = false,
     pub reason: str = "",
 }
@@ -352,10 +410,41 @@ pub fn ModalBuilder.input(mut m: ModalBuilder, id: str, label: str, style: u64, 
     m.inputs.push(i)
 }
 
+/// Adds a top-level Text Display (type 10) to the modal. Text Display counts toward the
+/// 1..=5 modal component limit and the 4000-character aggregate text limit.
+pub fn ModalBuilder.text_display(mut m: ModalBuilder, text: str) {
+    if m.invalid { return }
+    if m.inputs.len() >= MODAL_INPUTS_MAX || text_chars(text) == 0u64 || text_chars(text) > TEXT_DISPLAY_MAX || m.text_chars + text_chars(text) > TEXT_DISPLAY_MAX {
+        m.invalid = true
+        m.reason = "invalid modal text display"
+        return
+    }
+    m.inputs.push("{\"type\":10,\"content\":${json_string(text)}}")
+    m.text_chars += text_chars(text)
+}
+
+/// Adds a text input wrapped in a Label with an optional description (max 100 characters).
+pub fn ModalBuilder.input_with_description(mut m: ModalBuilder, id: str, label: str, description: str, style: u64, required: bool, max_length: u64) {
+    if m.invalid { return }
+    if m.inputs.len() >= MODAL_INPUTS_MAX || !valid_custom_id(id) || text_chars(label) == 0u64 || text_chars(label) > 45u64 || text_chars(description) > 100u64 || style < 1u64 || style > 2u64 {
+        m.invalid = true
+        m.reason = "invalid modal input"
+        return
+    }
+    let max: u64 = if max_length < 1u64 { 1u64 } else if max_length > 4000u64 { 4000u64 } else { max_length }
+    let req: str = if required { "true" } else { "false" }
+    let i: str = std.text.with_capacity(label.len() + description.len() + id.len() + 200u64)
+    i.push("{\"type\":18,\"label\":${json_string(label)}")
+    if description.len() > 0u64 { i.push(",\"description\":${json_string(description)}") }
+    i.push(",\"component\":{\"type\":4,\"custom_id\":${json_string(id)},\"style\":${style},\"max_length\":${max},\"required\":${req}}}")
+    m.inputs.push(i)
+}
+
 /// Builds the modal JSON object (`{"custom_id":...,"title":...,"components":[...]}`).
 pub fn ModalBuilder.build(m: ModalBuilder) -> Result<str, str> {
     if m.invalid { return .Err(m.reason.clone()) }
     if m.inputs.len() == 0u64 { return .Err("modal has no inputs") }
+    if m.text_chars > TEXT_DISPLAY_MAX { return .Err("modal text exceeds 4000 characters") }
     let out: str = std.text.with_capacity(256u64)
     out.push("{\"custom_id\":${json_string(m.id)},\"title\":${json_string(m.title)},\"components\":[")
     for i in 0..m.inputs.len() {
@@ -373,16 +462,51 @@ pub struct PanelBuilder {
     pub parts: Vec<str> = [],
     pub accent: u64 = 0u64,
     pub spoiler: bool = false,
-    pub components_count: u64 = 0u64,
+    pub ephemeral: bool = false,
+    /// When true, components are emitted at the top level without a Container wrapper.
+    pub top_level: bool = false,
+    /// Counts the Container itself plus every child component (Discord's 40-component limit).
+    pub components_count: u64 = 1u64,
     pub text_chars: u64 = 0u64,
     pub invalid: bool = false,
     pub reason: str = "",
 }
 
-/// A new, empty panel.
+/// A new, empty panel (one Container plus its children).
 pub fn PanelBuilder.new() -> PanelBuilder {
     PanelBuilder {}
 }
+
+/// A top-level Components V2 builder without a Container wrapper.
+pub fn PanelBuilder.new_top_level() -> PanelBuilder {
+    PanelBuilder { top_level: true, components_count: 0u64 }
+}
+
+/// Top-level Components V2 message builder without a Container wrapper.
+@derive(std.Eq, std.Show)
+pub struct V2Builder {
+    pub panel: PanelBuilder = PanelBuilder { top_level: true, components_count: 0u64 },
+}
+
+pub fn V2Builder.new() -> V2Builder { V2Builder {} }
+pub fn V2Builder.text(mut b: V2Builder, text: str) { b.panel.text(text) }
+pub fn V2Builder.separator(mut b: V2Builder, divider: bool, spacing: u64) { b.panel.separator(divider, spacing) }
+pub fn V2Builder.section(mut b: V2Builder, text: str, button_id: str, button_label: str) { b.panel.section(text, button_id, button_label) }
+pub fn V2Builder.section_texts(mut b: V2Builder, texts: Vec<str>, button_id: str, button_label: str) { b.panel.section_texts(texts, button_id, button_label) }
+pub fn V2Builder.section_thumbnail(mut b: V2Builder, text: str, url: str) { b.panel.section_thumbnail(text, url) }
+pub fn V2Builder.section_link(mut b: V2Builder, text: str, label: str, url: str) { b.panel.section_link(text, label, url) }
+pub fn V2Builder.section_thumbnail_spec(mut b: V2Builder, text: str, thumb: ThumbnailSpec) { b.panel.section_thumbnail_spec(text, thumb) }
+pub fn V2Builder.section_overflow(mut b: V2Builder, text: str, menu: OverflowMenuBuilder) { b.panel.section_overflow(text, menu) }
+pub fn V2Builder.action_row(mut b: V2Builder, row: RowBuilder) { b.panel.action_row(row) }
+pub fn V2Builder.gallery(mut b: V2Builder, urls: Vec<str>) { b.panel.gallery(urls) }
+pub fn V2Builder.gallery_items(mut b: V2Builder, items: Vec<MediaGalleryItem>) { b.panel.gallery_items(items) }
+pub fn V2Builder.file(mut b: V2Builder, url: str, spoiler: bool) { b.panel.file(url, spoiler) }
+pub fn V2Builder.collapsible(mut b: V2Builder, c: CollapsibleBuilder) { b.panel.collapsible(c) }
+pub fn V2Builder.ephemeral(mut b: V2Builder, on: bool) { b.panel.ephemeral(on) }
+pub fn V2Builder.build(b: V2Builder) -> Result<str, str> { b.panel.build() }
+pub fn V2Builder.build_checked(b: V2Builder) -> Result<str, str> { b.panel.build_checked() }
+pub fn V2Builder.reply(b: V2Builder) -> Reply { b.panel.reply() }
+pub fn V2Builder.update(b: V2Builder) -> Reply { b.panel.update() }
 
 /// Sets the container accent colour (`0xRRGGBB`).
 pub fn PanelBuilder.accent(mut p: PanelBuilder, rgb: u64) {
@@ -431,10 +555,36 @@ pub fn PanelBuilder.section(mut p: PanelBuilder, text: str, button_id: str, butt
     p.text_chars += text_chars(text)
 }
 
+/// Adds a section with 1..=3 text displays and a primary button accessory.
+pub fn PanelBuilder.section_texts(mut p: PanelBuilder, texts: Vec<str>, button_id: str, button_label: str) {
+    if p.invalid { return }
+    if texts.len() == 0u64 || texts.len() > 3u64 || !valid_custom_id(button_id) || text_chars(button_label) == 0u64 || text_chars(button_label) > BUTTON_LABEL_MAX {
+        p.invalid = true
+        p.reason = "invalid section or button"
+        return
+    }
+    let total: u64 = 0u64
+    for t in texts.view_of() {
+        let n = text_chars(t)
+        if n == 0u64 || n > TEXT_DISPLAY_MAX { p.invalid = true; p.reason = "invalid section text"; return }
+        total += n
+    }
+    let s: str = std.text.with_capacity(total + button_id.len() + button_label.len() + 192u64)
+    s.push("{\"type\":9,\"components\":[")
+    for i in 0..texts.len() {
+        if i > 0u64 { s.push(",") }
+        s.push("{\"type\":10,\"content\":${json_string(texts[i])}}")
+    }
+    s.push("],\"accessory\":{\"type\":2,\"style\":1,\"label\":${json_string(button_label)},\"custom_id\":${json_string(button_id)}}}")
+    p.parts.push(s)
+    p.components_count += 2u64 + texts.len()
+    p.text_chars += total
+}
+
 /// Adds a section whose accessory is a thumbnail image.
 pub fn PanelBuilder.section_thumbnail(mut p: PanelBuilder, text: str, url: str) {
     if p.invalid { return }
-    if text_chars(text) == 0u64 || text_chars(text) > TEXT_DISPLAY_MAX || !valid_url(url) {
+    if text_chars(text) == 0u64 || text_chars(text) > TEXT_DISPLAY_MAX || !valid_media_url(url) {
         p.invalid = true
         p.reason = "invalid section or thumbnail"
         return
@@ -461,7 +611,7 @@ pub fn PanelBuilder.section_link(mut p: PanelBuilder, text: str, label: str, url
     p.text_chars += text_chars(text)
 }
 
-/// Adds an action row (buttons or one select) inside the container.
+/// Adds an action row (buttons, one select, or buttons plus overflow menus) inside the container.
 pub fn PanelBuilder.action_row(mut p: PanelBuilder, row: RowBuilder) {
     if p.invalid { return }
     let json = match row.build() {
@@ -469,12 +619,17 @@ pub fn PanelBuilder.action_row(mut p: PanelBuilder, row: RowBuilder) {
         .Err(reason) => { p.invalid = true; p.reason = reason.clone(); return },
     }
     p.parts.push(json)
-    p.components_count += 1u64 + row.parts.len()
+    p.components_count += 1u64 + row.parts.len() + row.extra_components
 }
 
 /// Marks the container as a spoiler.
 pub fn PanelBuilder.spoiler(mut p: PanelBuilder, spoiler: bool) {
     p.spoiler = spoiler
+}
+
+/// Marks the panel message as ephemeral (`EPHEMERAL` flag 64 alongside the Components V2 flag).
+pub fn PanelBuilder.ephemeral(mut p: PanelBuilder, on: bool) {
+    p.ephemeral = on
 }
 
 /// Adds a media gallery (type 12) of 1..=10 image URLs.
@@ -489,7 +644,7 @@ pub fn PanelBuilder.gallery(mut p: PanelBuilder, urls: Vec<str>) {
     g.push("{\"type\":12,\"items\":[")
     for i in 0..urls.len() {
         let url: str = urls.get(i) ?? ""
-        if !valid_url(url) {
+        if !valid_media_url(url) {
             p.invalid = true
             p.reason = "media gallery url is invalid"
             return
@@ -502,12 +657,114 @@ pub fn PanelBuilder.gallery(mut p: PanelBuilder, urls: Vec<str>) {
     p.components_count += 1u64
 }
 
+/// Adds a media gallery (type 12) with per-item descriptions and spoiler flags.
+pub fn PanelBuilder.gallery_items(mut p: PanelBuilder, items: Vec<MediaGalleryItem>) {
+    if p.invalid { return }
+    if items.len() == 0u64 || items.len() > GALLERY_ITEMS_MAX {
+        p.invalid = true
+        p.reason = "media gallery needs 1..=10 items"
+        return
+    }
+    let g: str = std.text.with_capacity(items.len() * 96u64 + 64u64)
+    g.push("{\"type\":12,\"items\":[")
+    for i in 0..items.len() {
+        let item = match media_gallery_item_json(items[i].clone()) {
+            .Ok(j) => j,
+            .Err(reason) => { p.invalid = true; p.reason = reason.clone(); return },
+        }
+        if i > 0u64 { g.push(",") }
+        g.push(item)
+    }
+    g.push("]}")
+    p.parts.push(g)
+    p.components_count += 1u64
+}
+
+/// Adds a File component (type 13) referencing an uploaded `attachment://<filename>`.
+pub fn PanelBuilder.file(mut p: PanelBuilder, url: str, spoiler: bool) {
+    if p.invalid { return }
+    if !valid_attachment_url(url) {
+        p.invalid = true
+        p.reason = "file component requires an attachment:// url"
+        return
+    }
+    let f: str = std.text.with_capacity(url.len() + 64u64)
+    f.push("{\"type\":13,\"file\":{\"url\":${json_string(url)}}")
+    if spoiler { f.push(",\"spoiler\":true") }
+    f.push("}")
+    p.parts.push(f)
+    p.components_count += 1u64
+}
+
+/// Adds a section (type 9) whose accessory is a ThumbnailSpec.
+pub fn PanelBuilder.section_thumbnail_spec(mut p: PanelBuilder, text: str, thumb: ThumbnailSpec) {
+    if p.invalid { return }
+    if text_chars(text) == 0u64 || text_chars(text) > TEXT_DISPLAY_MAX {
+        p.invalid = true
+        p.reason = "invalid section text"
+        return
+    }
+    let accessory = match thumbnail_json(thumb) {
+        .Ok(j) => j,
+        .Err(reason) => { p.invalid = true; p.reason = reason.clone(); return },
+    }
+    let s: str = std.text.with_capacity(text.len() + accessory.len() + 96u64)
+    s.push("{\"type\":9,\"components\":[{\"type\":10,\"content\":${json_string(text)}}],\"accessory\":${accessory}}")
+    p.parts.push(s)
+    p.components_count += 3u64
+    p.text_chars += text_chars(text)
+}
+
+/// Adds a section (type 9) whose accessory is an Overflow Menu.
+pub fn PanelBuilder.section_overflow(mut p: PanelBuilder, text: str, menu: OverflowMenuBuilder) {
+    if p.invalid { return }
+    if text_chars(text) == 0u64 || text_chars(text) > TEXT_DISPLAY_MAX {
+        p.invalid = true
+        p.reason = "invalid section text"
+        return
+    }
+    let item_count = menu.item_count
+    let accessory = match menu.build() {
+        .Ok(j) => j,
+        .Err(reason) => { p.invalid = true; p.reason = reason.clone(); return },
+    }
+    let s: str = std.text.with_capacity(text.len() + accessory.len() + 96u64)
+    s.push("{\"type\":9,\"components\":[{\"type\":10,\"content\":${json_string(text)}}],\"accessory\":${accessory}}")
+    p.parts.push(s)
+    p.components_count += 3u64 + item_count
+    p.text_chars += text_chars(text)
+}
+
+/// Adds a Collapsible (type 24) inside the container. The Collapsible and its child components
+/// count toward the 40-component limit; Collapsible items themselves do not.
+pub fn PanelBuilder.collapsible(mut p: PanelBuilder, c: CollapsibleBuilder) {
+    if p.invalid { return }
+    let child_count = c.components_count
+    let chars = c.text_chars
+    let json = match c.build() {
+        .Ok(j) => j,
+        .Err(reason) => { p.invalid = true; p.reason = reason.clone(); return },
+    }
+    p.parts.push(json)
+    p.components_count += 1u64 + child_count
+    p.text_chars += chars
+}
+
 priv fn panel_components(p: PanelBuilder, strict_text: bool) -> Result<str, str> {
     if p.invalid { return .Err(p.reason.clone()) }
     if p.parts.len() == 0u64 { return .Err("panel is empty") }
-    if p.components_count > 40u64 { return .Err("panel exceeds 40 components") }
+    if p.components_count > COMPONENTS_V2_MAX { return .Err("panel exceeds 40 components") }
     if strict_text && p.text_chars > TEXT_DISPLAY_MAX { return .Err("panel text exceeds 4000 characters") }
     let out: str = std.text.with_capacity(256u64)
+    if p.top_level {
+        out.push("[")
+        for i in 0..p.parts.len() {
+            if i > 0u64 { out.push(",") }
+            out.push(p.parts[i])
+        }
+        out.push("]")
+        return .Ok(out)
+    }
     out.push("[{\"type\":17")
     if p.accent != 0u64 { out.push(",\"accent_color\":${p.accent}") }
     if p.spoiler { out.push(",\"spoiler\":true") }
@@ -528,8 +785,9 @@ pub fn PanelBuilder.build(p: PanelBuilder) -> Result<str, str> {
         .Ok(c) => c,
         .Err(reason) => return .Err(reason),
     }
+    let flags: u64 = if p.ephemeral { COMPONENTS_V2_FLAG | EPHEMERAL_FLAG } else { COMPONENTS_V2_FLAG }
     let out: str = std.text.with_capacity(components.len() + 64u64)
-    out.push("{\"flags\":${COMPONENTS_V2_FLAG},\"allowed_mentions\":{\"parse\":[]},\"components\":${components}}")
+    out.push("{\"flags\":${flags},\"allowed_mentions\":{\"parse\":[]},\"components\":${components}}")
     .Ok(out)
 }
 
@@ -539,8 +797,9 @@ pub fn PanelBuilder.build_checked(p: PanelBuilder) -> Result<str, str> {
         .Ok(c) => c,
         .Err(reason) => return .Err(reason),
     }
+    let flags: u64 = if p.ephemeral { COMPONENTS_V2_FLAG | EPHEMERAL_FLAG } else { COMPONENTS_V2_FLAG }
     let out: str = std.text.with_capacity(components.len() + 64u64)
-    out.push("{\"flags\":${COMPONENTS_V2_FLAG},\"allowed_mentions\":{\"parse\":[]},\"components\":${components}}")
+    out.push("{\"flags\":${flags},\"allowed_mentions\":{\"parse\":[]},\"components\":${components}}")
     .Ok(out)
 }
 
@@ -1050,6 +1309,25 @@ pub fn suggestions(items: Vec<str>) -> Reply {
     Reply { kind:8, data:data }
 }
 
+/// Autocomplete choices with distinct display names and values. Invalid entries are skipped and
+/// at most 25 choices are emitted.
+pub fn suggestions_pairs(items: Vec<(str, str)>) -> Reply {
+    let data = std.text.with_capacity(256)
+    data.push("{\"choices\":[")
+    let count: u64 = 0
+    for pair in items.view_of() {
+        if count == 25 { break }
+        let name = pair.0.clone()
+        let value = pair.1.clone()
+        if text_chars(name) == 0u64 || text_chars(name) > 100u64 || text_chars(value) == 0u64 || text_chars(value) > 100u64 { continue }
+        if count > 0u64 { data.push(",") }
+        data.push("{\"name\":${json_string(name)},\"value\":${json_string(value)}}")
+        count += 1u64
+    }
+    data.push("]}")
+    Reply { kind: 8, data: data }
+}
+
 /// Discord group options contain one or more direct subcommands.
 pub fn SlashBuilder.group(mut root: SlashBuilder,group: SlashBuilder) {
     if !group.nested || group.invalid || group.permission != 0 || group.grouped || group.nsfw || group.contexts.len() > 0u64 || group.integration_types.len() > 0u64 {
@@ -1158,6 +1436,9 @@ pub struct MessageBuilder {
     pub files: Vec<FileUpload> = [],
     pub kept_attachments: Vec<KeptAttachment> = [],
     pub embed_chars: u64 = 0u64,
+    pub nonce: str = "",
+    pub tts: bool = false,
+    pub enforce_nonce: bool = false,
     pub invalid: bool = false,
     pub reason: str = "",
 }
@@ -1173,6 +1454,20 @@ pub fn MessageBuilder.content(mut m: MessageBuilder, text: str) {
     }
     m.content = text.clone()
 }
+
+pub fn MessageBuilder.nonce(mut m: MessageBuilder, value: str) {
+    if m.invalid { return }
+    if std.text.char_count(value) > 25u64 {
+        m.invalid = true
+        m.reason = "message nonce exceeds 25 characters"
+        return
+    }
+    m.nonce = value.clone()
+}
+
+pub fn MessageBuilder.tts(mut m: MessageBuilder, on: bool) { m.tts = on }
+
+pub fn MessageBuilder.enforce_nonce(mut m: MessageBuilder, on: bool) { m.enforce_nonce = on }
 
 pub fn MessageBuilder.embed(mut m: MessageBuilder, e: EmbedBuilder) {
     if m.invalid { return }
@@ -1211,6 +1506,11 @@ pub fn MessageBuilder.row(mut m: MessageBuilder, r: RowBuilder) {
         m.reason = "panel cannot be mixed with action rows"
         return
     }
+    if r.v2_only {
+        m.invalid = true
+        m.reason = "overflow menu requires Components V2"
+        return
+    }
     if m.rows.len() >= 5u64 {
         m.invalid = true
         m.reason = "message has more than 5 action rows"
@@ -1233,7 +1533,10 @@ pub fn MessageBuilder.panel(mut m: MessageBuilder, p: PanelBuilder) {
         return
     }
     match panel_components(p, true) {
-        .Ok(json) => m.panel = json,
+        .Ok(json) => {
+            m.panel = json
+            if p.ephemeral { m.ephemeral = true }
+        },
         .Err(reason) => {
             m.invalid = true
             m.reason = reason.clone()
@@ -1477,8 +1780,11 @@ pub fn MessageBuilder.build(m: MessageBuilder) -> Result<str, str> {
         let flags: u64 = COMPONENTS_V2_FLAG
         if m.ephemeral { flags = flags | EPHEMERAL_FLAG }
         if m.suppress_notifications { flags = flags | 4096u64 }
-        let out: str = std.text.with_capacity(m.panel.len() + mentions.len() + 96u64)
+        let out: str = std.text.with_capacity(m.panel.len() + mentions.len() + 160u64)
         out.push("{\"flags\":${flags},\"allowed_mentions\":${mentions},\"components\":${m.panel}")
+        if m.tts { out.push(",\"tts\":true") }
+        if m.nonce.len() > 0u64 { out.push(",\"nonce\":${json_string(m.nonce)}") }
+        if m.enforce_nonce { out.push(",\"enforce_nonce\":true") }
         if m.files.len() > 0u64 || m.kept_attachments.len() > 0u64 { out.push(",\"attachments\":${attachments_metadata(m.kept_attachments, m.files)}") }
         out.push("}")
         return .Ok(out)
@@ -1489,9 +1795,12 @@ pub fn MessageBuilder.build(m: MessageBuilder) -> Result<str, str> {
     let flags: u64 = 0u64
     if m.ephemeral { flags = flags | EPHEMERAL_FLAG }
     if m.suppress_notifications { flags = flags | 4096u64 }
-    let out: str = std.text.with_capacity(m.content.len() + mentions.len() + 256u64)
+    let out: str = std.text.with_capacity(m.content.len() + mentions.len() + 320u64)
     out.push("{\"allowed_mentions\":${mentions}")
     if flags != 0u64 { out.push(",\"flags\":${flags}") }
+    if m.tts { out.push(",\"tts\":true") }
+    if m.nonce.len() > 0u64 { out.push(",\"nonce\":${json_string(m.nonce)}") }
+    if m.enforce_nonce { out.push(",\"enforce_nonce\":true") }
     if m.content.len() > 0u64 { out.push(",\"content\":${json_string(m.content)}") }
     if m.embeds.len() > 0u64 {
         out.push(",\"embeds\":[")
@@ -1797,6 +2106,53 @@ priv fn plain_option_json(o: SelectOption) -> Result<str, str> {
     .Ok(out)
 }
 
+/// Limits and disabled state for a select menu.
+@derive(Copy, std.Eq, std.Show)
+pub struct SelectMenuConfig {
+    pub min_values: u64 = 1u64,
+    pub max_values: u64 = 1u64,
+    pub disabled: bool = false,
+}
+
+priv fn select_config_valid(c: SelectMenuConfig, max_options: u64) -> bool {
+    c.max_values >= 1u64 && c.max_values <= 25u64 && c.min_values <= c.max_values && c.max_values <= max_options
+}
+
+priv fn select_config_fields(c: SelectMenuConfig) -> str {
+    let out: str = std.text.with_capacity(64u64)
+    if c.min_values != 1u64 || c.max_values != 1u64 {
+        out.push(",\"min_values\":${c.min_values},\"max_values\":${c.max_values}")
+    }
+    if c.disabled { out.push(",\"disabled\":true") }
+    out
+}
+
+/// Adds a string select with full options and explicit min/max/disabled controls.
+pub fn RowBuilder.select_options_config(mut r: RowBuilder, id: str, placeholder: str, options: Vec<SelectOption>, config: SelectMenuConfig) {
+    if r.invalid { return }
+    if r.has_select || r.parts.len() > 0u64 || !valid_custom_id(id) || options.len() == 0u64 || options.len() > SELECT_OPTIONS_MAX || text_chars(placeholder) > 150u64 || !select_config_valid(config, options.len()) {
+        r.invalid = true
+        r.reason = "invalid select menu"
+        return
+    }
+    let m: str = std.text.with_capacity(options.len() * 96u64 + 160u64)
+    m.push("{\"type\":3,\"custom_id\":${json_string(id)}")
+    if text_chars(placeholder) > 0u64 { m.push(",\"placeholder\":${json_string(placeholder)}") }
+    m.push(select_config_fields(config))
+    m.push(",\"options\":[")
+    for i in 0..options.len() {
+        let item = match select_option_json(options[i].clone()) {
+            .Ok(j) => j,
+            .Err(reason) => { r.invalid = true; r.reason = reason.clone(); return },
+        }
+        if i > 0u64 { m.push(",") }
+        m.push(item)
+    }
+    m.push("]}")
+    r.parts.push(m)
+    r.has_select = true
+}
+
 /// Adds a string select with full options, descriptions, emoji, defaults and min/max values.
 pub fn RowBuilder.select_options(mut r: RowBuilder, id: str, placeholder: str, options: Vec<SelectOption>, min_values: u64, max_values: u64) {
     if r.invalid { return }
@@ -1861,6 +2217,49 @@ pub fn RowBuilder.channel_select(mut r: RowBuilder, id: str, placeholder: str, c
     select_menu_kind(mut r, 8u64, id, placeholder, channel_types)
 }
 
+priv fn select_menu_kind_config(mut r: RowBuilder, kind: u64, id: str, placeholder: str, channel_types: Vec<u64>, config: SelectMenuConfig) {
+    if r.invalid { return }
+    if r.has_select || r.parts.len() > 0u64 || !valid_custom_id(id) || text_chars(placeholder) > 150u64 || !select_config_valid(config, 25u64) {
+        r.invalid = true
+        r.reason = "invalid select menu"
+        return
+    }
+    for t in channel_types.view_of() {
+        if t > 16u64 { r.invalid = true; r.reason = "invalid channel type"; return }
+    }
+    let m: str = std.text.with_capacity(id.len() + placeholder.len() + 160u64)
+    m.push("{\"type\":${kind},\"custom_id\":${json_string(id)}")
+    if text_chars(placeholder) > 0u64 { m.push(",\"placeholder\":${json_string(placeholder)}") }
+    m.push(select_config_fields(config))
+    if channel_types.len() > 0u64 {
+        m.push(",\"channel_types\":[")
+        for i in 0..channel_types.len() {
+            if i > 0u64 { m.push(",") }
+            m.push("${channel_types[i]}")
+        }
+        m.push("]")
+    }
+    m.push("}")
+    r.parts.push(m)
+    r.has_select = true
+}
+
+pub fn RowBuilder.user_select_config(mut r: RowBuilder, id: str, placeholder: str, config: SelectMenuConfig) {
+    select_menu_kind_config(mut r, 5u64, id, placeholder, [], config)
+}
+
+pub fn RowBuilder.role_select_config(mut r: RowBuilder, id: str, placeholder: str, config: SelectMenuConfig) {
+    select_menu_kind_config(mut r, 6u64, id, placeholder, [], config)
+}
+
+pub fn RowBuilder.mentionable_select_config(mut r: RowBuilder, id: str, placeholder: str, config: SelectMenuConfig) {
+    select_menu_kind_config(mut r, 7u64, id, placeholder, [], config)
+}
+
+pub fn RowBuilder.channel_select_config(mut r: RowBuilder, id: str, placeholder: str, channel_types: Vec<u64>, config: SelectMenuConfig) {
+    select_menu_kind_config(mut r, 8u64, id, placeholder, channel_types, config)
+}
+
 pub fn RowBuilder.button_emoji(mut r: RowBuilder, id: str, label: str, style: u64, emoji: str, disabled: bool) {
     if r.invalid { return }
     if r.has_select || r.parts.len() >= ROW_COMPONENTS_MAX || !valid_custom_id(id) || text_chars(label) == 0u64 || text_chars(label) > BUTTON_LABEL_MAX || style < 1u64 || style > 4u64 {
@@ -1880,6 +2279,36 @@ pub fn RowBuilder.button_emoji(mut r: RowBuilder, id: str, label: str, style: u6
     r.parts.push(b)
 }
 
+/// Adds an emoji-only button (no label).
+pub fn RowBuilder.button_emoji_only(mut r: RowBuilder, id: str, style: u64, emoji: str, disabled: bool) {
+    if r.invalid { return }
+    if r.has_select || r.parts.len() >= ROW_COMPONENTS_MAX || !valid_custom_id(id) || style < 1u64 || style > 4u64 || emoji.len() == 0u64 {
+        r.invalid = true
+        r.reason = "invalid button or action row is full"
+        return
+    }
+    let e = match emoji_json(emoji) {
+        .Ok(j) => j,
+        .Err(reason) => { r.invalid = true; r.reason = reason.clone(); return },
+    }
+    let b: str = std.text.with_capacity(id.len() + e.len() + 128u64)
+    b.push("{\"type\":2,\"style\":${style},\"custom_id\":${json_string(id)},\"emoji\":${e}")
+    if disabled { b.push(",\"disabled\":true") }
+    b.push("}")
+    r.parts.push(b)
+}
+
+/// Adds a premium button (style 6) that opens the SKU purchase flow.
+pub fn RowBuilder.premium(mut r: RowBuilder, sku_id: str) {
+    if r.invalid { return }
+    if r.has_select || r.parts.len() >= ROW_COMPONENTS_MAX || !valid_id(sku_id) {
+        r.invalid = true
+        r.reason = "invalid premium button or action row is full"
+        return
+    }
+    r.parts.push("{\"type\":2,\"style\":6,\"sku_id\":${json_string(sku_id)}}")
+}
+
 pub fn RowBuilder.link_emoji(mut r: RowBuilder, label: str, url: str, emoji: str) {
     if r.invalid { return }
     if r.has_select || r.parts.len() >= ROW_COMPONENTS_MAX || text_chars(label) == 0u64 || text_chars(label) > BUTTON_LABEL_MAX || !valid_url(url) {
@@ -1896,6 +2325,25 @@ pub fn RowBuilder.link_emoji(mut r: RowBuilder, label: str, url: str, emoji: str
     if e.len() > 0u64 { b.push(",\"emoji\":${e}") }
     b.push("}")
     r.parts.push(b)
+}
+
+/// Adds an Overflow Menu (type 25) to the action row. Overflow menus require Components V2 and
+/// can be combined with buttons (up to 5 total) but not with select menus.
+pub fn RowBuilder.overflow(mut r: RowBuilder, menu: OverflowMenuBuilder) {
+    if r.invalid { return }
+    if r.has_select || r.parts.len() >= ROW_COMPONENTS_MAX {
+        r.invalid = true
+        r.reason = "invalid overflow menu or action row is full"
+        return
+    }
+    let items = menu.item_count
+    let json = match menu.build() {
+        .Ok(j) => j,
+        .Err(reason) => { r.invalid = true; r.reason = reason.clone(); return },
+    }
+    r.parts.push(json)
+    r.extra_components += items
+    r.v2_only = true
 }
 
 priv fn modal_push(mut m: ModalBuilder, label: str, control: str) {
@@ -2080,4 +2528,442 @@ pub fn ModalBuilder.file_upload(mut m: ModalBuilder, id: str, label: str, min_va
     }
     c.push("}")
     modal_push(mut m, label, c)
+}
+
+/// One Media Gallery item (type 12 child): media URL, optional alt text and spoiler flag.
+@derive(std.Eq, std.Show)
+pub struct MediaGalleryItem {
+    pub url: str,
+    pub description: str = "",
+    pub spoiler: bool = false,
+}
+
+pub fn MediaGalleryItem.new(url: str) -> MediaGalleryItem {
+    MediaGalleryItem { url: url.clone() }
+}
+
+pub fn MediaGalleryItem.description(mut i: MediaGalleryItem, text: str) {
+    i.description = text.clone()
+}
+
+pub fn MediaGalleryItem.spoiler(mut i: MediaGalleryItem, on: bool) {
+    i.spoiler = on
+}
+
+priv fn media_gallery_item_json(item: MediaGalleryItem) -> Result<str, str> {
+    if !valid_media_url(item.url) { return .Err("media gallery url is invalid") }
+    if text_chars(item.description) > THUMBNAIL_DESCRIPTION_MAX { return .Err("media gallery description exceeds 1024 characters") }
+    let out: str = std.text.with_capacity(item.url.len() + item.description.len() + 96u64)
+    out.push("{\"media\":{\"url\":${json_string(item.url)}}")
+    if item.description.len() > 0u64 { out.push(",\"description\":${json_string(item.description)}") }
+    if item.spoiler { out.push(",\"spoiler\":true") }
+    out.push("}")
+    .Ok(out)
+}
+
+/// A Thumbnail accessory (type 11) with optional alt text, spoiler flag and size (0..=4).
+@derive(std.Eq, std.Show)
+pub struct ThumbnailSpec {
+    pub url: str,
+    pub description: str = "",
+    pub spoiler: bool = false,
+    pub size: u64 = 0u64,
+}
+
+pub fn ThumbnailSpec.new(url: str) -> ThumbnailSpec {
+    ThumbnailSpec { url: url.clone() }
+}
+
+pub fn ThumbnailSpec.description(mut t: ThumbnailSpec, text: str) {
+    t.description = text.clone()
+}
+
+pub fn ThumbnailSpec.spoiler(mut t: ThumbnailSpec, on: bool) {
+    t.spoiler = on
+}
+
+pub fn ThumbnailSpec.size(mut t: ThumbnailSpec, size: u64) {
+    t.size = size
+}
+
+priv fn thumbnail_json(t: ThumbnailSpec) -> Result<str, str> {
+    if !valid_media_url(t.url) { return .Err("thumbnail url is invalid") }
+    if text_chars(t.description) > THUMBNAIL_DESCRIPTION_MAX { return .Err("thumbnail description exceeds 1024 characters") }
+    if t.size > 4u64 { return .Err("thumbnail size must be 0..=4") }
+    let out: str = std.text.with_capacity(t.url.len() + t.description.len() + 96u64)
+    out.push("{\"type\":11,\"media\":{\"url\":${json_string(t.url)}}")
+    if t.description.len() > 0u64 { out.push(",\"description\":${json_string(t.description)}") }
+    if t.spoiler { out.push(",\"spoiler\":true") }
+    if t.size != 0u64 { out.push(",\"size\":${t.size}") }
+    out.push("}")
+    .Ok(out)
+}
+
+/// One Menu Action Item (type 26) for an Overflow Menu. Styles: 1 default, 2 danger, 3 link.
+@derive(std.Eq, std.Show)
+pub struct MenuActionItem {
+    pub label: str = "",
+    pub custom_id: str = "",
+    pub style: u64 = 1u64,
+    pub description: str = "",
+    pub url: str = "",
+    pub emoji: str = "",
+    pub disabled: bool = false,
+}
+
+pub fn MenuActionItem.new(label: str, custom_id: str) -> MenuActionItem {
+    MenuActionItem { label: label.clone(), custom_id: custom_id.clone(), style: 1u64 }
+}
+
+pub fn MenuActionItem.danger(label: str, custom_id: str) -> MenuActionItem {
+    MenuActionItem { label: label.clone(), custom_id: custom_id.clone(), style: 2u64 }
+}
+
+pub fn MenuActionItem.link(label: str, url: str) -> MenuActionItem {
+    MenuActionItem { label: label.clone(), style: 3u64, url: url.clone() }
+}
+
+pub fn MenuActionItem.description(mut i: MenuActionItem, text: str) {
+    i.description = text.clone()
+}
+
+pub fn MenuActionItem.emoji(mut i: MenuActionItem, emoji: str) {
+    i.emoji = emoji.clone()
+}
+
+pub fn MenuActionItem.disabled(mut i: MenuActionItem, on: bool) {
+    i.disabled = on
+}
+
+pub fn MenuActionItem.build(i: MenuActionItem) -> Result<str, str> {
+    if text_chars(i.label) == 0u64 || text_chars(i.label) > MENU_ACTION_ITEM_LABEL_MAX { return .Err("menu action item label must be 1..=80 characters") }
+    if i.style < 1u64 || i.style > 3u64 { return .Err("invalid menu action item style") }
+    if text_chars(i.description) > MENU_ACTION_ITEM_DESCRIPTION_MAX { return .Err("menu action item description exceeds 100 characters") }
+    if i.style == 3u64 {
+        if i.custom_id.len() > 0u64 { return .Err("link menu action item cannot have a custom_id") }
+        if !valid_url(i.url) || i.url.len() > 512u64 { return .Err("invalid link menu action item url") }
+    } else {
+        if !valid_custom_id(i.custom_id) { return .Err("invalid menu action item custom_id") }
+        if i.url.len() > 0u64 { return .Err("non-link menu action item cannot have a url") }
+    }
+    let emoji = match emoji_json(i.emoji) {
+        .Ok(j) => j,
+        .Err(reason) => return .Err(reason),
+    }
+    let out: str = std.text.with_capacity(i.label.len() + i.custom_id.len() + i.url.len() + i.description.len() + 128u64)
+    out.push("{\"type\":26,\"label\":${json_string(i.label)},\"style\":${i.style}")
+    if i.style == 3u64 { out.push(",\"url\":${json_string(i.url)}") } else { out.push(",\"custom_id\":${json_string(i.custom_id)}") }
+    if i.description.len() > 0u64 { out.push(",\"description\":${json_string(i.description)}") }
+    if emoji.len() > 0u64 { out.push(",\"emoji\":${emoji}") }
+    if i.disabled { out.push(",\"disabled\":true") }
+    out.push("}")
+    .Ok(out)
+}
+
+@derive(std.Eq, std.Show)
+pub struct OverflowMenuGroup {
+    pub label: str = "",
+    pub items: Vec<MenuActionItem> = [],
+}
+
+/// An Overflow Menu (type 25) under construction: 1..=8 groups, 1..=8 items total.
+@derive(std.Eq, std.Show)
+pub struct OverflowMenuBuilder {
+    pub groups: Vec<OverflowMenuGroup> = [],
+    pub item_count: u64 = 0u64,
+    pub invalid: bool = false,
+    pub reason: str = "",
+}
+
+pub fn OverflowMenuBuilder.new() -> OverflowMenuBuilder { OverflowMenuBuilder {} }
+
+/// Starts a new group. `label` may be empty for an unlabeled group; otherwise 1..=80 characters.
+pub fn OverflowMenuBuilder.group(mut m: OverflowMenuBuilder, label: str) {
+    if m.invalid { return }
+    if m.groups.len() >= OVERFLOW_GROUPS_MAX || text_chars(label) > OVERFLOW_GROUP_LABEL_MAX {
+        m.invalid = true
+        m.reason = "invalid overflow menu group"
+        return
+    }
+    m.groups.push(OverflowMenuGroup { label: label.clone() })
+}
+
+/// Adds a default or danger action item to the current group (creating an unlabeled group first).
+pub fn OverflowMenuBuilder.item(mut m: OverflowMenuBuilder, label: str, custom_id: str, danger: bool) {
+    if m.invalid { return }
+    let item = if danger { MenuActionItem.danger(label, custom_id) } else { MenuActionItem.new(label, custom_id) }
+    m.add(item)
+}
+
+/// Adds a link item to the current group (creating an unlabeled group first).
+pub fn OverflowMenuBuilder.link(mut m: OverflowMenuBuilder, label: str, url: str) {
+    if m.invalid { return }
+    m.add(MenuActionItem.link(label, url))
+}
+
+/// Adds a prebuilt Menu Action Item to the current group.
+pub fn OverflowMenuBuilder.add(mut m: OverflowMenuBuilder, item: MenuActionItem) {
+    if m.invalid { return }
+    if m.groups.len() == 0u64 { m.groups.push(OverflowMenuGroup {}) }
+    if m.item_count >= OVERFLOW_ITEMS_MAX {
+        m.invalid = true
+        m.reason = "overflow menu has more than 8 items"
+        return
+    }
+    let last = m.groups.len() - 1u64
+    if m.groups[last].items.len() >= OVERFLOW_ITEMS_MAX {
+        m.invalid = true
+        m.reason = "overflow menu group has more than 8 items"
+        return
+    }
+    m.groups[last].items.push(item.clone())
+    m.item_count += 1u64
+}
+
+pub fn OverflowMenuBuilder.build(m: OverflowMenuBuilder) -> Result<str, str> {
+    if m.invalid { return .Err(m.reason.clone()) }
+    if m.groups.len() == 0u64 || m.groups.len() > OVERFLOW_GROUPS_MAX { return .Err("overflow menu needs 1..=8 groups") }
+    if m.item_count == 0u64 || m.item_count > OVERFLOW_ITEMS_MAX { return .Err("overflow menu needs 1..=8 items") }
+    let out: str = std.text.with_capacity(m.item_count * 128u64 + 64u64)
+    out.push("{\"type\":25,\"groups\":[")
+    for i in 0..m.groups.len() {
+        let g = m.groups[i]
+        if g.items.len() == 0u64 || g.items.len() > OVERFLOW_ITEMS_MAX { return .Err("overflow menu group needs 1..=8 items") }
+        if g.label.len() > 0u64 && (text_chars(g.label) == 0u64 || text_chars(g.label) > OVERFLOW_GROUP_LABEL_MAX) { return .Err("invalid overflow menu group label") }
+        if i > 0u64 { out.push(",") }
+        out.push("{")
+        if g.label.len() > 0u64 { out.push("\"label\":${json_string(g.label)},") }
+        out.push("\"components\":[")
+        for j in 0..g.items.len() {
+            let item = match g.items[j].build() {
+                .Ok(v) => v,
+                .Err(reason) => return .Err(reason),
+            }
+            if j > 0u64 { out.push(",") }
+            out.push(item)
+        }
+        out.push("]}")
+    }
+    out.push("]}")
+    .Ok(out)
+}
+
+/// One Collapsible item: a label, optional description, initial expanded state and child components.
+@derive(std.Eq, std.Show)
+pub struct CollapsibleItem {
+    pub label: str = "",
+    pub description: str = "",
+    pub expanded: bool = false,
+    pub components: Vec<str> = [],
+}
+
+/// A Collapsible (type 24) under construction: 1..=10 items, each with at least one child component.
+@derive(std.Eq, std.Show)
+pub struct CollapsibleBuilder {
+    pub items: Vec<CollapsibleItem> = [],
+    pub components_count: u64 = 0u64,
+    pub text_chars: u64 = 0u64,
+    pub invalid: bool = false,
+    pub reason: str = "",
+}
+
+pub fn CollapsibleBuilder.new() -> CollapsibleBuilder { CollapsibleBuilder {} }
+
+pub fn CollapsibleBuilder.item(mut c: CollapsibleBuilder, label: str, description: str, expanded: bool) {
+    if c.invalid { return }
+    if c.items.len() >= COLLAPSIBLE_ITEMS_MAX || text_chars(label) == 0u64 || text_chars(label) > COLLAPSIBLE_LABEL_MAX || text_chars(description) > COLLAPSIBLE_DESCRIPTION_MAX {
+        c.invalid = true
+        c.reason = "invalid collapsible item"
+        return
+    }
+    c.items.push(CollapsibleItem { label: label.clone(), description: description.clone(), expanded: expanded })
+}
+
+priv fn collapsible_push(mut c: CollapsibleBuilder, component: str, count: u64, chars: u64) {
+    if c.invalid { return }
+    if c.items.len() == 0u64 {
+        c.invalid = true
+        c.reason = "collapsible item must be started before adding components"
+        return
+    }
+    let last = c.items.len() - 1u64
+    c.items[last].components.push(component.clone())
+    c.components_count += count
+    c.text_chars += chars
+}
+
+pub fn CollapsibleBuilder.text(mut c: CollapsibleBuilder, text: str) {
+    if c.invalid { return }
+    if text_chars(text) == 0u64 || text_chars(text) > TEXT_DISPLAY_MAX {
+        c.invalid = true
+        c.reason = "text display must be 1..=4000 characters"
+        return
+    }
+    collapsible_push(mut c, "{\"type\":10,\"content\":${json_string(text)}}", 1u64, text_chars(text))
+}
+
+pub fn CollapsibleBuilder.separator(mut c: CollapsibleBuilder, divider: bool, spacing: u64) {
+    if c.invalid { return }
+    let div: str = if divider { "true" } else { "false" }
+    let sp: u64 = if spacing > 2u64 { 2u64 } else if spacing < 1u64 { 1u64 } else { spacing }
+    collapsible_push(mut c, "{\"type\":14,\"divider\":${div},\"spacing\":${sp}}", 1u64, 0u64)
+}
+
+pub fn CollapsibleBuilder.action_row(mut c: CollapsibleBuilder, row: RowBuilder) {
+    if c.invalid { return }
+    let json = match row.build() {
+        .Ok(j) => j,
+        .Err(reason) => { c.invalid = true; c.reason = reason.clone(); return },
+    }
+    collapsible_push(mut c, json, 1u64 + row.parts.len() + row.extra_components, 0u64)
+}
+
+pub fn CollapsibleBuilder.section(mut c: CollapsibleBuilder, text: str, button_id: str, button_label: str) {
+    if c.invalid { return }
+    if text_chars(text) == 0u64 || text_chars(text) > TEXT_DISPLAY_MAX || !valid_custom_id(button_id) || text_chars(button_label) == 0u64 || text_chars(button_label) > BUTTON_LABEL_MAX {
+        c.invalid = true
+        c.reason = "invalid section or button"
+        return
+    }
+    let s: str = std.text.with_capacity(text.len() + button_id.len() + button_label.len() + 160u64)
+    s.push("{\"type\":9,\"components\":[{\"type\":10,\"content\":${json_string(text)}}],\"accessory\":{\"type\":2,\"style\":1,\"label\":${json_string(button_label)},\"custom_id\":${json_string(button_id)}}}")
+    collapsible_push(mut c, s, 3u64, text_chars(text))
+}
+
+pub fn CollapsibleBuilder.section_thumbnail(mut c: CollapsibleBuilder, text: str, url: str) {
+    if c.invalid { return }
+    if text_chars(text) == 0u64 || text_chars(text) > TEXT_DISPLAY_MAX || !valid_media_url(url) {
+        c.invalid = true
+        c.reason = "invalid section or thumbnail"
+        return
+    }
+    let s: str = std.text.with_capacity(text.len() + url.len() + 160u64)
+    s.push("{\"type\":9,\"components\":[{\"type\":10,\"content\":${json_string(text)}}],\"accessory\":{\"type\":11,\"media\":{\"url\":${json_string(url)}}}}")
+    collapsible_push(mut c, s, 3u64, text_chars(text))
+}
+
+pub fn CollapsibleBuilder.section_link(mut c: CollapsibleBuilder, text: str, label: str, url: str) {
+    if c.invalid { return }
+    if text_chars(text) == 0u64 || text_chars(text) > TEXT_DISPLAY_MAX || text_chars(label) == 0u64 || text_chars(label) > BUTTON_LABEL_MAX || !valid_url(url) {
+        c.invalid = true
+        c.reason = "invalid section or link button"
+        return
+    }
+    let s: str = std.text.with_capacity(text.len() + label.len() + url.len() + 160u64)
+    s.push("{\"type\":9,\"components\":[{\"type\":10,\"content\":${json_string(text)}}],\"accessory\":{\"type\":2,\"style\":5,\"label\":${json_string(label)},\"url\":${json_string(url)}}}")
+    collapsible_push(mut c, s, 3u64, text_chars(text))
+}
+
+pub fn CollapsibleBuilder.section_thumbnail_spec(mut c: CollapsibleBuilder, text: str, thumb: ThumbnailSpec) {
+    if c.invalid { return }
+    if text_chars(text) == 0u64 || text_chars(text) > TEXT_DISPLAY_MAX {
+        c.invalid = true
+        c.reason = "invalid section text"
+        return
+    }
+    let accessory = match thumbnail_json(thumb) {
+        .Ok(j) => j,
+        .Err(reason) => { c.invalid = true; c.reason = reason.clone(); return },
+    }
+    let s: str = std.text.with_capacity(text.len() + accessory.len() + 96u64)
+    s.push("{\"type\":9,\"components\":[{\"type\":10,\"content\":${json_string(text)}}],\"accessory\":${accessory}}")
+    collapsible_push(mut c, s, 3u64, text_chars(text))
+}
+
+pub fn CollapsibleBuilder.section_overflow(mut c: CollapsibleBuilder, text: str, menu: OverflowMenuBuilder) {
+    if c.invalid { return }
+    if text_chars(text) == 0u64 || text_chars(text) > TEXT_DISPLAY_MAX {
+        c.invalid = true
+        c.reason = "invalid section text"
+        return
+    }
+    let item_count = menu.item_count
+    let accessory = match menu.build() {
+        .Ok(j) => j,
+        .Err(reason) => { c.invalid = true; c.reason = reason.clone(); return },
+    }
+    let s: str = std.text.with_capacity(text.len() + accessory.len() + 96u64)
+    s.push("{\"type\":9,\"components\":[{\"type\":10,\"content\":${json_string(text)}}],\"accessory\":${accessory}}")
+    collapsible_push(mut c, s, 3u64 + item_count, text_chars(text))
+}
+
+pub fn CollapsibleBuilder.gallery(mut c: CollapsibleBuilder, urls: Vec<str>) {
+    if c.invalid { return }
+    if urls.len() == 0u64 || urls.len() > GALLERY_ITEMS_MAX {
+        c.invalid = true
+        c.reason = "media gallery needs 1..=10 items"
+        return
+    }
+    let g: str = std.text.with_capacity(urls.len() * 64u64 + 64u64)
+    g.push("{\"type\":12,\"items\":[")
+    for i in 0..urls.len() {
+        let url = urls.get(i) ?? ""
+        if !valid_media_url(url) {
+            c.invalid = true
+            c.reason = "media gallery url is invalid"
+            return
+        }
+        if i > 0u64 { g.push(",") }
+        g.push("{\"media\":{\"url\":${json_string(url)}}}")
+    }
+    g.push("]}")
+    collapsible_push(mut c, g, 1u64, 0u64)
+}
+
+pub fn CollapsibleBuilder.gallery_items(mut c: CollapsibleBuilder, items: Vec<MediaGalleryItem>) {
+    if c.invalid { return }
+    if items.len() == 0u64 || items.len() > GALLERY_ITEMS_MAX {
+        c.invalid = true
+        c.reason = "media gallery needs 1..=10 items"
+        return
+    }
+    let g: str = std.text.with_capacity(items.len() * 96u64 + 64u64)
+    g.push("{\"type\":12,\"items\":[")
+    for i in 0..items.len() {
+        let item = match media_gallery_item_json(items[i].clone()) {
+            .Ok(j) => j,
+            .Err(reason) => { c.invalid = true; c.reason = reason.clone(); return },
+        }
+        if i > 0u64 { g.push(",") }
+        g.push(item)
+    }
+    g.push("]}")
+    collapsible_push(mut c, g, 1u64, 0u64)
+}
+
+pub fn CollapsibleBuilder.file(mut c: CollapsibleBuilder, url: str, spoiler: bool) {
+    if c.invalid { return }
+    if !valid_attachment_url(url) {
+        c.invalid = true
+        c.reason = "file component requires an attachment:// url"
+        return
+    }
+    let f: str = std.text.with_capacity(url.len() + 64u64)
+    f.push("{\"type\":13,\"file\":{\"url\":${json_string(url)}}")
+    if spoiler { f.push(",\"spoiler\":true") }
+    f.push("}")
+    collapsible_push(mut c, f, 1u64, 0u64)
+}
+
+pub fn CollapsibleBuilder.build(c: CollapsibleBuilder) -> Result<str, str> {
+    if c.invalid { return .Err(c.reason.clone()) }
+    if c.items.len() == 0u64 || c.items.len() > COLLAPSIBLE_ITEMS_MAX { return .Err("collapsible needs 1..=10 items") }
+    let out: str = std.text.with_capacity(c.items.len() * 160u64 + 64u64)
+    out.push("{\"type\":24,\"items\":[")
+    for i in 0..c.items.len() {
+        let item = c.items[i]
+        if item.components.len() == 0u64 { return .Err("collapsible item needs at least one component") }
+        if i > 0u64 { out.push(",") }
+        out.push("{\"label\":${json_string(item.label)}")
+        if item.description.len() > 0u64 { out.push(",\"description\":${json_string(item.description)}") }
+        if item.expanded { out.push(",\"expanded\":true") }
+        out.push(",\"components\":[")
+        for j in 0..item.components.len() {
+            if j > 0u64 { out.push(",") }
+            out.push(item.components[j])
+        }
+        out.push("]}")
+    }
+    out.push("]}")
+    .Ok(out)
 }

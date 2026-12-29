@@ -1,0 +1,656 @@
+/// Offline command/interaction simulator, route inspection and doctor diagnostics.
+namespace bdiscord;
+
+@derive(std.Eq, std.Show)
+pub struct SimulatorOptions {
+    pub user_id: str = "100",
+    pub guild: str = "1",
+    pub channel: str = "2",
+    pub permissions: u64 = 0u64,
+    pub now_ms: u64 = 0u64,
+    pub rest_status: u16 = 200u16,
+    pub json: bool = false,
+}
+
+pub fn SimulatorOptions.new() -> SimulatorOptions { SimulatorOptions {} }
+
+@derive(std.Eq, std.Show)
+pub struct SimulatorRestAction {
+    pub method: str = "",
+    pub path: str = "",
+    pub status: u16 = 0u16,
+    pub outcome: str = "",
+}
+
+@derive(std.Eq, std.Show)
+pub struct SimulatorResult {
+    pub ok: bool = false,
+    pub status: str = "",
+    pub kind: str = "",
+    pub name: str = "",
+    pub reply_kind: u64 = 0u64,
+    pub reply_data: str = "",
+    pub actions: Vec<SimulatorRestAction> = [],
+    pub followups: Vec<Followup> = [],
+    pub edit_original: str = "",
+    pub delete_original: bool = false,
+    pub error: str = "",
+}
+
+pub fn SimulatorResult.json(r: SimulatorResult) -> str {
+    let out = std.text.with_capacity(256u64 + r.reply_data.len())
+    out.push("{\"ok\":${if r.ok { "true" } else { "false" }},\"status\":${json_string(r.status)},\"kind\":${json_string(r.kind)},\"name\":${json_string(r.name)},\"reply_kind\":${r.reply_kind},\"reply_data\":${json_string(r.reply_data)},\"error\":${json_string(r.error)},\"edit_original\":${json_string(r.edit_original)},\"delete_original\":${if r.delete_original { "true" } else { "false" }},\"actions\":[")
+    for i in 0..r.actions.len() {
+        if i > 0u64 { out.push(",") }
+        let a = r.actions[i].clone()
+        out.push("{\"method\":${json_string(a.method)},\"path\":${json_string(a.path)},\"status\":${a.status},\"outcome\":${json_string(a.outcome)}}")
+    }
+    out.push("],\"followups\":[")
+    for i in 0..r.followups.len() {
+        if i > 0u64 { out.push(",") }
+        let f = r.followups[i].clone()
+        out.push("{\"ephemeral\":${if f.ephemeral { "true" } else { "false" }},\"data\":${json_string(f.data)}}")
+    }
+    out.push("]}")
+    out
+}
+
+@derive(std.Eq, std.Show)
+pub struct SimulatorScriptReport {
+    pub ok: bool = true,
+    pub results: Vec<SimulatorResult> = [],
+}
+
+pub fn SimulatorScriptReport.json(r: SimulatorScriptReport) -> str {
+    let out = std.text.with_capacity(256u64 + r.results.len() * 256u64)
+    out.push("{\"ok\":${if r.ok { "true" } else { "false" }}")
+    out.push(",\"steps\":[")
+    for i in 0..r.results.len() {
+        if i > 0u64 { out.push(",") }
+        out.push(r.results[i].json())
+    }
+    out.push("]}")
+    out
+}
+
+priv fn sim_status_from_reply(data: str) -> str {
+    if data.contains("Missing permission.") { return "denied" }
+    if data.contains("Try again in") { return "cooldown" }
+    if data.contains("This command is unavailable here.") { return "guard" }
+    if data.contains("Busy. Try again shortly.") { return "capacity" }
+    if data.contains("Command unavailable.") { return "error" }
+    "ok"
+}
+
+priv fn sim_rest_actions(actions: Vec<RestAction>, status: u16) -> Vec<SimulatorRestAction> {
+    let out: Vec<SimulatorRestAction> = []
+    for i in 0..actions.len() {
+        let a = actions[i].clone()
+        let outcome = if status == 0u16 { "not_sent" } else if status >= 200u16 && status < 300u16 { "confirmed" } else { "failed" }
+        out.push(SimulatorRestAction { method: a.method, path: a.path, status: status, outcome: outcome })
+    }
+    out
+}
+
+pub fn simulate_event(bot: Client, e: Event, opts: SimulatorOptions) -> SimulatorResult {
+    let state = DispatchState { capacity: 4096u64 }
+    sim_dispatch(bot, mut state, e, opts)
+}
+
+priv fn sim_dispatch(bot: Client, mut state: DispatchState, e: Event, opts: SimulatorOptions) -> SimulatorResult {
+    let reply = bot.dispatch_at(mut state, e, opts.now_ms)
+    match reply {
+        .None => SimulatorResult { ok: false, status: "missing", kind: e.kind.clone(), name: e.name.clone(), error: "no matching route" },
+        .Some(r) => {
+            let status = sim_status_from_reply(r.data)
+            let actions = sim_rest_actions(r.actions, opts.rest_status)
+            let all_actions = actions
+            if r.deferred_plan is .Some(plan) {
+                let more = sim_rest_actions(plan.actions, opts.rest_status)
+                for a in more.view_of() { all_actions.push(a.clone()) }
+            }
+            SimulatorResult {
+                ok: status == "ok",
+                status: status,
+                kind: e.kind.clone(),
+                name: e.name.clone(),
+                reply_kind: r.kind,
+                reply_data: r.data,
+                actions: all_actions,
+                followups: r.followups,
+                edit_original: r.edit_original ?? "",
+                delete_original: r.delete_original,
+                error: "",
+            }
+        },
+    }
+}
+
+priv fn sim_slash_event(name: str, subcommand: str, options: Vec<(str, str)>, opts: SimulatorOptions) -> Event {
+    let e = Event {
+        kind: "slash",
+        name: name.clone(),
+        subcommand: subcommand.clone(),
+        id: "900000000000000001",
+        application_id: "1",
+        interaction_type: 2u64,
+        command_type: 1u64,
+        user_id: opts.user_id.clone(),
+        user: "simulator",
+        guild: opts.guild.clone(),
+        channel: opts.channel.clone(),
+        permissions: opts.permissions,
+    }
+    for i in 0..options.len() {
+        e.keys.push(options[i].0.clone())
+        e.values.push(options[i].1.clone())
+    }
+    e
+}
+
+pub fn simulate_slash(bot: Client, name: str, options: Vec<(str, str)>, opts: SimulatorOptions) -> SimulatorResult {
+    let state = DispatchState { capacity: 4096u64 }
+    sim_dispatch(bot, mut state, sim_slash_event(name, "", options, opts), opts)
+}
+
+/// Simulate a slash command with a subcommand path such as `"role add"`.
+pub fn simulate_slash_sub(bot: Client, name: str, subcommand: str, options: Vec<(str, str)>, opts: SimulatorOptions) -> SimulatorResult {
+    let state = DispatchState { capacity: 4096u64 }
+    sim_dispatch(bot, mut state, sim_slash_event(name, subcommand, options, opts), opts)
+}
+
+priv fn sim_button_event(custom_id: str, source_message: str, origin_id: str, opts: SimulatorOptions) -> Event {
+    Event {
+        kind: "button",
+        name: custom_id.clone(),
+        component_type: "2",
+        source_message: source_message.clone(),
+        origin_id: origin_id.clone(),
+        id: "900000000000000002",
+        user_id: opts.user_id.clone(),
+        user: "simulator",
+        guild: opts.guild.clone(),
+        channel: opts.channel.clone(),
+        permissions: opts.permissions,
+        text: custom_id.clone(),
+    }
+}
+
+pub fn simulate_button(bot: Client, custom_id: str, source_message: str, origin_id: str, opts: SimulatorOptions) -> SimulatorResult {
+    let state = DispatchState { capacity: 4096u64 }
+    sim_dispatch(bot, mut state, sim_button_event(custom_id, source_message, origin_id, opts), opts)
+}
+
+priv fn sim_select_event(custom_id: str, values: Vec<str>, source_message: str, origin_id: str, opts: SimulatorOptions) -> Event {
+    Event {
+        kind: "select",
+        name: custom_id.clone(),
+        component_type: "3",
+        source_message: source_message.clone(),
+        origin_id: origin_id.clone(),
+        id: "900000000000000003",
+        user_id: opts.user_id.clone(),
+        user: "simulator",
+        guild: opts.guild.clone(),
+        channel: opts.channel.clone(),
+        permissions: opts.permissions,
+        values: values.clone(),
+        text: values.get(0) ?? "",
+    }
+}
+
+pub fn simulate_select(bot: Client, custom_id: str, values: Vec<str>, source_message: str, origin_id: str, opts: SimulatorOptions) -> SimulatorResult {
+    let state = DispatchState { capacity: 4096u64 }
+    sim_dispatch(bot, mut state, sim_select_event(custom_id, values, source_message, origin_id, opts), opts)
+}
+
+priv fn sim_modal_event(custom_id: str, fields: Vec<(str, str)>, source_message: str, origin_id: str, opts: SimulatorOptions) -> Event {
+    let e = Event {
+        kind: "modal",
+        name: custom_id.clone(),
+        source_message: source_message.clone(),
+        origin_id: origin_id.clone(),
+        id: "900000000000000004",
+        user_id: opts.user_id.clone(),
+        user: "simulator",
+        guild: opts.guild.clone(),
+        channel: opts.channel.clone(),
+        permissions: opts.permissions,
+    }
+    for i in 0..fields.len() {
+        e.keys.push(fields[i].0.clone())
+        e.values.push(fields[i].1.clone())
+    }
+    e.text = e.values.get(0) ?? ""
+    e
+}
+
+pub fn simulate_modal(bot: Client, custom_id: str, fields: Vec<(str, str)>, source_message: str, origin_id: str, opts: SimulatorOptions) -> SimulatorResult {
+    let state = DispatchState { capacity: 4096u64 }
+    sim_dispatch(bot, mut state, sim_modal_event(custom_id, fields, source_message, origin_id, opts), opts)
+}
+
+priv fn sim_parse_pairs(v: std.json.Value, key: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    match json_field(v, key) {
+        Option.None => (),
+        Option.Some(x) => {
+            if x is .Object { keys, values } {
+                for i in 0..keys.len() {
+                    let val = values.get(i).clone()
+                    let text = match val {
+                        std.json.Value.Str { value } => value.clone(),
+                        std.json.Value.Number { value } => value.text.clone(),
+                        std.json.Value.Bool { value } => if value { "true" } else { "false" },
+                        _ => "",
+                    }
+                    out.push((keys.get(i).clone(), text))
+                }
+            }
+        },
+    }
+    out
+}
+
+priv fn sim_parse_values(v: std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    match json_field(v, key) {
+        Option.None => (),
+        Option.Some(x) => {
+            if x is .List { items } {
+                for i in 0..items.len() {
+                    let val = items.get(i).clone()
+                    let text = match val {
+                        std.json.Value.Str { value } => value.clone(),
+                        std.json.Value.Number { value } => value.text.clone(),
+                        std.json.Value.Bool { value } => if value { "true" } else { "false" },
+                        _ => "",
+                    }
+                    out.push(text)
+                }
+            }
+        },
+    }
+    out
+}
+
+pub fn simulate_script(bot: Client, script_json: str, opts: SimulatorOptions) -> SimulatorScriptReport {
+    let report = SimulatorScriptReport {}
+    let .Ok(root) = decode_json(script_json) else {
+        report.ok = false
+        return report
+    }
+    let .List { items } = root else {
+        report.ok = false
+        return report
+    }
+    let state = DispatchState { capacity: 4096u64 }
+    for i in 0..items.len() {
+        let step = items.get(i).clone()
+        if !(step is .Object) {
+            report.ok = false
+            report.results.push(SimulatorResult { ok: false, status: "error", error: "invalid script step" })
+            continue
+        }
+        let kind = if json_str(step, "kind").len() > 0u64 { json_str(step, "kind") } else { "slash" }
+        let name = json_str(step, "name")
+        let o = opts.clone()
+        if json_str(step, "user_id").len() > 0u64 { o.user_id = json_str(step, "user_id") }
+        if json_str(step, "guild").len() > 0u64 { o.guild = json_str(step, "guild") }
+        if json_str(step, "channel").len() > 0u64 { o.channel = json_str(step, "channel") }
+        if json_field(step, "permissions") is .Some(_) { o.permissions = strict_decimal(json_number(step, "permissions")) }
+        if json_field(step, "now_ms") is .Some(_) { o.now_ms = strict_decimal(json_number(step, "now_ms")) }
+        if json_field(step, "rest_status") is .Some(_) { o.rest_status = strict_decimal(json_number(step, "rest_status")).to_u16() }
+        let source = json_str(step, "source_message")
+        let origin = json_str(step, "origin_id")
+        let subcommand = json_str(step, "subcommand")
+        let result = if kind == "slash" {
+            sim_dispatch(bot, mut state, sim_slash_event(name, subcommand, sim_parse_pairs(step, "options"), o), o)
+        } else if kind == "button" {
+            sim_dispatch(bot, mut state, sim_button_event(name, source, origin, o), o)
+        } else if kind == "select" {
+            sim_dispatch(bot, mut state, sim_select_event(name, sim_parse_values(step, "values"), source, origin, o), o)
+        } else if kind == "modal" {
+            sim_dispatch(bot, mut state, sim_modal_event(name, sim_parse_pairs(step, "fields"), source, origin, o), o)
+        } else {
+            SimulatorResult { ok: false, status: "error", kind: kind, name: name, error: "unknown script step kind" }
+        }
+        if !result.ok { report.ok = false }
+        report.results.push(result)
+    }
+    report
+}
+
+/// Plan commands against a caller-supplied remote command list without network access.
+pub fn simulate_plan(bot: Client, app: str, guild: str, config: CommandDeploymentConfig, remote_json: str) -> Result<CommandDeploymentReport, ApiError> {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        let path = if guild.len() > 0u64 {
+            "/api/v10/applications/${app}/guilds/${guild}/commands?with_localizations=true"
+        } else {
+            "/api/v10/applications/${app}/commands?with_localizations=true"
+        }
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: path }, 200, remote_json)
+        let api = Rest.new("offline")
+        bot.plan_commands(mut api, app, guild, config)
+    }
+}
+
+priv fn sim_plan_json(r: CommandDeploymentReport) -> str {
+    let out = std.text.with_capacity(512u64)
+    out.push("{\"planned\":${if r.planned { "true" } else { "false" }},\"planned_operations\":${r.planned_operations},\"created_count\":${r.created_count},\"updated_count\":${r.updated_count},\"unchanged_count\":${r.unchanged_count},\"deleted_count\":${r.deleted_count},\"collisions\":${r.collisions.len()},\"error\":${json_string(r.error)},\"created\":[")
+    for i in 0..r.created.len() {
+        if i > 0u64 { out.push(",") }
+        out.push(json_string(r.created[i].name))
+    }
+    out.push("],\"updated\":[")
+    for i in 0..r.updated.len() {
+        if i > 0u64 { out.push(",") }
+        out.push(json_string(r.updated[i].name))
+    }
+    out.push("],\"deleted\":[")
+    for i in 0..r.deleted.len() {
+        if i > 0u64 { out.push(",") }
+        out.push(json_string(r.deleted[i].name))
+    }
+    out.push("]}")
+    out
+}
+
+/// Inspect registered command schemas, component routes and an offline registration plan.
+pub fn inspect_json(bot: Client, app: str, guild: str, remote_json: str) -> str {
+    let commands = match bot.commands() { .Ok(v) => v, .Err(reason) => "{\"error\":${json_string(reason)}}" }
+    let plan = match simulate_plan(bot, app, guild, CommandDeploymentConfig.new(), remote_json) {
+        .Ok(r) => sim_plan_json(r),
+        .Err(e) => "{\"error\":${json_string(e.kind)}}",
+    }
+    let out = std.text.with_capacity(512u64 + commands.len())
+    out.push("{\"commands\":${commands},\"routes\":${bot.command_metadata_json()},\"components\":${bot.component_metadata_json()},\"help\":${json_string(bot.help_text())},\"plan\":${plan}}")
+    out
+}
+
+/// Human-readable inspection output.
+pub fn inspect_text(bot: Client, app: str, guild: str, remote_json: str) -> str {
+    let out = std.text.with_capacity(512u64)
+    out.push("routes:\n")
+    let help = bot.help_text()
+    if help.len() == 0u64 { out.push("  (none)\n") } else { out.push("${help}\n") }
+    out.push("components:\n")
+    if bot.component_routes.len() == 0u64 { out.push("  (none)\n") }
+    for i in 0..bot.component_routes.len() {
+        let r = bot.component_routes[i].clone()
+        out.push("  ${r.kind}:${r.pattern}")
+        if r.require_permission != 0u64 { out.push(" [permission ${r.require_permission}]") }
+        out.push("\n")
+    }
+    match simulate_plan(bot, app, guild, CommandDeploymentConfig.new(), remote_json) {
+        .Ok(p) => out.push("plan: create=${p.created_count} update=${p.updated_count} unchanged=${p.unchanged_count} delete=${p.deleted_count} collisions=${p.collisions.len()}\n"),
+        .Err(e) => out.push("plan: error=${e.kind}\n"),
+    }
+    out
+}
+
+/// Presence flags supplied by the caller. Credential values are never read or printed.
+@derive(Copy, std.Eq, std.Show)
+pub struct DoctorEnvironment {
+    pub token_present: bool = false,
+    pub application_id_present: bool = false,
+    pub guild_id_present: bool = false,
+}
+
+pub fn DoctorEnvironment.new() -> DoctorEnvironment { DoctorEnvironment {} }
+
+/// Identifier-free doctor diagnostics. `env` only carries presence booleans; credential values
+/// are never read or printed here.
+pub fn doctor_json(bot: Client, env: DoctorEnvironment) -> str {
+    let config = bot.check()
+    let out = std.text.with_capacity(512u64)
+    out.push("{\"config_ok\":${if config.ok() { "true" } else { "false" }},\"config_issues\":${config.json()}")
+    out.push(",\"token_env\":${json_string(bot.token_env)},\"token_present\":${if env.token_present { "true" } else { "false" }}")
+    out.push(",\"application_id_env\":${json_string(bot.application_id_env)},\"application_id_present\":${if env.application_id_present { "true" } else { "false" }}")
+    out.push(",\"guild_id_env\":${json_string(bot.guild_id_env)},\"guild_id_present\":${if env.guild_id_present { "true" } else { "false" }}")
+    out.push(",\"intents\":${bot.intents},\"intent_names\":[")
+    let bits: [u64; 21] = [INTENT_GUILDS, INTENT_GUILD_MEMBERS, INTENT_GUILD_MODERATION, INTENT_GUILD_EMOJIS_AND_STICKERS, INTENT_GUILD_INTEGRATIONS, INTENT_GUILD_WEBHOOKS, INTENT_GUILD_INVITES, INTENT_GUILD_VOICE_STATES, INTENT_GUILD_PRESENCES, INTENT_GUILD_MESSAGES, INTENT_GUILD_MESSAGE_REACTIONS, INTENT_GUILD_MESSAGE_TYPING, INTENT_DIRECT_MESSAGES, INTENT_DIRECT_MESSAGE_REACTIONS, INTENT_DIRECT_MESSAGE_TYPING, INTENT_MESSAGE_CONTENT, INTENT_GUILD_SCHEDULED_EVENTS, INTENT_AUTO_MODERATION_CONFIGURATION, INTENT_AUTO_MODERATION_EXECUTION, INTENT_GUILD_MESSAGE_POLLS, INTENT_DIRECT_MESSAGE_POLLS]
+    let first = true
+    for i in 0..bits.len() {
+        if (bot.intents & bits[i]) != 0u64 {
+            if !first { out.push(",") }
+            first = false
+            out.push(json_string(gateway_intent_name(bits[i])))
+        }
+    }
+    out.push("],\"privileged_intents\":[")
+    let pfirst = true
+    for i in 0..bits.len() {
+        if (bot.intents & bits[i]) != 0u64 && gateway_intent_privileged(bits[i]) {
+            if !pfirst { out.push(",") }
+            pfirst = false
+            out.push(json_string(gateway_intent_name(bits[i])))
+        }
+    }
+    out.push("],\"shard_id\":${bot.shard_id},\"shard_count\":${bot.shard_count},\"prefix\":${json_string(bot.prefix)},\"builtins\":${if bot.builtins { "true" } else { "false" }},\"effectful_events\":${if bot.effectful_events { "true" } else { "false" }},\"routes\":${bot.routes.len()},\"component_routes\":${bot.component_routes.len()},\"collectors\":${bot.collectors.len()},\"tasks\":${bot.task_scheduler.items.len()},\"warnings\":[")
+    let wfirst = true
+    if !env.token_present { out.push("\"token_missing\""); wfirst = false }
+    if !config.ok() { if !wfirst { out.push(",") }; out.push("\"invalid_config\""); wfirst = false }
+    if bot.routes.len() == 0u64 && bot.component_routes.len() == 0u64 { if !wfirst { out.push(",") }; out.push("\"no_routes\""); wfirst = false }
+    if bot.shard_count > 1u64 { if !wfirst { out.push(",") }; out.push("\"single_process_sharding\""); wfirst = false }
+    if (bot.intents & (INTENT_GUILD_MEMBERS | INTENT_GUILD_PRESENCES | INTENT_MESSAGE_CONTENT)) != 0u64 { if !wfirst { out.push(",") }; out.push("\"privileged_intents_enabled\""); wfirst = false }
+    out.push("]}")
+    out
+}
+
+pub fn doctor_text(bot: Client, env: DoctorEnvironment) -> str {
+    let out = std.text.with_capacity(512u64)
+    out.push("config: ${if bot.check().ok() { "ok" } else { "invalid" }}\n")
+    out.push("token: ${bot.token_env} (${if env.token_present { "present" } else { "missing" }})\n")
+    out.push("application id: ${bot.application_id_env} (${if env.application_id_present { "present" } else { "missing" }})\n")
+    out.push("guild id: ${bot.guild_id_env} (${if env.guild_id_present { "present" } else { "missing" }})\n")
+    out.push("intents: ${bot.intents}\n")
+    out.push("shards: ${bot.shard_id}/${bot.shard_count}\n")
+    out.push("routes: ${bot.routes.len()} commands, ${bot.component_routes.len()} components, ${bot.collectors.len()} collectors, ${bot.task_scheduler.items.len()} tasks\n")
+    if bot.shard_count > 1u64 { out.push("warning: sharding is single-process only\n") }
+    if (bot.intents & (INTENT_GUILD_MEMBERS | INTENT_GUILD_PRESENCES | INTENT_MESSAGE_CONTENT)) != 0u64 { out.push("warning: privileged intents enabled; enable them in the Developer Portal\n") }
+    out
+}
+
+/// Built-in demo routes for the `bdiscord try/inspect/doctor` CLI workflow.
+priv fn sim_demo_ping(e: Event) -> Reply {
+    let _ = e
+    reply("Pong!")
+}
+
+priv fn sim_demo_echo(e: Event) -> Reply {
+    reply("Echo: ${e.option("text")}")
+}
+
+priv fn sim_demo_button(c: ComponentContext, s: StateStore) -> Result<Reply, CommandError> {
+    let _ = s.len()
+    .Ok(ephemeral("Button ${c.event.name} clicked by ${c.event.user_id}"))
+}
+
+priv fn sim_demo_select(c: ComponentContext, s: StateStore) -> Result<Reply, CommandError> {
+    let _ = s.len()
+    .Ok(ephemeral("Selected ${c.event.values.get(0) ?? ""}"))
+}
+
+priv fn sim_demo_modal(c: ComponentContext, s: StateStore) -> Result<Reply, CommandError> {
+    let _ = s.len()
+    .Ok(ephemeral("Submitted ${c.event.option("name")}"))
+}
+
+pub fn simulator_demo_client() -> Client {
+    let bot = Client {}
+    let ping = ApplicationCommandSpec.new(COMMAND_TYPE_CHAT_INPUT, "ping", "Reply with Pong")
+    let _ = bot.command_spec(ping, sim_demo_ping)
+    let echo = ApplicationCommandSpec.new(COMMAND_TYPE_CHAT_INPUT, "echo", "Echo text")
+    let text = ApplicationCommandOption.new(COMMAND_OPTION_STRING, "text", "Text to echo")
+    text.required(true)
+    echo.option(text)
+    let _ = bot.command_spec(echo, sim_demo_echo)
+    let _ = bot.component_route(ComponentRoute.new("button", "confirm:{id}", sim_demo_button))
+    let _ = bot.component_route(ComponentRoute.new("select", "pick:{id}", sim_demo_select))
+    let _ = bot.component_route(ComponentRoute.new("modal", "feedback:{id}", sim_demo_modal))
+    bot
+}
+
+priv fn sim_parse_pair(text: str) -> (str, str) {
+    let eq = text.find("=") ?? 0u64
+    if eq == 0u64 { return ("value", text.clone()) }
+    (text[0..eq].clone(), text[eq + 1u64..text.len()].clone())
+}
+
+priv fn sim_read_file(path: str) -> Result<str, str> needs { std.sys.Fs } {
+    let text: Result<str, str> = try {
+        let raw = std.sys.Fs.read_text(path)?
+        let clean = if raw.len() >= 3u64 && raw.byte(0u64) == 239u8 && raw.byte(1u64) == 187u8 && raw.byte(2u64) == 191u8 {
+            raw[3u64..raw.len()].clone()
+        } else { raw }
+        .Ok(clean)
+    } catch {
+        std.sys.IoError { .. } => .Err("cannot read file"),
+        _ => .Err("cannot read file"),
+    }
+    text
+}
+
+/// Execute `try`, `inspect` or `doctor` against a compiled application's route factory.
+pub fn simulator_exec_words(words: Vec<str>, app: fn() -> Client) -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
+    if words.len() == 0u64 || words[0] == "help" || words[0] == "--help" || words[0] == "-h" {
+        std.sys.Stdio.eprintln("usage: bdiscord try <command> [--subcommand PATH] [--option key=value]... [--button|--select|--modal] [--json]\n       bdiscord inspect [--json] [--remote JSON]\n       bdiscord doctor [--json]")
+        return 0u8
+    }
+    let cmd = words[0].clone()
+    let bot = app()
+    if cmd == "try" {
+        let opts = SimulatorOptions.new()
+        let name = ""
+        let subcommand = ""
+        let kind = "slash"
+        let options: Vec<(str, str)> = []
+        let values: Vec<str> = []
+        let fields: Vec<(str, str)> = []
+        let source = ""
+        let origin = ""
+        let script = ""
+        let i = 1u64
+        while i < words.len() {
+            let w = words[i].clone()
+            if w == "--json" { opts.json = true; i += 1u64; continue }
+            if w == "--button" { kind = "button"; i += 1u64; continue }
+            if w == "--select" { kind = "select"; i += 1u64; continue }
+            if w == "--modal" { kind = "modal"; i += 1u64; continue }
+            if w == "--subcommand" && i + 1u64 < words.len() { subcommand = words[i + 1u64].clone(); i += 2u64; continue }
+            if w == "--option" && i + 1u64 < words.len() {
+                let pair = sim_parse_pair(words[i + 1u64].clone())
+                options.push(pair)
+                i += 2u64
+                continue
+            }
+            if w == "--value" && i + 1u64 < words.len() { values.push(words[i + 1u64].clone()); i += 2u64; continue }
+            if w == "--field" && i + 1u64 < words.len() { fields.push(sim_parse_pair(words[i + 1u64].clone())); i += 2u64; continue }
+            if w == "--source-message" && i + 1u64 < words.len() { source = words[i + 1u64].clone(); i += 2u64; continue }
+            if w == "--origin-id" && i + 1u64 < words.len() { origin = words[i + 1u64].clone(); i += 2u64; continue }
+            if w == "--user" && i + 1u64 < words.len() { opts.user_id = words[i + 1u64].clone(); i += 2u64; continue }
+            if w == "--guild" && i + 1u64 < words.len() { opts.guild = words[i + 1u64].clone(); i += 2u64; continue }
+            if w == "--channel" && i + 1u64 < words.len() { opts.channel = words[i + 1u64].clone(); i += 2u64; continue }
+            if w == "--permissions" && i + 1u64 < words.len() { opts.permissions = strict_decimal(words[i + 1u64].clone()); i += 2u64; continue }
+            if w == "--now" && i + 1u64 < words.len() { opts.now_ms = strict_decimal(words[i + 1u64].clone()); i += 2u64; continue }
+            if w == "--rest-status" && i + 1u64 < words.len() { opts.rest_status = strict_decimal(words[i + 1u64].clone()).to_u16(); i += 2u64; continue }
+            if w == "--script" && i + 1u64 < words.len() { script = words[i + 1u64].clone(); i += 2u64; continue }
+            if w == "--script-file" && i + 1u64 < words.len() {
+                match sim_read_file(words[i + 1u64].clone()) {
+                    .Ok(text) => script = text,
+                    .Err(m) => { std.sys.Stdio.eprintln("bdiscord: ${m}"); return 1u8 },
+                }
+                i += 2u64
+                continue
+            }
+            if name.len() == 0u64 { name = w.clone() }
+            i += 1u64
+        }
+        if script.len() > 0u64 {
+            let report = simulate_script(bot, script, opts)
+            if opts.json { std.sys.Stdio.write_out_or_broken_pipe("${report.json()}\n") ?? false; return if report.ok { 0u8 } else { 1u8 } }
+            for j in 0..report.results.len() {
+                let r = report.results[j].clone()
+                std.sys.Stdio.write_out_or_broken_pipe("${j + 1u64}: ${r.status} ${r.kind} ${r.name} kind=${r.reply_kind} data=${r.reply_data}\n") ?? false
+            }
+            return if report.ok { 0u8 } else { 1u8 }
+        }
+        if name.len() == 0u64 { std.sys.Stdio.eprintln("bdiscord: missing command name"); return 2u8 }
+        let result = if kind == "button" {
+            simulate_button(bot, name, source, origin, opts)
+        } else if kind == "select" {
+            simulate_select(bot, name, values, source, origin, opts)
+        } else if kind == "modal" {
+            simulate_modal(bot, name, fields, source, origin, opts)
+        } else {
+            simulate_slash_sub(bot, name, subcommand, options, opts)
+        }
+        if opts.json {
+            std.sys.Stdio.write_out_or_broken_pipe("${result.json()}\n") ?? false
+        } else {
+            std.sys.Stdio.write_out_or_broken_pipe("status=${result.status} kind=${result.kind} name=${result.name} reply_kind=${result.reply_kind}\n") ?? false
+            if result.reply_data.len() > 0u64 { std.sys.Stdio.write_out_or_broken_pipe("reply=${result.reply_data}\n") ?? false }
+            if result.error.len() > 0u64 { std.sys.Stdio.write_out_or_broken_pipe("error=${result.error}\n") ?? false }
+            for j in 0..result.actions.len() {
+                let a = result.actions[j].clone()
+                std.sys.Stdio.write_out_or_broken_pipe("rest ${a.method} ${a.path} -> ${a.status} ${a.outcome}\n") ?? false
+            }
+        }
+        return if result.ok { 0u8 } else { 1u8 }
+    }
+    if cmd == "inspect" {
+        let opts = SimulatorOptions.new()
+        let app_id = "1"
+        let guild = "1"
+        let remote = "[]"
+        let i = 1u64
+        while i < words.len() {
+            let w = words[i].clone()
+            if w == "--json" { opts.json = true; i += 1u64; continue }
+            if w == "--app" && i + 1u64 < words.len() { app_id = words[i + 1u64].clone(); i += 2u64; continue }
+            if w == "--guild" && i + 1u64 < words.len() { guild = words[i + 1u64].clone(); i += 2u64; continue }
+            if w == "--remote" && i + 1u64 < words.len() { remote = words[i + 1u64].clone(); i += 2u64; continue }
+            if w == "--remote-file" && i + 1u64 < words.len() {
+                match sim_read_file(words[i + 1u64].clone()) {
+                    .Ok(text) => remote = text,
+                    .Err(m) => { std.sys.Stdio.eprintln("bdiscord: ${m}"); return 1u8 },
+                }
+                i += 2u64
+                continue
+            }
+            i += 1u64
+        }
+        if opts.json { std.sys.Stdio.write_out_or_broken_pipe("${inspect_json(bot, app_id, guild, remote)}\n") ?? false } else { std.sys.Stdio.write_out_or_broken_pipe(inspect_text(bot, app_id, guild, remote)) ?? false }
+        return 0u8
+    }
+    if cmd == "doctor" {
+        let json = false
+        let i = 1u64
+        while i < words.len() {
+            if words[i] == "--json" { json = true }
+            i += 1u64
+        }
+        let env = DoctorEnvironment {
+            token_present: match std.sys.Env.var_non_empty(bot.token_env) { .Some(_) => true, .None => false },
+            application_id_present: match std.sys.Env.var_non_empty(bot.application_id_env) { .Some(_) => true, .None => false },
+            guild_id_present: match std.sys.Env.var_non_empty(bot.guild_id_env) { .Some(_) => true, .None => false },
+        }
+        if json { std.sys.Stdio.write_out_or_broken_pipe("${doctor_json(bot, env)}\n") ?? false } else { std.sys.Stdio.write_out_or_broken_pipe(doctor_text(bot, env)) ?? false }
+        return 0u8
+    }
+    std.sys.Stdio.eprintln("bdiscord: unknown simulator command ${sanitize_terminal(cmd)}")
+    2u8
+}
+
+/// Entry point for independently compiled consumer applications. The consumer passes a function
+/// that constructs its `Client` with all registered routes; no dynamic route loading is assumed.
+pub fn simulator_main(app: fn() -> Client) -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
+    let args: Vec<std.bytes.Bytes> = std.os.args_bytes()
+    let words: Vec<str> = Vec.with_capacity(args.len())
+    for a in args.view_of() {
+        words.push(std.text.from_utf8_lossy(a.view_of()))
+    }
+    simulator_exec_words(words, app)
+}

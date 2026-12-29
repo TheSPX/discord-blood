@@ -1,0 +1,35 @@
+﻿/// Minimal ping bot using the M5.2 derive-based command declaration.
+namespace m52_ping;
+
+/// Reply with Pong.
+@derive(Copy, bdiscord.Command)
+pub struct Ping {
+}
+
+priv fn ping_handler(ctx: bdiscord.CommandContext, state: bdiscord.StateStore) -> Result<bdiscord.Reply, bdiscord.CommandError> {
+    let _ = ctx
+    let _ = state.len()
+    .Ok(bdiscord.reply("Pong!"))
+}
+
+/// Legacy ping command declared with the pre-M5.2 ApplicationCommandSpec path.
+priv fn legacy_ping_handler(ctx: bdiscord.CommandContext, state: bdiscord.StateStore) -> Result<bdiscord.Reply, bdiscord.CommandError> {
+    let _ = ctx
+    let _ = state.len()
+    .Ok(bdiscord.reply("Pong from the legacy declaration!"))
+}
+
+pub fn app() -> bdiscord.Client {
+    let bot = bdiscord.Client {}
+    let _ = bot.command_decl<Ping>(ping_handler)
+    let legacy = bdiscord.ApplicationCommandSpec.new(bdiscord.COMMAND_TYPE_CHAT_INPUT, "legacy-ping", "Legacy ping command")
+    let _ = bot.command_spec_typed(legacy, bdiscord.CommandPolicy {}, legacy_ping_handler)
+    bot
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio } {
+        bdiscord.simulator_main(app)
+    }
+}
+

@@ -1,0 +1,895 @@
+/// Opt-in derive-based slash command declarations.
+///
+/// `@derive(bdiscord.Command)` on a struct generates a `Command` implementation whose
+/// `command_spec()` returns the canonical `ApplicationCommandSpec` and whose `from_context(ctx)`
+/// decodes typed options. `@derive(bdiscord.Command)` on an enum declares subcommands; a variant
+/// holding one nested enum declares a subcommand group. The generated spec is registered through
+/// the existing `Client.command_spec_typed` path, so deployment planning, authorization, checks,
+/// middleware, cooldowns, acknowledgement and effectful handlers are unchanged.
+namespace bdiscord;
+
+/// Attributes accepted by `@derive(bdiscord.Command)` on declarations, fields and variants.
+/// Type-level keys: `name`, `description`, `permission`, `nsfw`, `dm_permission`, `contexts`,
+/// `integration_types`, `name_localizations`, `description_localizations`.
+/// Field/variant keys: `name`, `description`, `choices`, `min`, `max`, `min_length`,
+/// `max_length`, `channel_types`, `autocomplete`, `name_localizations`,
+/// `description_localizations`.
+pub struct CommandAttrs {
+    pub name: str = "",
+    pub description: str = "",
+    pub permission: i64 = 0,
+    pub nsfw: bool = false,
+    pub dm_permission: bool = true,
+    pub contexts: str = "",
+    pub integration_types: str = "",
+    pub name_localizations: str = "",
+    pub description_localizations: str = "",
+    pub choices: str = "",
+    pub min: i64 = 0,
+    pub max: i64 = 0,
+    pub min_length: i64 = 0,
+    pub max_length: i64 = 0,
+    pub channel_types: str = "",
+    pub autocomplete: bool = false,
+}
+
+/// Runtime option constraints carried into generated decoders.
+@derive(std.Eq, std.Show)
+pub struct CommandOptionRules {
+    pub choices: str = "",
+    pub min: str = "",
+    pub max: str = "",
+}
+
+pub fn command_option_rules(choices: str, min_value: str, max_value: str) -> CommandOptionRules {
+    CommandOptionRules { choices: choices.clone(), min: min_value.clone(), max: max_value.clone() }
+}
+
+/// Decode a generated command JSON document into the canonical typed model and validate it.
+pub fn command_spec_from_json(json: str) -> Result<ApplicationCommandSpec, str> {
+    let .Ok(v) = decode_json(json) else { return .Err("invalid generated command spec") }
+    let .Some(spec) = ApplicationCommandSpec.parse(v) else { return .Err("invalid generated command spec") }
+    match spec.build() {
+        .Ok(_) => .Ok(spec),
+        .Err(reason) => .Err(reason),
+    }
+}
+
+pub fn command_option_str(ctx: CommandContext, name: str) -> Result<str, CommandError> {
+    ctx.options.text(name)
+}
+
+pub fn command_option_opt_str(ctx: CommandContext, name: str) -> Result<Option<str>, CommandError> {
+    if !ctx.options.has(name) { return .Ok(.None) }
+    match ctx.options.text(name) {
+        .Ok(v) => .Ok(.Some(v)),
+        .Err(e) => .Err(e),
+    }
+}
+
+pub fn command_option_i64(ctx: CommandContext, name: str) -> Result<i64, CommandError> {
+    ctx.options.integer(name)
+}
+
+pub fn command_option_opt_i64(ctx: CommandContext, name: str) -> Result<Option<i64>, CommandError> {
+    if !ctx.options.has(name) { return .Ok(.None) }
+    match ctx.options.integer(name) {
+        .Ok(v) => .Ok(.Some(v)),
+        .Err(e) => .Err(e),
+    }
+}
+
+pub fn command_option_u64(ctx: CommandContext, name: str) -> Result<u64, CommandError> {
+    match ctx.options.integer(name) {
+        .Ok(v) => if v < 0i64 { .Err(CommandError.validation(name, "Option must be a non-negative integer: ${name}")) } else { .Ok(v.to_u64()) },
+        .Err(e) => .Err(e),
+    }
+}
+
+pub fn command_option_opt_u64(ctx: CommandContext, name: str) -> Result<Option<u64>, CommandError> {
+    if !ctx.options.has(name) { return .Ok(.None) }
+    match command_option_u64(ctx, name) {
+        .Ok(v) => .Ok(.Some(v)),
+        .Err(e) => .Err(e),
+    }
+}
+
+pub fn command_option_f64(ctx: CommandContext, name: str) -> Result<f64, CommandError> {
+    ctx.options.number(name)
+}
+
+pub fn command_option_opt_f64(ctx: CommandContext, name: str) -> Result<Option<f64>, CommandError> {
+    if !ctx.options.has(name) { return .Ok(.None) }
+    match ctx.options.number(name) {
+        .Ok(v) => .Ok(.Some(v)),
+        .Err(e) => .Err(e),
+    }
+}
+
+pub fn command_option_bool(ctx: CommandContext, name: str) -> Result<bool, CommandError> {
+    ctx.options.boolean(name)
+}
+
+pub fn command_option_opt_bool(ctx: CommandContext, name: str) -> Result<Option<bool>, CommandError> {
+    if !ctx.options.has(name) { return .Ok(.None) }
+    match ctx.options.boolean(name) {
+        .Ok(v) => .Ok(.Some(v)),
+        .Err(e) => .Err(e),
+    }
+}
+
+pub fn command_option_user(ctx: CommandContext, name: str) -> Result<UserRef, CommandError> {
+    ctx.options.user(name)
+}
+
+pub fn command_option_opt_user(ctx: CommandContext, name: str) -> Result<Option<UserRef>, CommandError> {
+    if !ctx.options.has(name) { return .Ok(.None) }
+    match ctx.options.user(name) {
+        .Ok(v) => .Ok(.Some(v)),
+        .Err(e) => .Err(e),
+    }
+}
+
+pub fn command_option_channel(ctx: CommandContext, name: str) -> Result<ChannelRef, CommandError> {
+    ctx.options.channel(name)
+}
+
+pub fn command_option_opt_channel(ctx: CommandContext, name: str) -> Result<Option<ChannelRef>, CommandError> {
+    if !ctx.options.has(name) { return .Ok(.None) }
+    match ctx.options.channel(name) {
+        .Ok(v) => .Ok(.Some(v)),
+        .Err(e) => .Err(e),
+    }
+}
+
+pub fn command_option_role(ctx: CommandContext, name: str) -> Result<Role, CommandError> {
+    ctx.options.role(name)
+}
+
+pub fn command_option_opt_role(ctx: CommandContext, name: str) -> Result<Option<Role>, CommandError> {
+    if !ctx.options.has(name) { return .Ok(.None) }
+    match ctx.options.role(name) {
+        .Ok(v) => .Ok(.Some(v)),
+        .Err(e) => .Err(e),
+    }
+}
+
+pub fn command_option_attachment(ctx: CommandContext, name: str) -> Result<Attachment, CommandError> {
+    ctx.options.attachment(name)
+}
+
+pub fn command_option_opt_attachment(ctx: CommandContext, name: str) -> Result<Option<Attachment>, CommandError> {
+    if !ctx.options.has(name) { return .Ok(.None) }
+    match ctx.options.attachment(name) {
+        .Ok(v) => .Ok(.Some(v)),
+        .Err(e) => .Err(e),
+    }
+}
+
+priv fn decl_choice_match_str(raw: str, value: str) -> bool {
+    if raw.trim().len() == 0u64 { return true }
+    for part in raw.split(",") {
+        let pair = part.split("=")
+        if pair[0].trim() == value { return true }
+    }
+    false
+}
+
+priv fn decl_choice_match_i64(raw: str, value: i64) -> bool {
+    if raw.trim().len() == 0u64 { return true }
+    for part in raw.split(",") {
+        let pair = part.split("=")
+        if decl_parse_i64(pair[0].trim()) is .Some(n) {
+            if n == value { return true }
+        }
+    }
+    false
+}
+
+priv fn decl_choice_match_u64(raw: str, value: u64) -> bool {
+    if raw.trim().len() == 0u64 { return true }
+    for part in raw.split(",") {
+        let pair = part.split("=")
+        if decl_parse_i64(pair[0].trim()) is .Some(n) {
+            if n >= 0i64 && n.to_u64() == value { return true }
+        }
+    }
+    false
+}
+
+priv fn decl_runtime_parse_f64(text: str) -> Option<f64> {
+    let parsed: Result<f64, str> = try { .Ok(std.num.parse_f64(text)?) } catch { _ => .Err("bad") }
+    match parsed {
+        .Ok(v) => .Some(v),
+        .Err(_) => .None,
+    }
+}
+
+priv fn decl_choice_match_f64(raw: str, value: f64) -> bool {
+    if raw.trim().len() == 0u64 { return true }
+    for part in raw.split(",") {
+        let pair = part.split("=")
+        if decl_runtime_parse_f64(pair[0].trim()) is .Some(n) {
+            if n == value { return true }
+        }
+    }
+    false
+}
+
+pub fn command_option_str_checked(ctx: CommandContext, name: str, rules: CommandOptionRules) -> Result<str, CommandError> {
+    let value = command_option_str(ctx, name)?
+    let choices = rules.choices
+    let min_length = rules.min
+    let max_length = rules.max
+    if choices.trim().len() > 0u64 && !decl_choice_match_str(choices, value) {
+        return .Err(CommandError.validation(name, "Option is not an allowed choice: ${name}"))
+    }
+    let chars = std.text.char_count(value)
+    if min_length.len() > 0u64 {
+        let .Some(lo) = decl_parse_u64(min_length) else { return .Err(CommandError.validation(name, "Invalid option lower bound: ${name}")) }
+        if chars < lo { return .Err(CommandError.validation(name, "Option is too short: ${name}")) }
+    }
+    if max_length.len() > 0u64 {
+        let .Some(hi) = decl_parse_u64(max_length) else { return .Err(CommandError.validation(name, "Invalid option upper bound: ${name}")) }
+        if chars > hi { return .Err(CommandError.validation(name, "Option is too long: ${name}")) }
+    }
+    .Ok(value)
+}
+
+pub fn command_option_opt_str_checked(ctx: CommandContext, name: str, rules: CommandOptionRules) -> Result<Option<str>, CommandError> {
+    if !ctx.options.has(name) { return .Ok(.None) }
+    let value = command_option_str_checked(ctx, name, rules)?
+    .Ok(.Some(value))
+}
+
+pub fn command_option_i64_checked(ctx: CommandContext, name: str, rules: CommandOptionRules) -> Result<i64, CommandError> {
+    let value = command_option_i64(ctx, name)?
+    let choices = rules.choices
+    let min_value = rules.min
+    let max_value = rules.max
+    if choices.trim().len() > 0u64 && !decl_choice_match_i64(choices, value) {
+        return .Err(CommandError.validation(name, "Option is not an allowed choice: ${name}"))
+    }
+    if min_value.len() > 0u64 {
+        let .Some(lo) = decl_parse_i64(min_value) else { return .Err(CommandError.validation(name, "Invalid option lower bound: ${name}")) }
+        if value < lo { return .Err(CommandError.validation(name, "Option is below the minimum: ${name}")) }
+    }
+    if max_value.len() > 0u64 {
+        let .Some(hi) = decl_parse_i64(max_value) else { return .Err(CommandError.validation(name, "Invalid option upper bound: ${name}")) }
+        if value > hi { return .Err(CommandError.validation(name, "Option is above the maximum: ${name}")) }
+    }
+    .Ok(value)
+}
+
+pub fn command_option_opt_i64_checked(ctx: CommandContext, name: str, rules: CommandOptionRules) -> Result<Option<i64>, CommandError> {
+    if !ctx.options.has(name) { return .Ok(.None) }
+    let value = command_option_i64_checked(ctx, name, rules)?
+    .Ok(.Some(value))
+}
+
+pub fn command_option_u64_checked(ctx: CommandContext, name: str, rules: CommandOptionRules) -> Result<u64, CommandError> {
+    let value = command_option_u64(ctx, name)?
+    let choices = rules.choices
+    let min_value = rules.min
+    let max_value = rules.max
+    if choices.trim().len() > 0u64 && !decl_choice_match_u64(choices, value) {
+        return .Err(CommandError.validation(name, "Option is not an allowed choice: ${name}"))
+    }
+    if min_value.len() > 0u64 {
+        let .Some(lo) = decl_parse_i64(min_value) else { return .Err(CommandError.validation(name, "Invalid option lower bound: ${name}")) }
+        if lo > 0i64 && value < lo.to_u64() { return .Err(CommandError.validation(name, "Option is below the minimum: ${name}")) }
+    }
+    if max_value.len() > 0u64 {
+        let .Some(hi) = decl_parse_i64(max_value) else { return .Err(CommandError.validation(name, "Invalid option upper bound: ${name}")) }
+        if hi < 0i64 || value > hi.to_u64() { return .Err(CommandError.validation(name, "Option is above the maximum: ${name}")) }
+    }
+    .Ok(value)
+}
+
+pub fn command_option_opt_u64_checked(ctx: CommandContext, name: str, rules: CommandOptionRules) -> Result<Option<u64>, CommandError> {
+    if !ctx.options.has(name) { return .Ok(.None) }
+    let value = command_option_u64_checked(ctx, name, rules)?
+    .Ok(.Some(value))
+}
+
+pub fn command_option_f64_checked(ctx: CommandContext, name: str, rules: CommandOptionRules) -> Result<f64, CommandError> {
+    let value = command_option_f64(ctx, name)?
+    let choices = rules.choices
+    let min_value = rules.min
+    let max_value = rules.max
+    if choices.trim().len() > 0u64 && !decl_choice_match_f64(choices, value) {
+        return .Err(CommandError.validation(name, "Option is not an allowed choice: ${name}"))
+    }
+    if min_value.len() > 0u64 {
+        let .Some(lo) = decl_parse_i64(min_value) else { return .Err(CommandError.validation(name, "Invalid option lower bound: ${name}")) }
+        if value < lo.to_f64() { return .Err(CommandError.validation(name, "Option is below the minimum: ${name}")) }
+    }
+    if max_value.len() > 0u64 {
+        let .Some(hi) = decl_parse_i64(max_value) else { return .Err(CommandError.validation(name, "Invalid option upper bound: ${name}")) }
+        if value > hi.to_f64() { return .Err(CommandError.validation(name, "Option is above the maximum: ${name}")) }
+    }
+    .Ok(value)
+}
+
+pub fn command_option_opt_f64_checked(ctx: CommandContext, name: str, rules: CommandOptionRules) -> Result<Option<f64>, CommandError> {
+    if !ctx.options.has(name) { return .Ok(.None) }
+    let value = command_option_f64_checked(ctx, name, rules)?
+    .Ok(.Some(value))
+}
+
+pub fn command_unknown_subcommand(ctx: CommandContext) -> CommandError {
+    let sub = if ctx.subcommand.len() > 0u64 { ctx.subcommand.clone() } else { "missing" }
+    CommandError.validation("subcommand", "Unknown subcommand: ${sub}")
+}
+
+/// A command declaration. Implemented by `@derive(bdiscord.Command)`.
+@deriver(
+    derive_command,
+    attrs: CommandAttrs,
+    uses: [
+        command_spec_from_json,
+        command_option_str, command_option_opt_str,
+        command_option_i64, command_option_opt_i64,
+        command_option_u64, command_option_opt_u64,
+        command_option_f64, command_option_opt_f64,
+        command_option_str_checked, command_option_opt_str_checked,
+        command_option_i64_checked, command_option_opt_i64_checked,
+        command_option_u64_checked, command_option_opt_u64_checked,
+        command_option_f64_checked, command_option_opt_f64_checked,
+        command_option_rules,
+        command_option_bool, command_option_opt_bool,
+        command_option_user, command_option_opt_user,
+        command_option_channel, command_option_opt_channel,
+        command_option_role, command_option_opt_role,
+        command_option_attachment, command_option_opt_attachment,
+        command_unknown_subcommand,
+    ],
+)
+pub trait Command {
+    fn command_spec() -> Result<ApplicationCommandSpec, str>;
+    fn from_context(ctx: CommandContext) -> Result<Self, CommandError>;
+}
+
+/// Register a derived command on a client with the default policy.
+pub fn Client.command_decl<T: Command>(mut bot: Client, handler: fn(CommandContext, StateStore) -> Result<Reply, CommandError>) -> Result<(), str> {
+    bot.command_decl_policy<T>(CommandPolicy {}, handler)
+}
+
+/// Register a derived command on a client with route-level policy (cooldown/checks/middleware/ack).
+pub fn Client.command_decl_policy<T: Command>(mut bot: Client, policy: CommandPolicy, handler: fn(CommandContext, StateStore) -> Result<Reply, CommandError>) -> Result<(), str> {
+    let spec = match T.command_spec() {
+        .Ok(s) => s,
+        .Err(reason) => return .Err(reason),
+    }
+    bot.command_spec_typed(spec, policy, handler)
+}
+
+/// Register a derived command on a module with the default policy.
+pub fn CommandModule.command_decl<T: Command>(mut m: CommandModule, handler: fn(CommandContext, StateStore) -> Result<Reply, CommandError>) -> Result<(), str> {
+    m.command_decl_policy<T>(CommandPolicy {}, handler)
+}
+
+/// Register a derived command on a module with route-level policy.
+pub fn CommandModule.command_decl_policy<T: Command>(mut m: CommandModule, policy: CommandPolicy, handler: fn(CommandContext, StateStore) -> Result<Reply, CommandError>) -> Result<(), str> {
+    let spec = match T.command_spec() {
+        .Ok(s) => s,
+        .Err(reason) => { m.invalid = true; return .Err(reason) },
+    }
+    m.command_spec_typed(spec, policy, handler)
+}
+
+// ---------------------------------------------------------------------------
+// Compile-time deriver helpers
+// ---------------------------------------------------------------------------
+
+priv fn decl_attr_int_opt(attrs: Vec<std.meta.AttrArg>, key: str) -> Option<i64> fails { std.meta.Refused } {
+    match std.meta.attr(attrs, key)? {
+        Option.None => .None,
+        Option.Some(v) => match v {
+            std.meta.AttrValue.Int { value } => .Some(value),
+            _ => fail std.meta.Refused { field: "", reason: "attribute `${key}` must be an integer" },
+        },
+    }
+}
+
+priv fn decl_attr_bool_opt(attrs: Vec<std.meta.AttrArg>, key: str) -> Option<bool> fails { std.meta.Refused } {
+    match std.meta.attr(attrs, key)? {
+        Option.None => .None,
+        Option.Some(v) => match v {
+            std.meta.AttrValue.Bool { value } => .Some(value),
+            _ => fail std.meta.Refused { field: "", reason: "attribute `${key}` must be a boolean" },
+        },
+    }
+}
+
+priv fn decl_escape(s: str) -> str {
+    std.json.encode(s)
+}
+
+priv fn decl_kebab_name(name: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(name.len() + 8u64)
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if c >= 'A' && c <= 'Z' {
+            if i > 0u64 { out.push_byte('-') }
+            out.push_byte(c + 32u8)
+        } else if c == '_' {
+            out.push_byte('-')
+        } else {
+            out.push_byte(c)
+        }
+    }
+    std.bytes.Bytes.into_str_lossy(move out)
+}
+
+priv fn decl_description(doc: str, attrs: Vec<std.meta.AttrArg>, field: str, what: str) -> str fails { std.meta.Refused } {
+    let text = if doc.trim().len() > 0u64 { doc.trim().clone() } else { std.meta.attr_str(attrs, "description", "")? }
+    if text.len() == 0u64 {
+        fail std.meta.Refused { field: field.clone(), reason: "${what} `${field}` needs a doc comment or @Command(description: \"...\")" }
+    }
+    text
+}
+
+priv fn decl_parse_u64(text: str) -> Option<u64> {
+    let t = text.trim()
+    if t.len() == 0u64 { return .None }
+    let v: u64 = 0u64
+    for i in 0..t.len() {
+        let c = t.byte(i)
+        if c < '0' || c > '9' { return .None }
+        let d = (c - '0').to_u64()
+        if v > (std.u64.MAX - d) / 10u64 { return .None }
+        v = v * 10u64 + d
+    }
+    .Some(v)
+}
+
+priv fn decl_parse_i64(text: str) -> Option<i64> {
+    let t = text.trim()
+    if t.len() == 0u64 { return .None }
+    let negative = t.byte(0u64) == '-'
+    let start = if negative { 1u64 } else { 0u64 }
+    if start >= t.len() { return .None }
+    let v: u64 = 0u64
+    for i in start..t.len() {
+        let c = t.byte(i)
+        if c < '0' || c > '9' { return .None }
+        let d = (c - '0').to_u64()
+        if v > (std.u64.MAX - d) / 10u64 { return .None }
+        v = v * 10u64 + d
+    }
+    if negative {
+        if v > 9223372036854775808u64 { return .None }
+        if v == 9223372036854775808u64 { return .Some(-9223372036854775807i64 - 1i64) }
+        .Some(-v.to_i64())
+    } else {
+        if v > 9223372036854775807u64 { return .None }
+        .Some(v.to_i64())
+    }
+}
+
+priv fn decl_int_list_json(raw: str, field: str) -> str fails { std.meta.Refused } {
+    let out = std.text.with_capacity(raw.len() + 8u64)
+    out.push("[")
+    let first = true
+    for part in raw.split(",") {
+        let text = part.trim()
+        if text.len() == 0u64 { continue }
+        let .Some(v) = decl_parse_u64(text) else {
+            fail std.meta.Refused { field: field.clone(), reason: "`${field}` expects comma-separated non-negative integers" }
+        }
+        if !first { out.push(",") }
+        first = false
+        out.push("${v}")
+    }
+    out.push("]")
+    out
+}
+
+priv fn decl_localizations_json(raw: str, field: str) -> str fails { std.meta.Refused } {
+    if raw.trim().len() == 0u64 { return "" }
+    let out = std.text.with_capacity(raw.len() + 16u64)
+    out.push("{")
+    let first = true
+    for part in raw.split(",") {
+        let pair = part.split("=")
+        if pair.len() != 2u64 {
+            fail std.meta.Refused { field: field.clone(), reason: "`${field}` expects `locale=text` pairs separated by commas" }
+        }
+        let locale = pair[0].trim()
+        let text = pair[1].trim()
+        if locale.len() == 0u64 || text.len() == 0u64 {
+            fail std.meta.Refused { field: field.clone(), reason: "`${field}` expects non-empty `locale=text` pairs" }
+        }
+        if !first { out.push(",") }
+        first = false
+        out.push("${decl_escape(locale)}:${decl_escape(text)}")
+    }
+    out.push("}")
+    out
+}
+
+priv fn decl_choices_json(raw: str, kind: u64, field: str) -> str fails { std.meta.Refused } {
+    if raw.trim().len() == 0u64 { return "" }
+    if kind != COMMAND_OPTION_STRING && kind != COMMAND_OPTION_INTEGER && kind != COMMAND_OPTION_NUMBER {
+        fail std.meta.Refused { field: field.clone(), reason: "`${field}` choices are only valid for string, integer or number options" }
+    }
+    let out = std.text.with_capacity(raw.len() + 32u64)
+    out.push("[")
+    let first = true
+    for part in raw.split(",") {
+        let pair = part.split("=")
+        let value = pair[0].trim()
+        let label = if pair.len() == 2u64 { pair[1].trim() } else { value.clone() }
+        if pair.len() > 2u64 || value.len() == 0u64 || label.len() == 0u64 {
+            fail std.meta.Refused { field: field.clone(), reason: "`${field}` choices expect `value=Label` or `value` entries" }
+        }
+        if !first { out.push(",") }
+        first = false
+        out.push("{\"name\":${decl_escape(label)},\"value\":")
+        if kind == COMMAND_OPTION_STRING {
+            out.push(decl_escape(value))
+        } else if kind == COMMAND_OPTION_INTEGER {
+            let .Some(n) = decl_parse_i64(value) else {
+                fail std.meta.Refused { field: field.clone(), reason: "`${field}` integer choice `${value}` is not an integer" }
+            }
+            out.push("${n}")
+        } else {
+            let parsed: Result<f64, str> = try { .Ok(std.num.parse_f64(value)?) } catch { _ => .Err("bad") }
+            let .Ok(n) = parsed else {
+                fail std.meta.Refused { field: field.clone(), reason: "`${field}` number choice `${value}` is not a number" }
+            }
+            out.push("${n}")
+        }
+        out.push("}")
+    }
+    out.push("]")
+    out
+}
+
+priv struct DeclType {
+    priv kind: u64,
+    priv base: str,
+    priv optional: bool,
+}
+
+priv fn decl_type_of(s: std.meta.Schema, ty: std.meta.Ty) -> Option<DeclType> fails { std.meta.Refused } {
+    match std.meta.ty_node(s, ty) {
+        std.meta.TyNode.Str => .Some(DeclType { kind: COMMAND_OPTION_STRING, base: "str", optional: false }),
+        std.meta.TyNode.Bool => .Some(DeclType { kind: COMMAND_OPTION_BOOLEAN, base: "bool", optional: false }),
+        std.meta.TyNode.Scalar { kind } => match kind {
+            std.meta.Scalar.U8 | std.meta.Scalar.U16 | std.meta.Scalar.U32 | std.meta.Scalar.U64 => .Some(DeclType { kind: COMMAND_OPTION_INTEGER, base: "u64", optional: false }),
+            std.meta.Scalar.I8 | std.meta.Scalar.I16 | std.meta.Scalar.I32 | std.meta.Scalar.I64 => .Some(DeclType { kind: COMMAND_OPTION_INTEGER, base: "i64", optional: false }),
+            std.meta.Scalar.F32 | std.meta.Scalar.F64 => .Some(DeclType { kind: COMMAND_OPTION_NUMBER, base: "f64", optional: false }),
+            _ => .None,
+        },
+        std.meta.TyNode.Named { def, args } => {
+            let path = std.meta.def_info(s, def).path
+            if path == "std.Option" && args.len() == 1u64 {
+                let inner = match decl_type_of(s, args[0])? {
+                    .Some(v) => v,
+                    .None => return .None,
+                }
+                if inner.optional { return .None }
+                .Some(DeclType { kind: inner.kind, base: inner.base.clone(), optional: true })
+            } else if path == "bdiscord.UserRef" {
+                .Some(DeclType { kind: COMMAND_OPTION_USER, base: "user", optional: false })
+            } else if path == "bdiscord.ChannelRef" {
+                .Some(DeclType { kind: COMMAND_OPTION_CHANNEL, base: "channel", optional: false })
+            } else if path == "bdiscord.Role" {
+                .Some(DeclType { kind: COMMAND_OPTION_ROLE, base: "role", optional: false })
+            } else if path == "bdiscord.Attachment" {
+                .Some(DeclType { kind: COMMAND_OPTION_ATTACHMENT, base: "attachment", optional: false })
+            } else {
+                .None
+            }
+        },
+        _ => .None,
+    }
+}
+
+priv fn decl_helper_path(t: DeclType) -> str {
+    if t.optional { "bdiscord.command_option_opt_${t.base}" } else { "bdiscord.command_option_${t.base}" }
+}
+
+priv fn decl_option_json(s: std.meta.Schema, f: std.meta.Field) -> str fails { std.meta.Refused } {
+    let .Some(t) = decl_type_of(s, f.ty)? else {
+        fail std.meta.Refused { field: f.name.clone(), reason: "unsupported option type for `${f.name}`; use str, bool, i64, u64, f64, UserRef, ChannelRef, Role, Attachment or Option<T>" }
+    }
+    let name = std.meta.attr_str(f.attrs, "name", f.name)?
+    if name.len() == 0u64 {
+        fail std.meta.Refused { field: f.name.clone(), reason: "option name must not be empty" }
+    }
+    let desc = decl_description(f.doc, f.attrs, f.name, "option")?
+    let out = std.text.with_capacity(160u64 + desc.len())
+    out.push("{\"type\":${t.kind},\"name\":${decl_escape(name)},\"description\":${decl_escape(desc)}")
+    if !t.optional { out.push(",\"required\":true") }
+    let autocomplete = std.meta.attr_bool(f.attrs, "autocomplete")?
+    if autocomplete {
+        if t.kind != COMMAND_OPTION_STRING && t.kind != COMMAND_OPTION_INTEGER && t.kind != COMMAND_OPTION_NUMBER {
+            fail std.meta.Refused { field: f.name.clone(), reason: "`${f.name}` autocomplete is only valid for string, integer or number options" }
+        }
+        out.push(",\"autocomplete\":true")
+    }
+    let choices = std.meta.attr_str(f.attrs, "choices", "")?
+    if choices.trim().len() > 0u64 {
+        if autocomplete {
+            fail std.meta.Refused { field: f.name.clone(), reason: "`${f.name}` cannot set both choices and autocomplete" }
+        }
+        out.push(",\"choices\":${decl_choices_json(choices, t.kind, f.name)?}")
+    }
+    let min = decl_attr_int_opt(f.attrs, "min")?
+    let max = decl_attr_int_opt(f.attrs, "max")?
+    if min is .Some(_) || max is .Some(_) {
+        if t.kind != COMMAND_OPTION_INTEGER && t.kind != COMMAND_OPTION_NUMBER {
+            fail std.meta.Refused { field: f.name.clone(), reason: "`${f.name}` min/max are only valid for integer or number options" }
+        }
+        if min is .Some(lo) && max is .Some(hi) && lo > hi {
+            fail std.meta.Refused { field: f.name.clone(), reason: "`${f.name}` min must not exceed max" }
+        }
+        if min is .Some(lo) { out.push(",\"min_value\":${lo}") }
+        if max is .Some(hi) { out.push(",\"max_value\":${hi}") }
+    }
+    let min_len = decl_attr_int_opt(f.attrs, "min_length")?
+    let max_len = decl_attr_int_opt(f.attrs, "max_length")?
+    if min_len is .Some(_) || max_len is .Some(_) {
+        if t.kind != COMMAND_OPTION_STRING {
+            fail std.meta.Refused { field: f.name.clone(), reason: "`${f.name}` min_length/max_length are only valid for string options" }
+        }
+        if min_len is .Some(lo) && lo < 0i64 { fail std.meta.Refused { field: f.name.clone(), reason: "`${f.name}` min_length must not be negative" } }
+        if max_len is .Some(hi) && (hi < 1i64 || hi > 6000i64) { fail std.meta.Refused { field: f.name.clone(), reason: "`${f.name}` max_length must be in 1..=6000" } }
+        if min_len is .Some(lo) && max_len is .Some(hi) && lo > hi {
+            fail std.meta.Refused { field: f.name.clone(), reason: "`${f.name}` min_length must not exceed max_length" }
+        }
+        if min_len is .Some(lo) { out.push(",\"min_length\":${lo}") }
+        if max_len is .Some(hi) { out.push(",\"max_length\":${hi}") }
+    }
+    let channel_types = std.meta.attr_str(f.attrs, "channel_types", "")?
+    if channel_types.trim().len() > 0u64 {
+        if t.kind != COMMAND_OPTION_CHANNEL {
+            fail std.meta.Refused { field: f.name.clone(), reason: "`${f.name}` channel_types is only valid for channel options" }
+        }
+        out.push(",\"channel_types\":${decl_int_list_json(channel_types, f.name)?}")
+    }
+    let name_locs = decl_localizations_json(std.meta.attr_str(f.attrs, "name_localizations", "")?, f.name)?
+    if name_locs.len() > 0u64 { out.push(",\"name_localizations\":${name_locs}") }
+    let desc_locs = decl_localizations_json(std.meta.attr_str(f.attrs, "description_localizations", "")?, f.name)?
+    if desc_locs.len() > 0u64 { out.push(",\"description_localizations\":${desc_locs}") }
+    out.push("}")
+    out
+}
+
+priv fn decl_options_json(s: std.meta.Schema, fields: Vec<std.meta.Field>) -> str fails { std.meta.Refused } {
+    let out = std.text.with_capacity(fields.len() * 128u64 + 8u64)
+    out.push("[")
+    for i in 0..fields.len() {
+        if i > 0u64 { out.push(",") }
+        out.push(decl_option_json(s, fields[i])?)
+    }
+    out.push("]")
+    out
+}
+
+priv fn decl_header_json(s: std.meta.Schema, info: std.meta.DefInfo, attrs: Vec<std.meta.AttrArg>) -> str fails { std.meta.Refused } {
+    let raw_name = std.meta.attr_str(attrs, "name", "")?
+    let name = if raw_name.len() > 0u64 { raw_name } else { decl_kebab_name(info.name) }
+    let desc = decl_description(info.doc, attrs, info.name, "command")?
+    let out = std.text.with_capacity(192u64 + desc.len())
+    out.push("{\"type\":1,\"name\":${decl_escape(name)},\"description\":${decl_escape(desc)}")
+    let permission = std.meta.attr_int(attrs, "permission", 0i64)?
+    if permission < 0i64 { fail std.meta.Refused { field: info.name.clone(), reason: "command permission must not be negative" } }
+    if permission > 0i64 { out.push(",\"default_member_permissions\":\"${permission}\"") }
+    if std.meta.attr_bool(attrs, "nsfw")? { out.push(",\"nsfw\":true") }
+    if decl_attr_bool_opt(attrs, "dm_permission")? is .Some(false) { out.push(",\"dm_permission\":false") }
+    let contexts = std.meta.attr_str(attrs, "contexts", "")?
+    if contexts.trim().len() > 0u64 { out.push(",\"contexts\":${decl_int_list_json(contexts, info.name)?}") }
+    let integrations = std.meta.attr_str(attrs, "integration_types", "")?
+    if integrations.trim().len() > 0u64 { out.push(",\"integration_types\":${decl_int_list_json(integrations, info.name)?}") }
+    let name_locs = decl_localizations_json(std.meta.attr_str(attrs, "name_localizations", "")?, info.name)?
+    if name_locs.len() > 0u64 { out.push(",\"name_localizations\":${name_locs}") }
+    let desc_locs = decl_localizations_json(std.meta.attr_str(attrs, "description_localizations", "")?, info.name)?
+    if desc_locs.len() > 0u64 { out.push(",\"description_localizations\":${desc_locs}") }
+    out
+}
+
+priv fn decl_subcommand_json(s: std.meta.Schema, v: std.meta.Variant) -> str fails { std.meta.Refused } {
+    let raw_name = std.meta.attr_str(v.attrs, "name", "")?
+    let name = if raw_name.len() > 0u64 { raw_name } else { decl_kebab_name(v.name) }
+    let desc = decl_description(v.doc, v.attrs, v.name, "subcommand")?
+    let out = std.text.with_capacity(160u64 + desc.len())
+    out.push("{\"type\":1,\"name\":${decl_escape(name)},\"description\":${decl_escape(desc)}")
+    if v.fields.len() > 0u64 { out.push(",\"options\":${decl_options_json(s, v.fields)?}") }
+    out.push("}")
+    out
+}
+
+priv fn decl_group_json(s: std.meta.Schema, v: std.meta.Variant, nested: std.meta.Def) -> str fails { std.meta.Refused } {
+    let raw_name = std.meta.attr_str(v.attrs, "name", "")?
+    let name = if raw_name.len() > 0u64 { raw_name } else { decl_kebab_name(v.name) }
+    let desc = decl_description(v.doc, v.attrs, v.name, "subcommand group")?
+    let nested_info = std.meta.def_info(s, nested)
+    let nested_variants = match nested_info.shape {
+        std.meta.DefShape.Enum { linear: false, variants } => variants,
+        _ => fail std.meta.Refused { field: v.name.clone(), reason: "subcommand group field must be a non-linear enum" },
+    }
+    if nested_variants.len() == 0u64 {
+        fail std.meta.Refused { field: v.name.clone(), reason: "subcommand group must contain at least one subcommand" }
+    }
+    let out = std.text.with_capacity(192u64 + desc.len())
+    out.push("{\"type\":2,\"name\":${decl_escape(name)},\"description\":${decl_escape(desc)},\"options\":[")
+    for i in 0..nested_variants.len() {
+        let nv = nested_variants[i]
+        if nv.fields.len() == 1u64 && nv.positional {
+            fail std.meta.Refused { field: nv.name.clone(), reason: "subcommand groups cannot nest" }
+        }
+        if nv.positional && nv.fields.len() > 0u64 {
+            fail std.meta.Refused { field: nv.name.clone(), reason: "subcommand variants must use named fields" }
+        }
+        if i > 0u64 { out.push(",") }
+        out.push(decl_subcommand_json(s, nv)?)
+    }
+    out.push("]}")
+    out
+}
+
+priv fn decl_enum_spec_json(s: std.meta.Schema, info: std.meta.DefInfo, attrs: Vec<std.meta.AttrArg>, variants: Vec<std.meta.Variant>) -> str fails { std.meta.Refused } {
+    if variants.len() == 0u64 { fail std.meta.Refused { field: info.name.clone(), reason: "command enum must contain at least one subcommand" } }
+    let has_group = false
+    let has_leaf = false
+    for v in variants {
+        if v.fields.len() == 1u64 && v.positional { has_group = true } else { has_leaf = true }
+    }
+    if has_group && has_leaf {
+        fail std.meta.Refused { field: info.name.clone(), reason: "command cannot mix subcommands and subcommand groups" }
+    }
+    let out = std.text.with_capacity(256u64 + variants.len() * 128u64)
+    out.push(decl_header_json(s, info, attrs)?)
+    out.push(",\"options\":[")
+    for i in 0..variants.len() {
+        let v = variants[i]
+        if i > 0u64 { out.push(",") }
+        if v.fields.len() == 1u64 && v.positional {
+            let nested = match std.meta.ty_node(s, v.fields[0].ty) {
+                std.meta.TyNode.Named { def, .. } => def,
+                _ => fail std.meta.Refused { field: v.name.clone(), reason: "subcommand group field must be a named enum" },
+            }
+            out.push(decl_group_json(s, v, nested)?)
+        } else {
+            if v.positional && v.fields.len() > 0u64 {
+                fail std.meta.Refused { field: v.name.clone(), reason: "subcommand variants must use named fields" }
+            }
+            out.push(decl_subcommand_json(s, v)?)
+        }
+    }
+    out.push("]}")
+    out
+}
+
+priv fn decl_struct_spec_json(s: std.meta.Schema, info: std.meta.DefInfo, attrs: Vec<std.meta.AttrArg>, fields: Vec<std.meta.Field>) -> str fails { std.meta.Refused } {
+    let out = std.text.with_capacity(256u64 + fields.len() * 128u64)
+    out.push(decl_header_json(s, info, attrs)?)
+    if fields.len() > 0u64 { out.push(",\"options\":${decl_options_json(s, fields)?}") }
+    out.push("}")
+    out
+}
+
+priv fn decl_field_inits(mut b: std.meta.Builder, s: std.meta.Schema, fields: Vec<std.meta.Field>, ctx: std.meta.Expr) -> Vec<std.meta.FieldInit> fails { std.meta.Refused } {
+    let inits: Vec<std.meta.FieldInit> = Vec.with_capacity(fields.len())
+    for f in fields {
+        let .Some(t) = decl_type_of(s, f.ty)? else {
+            fail std.meta.Refused { field: f.name.clone(), reason: "unsupported option type for `${f.name}`; use str, bool, i64, u64, f64, UserRef, ChannelRef, Role, Attachment or Option<T>" }
+        }
+        let checked = t.kind == COMMAND_OPTION_STRING || t.kind == COMMAND_OPTION_INTEGER || t.kind == COMMAND_OPTION_NUMBER
+        let helper_name = if checked {
+            if t.optional { "bdiscord.command_option_opt_${t.base}_checked" } else { "bdiscord.command_option_${t.base}_checked" }
+        } else {
+            decl_helper_path(t)
+        }
+        let helper = std.meta.declared_use(s, helper_name)?
+        let fname = f.name.clone()
+        let value = if checked {
+            let choices = std.meta.attr_str(f.attrs, "choices", "")?
+            let min_key = if t.kind == COMMAND_OPTION_STRING { "min_length" } else { "min" }
+            let max_key = if t.kind == COMMAND_OPTION_STRING { "max_length" } else { "max" }
+            let min_attr = decl_attr_int_opt(f.attrs, min_key)?
+            let max_attr = decl_attr_int_opt(f.attrs, max_key)?
+            let min_text = match min_attr { .Some(v) => "${v}", .None => "" }
+            let max_text = match max_attr { .Some(v) => "${v}", .None => "" }
+            let rules_fn = std.meta.declared_use(s, "bdiscord.command_option_rules")?
+            quote { $helper($ctx, $fname, $rules_fn($choices, $min_text, $max_text))? }
+        } else {
+            quote { $helper($ctx, $fname)? }
+        }
+        inits.push(std.meta.FieldInit { name: fname, value })
+    }
+    inits
+}
+
+priv fn decl_struct_parse(mut b: std.meta.Builder, s: std.meta.Schema, fields: Vec<std.meta.Field>) -> std.meta.Expr fails { std.meta.Refused } {
+    let ctx = std.meta.param(mut b, 0)
+    let inits = decl_field_inits(mut b, s, fields, ctx)?
+    let init = std.meta.push_expr(mut b, std.meta.ExprNode.StructInit { ty: s.target, type_args: [], fields: inits })
+    quote { std.Result.Ok { value: $init } }
+}
+
+priv fn decl_variant_init(mut b: std.meta.Builder, s: std.meta.Schema, target: std.meta.Def, v: std.meta.Variant, ctx: std.meta.Expr) -> std.meta.Expr fails { std.meta.Refused } {
+    let inits = decl_field_inits(mut b, s, v.fields, ctx)?
+    std.meta.push_expr(mut b, std.meta.ExprNode.EnumInit { ty: target, type_args: [], variant: v.name.clone(), fields: inits })
+}
+
+priv fn decl_enum_parse(mut b: std.meta.Builder, s: std.meta.Schema, variants: Vec<std.meta.Variant>) -> std.meta.Expr fails { std.meta.Refused } {
+    let ctx = std.meta.param(mut b, 0)
+    let sub = std.meta.field_expr(mut b, ctx, "subcommand")
+    let err_fn = std.meta.declared_use(s, "bdiscord.command_unknown_subcommand")?
+    let tail: std.meta.Expr = quote { std.Result.Err { error: $err_fn($ctx) } }
+    for r in 0..variants.len() {
+        let v = variants[variants.len() - 1u64 - r]
+        let raw_name = std.meta.attr_str(v.attrs, "name", "")?
+        let vname = if raw_name.len() > 0u64 { raw_name } else { decl_kebab_name(v.name) }
+        if v.fields.len() == 1u64 && v.positional {
+            let nested = match std.meta.ty_node(s, v.fields[0].ty) {
+                std.meta.TyNode.Named { def, .. } => def,
+                _ => fail std.meta.Refused { field: v.name.clone(), reason: "subcommand group field must be a named enum" },
+            }
+            let nested_info = std.meta.def_info(s, nested)
+            let sub_variants = match nested_info.shape {
+                std.meta.DefShape.Enum { linear: false, variants: sub_variants } => sub_variants,
+                _ => fail std.meta.Refused { field: v.name.clone(), reason: "subcommand group field must be a non-linear enum" },
+            }
+            for nr in 0..sub_variants.len() {
+                let nv = sub_variants[sub_variants.len() - 1u64 - nr]
+                if nv.fields.len() == 1u64 && nv.positional {
+                    fail std.meta.Refused { field: nv.name.clone(), reason: "subcommand groups cannot nest" }
+                }
+                if nv.positional && nv.fields.len() > 0u64 {
+                    fail std.meta.Refused { field: nv.name.clone(), reason: "subcommand variants must use named fields" }
+                }
+                let nraw = std.meta.attr_str(nv.attrs, "name", "")?
+                let nname = if nraw.len() > 0u64 { nraw } else { decl_kebab_name(nv.name) }
+                let path = "${vname} ${nname}"
+                let cond = std.meta.bin(mut b, std.meta.BinOp.Eq, sub, std.meta.str_lit(mut b, path))
+                let nested_init = decl_variant_init(mut b, s, nested, nv, ctx)?
+                let group_init = std.meta.positional_variant(mut b, s.target, v.name, [std.meta.FieldInit { name: "0", value: nested_init }])
+                let ok = quote { std.Result.Ok { value: $group_init } }
+                tail = std.meta.if_expr(mut b, cond, ok, tail)
+            }
+        } else {
+            if v.positional && v.fields.len() > 0u64 {
+                fail std.meta.Refused { field: v.name.clone(), reason: "subcommand variants must use named fields" }
+            }
+            let cond = std.meta.bin(mut b, std.meta.BinOp.Eq, sub, std.meta.str_lit(mut b, vname))
+            let init = decl_variant_init(mut b, s, s.target, v, ctx)?
+            let ok = quote { std.Result.Ok { value: $init } }
+            tail = std.meta.if_expr(mut b, cond, ok, tail)
+        }
+    }
+    tail
+}
+
+@budget(max_steps: 4000000)
+pub fn derive_command(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try {
+        let info = std.meta.def_info(s, s.target)
+        let b = std.meta.builder(s)
+        let attrs = std.meta.def_attrs(s, s.target)
+        let json = match info.shape {
+            std.meta.DefShape.Struct { linear: false, fields } => decl_struct_spec_json(s, info, attrs, fields)?,
+            std.meta.DefShape.Enum { linear: false, variants } => decl_enum_spec_json(s, info, attrs, variants)?,
+            _ => fail std.meta.Refused { field: info.name.clone(), reason: "Command expects a non-linear struct or enum" },
+        }
+        let spec_fn = std.meta.declared_use(s, "bdiscord.command_spec_from_json")?
+        let spec_body = quote { $spec_fn($json) }
+        let parse_body = match info.shape {
+            std.meta.DefShape.Struct { linear: false, fields } => decl_struct_parse(mut b, s, fields)?,
+            std.meta.DefShape.Enum { linear: false, variants } => decl_enum_parse(mut b, s, variants)?,
+            _ => fail std.meta.Refused { field: info.name.clone(), reason: "Command expects a non-linear struct or enum" },
+        }
+        let fns: Vec<std.meta.ImplFn> = [
+            std.meta.ImplFn { name: "command_spec", overflow: std.meta.OverflowMode.Default, body: spec_body },
+            std.meta.ImplFn { name: "from_context", overflow: std.meta.OverflowMode.Default, body: parse_body },
+        ]
+        std.meta.emit(b, fns)
+    } catch {
+        std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason },
+    }
+}

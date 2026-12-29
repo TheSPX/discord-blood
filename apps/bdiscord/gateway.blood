@@ -780,6 +780,8 @@ priv fn listen_loop_controlled_presence(bot: Client, token: str, seconds: u64, u
                     break
                 },
                 .Err(m) => {
+                    // Timeout is the blocking transport's deadline return; timers and task ticks
+                    // are re-evaluated at the top of the loop.
                     if m.kind is .Timeout { continue }
                     out.push("gateway error: $m\n")
                     if m.kind is .Fatal {
@@ -1086,6 +1088,8 @@ priv fn listen_loop_effectful_controlled_presence(bot: Client, token: str, secon
                     break
                 },
                 .Err(m) => {
+                    // Timeout is the blocking transport's deadline return; timers and task ticks
+                    // are re-evaluated at the top of the loop.
                     if m.kind is .Timeout { continue }
                     out.push("gateway error: $m\n")
                     if m.kind is .Fatal {

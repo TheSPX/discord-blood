@@ -61,6 +61,10 @@ pub struct AuditLog {
     pub integrations: Vec<str> = [],
     pub threads: Vec<str> = [],
     pub scheduled_events: Vec<str> = [],
+    pub application_commands: Vec<str> = [],
+    pub auto_moderation_rules: Vec<str> = [],
+    pub guild_scheduled_events: Vec<str> = [],
+    pub guild_id: str = "",
 }
 
 priv fn audit_id_list(v: std.json.Value, key: str) -> Vec<str> {
@@ -76,6 +80,24 @@ priv fn audit_id_list(v: std.json.Value, key: str) -> Vec<str> {
     out
 }
 
+priv fn audit_id_list_strict(v: std.json.Value, key: str) -> Option<Vec<str>> {
+    let out: Vec<str> = []
+    match v.get_view(key) {
+        Option.None => .Some(out),
+        Option.Some(list) => {
+            let .List {items} = list else { return .None }
+            for i in 0..items.len() {
+                let item = items.get(i).clone()
+                if !(item is .Object) { return .None }
+                let id = json_str(item,"id")
+                if !valid_id(id) { return .None }
+                out.push(id)
+            }
+            .Some(out)
+        }
+    }
+}
+
 pub fn AuditLog.parse(d: std.json.Value) -> Option<AuditLog> {
     let entries: Vec<AuditEntry> = []
     if d.get_view("audit_log_entries") is .Some(list) {
@@ -85,13 +107,57 @@ pub fn AuditLog.parse(d: std.json.Value) -> Option<AuditLog> {
             }
         }
     }
+    let scheduled = audit_id_list(d,"scheduled_events")
+    let guild_scheduled = audit_id_list(d,"guild_scheduled_events")
+    let scheduled_events = if scheduled.len() > 0u64 { scheduled } else { guild_scheduled.clone() }
+    let guild_scheduled_events = guild_scheduled
     .Some(AuditLog {
         entries:entries,
         users:audit_id_list(d,"users"),
         webhooks:audit_id_list(d,"webhooks"),
         integrations:audit_id_list(d,"integrations"),
         threads:audit_id_list(d,"threads"),
-        scheduled_events:audit_id_list(d,"scheduled_events"),
+        scheduled_events:scheduled_events,
+        application_commands:audit_id_list(d,"application_commands"),
+        auto_moderation_rules:audit_id_list(d,"auto_moderation_rules"),
+        guild_scheduled_events:guild_scheduled_events,
+        guild_id:json_str(d,"guild_id"),
+    })
+}
+
+/// Strict audit-log parser used by pagination: the response must be an object with an
+/// `audit_log_entries` list, every entry must parse, and every present related-object list must
+/// contain objects with valid ids. Missing related lists are treated as empty.
+pub fn AuditLog.parse_strict(d: std.json.Value) -> Option<AuditLog> {
+    if !(d is .Object) { return .None }
+    let .Some(entries_v) = json_field(d,"audit_log_entries") else { return .None }
+    let .List {items} = entries_v else { return .None }
+    let entries: Vec<AuditEntry> = []
+    for i in 0..items.len() {
+        let .Some(e) = AuditEntry.parse(items.get(i).clone()) else { return .None }
+        entries.push(e)
+    }
+    let .Some(users) = audit_id_list_strict(d,"users") else { return .None }
+    let .Some(webhooks) = audit_id_list_strict(d,"webhooks") else { return .None }
+    let .Some(integrations) = audit_id_list_strict(d,"integrations") else { return .None }
+    let .Some(threads) = audit_id_list_strict(d,"threads") else { return .None }
+    let .Some(scheduled) = audit_id_list_strict(d,"scheduled_events") else { return .None }
+    let .Some(guild_scheduled) = audit_id_list_strict(d,"guild_scheduled_events") else { return .None }
+    let .Some(application_commands) = audit_id_list_strict(d,"application_commands") else { return .None }
+    let .Some(auto_moderation_rules) = audit_id_list_strict(d,"auto_moderation_rules") else { return .None }
+    let scheduled_events = if scheduled.len() > 0u64 { scheduled } else { guild_scheduled.clone() }
+    let guild_scheduled_events = guild_scheduled
+    .Some(AuditLog {
+        entries:entries,
+        users:users,
+        webhooks:webhooks,
+        integrations:integrations,
+        threads:threads,
+        scheduled_events:scheduled_events,
+        application_commands:application_commands,
+        auto_moderation_rules:auto_moderation_rules,
+        guild_scheduled_events:guild_scheduled_events,
+        guild_id:json_str(d,"guild_id"),
     })
 }
 

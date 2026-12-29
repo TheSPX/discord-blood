@@ -140,6 +140,7 @@ pub fn CommandModule.policy(mut m: CommandModule, command: str, policy: CommandP
             m.routes[i].middleware = policy.middleware.clone()
             m.routes[i].cooldown = policy.cooldown.clone()
             m.routes[i].ack = policy.ack
+            m.routes[i].defer_ephemeral = policy.defer_ephemeral
             return .Ok(())
         }
     }
@@ -192,6 +193,85 @@ pub fn CommandModule.command(mut m: CommandModule,spec: SlashBuilder,limit: Cool
     .Ok(())
 }
 
+/// Register a typed CHAT_INPUT command spec directly on this module.
+pub fn CommandModule.command_spec(mut m: CommandModule, spec: ApplicationCommandSpec, limit: Cooldown, handler: fn(Event) -> Result<Reply,str>) -> Result<(),str> {
+    if limit.ms > 86_400_000u64 || (limit.scope != "user" && limit.scope != "channel" && limit.scope != "guild") {
+        m.invalid = true
+        return .Err("invalid cooldown")
+    }
+    if spec.kind != COMMAND_TYPE_CHAT_INPUT { m.invalid = true; return .Err("command_spec requires CHAT_INPUT") }
+    let schema = match spec.build() {
+        .Ok(data) => data,
+        .Err(reason) => { m.invalid = true; return .Err(reason) },
+    }
+    m.routes.push(Route {
+        kind: "slash",
+        key: spec.name.clone(),
+        description: spec.description.clone(),
+        permission: strict_decimal(spec.default_member_permissions),
+        schema: schema,
+        spec: .Some(spec.clone()),
+        handle: unavailable,
+        checked: .Some(handler),
+        cooldown: limit.clone(),
+    })
+    .Ok(())
+}
+
+/// Register a typed CHAT_INPUT spec directly on this module with route-level policy.
+pub fn CommandModule.command_spec_typed(mut m: CommandModule, spec: ApplicationCommandSpec, policy: CommandPolicy, handler: fn(CommandContext, StateStore) -> Result<Reply, CommandError>) -> Result<(),str> {
+    if spec.kind != COMMAND_TYPE_CHAT_INPUT { m.invalid = true; return .Err("command_spec_typed requires CHAT_INPUT") }
+    if policy.cooldown.ms > 86_400_000u64 || (policy.cooldown.scope != "user" && policy.cooldown.scope != "channel" && policy.cooldown.scope != "guild") {
+        m.invalid = true
+        return .Err("invalid cooldown")
+    }
+    let schema = match spec.build() {
+        .Ok(data) => data,
+        .Err(reason) => { m.invalid = true; return .Err(reason) },
+    }
+    for existing in m.routes.view_of() {
+        if existing.kind == "slash" && existing.key == spec.name {
+            m.invalid = true
+            return .Err("duplicate slash command")
+        }
+    }
+    m.routes.push(Route {
+        kind: "slash",
+        key: spec.name.clone(),
+        description: spec.description.clone(),
+        permission: strict_decimal(spec.default_member_permissions),
+        schema: schema,
+        spec: .Some(spec.clone()),
+        handle: unavailable_event,
+        typed: .Some(handler),
+        checks: policy.checks.clone(),
+        middleware: policy.middleware.clone(),
+        cooldown: policy.cooldown.clone(),
+        ack: policy.ack,
+        defer_ephemeral: policy.defer_ephemeral,
+    })
+    .Ok(())
+}
+
+/// Register a typed USER or MESSAGE context menu spec directly on this module.
+pub fn CommandModule.context_menu_spec(mut m: CommandModule, spec: ApplicationCommandSpec, handler: fn(Event) -> Reply) -> Result<(),str> {
+    if spec.kind != COMMAND_TYPE_USER && spec.kind != COMMAND_TYPE_MESSAGE { m.invalid = true; return .Err("context_menu_spec requires USER or MESSAGE") }
+    let schema = match spec.build() {
+        .Ok(data) => data,
+        .Err(reason) => { m.invalid = true; return .Err(reason) },
+    }
+    let kind = if spec.kind == COMMAND_TYPE_USER { "user_command" } else { "message_command" }
+    m.routes.push(Route {
+        kind: kind,
+        key: spec.name.clone(),
+        permission: strict_decimal(spec.default_member_permissions),
+        schema: schema,
+        spec: .Some(spec.clone()),
+        handle: handler,
+    })
+    .Ok(())
+}
+
 /// Register a USER or MESSAGE context menu command owned by this module.
 pub fn CommandModule.context_menu(mut m: CommandModule, spec: ContextMenuBuilder, handler: fn(Event) -> Reply) -> Result<(),str> {
     let schema = match spec.build() {
@@ -226,6 +306,7 @@ pub fn CommandModule.context_menu_typed(mut m: CommandModule, spec: ContextMenuB
         middleware: policy.middleware.clone(),
         cooldown: policy.cooldown.clone(),
         ack: policy.ack,
+        defer_ephemeral: policy.defer_ephemeral,
     })
     .Ok(())
 }
@@ -244,6 +325,7 @@ pub fn CommandModule.context_menu_policy(mut m: CommandModule, name: str, kind: 
             m.routes[i].middleware = policy.middleware.clone()
             m.routes[i].cooldown = policy.cooldown.clone()
             m.routes[i].ack = policy.ack
+            m.routes[i].defer_ephemeral = policy.defer_ephemeral
             return .Ok(())
         }
     }
@@ -663,8 +745,25 @@ priv fn modal_file_types_ok(v: std.json.Value) -> bool {
     true
 }
 
-priv fn modal_control_ok(v: std.json.Value) -> bool {
-    if !(v is .Object) || !modal_field_ok(v,"custom_id",100) { return false }
+priv fn modal_disabled_absent(v: std.json.Value) -> bool {
+    match json_field(v, "disabled") {
+        Option.None => true,
+        Option.Some(x) => x is .Null,
+    }
+}
+
+priv fn modal_register_custom_id(v: std.json.Value, mut seen: Vec<str>) -> bool {
+    let cid = json_str(v, "custom_id")
+    for prev in seen.view_of() {
+        if prev == cid { return false }
+    }
+    seen.push(cid)
+    true
+}
+
+priv fn modal_control_ok(v: std.json.Value, mut seen: Vec<str>) -> bool {
+    if !(v is .Object) || !modal_field_ok(v,"custom_id",100) || !modal_disabled_absent(v) { return false }
+    if !modal_register_custom_id(v, mut seen) { return false }
     let kind = json_number(v,"type")
     if kind == "4" {
         let style = json_number(v,"style")
@@ -734,8 +833,8 @@ priv fn modal_control_ok(v: std.json.Value) -> bool {
     false
 }
 
-priv fn modal_component_ok(v: std.json.Value) -> bool {
-    if !(v is .Object) { return false }
+priv fn modal_component_ok(v: std.json.Value, mut seen: Vec<str>) -> bool {
+    if !(v is .Object) || !modal_disabled_absent(v) { return false }
     let kind = json_number(v,"type")
     if kind == "10" {
         let n = std.text.char_count(json_str(v,"content"))
@@ -747,7 +846,7 @@ priv fn modal_component_ok(v: std.json.Value) -> bool {
             if !(d is .Null) && (!(d is .Str) || std.text.char_count(json_str(v,"description")) > 100u64) { return false }
         }
         let .Some(child) = json_field(v,"component") else { return false }
-        return modal_control_ok(child)
+        return modal_control_ok(child, mut seen)
     }
     // Retain the legacy one-text-input Action Row used by existing clients.
     if kind != "1" { return false }
@@ -755,7 +854,7 @@ priv fn modal_component_ok(v: std.json.Value) -> bool {
     let .List {items} = row else { return false }
     if items.len() != 1 { return false }
     let child = items.get(0).clone()
-    json_number(child,"type") == "4" && modal_field_ok(child,"label",45) && modal_control_ok(child)
+    json_number(child,"type") == "4" && modal_field_ok(child,"label",45) && modal_control_ok(child, mut seen)
 }
 
 priv fn modal_data_valid(v: std.json.Value) -> bool {
@@ -763,18 +862,43 @@ priv fn modal_data_valid(v: std.json.Value) -> bool {
     let .Some(parts) = json_field(v,"components") else { return false }
     let .List {items} = parts else { return false }
     if items.len() == 0 || items.len() > 5 { return false }
+    let text_chars: u64 = 0u64
+    let seen: Vec<str> = []
     for i in 0..items.len() {
-        if !modal_component_ok(items.get(i).clone()) { return false }
+        let item = items.get(i).clone()
+        if !modal_component_ok(item, mut seen) { return false }
+        if json_number(item,"type") == "10" {
+            text_chars += std.text.char_count(json_str(item,"content"))
+            if text_chars > 4000u64 { return false }
+        }
+    }
+    true
+}
+
+/// Deferred acknowledgement data may only carry the EPHEMERAL flag (64).
+priv fn deferred_data_valid(v: std.json.Value) -> bool {
+    for key in ["content","embeds","components","poll","stickers"] {
+        if json_field(v,key) is .Some(x) { if !(x is .Null) { return false } }
+    }
+    if json_field(v,"flags") is .Some(f) {
+        if !(f is .Number) { return false }
+        let text = json_number(v,"flags")
+        let n = strict_decimal(text)
+        if "${n}" != text { return false }
+        if n != 0u64 && n != 64u64 { return false }
     }
     true
 }
 
 /// Callback data must be one JSON object. Autocomplete data must carry a `choices` array of at
 /// most 25 entries, each an object with a non-empty string `name` and a string or number `value`.
+/// Message callbacks (4/7) and deferred updates (6) validate message data and components.
 priv fn callback_data_valid(kind: u64, data: str) -> bool {
     let .Ok(v) = decode_json(data) else { return false }
     if !(v is .Object) { return false }
     if kind == 9u64 { return modal_data_valid(v) }
+    if kind == 4u64 || kind == 7u64 || kind == 6u64 { return message_value_valid(v) }
+    if kind == 5u64 { return deferred_data_valid(v) }
     if kind != 8u64 { return true }
     let .Some(choices) = json_field(v,"choices") else { return false }
     match choices {
@@ -798,12 +922,6 @@ priv fn callback_data_valid(kind: u64, data: str) -> bool {
         },
         _ => false,
     }
-}
-
-priv fn message_data_valid(data: str) -> bool {
-    if data.len() == 0 { return false }
-    let .Ok(v) = decode_json(data) else { return false }
-    v is .Object
 }
 
 /// Whether `r` is a usable reply for `e`. Non-interaction events may stay silent (empty data).
@@ -1155,7 +1273,7 @@ pub fn prepare_effectful(bot: Client, mut state: DispatchState, e: Event, now_ms
         let p = effect_policy(bot, mut state, e, now_ms, route.permission, route.checks, route.guards, route.middleware, route.failure_handler, route.cooldown, "", "")
         if !p.allowed { return PreparedEffect { allowed: false, reason: p.reason, reply: p.reply } }
         let route_kind = if e.kind == "slash" { "slash" } else { "context_menu" }
-        return PreparedEffect { allowed: true, route_kind: route_kind, cooldown_key: p.cooldown_key, ack: route.ack }
+        return PreparedEffect { allowed: true, route_kind: route_kind, cooldown_key: p.cooldown_key, ack: route.ack, defer_ephemeral: route.defer_ephemeral }
     }
     if e.kind == "button" || e.kind == "select" || e.kind == "modal" {
         let exact: Option<Route> = .None
@@ -1166,7 +1284,7 @@ pub fn prepare_effectful(bot: Client, mut state: DispatchState, e: Event, now_ms
             let p = effect_policy(bot, mut state, e, now_ms, route.permission, route.checks, route.guards, route.middleware, route.failure_handler, route.cooldown, "", "")
             if !p.allowed { return PreparedEffect { allowed: false, reason: p.reason, reply: p.reply } }
             let route_kind = if e.kind == "modal" { "modal" } else { "component" }
-            return PreparedEffect { allowed: true, route_kind: route_kind, cooldown_key: p.cooldown_key, ack: route.ack }
+            return PreparedEffect { allowed: true, route_kind: route_kind, cooldown_key: p.cooldown_key, ack: route.ack, defer_ephemeral: route.defer_ephemeral }
         }
         if component_best_match(bot, e) is .Some(matched) {
             let route = bot.component_routes[matched.index].clone()
@@ -1174,7 +1292,7 @@ pub fn prepare_effectful(bot: Client, mut state: DispatchState, e: Event, now_ms
             let p = effect_policy(bot, mut state, e, now_ms, route.require_permission, route.checks, route.guards, route.middleware, route.failure_handler, route.cooldown, route.owner_param, owner_value)
             if !p.allowed { return PreparedEffect { allowed: false, reason: p.reason, reply: p.reply } }
             let route_kind = if e.kind == "modal" { "modal" } else { "component" }
-            return PreparedEffect { allowed: true, route_kind: route_kind, pattern: route.pattern.clone(), params: matched.params.clone(), owner_param: route.owner_param.clone(), cooldown_key: p.cooldown_key, ack: route.ack }
+            return PreparedEffect { allowed: true, route_kind: route_kind, pattern: route.pattern.clone(), params: matched.params.clone(), owner_param: route.owner_param.clone(), cooldown_key: p.cooldown_key, ack: route.ack, defer_ephemeral: route.defer_ephemeral }
         }
         return PreparedEffect { allowed: false, reason: "not_found", reply: rejected_with(bot, .None, e, "guard", "", 0) }
     }

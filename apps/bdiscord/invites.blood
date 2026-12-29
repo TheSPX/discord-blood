@@ -15,14 +15,56 @@ pub struct Invite {
     pub expires_at: str = "",
     pub approximate_member_count: u64 = 0u64,
     pub approximate_presence_count: u64 = 0u64,
+    pub kind: u64 = 0u64,
+    pub target_type: u64 = 0u64,
+    pub target_user: Option<User> = .None,
+    pub target_application: Option<Application> = .None,
+    pub guild_scheduled_event: Option<ScheduledEvent> = .None,
+    pub channel_name: str = "",
+    pub guild_name: str = "",
+    pub inviter: Option<User> = .None,
+    pub stage_instance: str = "",
+    pub flags: u64 = 0u64,
+    pub roles: Vec<Role> = [],
+    pub guild_features: Vec<str> = [],
+    pub guild_icon: str = "",
+    pub guild_splash: str = "",
+    pub guild_banner: str = "",
+    pub guild_description: str = "",
+    pub guild_verification_level: u64 = 0u64,
+    pub guild_nsfw_level: u64 = 0u64,
+    pub guild_premium_subscription_count: u64 = 0u64,
 }
 
 pub fn Invite.parse(d: std.json.Value) -> Option<Invite> {
     let code = json_str(d,"code")
     if code.len() == 0u64 { return .None }
     let guild = if json_field(d,"guild") is .Some(g) { json_str(g,"id") } else { "" }
+    let guild_name = if json_field(d,"guild") is .Some(g) { json_str(g,"name") } else { "" }
+    let guild_features = if json_field(d,"guild") is .Some(g) { json_str_list(g,"features") } else { [] }
+    let guild_icon = if json_field(d,"guild") is .Some(g) { json_str(g,"icon") } else { "" }
+    let guild_splash = if json_field(d,"guild") is .Some(g) { json_str(g,"splash") } else { "" }
+    let guild_banner = if json_field(d,"guild") is .Some(g) { json_str(g,"banner") } else { "" }
+    let guild_description = if json_field(d,"guild") is .Some(g) { json_str(g,"description") } else { "" }
+    let guild_verification_level = if json_field(d,"guild") is .Some(g) { strict_decimal(json_number(g,"verification_level")) } else { 0u64 }
+    let guild_nsfw_level = if json_field(d,"guild") is .Some(g) { strict_decimal(json_number(g,"nsfw_level")) } else { 0u64 }
+    let guild_premium_subscription_count = if json_field(d,"guild") is .Some(g) { strict_decimal(json_number(g,"premium_subscription_count")) } else { 0u64 }
     let channel = if json_field(d,"channel") is .Some(c) { json_str(c,"id") } else { "" }
+    let channel_name = if json_field(d,"channel") is .Some(c) { json_str(c,"name") } else { "" }
     let inviter = if json_field(d,"inviter") is .Some(u) { json_str(u,"id") } else { "" }
+    let inviter_user: Option<User> = if json_field(d,"inviter") is .Some(u) { User.parse(u) } else { Option.None }
+    let target_user: Option<User> = if json_field(d,"target_user") is .Some(u) { User.parse(u) } else { Option.None }
+    let target_application: Option<Application> = if json_field(d,"target_application") is .Some(a) { Application.parse(a) } else { Option.None }
+    let event: Option<ScheduledEvent> = if json_field(d,"guild_scheduled_event") is .Some(e) { ScheduledEvent.parse(e) } else { Option.None }
+    let stage_instance = if json_field(d,"stage_instance") is .Some(v) { v.encode() } else { "" }
+    let roles: Vec<Role> = []
+    if json_field(d,"roles") is .Some(list) {
+        if list is .List {items} {
+            for i in 0..items.len() {
+                if Role.parse(items.get(i).clone()) is .Some(role) { roles.push(role) }
+            }
+        }
+    }
     .Some(Invite {
         code:code,
         guild:guild,
@@ -36,6 +78,25 @@ pub fn Invite.parse(d: std.json.Value) -> Option<Invite> {
         expires_at:json_str(d,"expires_at"),
         approximate_member_count:strict_decimal(json_number(d,"approximate_member_count")),
         approximate_presence_count:strict_decimal(json_number(d,"approximate_presence_count")),
+        kind:strict_decimal(json_number(d,"type")),
+        target_type:strict_decimal(json_number(d,"target_type")),
+        target_user:target_user,
+        target_application:target_application,
+        guild_scheduled_event:event,
+        channel_name:channel_name,
+        guild_name:guild_name,
+        inviter:inviter_user,
+        stage_instance:stage_instance,
+        flags:strict_decimal(json_number(d,"flags")),
+        roles:roles,
+        guild_features:guild_features,
+        guild_icon:guild_icon,
+        guild_splash:guild_splash,
+        guild_banner:guild_banner,
+        guild_description:guild_description,
+        guild_verification_level:guild_verification_level,
+        guild_nsfw_level:guild_nsfw_level,
+        guild_premium_subscription_count:guild_premium_subscription_count,
     })
 }
 
@@ -57,7 +118,38 @@ pub struct InviteOptions {
     pub target_type: Option<u64> = .None,
     pub target_user: str = "",
     pub target_application: str = "",
+    pub target_user_ids: Vec<str> = [],
+    pub role_ids: Vec<str> = [],
     pub reason: str = "",
+}
+
+pub const INVITE_TARGET_JOB_UNSPECIFIED: u64 = 0u64;
+pub const INVITE_TARGET_JOB_PROCESSING: u64 = 1u64;
+pub const INVITE_TARGET_JOB_COMPLETED: u64 = 2u64;
+pub const INVITE_TARGET_JOB_FAILED: u64 = 3u64;
+
+@derive(std.Eq, std.Show)
+pub struct InviteTargetUsersJobStatus {
+    pub status: u64 = 0u64,
+    pub total_users: u64 = 0u64,
+    pub processed_users: u64 = 0u64,
+    pub created_at: str = "",
+    pub completed_at: str = "",
+    pub error_message: str = "",
+}
+
+pub fn InviteTargetUsersJobStatus.parse(d: std.json.Value) -> Option<InviteTargetUsersJobStatus> {
+    if !(d is .Object) { return .None }
+    let .Some(status_v) = json_field(d, "status") else { return .None }
+    let .Number { value: status_num } = status_v else { return .None }
+    .Some(InviteTargetUsersJobStatus {
+        status: strict_decimal(status_num.text),
+        total_users: strict_decimal(json_number(d, "total_users")),
+        processed_users: strict_decimal(json_number(d, "processed_users")),
+        created_at: json_str(d, "created_at"),
+        completed_at: json_str(d, "completed_at"),
+        error_message: json_str(d, "error_message"),
+    })
 }
 
 pub fn InviteOptions.new() -> InviteOptions { InviteOptions {} }
@@ -71,11 +163,22 @@ priv fn valid_invite_code(code: str) -> bool {
     true
 }
 
+priv fn invite_valid_id_list(values: Vec<str>, max: u64) -> bool {
+    if values.len() > max { return false }
+    for i in 0..values.len() {
+        if !valid_id(values[i]) { return false }
+        for j in 0..i { if values[i] == values[j] { return false } }
+    }
+    true
+}
+
 priv fn valid_invite_options(o: InviteOptions) -> bool {
     if o.max_age > 604800u64 || o.max_uses > 100u64 { return false }
     if o.target_type is .Some(v) { if v > 2u64 { return false } }
     if o.target_user.len() > 0u64 && !valid_id(o.target_user) { return false }
     if o.target_application.len() > 0u64 && !valid_id(o.target_application) { return false }
+    if !invite_valid_id_list(o.target_user_ids, 1000u64) { return false }
+    if !invite_valid_id_list(o.role_ids, 1000u64) { return false }
     true
 }
 
@@ -118,6 +221,22 @@ pub fn Rest.create_invite(mut api: Rest, channel: str, options: InviteOptions) -
     if options.target_type is .Some(v) { body.push(",\"target_type\":${v}") }
     if options.target_user.len() > 0u64 { body.push(",\"target_user_id\":${json_string(options.target_user)}") }
     if options.target_application.len() > 0u64 { body.push(",\"target_application_id\":${json_string(options.target_application)}") }
+    if options.target_user_ids.len() > 0u64 {
+        body.push(",\"target_user_ids\":[")
+        for i in 0..options.target_user_ids.len() {
+            if i > 0u64 { body.push(",") }
+            body.push(json_string(options.target_user_ids[i]))
+        }
+        body.push("]")
+    }
+    if options.role_ids.len() > 0u64 {
+        body.push(",\"role_ids\":[")
+        for i in 0..options.role_ids.len() {
+            if i > 0u64 { body.push(",") }
+            body.push(json_string(options.role_ids[i]))
+        }
+        body.push("]")
+    }
     body.push("}")
     let r = match api.checked_reason("POST", "/channels/${channel}/invites", body, optional_reason(options.reason)) {
         .Ok(r) => r,
@@ -147,4 +266,106 @@ pub fn Rest.channel_invites(mut api: Rest, channel: str) -> Result<Vec<Invite>, 
         .Err(e) => return .Err(e),
     }
     parse_invite_list(r)
+}
+
+/// Typed `DELETE /invites/{invite.code}` returning the deleted invite object.
+pub fn Rest.delete_invite_typed(mut api: Rest, code: str, reason: str) -> Result<Invite, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_invite_code(code) { return .Err(ApiError { kind: "validation" }) }
+    let r = match api.checked_reason("DELETE", "/invites/${code}", "", optional_reason(reason)) {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    parse_invite_reply(r)
+}
+
+/// GET `/invites/{invite.code}/target-users` returning Discord's CSV body.
+pub fn Rest.invite_target_users(mut api: Rest, code: str) -> Result<str, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_invite_code(code) { return .Err(ApiError { kind: "validation" }) }
+    let r = match api.checked("GET", "/invites/${code}/target-users", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    .Ok(r.body)
+}
+
+/// PUT `/invites/{invite.code}/target-users/{user.id}`.
+pub fn Rest.add_invite_target_user(mut api: Rest, code: str, user: str) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_invite_code(code) || !valid_id(user) { return .Err(ApiError { kind: "validation" }) }
+    api.checked("PUT", "/invites/${code}/target-users/${user}", "")
+}
+
+/// DELETE `/invites/{invite.code}/target-users/{user.id}`.
+pub fn Rest.remove_invite_target_user(mut api: Rest, code: str, user: str) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_invite_code(code) || !valid_id(user) { return .Err(ApiError { kind: "validation" }) }
+    api.checked("DELETE", "/invites/${code}/target-users/${user}", "")
+}
+
+priv fn invite_target_users_multipart(csv: str) -> Result<Vec<u8>, str> {
+    if csv.len() == 0u64 || csv.len() > 1_048_576u64 { return .Err("invalid target users csv") }
+    if csv.contains(UPLOAD_BOUNDARY) { return .Err("multipart boundary collision") }
+    let buf = std.bytes.Bytes.with_capacity(csv.len() + 256u64)
+    buf.push_str("--${UPLOAD_BOUNDARY}\r\nContent-Disposition: form-data; name=\"target_users_file\"; filename=\"target_users.csv\"\r\nContent-Type: text/csv\r\n\r\n")
+    buf.push_str(csv)
+    buf.push_str("\r\n--${UPLOAD_BOUNDARY}--\r\n")
+    .Ok(buf.into_vec())
+}
+
+/// PUT `/invites/{invite.code}/target-users` with a CSV `target_users_file` multipart field.
+pub fn Rest.update_invite_target_users(mut api: Rest, code: str, csv: str) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_invite_code(code) { return .Err(ApiError { kind: "validation" }) }
+    let multipart = match invite_target_users_multipart(csv) {
+        .Ok(v) => v,
+        .Err(_) => return .Err(ApiError { kind: "validation" }),
+    }
+    api.checked_multipart("PUT", "/invites/${code}/target-users", "", multipart)
+}
+
+priv fn invite_target_user_ids_body(user_ids: Vec<str>) -> Result<str, ApiError> {
+    if user_ids.len() == 0u64 || user_ids.len() > 1000u64 { return .Err(ApiError { kind: "validation" }) }
+    for i in 0..user_ids.len() {
+        if !valid_id(user_ids[i]) { return .Err(ApiError { kind: "validation" }) }
+        for j in 0..i { if user_ids[i] == user_ids[j] { return .Err(ApiError { kind: "validation" }) } }
+    }
+    let body = std.text.with_capacity(user_ids.len() * 24u64 + 32u64)
+    body.push("{\"user_ids\":[")
+    for i in 0..user_ids.len() {
+        if i > 0u64 { body.push(",") }
+        body.push(json_string(user_ids[i]))
+    }
+    body.push("]}")
+    .Ok(body)
+}
+
+/// POST `/invites/{invite.code}/target-users/bulk-add`.
+pub fn Rest.bulk_add_invite_target_users(mut api: Rest, code: str, user_ids: Vec<str>) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_invite_code(code) { return .Err(ApiError { kind: "validation" }) }
+    let body = match invite_target_user_ids_body(user_ids) {
+        .Ok(b) => b,
+        .Err(e) => return .Err(e),
+    }
+    api.checked("POST", "/invites/${code}/target-users/bulk-add", body)
+}
+
+/// POST `/invites/{invite.code}/target-users/bulk-delete`.
+pub fn Rest.bulk_remove_invite_target_users(mut api: Rest, code: str, user_ids: Vec<str>) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_invite_code(code) { return .Err(ApiError { kind: "validation" }) }
+    let body = match invite_target_user_ids_body(user_ids) {
+        .Ok(b) => b,
+        .Err(e) => return .Err(e),
+    }
+    api.checked("POST", "/invites/${code}/target-users/bulk-delete", body)
+}
+
+/// GET `/invites/{invite.code}/target-users/job-status`.
+pub fn Rest.invite_target_users_job_status(mut api: Rest, code: str) -> Result<InviteTargetUsersJobStatus, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_invite_code(code) { return .Err(ApiError { kind: "validation" }) }
+    let r = match api.checked("GET", "/invites/${code}/target-users/job-status", "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    let .Ok(v) = decode_json(r.body) else { return .Err(ApiError { kind: "parse" }) }
+    match InviteTargetUsersJobStatus.parse(v) {
+        .Some(s) => .Ok(s),
+        .None => .Err(ApiError { kind: "parse" }),
+    }
 }

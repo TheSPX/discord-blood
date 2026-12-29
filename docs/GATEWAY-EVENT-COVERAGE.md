@@ -1,0 +1,71 @@
+# Gateway event coverage (v0.16.0-preview)
+
+Coverage audited against the official Discord Gateway event list for the 0.16.0 M4 checkpoint (2026-12-29) and rechecked for the M6 release candidate. The SDK keeps the existing Gateway loop, heartbeat priority, RESUME, session-start budgets and rate limiting unchanged. M4 adds typed event models/accessors, intent metadata/filtering, bounded cache consistency and safe handling of unknown or optional fields. The Blood 0.0.26 migration fixed partial `MESSAGE_UPDATE`/`GUILD_UPDATE` cache merges, and M6 retains bounded cache/collector cleanup and malformed-event regressions. Gateway WebSocket compression remains unsupported because `http.WsConn` exposes no compression negotiation.
+
+## Event matrix
+
+`gateway_event_known(t)` reports whether `t` is a documented receive event. `gateway_event_intents(t)` returns the intent bitmask that can deliver it (`0` means no intent bit is required by the SDK mapping). `gateway_event_allowed(intents, t)` filters events using that mapping. `StreamState.ingest_filtered` applies the same filter before parsing/caching.
+
+| Event(s) | Intent mapping | Parsed event / typed accessor | Cache / notes |
+| --- | --- | --- | --- |
+| `HELLO`, `READY`, `RESUMED`, `RECONNECT`, `INVALID_SESSION` | none | lifecycle fields; `READY` populates `user_id`/`user` | `READY` clears the Gateway cache and name cache |
+| `RATE_LIMITED` | none | `Event.rate_limited()` → `RateLimited` (`opcode`, `retry_after_ms`, `meta` guild/nonce) | no cache |
+| `GUILD_CREATE`, `GUILD_UPDATE`, `GUILD_DELETE` | `GUILDS` | `guild`, `guild_data` (`Guild`) | guild snapshot; `GUILD_CREATE` seeds channels/roles/members; `GUILD_DELETE` clears all caches |
+| `GUILD_ROLE_CREATE`, `GUILD_ROLE_UPDATE`, `GUILD_ROLE_DELETE` | `GUILDS` | `id`, `role_data` (`Role`), `text` name | role snapshot keyed by guild/role |
+| `CHANNEL_CREATE`, `CHANNEL_UPDATE`, `CHANNEL_DELETE` | `GUILDS` | `channel`, `guild`, `channel_data` (`Channel`) | channel snapshot keyed by guild/channel |
+| `CHANNEL_PINS_UPDATE` | `GUILDS` | `channel`, `guild`, `text` last pin timestamp | no snapshot |
+| `THREAD_CREATE`, `THREAD_UPDATE`, `THREAD_DELETE` | `GUILDS` | `channel`, `guild`, `thread_data` (`Thread`) | thread snapshot keyed by guild/thread |
+| `THREAD_LIST_SYNC` | `GUILDS` | `Event.thread_list_sync()` → `ThreadListSync` (`channel_ids`, `threads`, `members`) | seeds thread snapshots |
+| `THREAD_MEMBER_UPDATE` | `GUILDS` | `Event.thread_member_update()` → `ThreadMember` | no snapshot |
+| `THREAD_MEMBERS_UPDATE` | `GUILDS` | `Event.thread_members_update()` → `ThreadMembersUpdate` (`member_count`, `added_members`, `removed_member_ids`) | no snapshot |
+| `STAGE_INSTANCE_CREATE`, `STAGE_INSTANCE_UPDATE`, `STAGE_INSTANCE_DELETE` | `GUILDS` | `guild`, `channel`, `id`, `stage_instance_data` | no snapshot |
+| `VOICE_CHANNEL_STATUS_UPDATE` | `GUILDS` | `channel`, `guild`, `text` status | no snapshot |
+| `VOICE_CHANNEL_START_TIME_UPDATE` | `GUILDS` | `Event.voice_channel_start_time()` → `VoiceChannelStartTimeUpdate` | no snapshot |
+| `CHANNEL_INFO` | none in SDK mapping | `Event.channel_info()` → `ChannelInfo` (`channels` with `status`/`voice_start_time`) | no snapshot |
+| `GUILD_MEMBER_ADD`, `GUILD_MEMBER_UPDATE`, `GUILD_MEMBER_REMOVE` | `GUILD_MEMBERS` (privileged) | `user_id`, `user`, `member_data` (`Member`) | member snapshot keyed by guild/user |
+| `GUILD_MEMBERS_CHUNK` | `GUILD_MEMBERS` (privileged) | `Event.guild_members_chunk()` → `GuildMembersChunk` (`members`, `chunk_index`, `chunk_count`, `nonce`, `not_found`, `presences`) | seeds member snapshots; request via `GuildMembersRequest` / `guild_members_request_payload` (opcode 8) |
+| `GUILD_AUDIT_LOG_ENTRY_CREATE` | `GUILD_MODERATION` | `Event.audit_entry()` → `AuditEntry` | no snapshot |
+| `GUILD_BAN_ADD`, `GUILD_BAN_REMOVE` | `GUILD_MODERATION` | `guild`, `ban_data` (`Ban`), `user_id`, `user` | no snapshot |
+| `GUILD_EMOJIS_UPDATE`, `GUILD_STICKERS_UPDATE` | `GUILD_EXPRESSIONS` | `emojis_data` / `stickers_data` typed lists | no snapshot |
+| `GUILD_SOUNDBOARD_SOUND_CREATE`, `GUILD_SOUNDBOARD_SOUND_UPDATE`, `GUILD_SOUNDBOARD_SOUND_DELETE`, `GUILD_SOUNDBOARD_SOUNDS_UPDATE`, `SOUNDBOARD_SOUNDS` | `GUILD_EXPRESSIONS` | `soundboard_sound_data` / `soundboard_sounds_data` | no snapshot |
+| `GUILD_INTEGRATIONS_UPDATE` | `GUILD_INTEGRATIONS` | `guild` | no snapshot |
+| `INTEGRATION_CREATE`, `INTEGRATION_UPDATE`, `INTEGRATION_DELETE` | `GUILD_INTEGRATIONS` | `Event.integration_event()` → `IntegrationEvent` (`id`, optional `integration`, `application_id`) | no snapshot |
+| `WEBHOOKS_UPDATE` | `GUILD_WEBHOOKS` | `channel`, `guild` | no snapshot |
+| `INVITE_CREATE`, `INVITE_DELETE` | `GUILD_INVITES` | `Event.invite_event()` → `InviteEvent` (`code`, `channel`, `guild`, `role_ids`, ...) | invite snapshot keyed by code |
+| `VOICE_STATE_UPDATE` | `GUILD_VOICE_STATES` | `guild`, `channel`, `user_id`, `voice_state_data` (`VoiceState`) | voice-state snapshot keyed by guild/user |
+| `VOICE_CHANNEL_EFFECT_SEND` | `GUILD_VOICE_STATES` | `Event.voice_channel_effect()` → `VoiceChannelEffect` (`emoji`, `animation_type`, `animation_id`, `sound_id`, `sound_volume`) | no snapshot |
+| `VOICE_SERVER_UPDATE` | none in SDK mapping | `Event.voice_server()` → `VoiceServerUpdate` (`guild`, `endpoint`) | connection token is intentionally not retained |
+| `PRESENCE_UPDATE` | `GUILD_PRESENCES` (privileged) | `guild`, `user_id`, `user`, `presence_data` (`Presence`) | presence snapshot keyed by guild/user |
+| `MESSAGE_CREATE`, `MESSAGE_UPDATE`, `MESSAGE_DELETE`, `MESSAGE_DELETE_BULK` | `GUILD_MESSAGES` \| `DIRECT_MESSAGES` | `Message` fields (`message_data` on create/update; `id`, `channel`, `guild`, `values` on delete/bulk) | message snapshot keyed by channel/message; partial `MESSAGE_UPDATE` payloads shallow-merge into the existing snapshot so omitted fields are preserved; bulk delete removes listed ids |
+| `MESSAGE_REACTION_ADD`, `MESSAGE_REACTION_REMOVE`, `MESSAGE_REACTION_REMOVE_ALL`, `MESSAGE_REACTION_REMOVE_EMOJI` | `GUILD_MESSAGE_REACTIONS` \| `DIRECT_MESSAGE_REACTIONS` | `user_id`, `id` message, `text` emoji | no snapshot |
+| `TYPING_START` | `GUILD_MESSAGE_TYPING` \| `DIRECT_MESSAGE_TYPING` | `channel`, `guild`, `user_id` | no snapshot |
+| `GUILD_SCHEDULED_EVENT_CREATE`, `GUILD_SCHEDULED_EVENT_UPDATE`, `GUILD_SCHEDULED_EVENT_DELETE` | `GUILD_SCHEDULED_EVENTS` | `guild`, `id`, `scheduled_event_data` (`ScheduledEvent`) | scheduled-event snapshot keyed by guild/event |
+| `GUILD_SCHEDULED_EVENT_USER_ADD`, `GUILD_SCHEDULED_EVENT_USER_REMOVE` | `GUILD_SCHEDULED_EVENTS` | `guild`, `id` event, `user_id` | no snapshot |
+| `AUTO_MODERATION_RULE_CREATE`, `AUTO_MODERATION_RULE_UPDATE`, `AUTO_MODERATION_RULE_DELETE` | `AUTO_MODERATION_CONFIGURATION` | `guild`, `id`, `automod_rule_data` | AutoMod rule snapshot keyed by guild/rule |
+| `AUTO_MODERATION_ACTION_EXECUTION` | `AUTO_MODERATION_EXECUTION` | `guild`, `id` rule, `user_id`, `channel`, `automod_execution_data` | no snapshot |
+| `MESSAGE_POLL_VOTE_ADD`, `MESSAGE_POLL_VOTE_REMOVE` | `GUILD_MESSAGE_POLLS` \| `DIRECT_MESSAGE_POLLS` | `Event.poll_vote()` → `MessagePollVote` (`message_id`, `channel`, `guild`, `user_id`, `answer_id`) | no snapshot |
+| `INTERACTION_CREATE` | none | existing interaction parsing (`slash`, `user_command`, `message_command`, `button`, `select`, `modal`, `autocomplete`) | no snapshot |
+| `APPLICATION_COMMAND_PERMISSIONS_UPDATE` | none | `Event.command_permissions()` → `GuildApplicationCommandPermissions` | command-permission snapshot keyed by guild/command |
+| `ENTITLEMENT_CREATE`, `ENTITLEMENT_UPDATE`, `ENTITLEMENT_DELETE` | none | `id`, `user_id`, `guild`, `entitlement_data` | no snapshot |
+| `SUBSCRIPTION_CREATE`, `SUBSCRIPTION_UPDATE`, `SUBSCRIPTION_DELETE` | none | `id`, `user_id`, `subscription_data` | no snapshot |
+| `USER_UPDATE` | none | `Event.user_snapshot()` → `User` | no snapshot |
+
+## Unknown and optional fields
+
+- Unknown event names are still delivered as `Event` with `unknown = true` and `unknown_payload()` returning the raw JSON value; `gateway_event_known` returns false. Known events with missing optional fields parse with defaulted values.
+- `StreamState.cached_*` accessors return `Option<T>` and never fabricate entries. Caches are bounded (`GatewayCache` caps: guilds 128, channels/threads/roles/messages 512, members/presences/voice states 1024, scheduled events/AutoMod/invites/command permissions 256) and are cleared on `READY` or `GUILD_DELETE`.
+- The Gateway cache stores event snapshots for typed accessors; the separate `StreamState.names` cache stores display names only. Message bodies are not retained in the name cache, and `VoiceServerUpdate` omits the voice connection token.
+
+## Intents and filtering
+
+- Intent constants include `INTENT_AUTO_MODERATION_CONFIGURATION` and `INTENT_AUTO_MODERATION_EXECUTION`; `gateway_intent_name` returns the documented name (including `GUILD_EXPRESSIONS` for the emoji/sticker bit) and `gateway_intent_privileged` marks `GUILD_MEMBERS`, `GUILD_PRESENCES` and `MESSAGE_CONTENT`.
+- `StreamState.ingest_filtered` drops events the configured intent mask cannot deliver before parsing, caching or bumping `rest_epoch`. `Client` event dispatch still receives only events the Gateway session actually delivers.
+
+## Compression investigation
+
+The transport uses `http.WsConn`. Its documented API does not expose zlib/zstd WebSocket compression negotiation, and the SDK does not send the Gateway `compress` query parameter or claim compressed payload support. Compression remains unsupported and is not advertised; adding it would require a transport/compiler capability that is not present in this milestone. Gateway reliability, heartbeat priority, RESUME, session-start budgets and rate limiting are unchanged.
+
+## M4 verification
+
+- `apps/bdiscord/m4_v016_tests.blood` covers the new typed models/accessors, unknown-event capture, intent metadata/filtering, cache updates/invalidation and opcode 8 member-request validation/encoding.
+- `apps/bdiscord-bench/bench.blood` adds `bench_gateway_ingest_message` and `bench_gateway_event_parse_chunk`; the 51 existing benchmarks are preserved.

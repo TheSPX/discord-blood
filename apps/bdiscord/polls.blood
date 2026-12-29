@@ -100,6 +100,9 @@ pub struct Poll {
     pub allow_multiselect: bool = false,
     pub results: Vec<PollAnswerCount> = [],
     pub finalized: bool = false,
+    pub layout_type: u64 = 0u64,
+    pub duration: u64 = 0u64,
+    pub question_emoji: str = "",
 }
 
 priv fn poll_emoji(media: std.json.Value) -> str {
@@ -116,7 +119,15 @@ pub fn Poll.parse(d: std.json.Value) -> Option<Poll> {
     let .Some(q) = json_field(d,"question") else { return .None }
     let question = json_str(q,"text")
     if question.len() == 0u64 { return .None }
-    let p = Poll { question: question, expiry: json_str(d,"expiry"), allow_multiselect: json_bool(d,"allow_multiselect") }
+    let question_emoji = if json_field(q,"emoji") is .Some(e) { poll_emoji(q) } else { "" }
+    let p = Poll {
+        question: question,
+        expiry: json_str(d,"expiry"),
+        allow_multiselect: json_bool(d,"allow_multiselect"),
+        layout_type: strict_decimal(json_number(d,"layout_type")),
+        duration: strict_decimal(json_number(d,"duration")),
+        question_emoji: question_emoji,
+    }
     if json_field(d,"answers") is .Some(list) {
         if list is .List {items} {
             for i in 0..items.len() {

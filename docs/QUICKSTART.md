@@ -1,6 +1,6 @@
-# Quickstart (v0.15.0-preview)
+# Quickstart (v0.16.0-preview)
 
-This guide shows the smallest useful Discord Blood bot and the main 0.14/0.15 developer-experience features. Install the package first with [INSTALL.md](INSTALL.md). Blood 0.0.25 is required. `v0.15.0-preview` is the current published pre-release; `v0.14.0-preview` is the previous published pre-release.
+This guide shows the smallest useful Discord Blood bot and the main 0.14/0.15 developer-experience features plus the 0.16.0 M5.2/M6/M7-A/M7-B additions. Install the package first with [INSTALL.md](INSTALL.md). Blood 0.0.26 is required for the current `v0.16.0-preview` release; the previous `v0.15.0-preview` release used Blood 0.0.25. See [release-notes-0.16.0-preview.md](release-notes-0.16.0-preview.md), [LIVE-VERIFICATION-0.16.0.md](LIVE-VERIFICATION-0.16.0.md), [M6-HARDENING.md](M6-HARDENING.md) and [PLATFORM-SUPPORT.md](PLATFORM-SUPPORT.md).
 
 ## 1. Minimal bot
 
@@ -26,6 +26,32 @@ pub fn main() -> u8 {
 ```
 
 `ClientConfig.default()` requests only the `GUILDS` intent. `ClientConfig.guild_bot()` adds guild messages and the privileged message-content intent.
+
+## 1b. Simplified command declarations (M5.2)
+
+The opt-in `@derive(bdiscord.Command)` API generates the canonical `ApplicationCommandSpec` and a typed option decoder from a struct and its doc comments:
+
+```blood
+/// Greet a user.
+@derive(bdiscord.Command)
+pub struct Greet {
+    /// The user to greet.
+    pub user: bdiscord.UserRef,
+    /// Optional greeting text.
+    pub message: Option<str>,
+}
+
+priv fn greet(ctx: bdiscord.CommandContext, state: bdiscord.StateStore) -> Result<bdiscord.Reply, bdiscord.CommandError> {
+    let _ = state.len()
+    let args = Greet.from_context(ctx)?
+    .Ok(bdiscord.reply("Hello ${args.user.id}"))
+}
+
+let bot = bdiscord.Client {}
+bot.command_decl<Greet>(greet)
+```
+
+Enums declare subcommands and subcommand groups; see [M5.2-COMMAND-DECLARATIONS.md](M5.2-COMMAND-DECLARATIONS.md) and the eight `examples/m52-*` workspace examples. Existing `ApplicationCommandSpec`/`command_spec_typed`/`command`/`slash` APIs remain unchanged.
 
 ## 2. Validate configuration and register a typed command
 
@@ -104,7 +130,7 @@ Patterns are colon-delimited; `{name}` captures one segment and a final `*` capt
 
 ## 5. Acknowledgement-first deferred plans
 
-Blood 0.0.25 function pointers cannot cross the bounded worker queues, so deferred work is a bounded `DeferredPlan` rather than an arbitrary callback:
+Blood function pointers cannot cross the bounded worker queues, so deferred work is a bounded `DeferredPlan` rather than an arbitrary callback:
 
 ```blood
 priv fn slow(ctx: bdiscord.CommandContext, state: bdiscord.StateStore) -> Result<bdiscord.Reply, bdiscord.CommandError> {
@@ -195,6 +221,51 @@ provide {
 - **Private storage files:** on POSIX, state/journal/manifest/backup/log files are tightened to `0600`; permission failures fail closed. Windows has no POSIX mode bits and the helpers are no-ops there.
 - **Sharding boundaries:** the supervisor accepts at most 64 shards; background scheduling and background workers run only on shard zero; all coordination is single-process only (no cross-process IDENTIFY budget, rate-limit book, presence pacing, scheduler leadership or exactly-once scheduled jobs).
 
+## M3: typed commands, safe deployment and modern components
+
+```blood
+// Build and validate a typed command schema.
+let spec = bdiscord.ApplicationCommandSpec.new(bdiscord.COMMAND_TYPE_CHAT_INPUT, "guide", "Guide")
+spec.contexts = [0u64, 1u64]
+spec.name_localizations = [("fr", "Guide")]
+let .Ok(command_json) = spec.build() else { ... }
+
+// Planning is read-only by default; writes need explicit opt-in.
+let plan = bdiscord.CommandDeploymentConfig.new() // Plan, apply = false
+let .Ok(report) = bot.plan_commands(mut api, app_id, guild_id, plan) else { ... }
+// Explicit write: CommandDeploymentConfig { mode: .CreateOnly, apply: true }
+// Explicit prune: { mode: .Replace, apply: true, prune: true, prune_names: ["old"] }
+// Explicit bulk replace: { mode: .Replace, apply: true, bulk_replace: true }
+
+// Command permission edits require a Bearer token.
+let bearer = bdiscord.Rest.new_bearer(oauth_token)
+let .Ok(perms) = bearer.edit_command_permissions(app_id, guild_id, command_id, permissions) else { ... }
+
+// Interaction metadata and resolved data.
+let .Some(event) = bdiscord.event_from("INTERACTION_CREATE", payload, "!") else { ... }
+let locale = event.locale
+let target = event.resolved_user("42")
+
+// Autocomplete pairs, deferred ephemeral replies and builder-based follow-ups.
+let choices = bdiscord.suggestions_pairs([("Commands", "commands"), ("Components", "components")])
+let reply = bdiscord.Reply.defer_ephemeral()
+let follow = bdiscord.MessageBuilder.new()
+follow.content("Done")
+let _ = reply.followup_builder(follow, true)
+
+// Components V2: File, Collapsible, Overflow Menu, gallery and thumbnail specs.
+let panel = bdiscord.PanelBuilder.new()
+panel.text("Release notes")
+panel.file("attachment://notes.pdf", true)
+let menu = bdiscord.OverflowMenuBuilder.new()
+menu.group("Actions")
+menu.item("Kick", "kick", false)
+panel.section_overflow("Choose an action", menu)
+let .Ok(panel_json) = panel.build_checked() else { ... }
+```
+
+See `examples/commands-tour` for a complete offline tour. `docs/ENDPOINT-COVERAGE.md` lists command endpoints and permissions; `docs/API.md` documents the new models, builders and validation helpers.
+
 ## Limits to know
 
 - `StateStore`: 32 entries, 32-byte keys, 128-byte values; in-memory only; durable persistence is application-owned; cleared rows are zeroed.
@@ -204,6 +275,6 @@ provide {
 - `sanitize_terminal` strips C0/C1, bidi, zero-width/format and line/paragraph separator controls, and normalizes invalid UTF-8 while preserving printable Unicode.
 - `DispatchState` uses a bounded try-lock; contended dispatch returns `Busy. Try again shortly.` instead of deadlocking. Slow handlers should use `Reply.defer_plan`.
 - No arbitrary background callbacks or forced task termination.
-- No voice/DAVE, OAuth2 command permissions, HTTP interaction signature verification, or TLS/crypto audit.
-- v0.15.0-preview is published after offline and focused live verification; the measured live REST median latency reduction was 29.7% (v0.14.0 median 276.5 ms vs v0.15.0 median 194.5 ms, n=40 each), while the 500 ms p95 target is not claimed achieved. Linux offline verification was not possible in this environment and live Linux networking remains unverified.
+- No voice/DAVE, HTTP interaction signature verification, or TLS/crypto audit. Command permission edits require a Bearer token; the batch edit permissions endpoint is disabled by Discord.
+- v0.15.0-preview is published after offline and focused live verification; the measured live REST median latency reduction was 29.7% (v0.14.0 median 276.5 ms vs v0.15.0 median 194.5 ms, n=40 each), while the 500 ms p95 target is not claimed achieved. The published 0.16.0-preview release is Windows x86-64 offline-verified (736 tests, 57 benchmarks); M7-B focused live verification was executed on 2026-12-29 with live defects fixed and re-verified offline, followed by a final focused guided retest against corrected implementation `e5cabf5`. See [LIVE-VERIFICATION-0.16.0.md](LIVE-VERIFICATION-0.16.0.md). Linux and macOS remain unverified (Linux offline verification was not possible in this environment) and GitHub Actions remains blocked by the existing billing restriction; see [PLATFORM-SUPPORT.md](PLATFORM-SUPPORT.md).
 - Live verification is a separate, explicitly authorized step; see [LIVE-VERIFICATION.md](LIVE-VERIFICATION.md).

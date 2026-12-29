@@ -2,6 +2,93 @@
 
 This document records reproducible native Blood measurements for the SDK hot paths. It is a baseline, not a cross-machine comparison. Re-run on the same machine and compiler before comparing changes.
 
+## 0.16.0 M7-A release-candidate checkpoint (57 benchmarks preserved)
+
+M7-A changes are limited to REST path validation, command-permission documentation, standalone bot integration and packaging; no benchmark path was rewritten. All **57** benchmarks remain present and the final offline baseline remains [`performance-baseline-0.16.0-m6.json`](performance-baseline-0.16.0-m6.json) (M6-vs-M5.2 three-run median +2.34% with host variance; M5.2-vs-pre-M5.2 median +0.06%; allocations unchanged except prior logging floating rounding). M7-A did not claim a performance improvement. The final M7-A full-suite run completed all 57 benchmarks: derived registration **2,193.12 ns/iter** (39 allocs; 12,264 heap bytes), derived dispatch **1,823.43 ns/iter** (12 allocs; 1,288 heap bytes), `bench_log_redacted_json` **372.33 ns/iter** (2 allocs; 464 heap bytes); benchmark median RSS **4,423,680** bytes, max RSS **12,038,144**, max peak RSS **25,964,544**. Host-load caveats from M6 still apply. No authenticated live latency measurement was performed.
+
+## 0.16.0 M6 release-candidate checkpoint (57 benchmarks preserved)
+
+Raw final baseline: [`performance-baseline-0.16.0-m6.json`](performance-baseline-0.16.0-m6.json). Environment: Windows x86-64, Blood 0.0.26, `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler --samples 10 --min-ms 200 --json`, three runs. Host load varied; no speed improvement is claimed from noisy measurements.
+
+- All **57** benchmarks are preserved (M5.2's 55 + 2 derived-command benchmarks).
+- **M5.2 vs pre-M5.2 on Blood 0.0.26** (pre-M5.2 `e7b345a`, M5.2 `a65abfe`, alternating three pairs): pair medians **+1.82%**, **-0.90%**, **+0.66%**; three-run per-benchmark median **+0.06%** (28 faster, 27 slower). Allocations/heap unchanged except the prior `bench_log_file_append` floating rounding (`17.0055786` -> `17.0055908`). This shows no measurable M5.2 overhead beyond noise.
+- **M6 vs M5.2**: median **+2.34%** (18 faster, 39 slower), with host variance visible; allocations unchanged apart from the same logging rounding. Derived-command dispatch now validates declared choices/bounds, so its higher median is an intentional correctness cost. New M6 medians: `bench_derived_command_registration` **2,498.09 ns/iter** (39 allocs; 12,264 heap bytes), `bench_derived_command_dispatch` **2,038.93 ns/iter** (12 allocs; 1,288 heap bytes); `bench_log_redacted_json` remained 2 allocs/464 heap bytes.
+- **Cross-toolchain reference vs published `v0.15.0-preview` recorded baseline** (51 common benchmarks, Blood 0.0.25 vs 0.0.26): median **-4.17%** (36 faster, 15 slower). This mixes compiler and host changes and is not claimed as an SDK speed improvement.
+- **Memory:** benchmark median RSS pre-M5.2 **4,444,160** bytes; M5.2 **4,423,680**; M6 **4,448,256**. M6 max RSS **12,210,176** bytes; max peak RSS **26,152,960** bytes.
+- **Executable sizes (M6):** `bdiscord.exe` **5,747,712** bytes; `showcase.exe` **4,739,072** bytes. M6 incremental build probe: CLI 4,369.6 ms; showcase 3,527.5 ms (single run, host-load dependent).
+- M6 code changes are on derived-command validation, log redaction, CLI output redaction and REST path validation; existing benchmark paths were not rewritten. A later post-refactor full-suite rerun was heavily host-load affected (roughly 2x slower on unchanged benchmarks, with 100% CPU load observed); it is not used as the baseline. Targeted post-refactor runs preserved the same allocation counts (registration 39, dispatch 12, log redaction 2) but had unstable timings. No authenticated live verification was performed.
+
+## 0.16.0 M5.2 checkpoint (57 benchmarks; 55 preserved + 2 derived-command benchmarks)
+
+Raw targeted results: [`performance-baseline-0.16.0-m5.2-derived.json`](performance-baseline-0.16.0-m5.2-derived.json). Environment: Windows x86-64, Blood 0.0.26, `blood bench apps/bdiscord-bench -k bench_derived_command --samples 10 --min-ms 200 --json` (three runs; medians below).
+
+- All 55 M4-M5.1 benchmarks are preserved; M5.2 adds `bench_derived_command_registration` and `bench_derived_command_dispatch` (57 total).
+- `bench_derived_command_registration`: **2,231.15 ns/iter** median (39 allocs/iter; 12,264 heap bytes) for constructing a client and registering a derived command through `command_decl`.
+- `bench_derived_command_dispatch`: **1,857.73 ns/iter** median (12 allocs/iter; 1,288 heap bytes) for dispatching a derived command with typed `UserRef` + optional `str` decoding.
+- A full-suite run during this checkpoint was heavily affected by host load (all benchmarks roughly 2x slower, including unchanged dispatch benchmarks); targeted reruns of the new benchmarks were stable across three runs. No performance improvement is claimed for M5.2.
+- M5.2 changes are on the new derive declaration module, simulator subcommand support and examples; existing benchmark paths were not rewritten. No authenticated live verification was performed.
+
+## 0.16.0 Blood 0.0.26 migration comparison (55 benchmarks preserved)
+
+Raw results: [`performance-baseline-0.16.0-migration-0.0.25-baseline.json`](performance-baseline-0.16.0-migration-0.0.25-baseline.json) (Blood 0.0.25, `dee7c6a`) and [`performance-baseline-0.16.0-migration-0.0.26-candidate.json`](performance-baseline-0.16.0-migration-0.0.26-candidate.json) (Blood 0.0.26, migration branch). Environment: Windows x86-64, `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler --samples 10 --min-ms 200 --json`.
+
+- All 55 M4-M5.1 benchmarks are preserved; no benchmark was removed or renamed.
+- Alternating baseline/candidate 3-pair comparison: pair median deltas **-0.28%**, **+3.22%**, **+2.67%**; 3-run per-benchmark median **+5.51%** (17 faster, 38 slower). Host variance is visible; no performance improvement is claimed.
+- Allocations and heap bytes are unchanged on all 55 benchmarks.
+- Targeted reruns of the largest full-run outliers (`bench_percent_encode`, `bench_collector_filter`, `bench_permission_calc`, `bench_effective_permissions`, `bench_state_journal_put`, `bench_rest_result_show`) did not reproduce a consistent regression; individual runs varied widely with host load.
+- Benchmark median RSS 4,411,392 -> 4,444,160 bytes (+0.7%); max RSS 12,218,368 -> 12,234,752 (+0.1%); max peak RSS 26,091,520 -> 26,116,096 (+0.1%).
+- Executable sizes: `bdiscord.exe` 6,161,408 -> 5,745,152 (-6.76%); `showcase.exe` 5,121,536 -> 4,738,048 (-7.49%); consumer 2,036,736 -> 1,964,544 (-3.54%); bot 7,093,248 -> 6,695,936 (-5.60%).
+- Build times (3-run median, incremental): CLI 1,841.0 -> 1,961.3 ms (+6.53%); showcase 4,462.1 -> 2,981.9 ms (-33.17%); host variance visible, no reproducible regression.
+- Migration changes are on the dependency lock, partial `MESSAGE_UPDATE` cache merge and migration tests; existing benchmark paths were not rewritten. No authenticated live verification was performed.
+
+## 0.16.0 M4-M5.1 checkpoint (55 benchmarks; 51 preserved + 4 new)
+
+Raw results: [`docs/performance-baseline-0.16.0-m4-m5-candidate.json`](performance-baseline-0.16.0-m4-m5-candidate.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler --samples 10 --min-ms 200 --json`.
+
+- All 51 M3.1 benchmarks are preserved; no benchmark was removed or renamed. M4-M5.1 adds four benchmarks in `bdiscord-bench`: `bench_gateway_ingest_message`, `bench_gateway_event_parse_chunk`, `bench_collector_filter` and `bench_simulator_slash` (55 total).
+- New benchmark medians: `bench_gateway_ingest_message` **2,024.59 ns/iter** (8 allocs/iter; 560 heap bytes), `bench_gateway_event_parse_chunk` **1,850.78 ns/iter** (25 allocs/iter; 6,208 heap bytes), `bench_collector_filter` **15.07 ns/iter** (0 allocs/iter), `bench_simulator_slash` **1,148.96 ns/iter** (6 allocs/iter; 904 heap bytes).
+- M4-M5.1 candidate medians versus the M3.1 candidate on the 51 common benchmarks: median delta **+3.33%** (20 faster, 31 slower), with host variance visible. No performance improvement is claimed.
+- Allocations are unchanged on all 51 common benchmarks. Dispatch/component allocations remain unchanged (for example `bench_dispatch_slash_1` 6 allocs/904 bytes).
+- M4-M5.1 changes are on Gateway event parsing/cache, collector filtering, developer metadata/help and the offline simulator; existing benchmark paths were not rewritten. No authenticated live verification was performed in M4-M5.1.
+
+## 0.16.0 M3.1 checkpoint (51 benchmarks preserved)
+
+Raw results: [`docs/performance-baseline-0.16.0-m3.1-candidate.json`](performance-baseline-0.16.0-m3.1-candidate.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler --samples 10 --min-ms 200 --json`.
+
+- All 51 M3 benchmarks are preserved; no benchmark was removed or renamed. M3.1 adds no new benchmark entries, so the suite remains 51.
+- M3.1 candidate medians versus the M3 candidate: median delta **-2.57%** (38 faster, 13 slower), with host variance visible. No performance improvement is claimed.
+- Allocations are unchanged on 50 of 51 benchmarks; `bench_log_file_append` shows only the prior floating-point rounding difference in `allocs_per_iter` (17.0055908 -> 17.0055786) and heap bytes (1723.52 -> 1723.52). Dispatch/component allocations remain unchanged (for example `bench_dispatch_slash_1` 6 allocs/904 bytes).
+- M3.1 changes are on command deployment safety/reporting, schema normalization, Bearer errors, Components V2 builders/validation and the multi-shard test harness; existing benchmark paths were not rewritten. No authenticated live verification was performed in M3.1.
+
+## 0.16.0 M3 checkpoint (51 benchmarks preserved)
+
+Raw results: [`docs/performance-baseline-0.16.0-m3-candidate.json`](performance-baseline-0.16.0-m3-candidate.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler --samples 10 --min-ms 200 --json`.
+
+- All 51 M2 benchmarks are preserved; no benchmark was removed or renamed. M3 adds no new benchmark entries, so the suite remains 51.
+- Final M3 candidate medians versus the M2 candidate: median delta **-1.72%** (29 faster, 22 slower), with host variance visible. No performance improvement is claimed.
+- Allocations are unchanged on 50 of 51 benchmarks; `bench_log_file_append` shows only a floating-point rounding difference in `allocs_per_iter` (17.0055786 -> 17.0055908) and heap bytes (1723.52 -> 1742.72), consistent with prior logging benchmark notes.
+- An initial M3 run showed median **+8.25%** and two extra allocations in dispatch/component benchmarks because raw message validation used `json_field` (which clones values) on every interaction reply. `message_value_valid` was tightened to use `get_view` for top-level fields and `cv_uint_value`/`cv_bool`; the final run restored the dispatch allocations (for example `bench_dispatch_slash_1` 6 allocs/904 bytes) and moved the median to **-1.72%**.
+- M3 changes are on new command CRUD/deployment, interaction metadata/resolved data, reply/modal helpers and Components V2 builders/validation; existing benchmark paths were not rewritten. No authenticated live verification was performed in M3.
+
+## 0.16.0 M2 checkpoint (51 benchmarks preserved)
+
+Raw results: [`docs/performance-baseline-0.16.0-m2-candidate.json`](performance-baseline-0.16.0-m2-candidate.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler --samples 10 --min-ms 200 --json`.
+
+- All 51 M1 benchmarks are preserved; no benchmark was removed or renamed. M2 adds no new benchmark entries, so the suite remains 51.
+- Initial M2 candidate medians versus the M1 candidate: median delta **+8.86%** (6 faster, 45 slower), with host variance visible. Versus the M6 candidate the median delta is **-2.62%** (31 faster, 20 slower). No performance improvement is claimed.
+- Alternating baseline/candidate investigation (6 pairs, alternating order) produced pair medians from **-0.80% to +10.06%**; the 6-run per-benchmark median was **+2.58%** (15 faster, 36 slower). Dispatch benchmarks were slower while cache/state benchmarks were mixed, consistent with host/code-layout variance rather than a targeted hot-path change. No optimization was attempted.
+- Allocations are unchanged on all 51 benchmarks.
+- M2 changes are on new REST endpoint helpers, typed models, validation and shared typed helpers; existing benchmark paths were not rewritten. No authenticated live verification was performed in M2.
+
+## 0.16.0 M1 checkpoint (51 benchmarks preserved)
+
+Raw results: [`docs/performance-baseline-0.16.0-m1-candidate.json`](performance-baseline-0.16.0-m1-candidate.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler --samples 10 --min-ms 200 --json`.
+
+- All 51 M6 benchmarks are preserved; no benchmark was removed or renamed. M1 adds no new benchmark entries, so the suite remains 51.
+- M1 candidate medians versus the M6 candidate: median delta **-8.70%** (42 faster, 9 slower), with host variance visible. No performance improvement is claimed.
+- Allocations are unchanged on all 51 benchmarks; the async/file logging benchmarks show only floating-point rounding differences. `bench_audit_parse` remains at 7 allocations and 1688 heap bytes per iteration after avoiding a duplicate scheduled-event vector clone; its median moved from 276.88 ns to 352.10 ns (+27.16%) with the added model fields and host variance. `bench_attachment_parse` remains at 0 allocations and moved from 103.19 ns to 144.94 ns (+40.46%) while parsing the added attachment fields.
+- M1 changes are on bounded structured error parsing, reusable cursor pagination and additive model expansion; existing benchmark paths were not rewritten. No authenticated live verification was performed in M1.
+
 ## 0.15.0-preview M6 checkpoint (51 benchmarks preserved)
 
 Raw results: [`docs/performance-baseline-0.15.0-m6-candidate.json`](performance-baseline-0.15.0-m6-candidate.json). Environment: Windows x86-64, Blood 0.0.25, `blood bench apps/bdiscord-bench apps/bdiscord-bench-effect apps/bdiscord-bench-scheduler --samples 10 --min-ms 200 --json`.

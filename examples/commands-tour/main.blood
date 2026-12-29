@@ -1,0 +1,84 @@
+/// Offline tour of the 0.16.0 M3 additions: typed application commands, safe deployment
+/// defaults, interaction metadata/resolved data, autocomplete, modals and Components V2.
+/// It builds payloads and parses a sample interaction without a token or network request.
+namespace commands_tour;
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemStdio } {
+        // Typed command schema with localization, contexts, integration types and options.
+        let spec = bdiscord.ApplicationCommandSpec.new(bdiscord.COMMAND_TYPE_CHAT_INPUT, "guide", "Guide")
+        spec.default_member_permissions = "8192"
+        spec.contexts = [0u64, 1u64]
+        spec.integration_types = [0u64, 1u64]
+        spec.name_localizations = [("fr", "Guide")]
+        spec.description_localizations = [("fr", "Aide")]
+        let topic = bdiscord.ApplicationCommandOption.new(bdiscord.COMMAND_OPTION_STRING, "topic", "Topic")
+        topic.choices.push(bdiscord.ApplicationCommandChoice { name: "Commands", value: "commands" })
+        spec.options.push(topic)
+        let .Ok(command_json) = spec.build() else { return 1 }
+        std.sys.Stdio.eprintln("command: ${command_json}")
+
+        // Safe deployment defaults to read-only planning.
+        let deployment = bdiscord.CommandDeploymentConfig.new()
+        let mode = match deployment.mode {
+            bdiscord.CommandDeploymentMode.Plan => "plan",
+            bdiscord.CommandDeploymentMode.CreateOnly => "create_only",
+            bdiscord.CommandDeploymentMode.UpdateOnly => "update_only",
+            bdiscord.CommandDeploymentMode.Replace => "replace",
+        }
+        std.sys.Stdio.eprintln("deployment: mode=${mode} apply=${deployment.apply} prune=${deployment.prune} bulk_replace=${deployment.bulk_replace}")
+
+        // Interaction metadata and resolved data.
+        let .Ok(interaction_v) = bdiscord.decode_json(r#"{"id":"100","application_id":"200","type":2,"locale":"fr","guild_locale":"en-US","context":0,"authorizing_integration_owners":{"0":"1","1":"9"},"attachment_size_limit":10485760,"member":{"user":{"id":"3","username":"alice"}},"data":{"id":"300","guild_id":"1","name":"guide","type":1,"options":[{"name":"topic","type":3,"value":"commands"}],"resolved":{"users":{"4":{"id":"4","username":"bob"}}}}}"#) else { return 1 }
+        let .Some(event) = bdiscord.event_from("INTERACTION_CREATE", interaction_v, "!") else { return 1 }
+        let owner = event.authorizing_owner(0u64) ?? "none"
+        let target = event.resolved_user("4")
+        let target_name = match target {
+            .Some(u) => u.username,
+            .None => "missing",
+        }
+        std.sys.Stdio.eprintln("interaction: locale=${event.locale} context=${event.context ?? 0u64} owner=${owner} resolved_user=${target_name}")
+
+        // Autocomplete choices with distinct names and values.
+        let suggestions = bdiscord.suggestions_pairs([("Commands", "commands"), ("Components", "components")])
+        std.sys.Stdio.eprintln("autocomplete: ${suggestions.data}")
+
+        // Modal with a text display and a described input.
+        let modal = bdiscord.ModalBuilder.new("review", "Feedback")
+        modal.text_display("Tell us what changed.")
+        modal.input_with_description("summary", "Summary", "One line is enough", 1u64, true, 200u64)
+        let .Ok(modal_json) = modal.build() else { return 1 }
+        std.sys.Stdio.eprintln("modal: ${modal_json}")
+
+        // Components V2 panel with file, collapsible, overflow menu, gallery and thumbnail.
+        let panel = bdiscord.PanelBuilder.new()
+        panel.text("Release notes")
+        panel.file("attachment://notes.pdf", true)
+        let thumb = bdiscord.ThumbnailSpec.new("https://cdn.discordapp.com/embed/avatars/0.png")
+        thumb.description("Avatar")
+        thumb.size(2u64)
+        panel.section_thumbnail_spec("Read the guide", thumb)
+        let item = bdiscord.MediaGalleryItem.new("https://cdn.discordapp.com/embed/avatars/0.png")
+        item.description("Preview")
+        panel.gallery_items([item])
+        let collapsible = bdiscord.CollapsibleBuilder.new()
+        collapsible.item("Details", "Expand for more", false)
+        collapsible.text("Hidden details")
+        panel.collapsible(collapsible)
+        let menu = bdiscord.OverflowMenuBuilder.new()
+        menu.group("Actions")
+        menu.item("Kick", "kick", false)
+        menu.link("Docs", "https://discord.com/developers/docs")
+        panel.section_overflow("Choose an action", menu)
+        let .Ok(panel_json) = panel.build_checked() else { return 1 }
+        std.sys.Stdio.eprintln("panel: ${panel_json}")
+
+        // Deferred ephemeral acknowledgement with a builder-based follow-up.
+        let reply = bdiscord.Reply.defer_ephemeral()
+        let follow = bdiscord.MessageBuilder.new()
+        follow.content("Done")
+        if reply.followup_builder(follow, true).is_err() { return 1 }
+        std.sys.Stdio.eprintln("reply: kind=${reply.kind} followups=${reply.followups.len()}")
+        0
+    }
+}

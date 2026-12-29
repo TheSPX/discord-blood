@@ -1,0 +1,130 @@
+﻿namespace bdiscord;
+
+// M5.1: offline simulator, inspect and doctor diagnostics.
+
+priv fn m5v1_typed_ok(c: CommandContext, s: StateStore) -> Result<Reply, CommandError> {
+    let _ = s.len()
+    .Ok(reply("typed ${c.command}"))
+}
+
+priv fn m5v1_typed_action(c: CommandContext, s: StateStore) -> Result<Reply, CommandError> {
+    let _ = s.len()
+    let r = reply("acted ${c.command}")
+    r.action("POST", "/api/v10/channels/2/messages", "{}")
+    r.followup("later")
+    .Ok(r)
+}
+
+priv fn m5v1_button(c: ComponentContext, s: StateStore) -> Result<Reply, CommandError> {
+    let _ = s.len()
+    .Ok(ephemeral("clicked ${c.event.name}"))
+}
+
+priv fn m5v1_sim_client() -> Client {
+    let bot = Client {}
+    let ok = ApplicationCommandSpec.new(COMMAND_TYPE_CHAT_INPUT, "ok", "Typed ok")
+    let _ = bot.command_spec_typed(ok, CommandPolicy {}, m5v1_typed_ok)
+    let act = ApplicationCommandSpec.new(COMMAND_TYPE_CHAT_INPUT, "act", "Typed action")
+    let _ = bot.command_spec_typed(act, CommandPolicy {}, m5v1_typed_action)
+    let locked = ApplicationCommandSpec.new(COMMAND_TYPE_CHAT_INPUT, "locked", "Needs permission")
+    locked.permission(8192u64)
+    let _ = bot.command_spec_typed(locked, CommandPolicy {}, m5v1_typed_ok)
+    let cool = ApplicationCommandSpec.new(COMMAND_TYPE_CHAT_INPUT, "cool", "Cooldown")
+    let _ = bot.command_spec_typed(cool, CommandPolicy { cooldown: Cooldown { ms: 1000u64, scope: "user" } }, m5v1_typed_ok)
+    let _ = bot.component_route(ComponentRoute.new("button", "go:{id}", m5v1_button))
+    bot
+}
+
+test "m5v16 simulator invokes slash button select and modal routes" {
+    let bot = simulator_demo_client()
+    let opts = SimulatorOptions.new()
+    let ping = simulate_slash(bot, "ping", [], opts)
+    assert ping.ok && ping.status == "ok" && ping.reply_kind == 4u64 && ping.reply_data.contains("Pong!")
+    let echo = simulate_slash(bot, "echo", [("text", "hello")], opts)
+    assert echo.ok && echo.reply_data.contains("Echo: hello")
+    let missing = simulate_slash(bot, "nope", [], opts)
+    assert !missing.ok && missing.status == "missing" && missing.error == "no matching route"
+    let button = simulate_button(bot, "confirm:1", "10", "20", opts)
+    assert button.ok && button.reply_data.contains("Button confirm:1 clicked by 100")
+    let select = simulate_select(bot, "pick:1", ["a", "b"], "10", "20", opts)
+    assert select.ok && select.reply_data.contains("Selected a")
+    let modal = simulate_modal(bot, "feedback:1", [("name", "Ada")], "10", "20", opts)
+    assert modal.ok && modal.reply_data.contains("Submitted Ada")
+    let json = ping.json()
+    assert json.contains("\"ok\":true") && json.contains("\"reply_kind\":4")
+}
+
+test "m5v16 simulator permission cooldown rest outcomes and script" {
+    let bot = m5v1_sim_client()
+    let denied = simulate_slash(bot, "locked", [], SimulatorOptions.new())
+    assert !denied.ok && denied.status == "denied" && denied.reply_data.contains("Missing permission.")
+    let allowed = simulate_slash(bot, "locked", [], SimulatorOptions { permissions: 8192u64 })
+    assert allowed.ok && allowed.status == "ok"
+
+    let script = r#"[{"kind":"slash","name":"cool","now_ms":0},{"kind":"slash","name":"cool","now_ms":500},{"kind":"slash","name":"cool","now_ms":1000}]"#
+    let report = simulate_script(bot, script, SimulatorOptions.new())
+    assert !report.ok && report.results.len() == 3u64
+    assert report.results[0].ok && report.results[1].status == "cooldown" && report.results[2].ok
+    assert report.results[1].reply_data.contains("Try again in 500 ms.")
+    let report_json = report.json()
+    assert report_json.contains("\"status\":\"cooldown\"") && report_json.contains("\"steps\":[")
+
+    let ok_rest = simulate_slash(bot, "act", [], SimulatorOptions { rest_status: 200u16 })
+    assert ok_rest.ok && ok_rest.actions.len() == 1u64 && ok_rest.actions[0].outcome == "confirmed"
+    assert ok_rest.actions[0].method == "POST" && ok_rest.actions[0].status == 200u16
+    assert ok_rest.followups.len() == 1u64 && ok_rest.followups[0].data.contains("later")
+    let failed = simulate_slash(bot, "act", [], SimulatorOptions { rest_status: 500u16 })
+    assert failed.ok && failed.actions[0].outcome == "failed" && failed.actions[0].status == 500u16
+    let unsent = simulate_slash(bot, "act", [], SimulatorOptions { rest_status: 0u16 })
+    assert unsent.actions[0].outcome == "not_sent"
+
+    let bad_script = simulate_script(bot, "not json", SimulatorOptions.new())
+    assert !bad_script.ok && bad_script.results.len() == 0u64
+    let unknown = simulate_script(bot, r#"[{"kind":"wat","name":"x"}]"#, SimulatorOptions.new())
+    assert !unknown.ok && unknown.results[0].status == "error"
+}
+
+test "m5v16 inspect doctor and CLI diagnostics never print credentials" {
+    let bot = simulator_demo_client()
+    let inspected = inspect_json(bot, "1", "1", "[]")
+    assert inspected.contains("\"commands\":[") && inspected.contains("\"routes\":[")
+    assert inspected.contains("\"components\":[") && inspected.contains("\"plan\":{")
+    assert inspected.contains("\"created_count\":2") && inspected.contains("\"help\":")
+    let text = inspect_text(bot, "1", "1", "[]")
+    assert text.contains("routes:") && text.contains("/ping - Reply with Pong") && text.contains("plan: create=2")
+
+    let doctor = doctor_json(bot, DoctorEnvironment.new())
+    assert doctor.contains("\"config_ok\":true") && doctor.contains("\"token_present\":false")
+    assert doctor.contains("\"token_missing\"") && doctor.contains("\"intent_names\":[\"GUILDS\"]")
+    let dtext = doctor_text(bot, DoctorEnvironment.new())
+    assert dtext.contains("config: ok") && dtext.contains("DISCORD_BOT_TOKEN (missing)")
+
+    let env = std.sys.EnvMap.from_in(.Exact, [("DISCORD_BOT_TOKEN", "super-secret-token")])?
+    provide { std.sys.Stdio.Capture, std.sys.Env.Fixed(move env), std.sys.Fs.Empty } {
+        let code = simulator_exec_words(["try", "ping", "--json"], simulator_demo_client)
+        assert code == 0u8
+        let out = std.sys.Stdio.Capture.stdout_text()?
+        assert out.contains("\"ok\":true") && out.contains("Pong!")
+        std.sys.Stdio.Capture.clear_stdout()
+        let dcode = simulator_exec_words(["doctor", "--json"], simulator_demo_client)
+        assert dcode == 0u8
+        let dout = std.sys.Stdio.Capture.stdout_text()?
+        assert dout.contains("\"token_present\":true") && !dout.contains("super-secret-token")
+        std.sys.Stdio.Capture.clear_stdout()
+        let icode = simulator_exec_words(["inspect", "--json"], simulator_demo_client)
+        assert icode == 0u8
+        let iout = std.sys.Stdio.Capture.stdout_text()?
+        assert iout.contains("\"commands\":[") && !iout.contains("super-secret-token")
+        std.sys.Stdio.Capture.clear_stdout()
+        let scode = simulator_exec_words(["try", "--script", r#"[{"kind":"slash","name":"ping"}]"#, "--json"], simulator_demo_client)
+        assert scode == 0u8
+        let sout = std.sys.Stdio.Capture.stdout_text()?
+        assert sout.contains("\"steps\":[") && sout.contains("Pong!")
+        std.sys.Stdio.Capture.clear_stdout()
+        let bad = simulator_exec_words(["try", "missing"], simulator_demo_client)
+        assert bad == 1u8
+        let badout = std.sys.Stdio.Capture.stdout_text()?
+        assert badout.contains("status=missing")
+    }
+}
+

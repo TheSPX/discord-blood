@@ -313,6 +313,34 @@ pub fn Client.slash_typed(mut bot: Client, spec: SlashBuilder, handler: fn(Comma
     .Ok(())
 }
 
+/// Register a typed CHAT_INPUT spec directly with route-level policy and cooldown.
+pub fn Client.command_spec_typed(mut bot: Client, spec: ApplicationCommandSpec, policy: CommandPolicy, handler: fn(CommandContext, StateStore) -> Result<Reply, CommandError>) -> Result<(), str> {
+    if spec.kind != COMMAND_TYPE_CHAT_INPUT { return .Err("command_spec_typed requires CHAT_INPUT") }
+    if policy.cooldown.ms > 86_400_000u64 || (policy.cooldown.scope != "user" && policy.cooldown.scope != "channel" && policy.cooldown.scope != "guild") {
+        return .Err("invalid cooldown")
+    }
+    let schema = match spec.build() { .Ok(data) => data, .Err(reason) => return .Err(reason) }
+    for route in bot.routes.view_of() {
+        if route.kind == "slash" && route.key == spec.name { return .Err("duplicate slash command") }
+    }
+    bot.routes.push(Route {
+        kind: "slash",
+        key: spec.name.clone(),
+        description: spec.description.clone(),
+        permission: strict_decimal(spec.default_member_permissions),
+        schema: schema,
+        spec: .Some(spec.clone()),
+        handle: unavailable_event,
+        typed: .Some(handler),
+        checks: policy.checks.clone(),
+        middleware: policy.middleware.clone(),
+        cooldown: policy.cooldown.clone(),
+        ack: policy.ack,
+        defer_ephemeral: policy.defer_ephemeral,
+    })
+    .Ok(())
+}
+
 /// Register a simple typed slash command with no options.
 pub fn Client.command_typed(mut bot: Client, name: str, description: str, handler: fn(CommandContext, StateStore) -> Result<Reply, CommandError>) {
     bot.routes.push(Route {
@@ -422,6 +450,9 @@ pub struct CommandPolicy {
     pub middleware: Vec<Middleware> = [],
     /// Effectful acknowledgement strategy; pure dispatch ignores it.
     pub ack: AckStrategy = AckStrategy.Defer,
+    /// When true (with `ack: AckStrategy.Defer`), the deferred message acknowledgement carries
+    /// the EPHEMERAL flag so subsequent edits and follow-ups stay private.
+    pub defer_ephemeral: bool = false,
 }
 
 /// Parameterized persistent component route. `pattern` is colon-delimited; `{name}` captures
@@ -443,6 +474,8 @@ pub struct ComponentRoute {
     pub cooldown: Cooldown = Cooldown {},
     /// Effectful acknowledgement strategy; pure dispatch ignores it.
     pub ack: AckStrategy = AckStrategy.Defer,
+    /// Request a private deferred acknowledgement for this route.
+    pub defer_ephemeral: bool = false,
     /// Module failure renderer copied by `Client.mount`; `.None` falls back to the client handler.
     pub failure_handler: Option<fn(CommandFailure) -> str> = .None,
 }
@@ -503,7 +536,7 @@ pub fn ComponentContext.owner_matches(c: ComponentContext) -> bool {
     false
 }
 
-/// Portable acknowledgement-first deferred plan. Blood 0.0.25 function pointers are not
+/// Portable acknowledgement-first deferred plan. Blood function pointers are not
 /// `Portable` and cannot cross the bounded worker queues, so deferred work is expressed as a
 /// bounded plan of edits/follow-ups/REST actions rather than an arbitrary callback.
 pub struct DeferredPlan {

@@ -1,0 +1,215 @@
+namespace bdiscord;
+
+// M0 compatibility guardrails: existing public literals, handlers, structures and diagnostics
+// must keep compiling and behaving the same in v0.16.0.
+
+priv fn m0_ack_label(a: AckStrategy) -> str {
+    match a {
+        AckStrategy.Defer => "defer",
+        AckStrategy.DeferUpdate => "defer_update",
+        AckStrategy.Autocomplete => "autocomplete",
+        AckStrategy.Immediate => "immediate",
+    }
+}
+
+priv fn m0_pure_handler(e: Event) -> Reply { reply("pure:${e.name}") }
+priv fn m0_checked_handler(e: Event) -> Result<Reply, str> { .Ok(reply("checked:${e.name}")) }
+priv fn m0_typed_handler(ctx: CommandContext, state: StateStore) -> Result<Reply, CommandError> {
+    let _ = state.len()
+    .Ok(reply("typed:${ctx.command}"))
+}
+priv fn m0_event_handler(ctx: EventContext, state: StateStore) -> Result<Reply, CommandError> {
+    let _ = state.len()
+    .Ok(reply("event:${ctx.event.kind}"))
+}
+priv fn m0_menu_handler(ctx: ContextMenuContext, state: StateStore) -> Result<Reply, CommandError> {
+    let _ = state.len()
+    .Ok(reply("menu:${ctx.command}"))
+}
+priv fn m0_component_handler(ctx: ComponentContext, state: StateStore) -> Result<Reply, CommandError> {
+    let _ = state.len()
+    .Ok(reply("component:${ctx.kind}"))
+}
+priv fn m0_middleware(ctx: CommandContext, state: StateStore) -> Result<(), CommandError> {
+    let _ = ctx
+    let _ = state.len()
+    .Ok(())
+}
+priv fn m0_guard(e: Event) -> bool { e.kind.len() > 0u64 }
+priv fn m0_failure(f: CommandFailure) -> str { "failed:${f.command}" }
+priv fn m0_lifecycle(e: LifecycleEvent) -> Result<(), str> { let _ = e; .Ok(()) }
+priv fn m0_log_sink(r: LogRecord) { let _ = r }
+priv fn m0_module_load(e: ModuleEvent) -> Result<(), str> { let _ = e; .Ok(()) }
+priv fn m0_module_unload(e: ModuleEvent) -> Result<(), str> { let _ = e; .Ok(()) }
+
+test "m0v16 existing ApiError literals and helpers remain compatible" {
+    let e = ApiError { kind: "http", status: 429u16, retry_ms: 1500u64 }
+    assert e.is_rate_limit() && e.retry_after_ms() == 1500u64
+    assert ApiError { kind: "http", status: 404u16 }.is_not_found()
+    assert ApiError { kind: "http", status: 403u16 }.is_forbidden()
+    assert ApiError { kind: "http", status: 503u16 }.is_server_error()
+    assert ApiError { kind: "transport" }.is_transport()
+    assert ApiError { kind: "rate_limit" }.is_rate_limit()
+    assert !ApiError { kind: "http", status: 200u16 }.is_server_error()
+}
+
+test "m0v16 existing client config and handler signatures remain compatible" {
+    let config = ClientConfig {
+        intents: INTENT_GUILDS | INTENT_GUILD_MESSAGES,
+        prefix: "!",
+        shard_id: 0u64,
+        shard_count: 1u64,
+        token_env: "DISCORD_BOT_TOKEN",
+        application_id_env: "DISCORD_APPLICATION_ID",
+        guild_id_env: "DISCORD_GUILD_ID",
+        shutdown_grace_ms: 5_000u64,
+        log_level: LogLevel.Off,
+        effectful_events: false,
+        presence: .None,
+    }
+    assert ClientConfig.check(config).ok()
+    let bot = Client.new(config)
+    bot.command("pure", "Pure handler", m0_pure_handler)
+    bot.command_typed("typed", "Typed handler", m0_typed_handler)
+    bot.on_event("message", "", m0_event_handler)
+    let menu = ContextMenuBuilder.new("Inspect", "user")
+    assert bot.context_menu_typed(menu, m0_menu_handler).is_ok()
+    bot.on_failure(m0_failure)
+    bot.on_lifecycle(m0_lifecycle)
+    bot.on_log(m0_log_sink)
+    assert Client.check(bot).ok()
+    let .Ok(schema) = bot.commands() else { assert false; return }
+    assert schema.contains("\"name\":\"pure\"") && schema.contains("\"name\":\"typed\"")
+    let .Some(r) = bot.dispatch(Event { kind: "slash", name: "pure" }) else { assert false; return }
+    assert r.data.contains("pure:pure")
+    let .Some(r3) = bot.dispatch(Event { kind: "slash", name: "typed" }) else { assert false; return }
+    assert r3.data.contains("typed:typed")
+    let .Some(r4) = bot.dispatch(Event { kind: "message", name: "" }) else { assert false; return }
+    assert r4.data.contains("event:message")
+    let .Some(r5) = bot.dispatch(Event { kind: "user_command", name: "Inspect" }) else { assert false; return }
+    assert r5.data.contains("menu:Inspect")
+}
+
+test "m0v16 existing model literals remain compatible" {
+    let g = Guild { id: "1", name: "Guild", owner: "9", roles: [Role { id: "1", name: "@everyone", bits: 0u64, position: "0" }] }
+    let m = Member { id: "2", guild: "1", username: "u", nick: "n", roles: ["1"] }
+    let c = Channel { id: "3", guild: "1", name: "general", kind: "0", parent: "", overwrites: [Overwrite.role("1", 1024u64, 0u64)] }
+    let msg = Message { id: "4", channel: "3", author: "2", content: "hi", timestamp: "2026" }
+    let t = Thread { id: "5", guild: "1", parent: "3", name: "Thread", owner: "2", kind: "public" }
+    let tm = ThreadMember { id: "5", user_id: "2", join_timestamp: "2026", flags: 1u64 }
+    let p = Presence { guild: "1", user_id: "2", status: "online", activities: "[]", client_status: "{}" }
+    let r = Reaction { emoji: "fire", count: 1u64, me: false }
+    let poll = Poll { question: "Q", answers: [], expiry: "", allow_multiselect: false, results: [], finalized: false }
+    let inv = Invite { code: "abc", guild: "1", channel: "3", inviter_id: "2" }
+    let ev = ScheduledEvent { id: "6", guild: "1", name: "Event", status: 1u64 }
+    let preview = GuildPreview { id: "1", name: "Guild", emojis: "[]" }
+    let wh = Webhook { id: "7", token: "secret-token" }
+    assert g.id == "1" && m.id == "2" && c.id == "3" && msg.id == "4" && t.id == "5"
+    assert tm.user_id == "2" && p.status == "online" && r.emoji == "fire" && poll.question == "Q"
+    assert inv.code == "abc" && ev.id == "6" && preview.id == "1" && wh.id == "7"
+    assert g.role("1") is .Some(_)
+    assert c.permissions_for(g, m) == 1024u64
+}
+
+test "m0v16 existing diagnostics keys and redaction remain compatible" {
+    let report = RunReport { ok: true, established: true, completion: "completed" }
+    let json = report.diagnostics_json()
+    for key in ["\"ok\"", "\"established\"", "\"fatal\"", "\"invalid\"", "\"fatal_code\"", "\"completion\"", "\"close\"", "\"gateway\"", "\"delivery\"", "\"tasks\"", "\"unfinished_jobs\"", "\"unfinished_acks\"", "\"scope_filtered\"", "\"effect\"", "\"background\"", "\"unfinished_effect_jobs\"", "\"unfinished_background_jobs\"", "\"presence\"", "\"ack_latency\""] {
+        assert json.contains(key)
+    }
+    let bot = Client { intents: INTENT_GUILDS, prefix: "!" }
+    let described = Client.describe(bot)
+    for key in ["\"intents\"", "\"prefix\"", "\"shard_id\"", "\"shard_count\"", "\"routes\"", "\"component_routes\"", "\"modules\"", "\"tasks\"", "\"log_level\""] {
+        assert described.contains(key)
+    }
+    let diag = Client.diagnostics(bot)
+    let diag_json = Diagnostics.json(diag)
+    for key in ["\"routes\"", "\"component_routes\"", "\"modules\"", "\"tasks\"", "\"cooldowns\"", "\"gateway\"", "\"delivery\"", "\"task_metrics\""] {
+        assert diag_json.contains(key)
+    }
+    let bad = ClientConfig { intents: 0u64, shard_count: 0u64, prefix: "012345678901234567890123456789012" }
+    let cfg = ClientConfig.check(bad)
+    assert !cfg.ok()
+    let cfg_json = cfg.json()
+    assert cfg_json.contains("\"field\":\"intents\"") && cfg_json.contains("\"code\":\"intents_zero\"")
+    let record = LogRecord { level: LogLevel.Info, target: "t", message: "m", fields: [("token", "secret"), ("authorization", "Bearer x"), ("webhook", "https://x"), ("safe", "ok")] }
+    let safe = record.redacted()
+    assert safe.fields[0].1 == "[redacted]" && safe.fields[1].1 == "[redacted]" && safe.fields[2].1 == "[redacted]" && safe.fields[3].1 == "ok"
+    let log_json = LogRecord.json(safe)
+    assert log_json.contains("\"level\":\"info\"") && log_json.contains("\"fields\"") && !log_json.contains("secret")
+    let reply = RestReply { status: 200u16, body: "secret-body", bucket: "b" }
+    let shown = "${reply}"
+    assert shown.contains("<redacted>") && !shown.contains("secret-body")
+    let webhook = Webhook { id: "7", token: "secret-token" }
+    let wh_shown = "${webhook}"
+    assert wh_shown.contains("<redacted>") && !wh_shown.contains("secret-token")
+    let recipient = GroupDmRecipient.new("2", "secret-access-token")
+    let rec_shown = "${recipient}"
+    assert rec_shown.contains("<redacted>") && !rec_shown.contains("secret-access-token")
+}
+
+test "m0v16 existing module, check, middleware, plan and scheduler APIs remain compatible" {
+    let m = CommandModule.new("m0")
+    let spec = SlashBuilder.new("hello", "Hello")
+    assert m.command(spec, Cooldown {}, m0_checked_handler).is_ok()
+    let typed = SlashBuilder.new("typed", "Typed")
+    assert m.command_typed(typed, Cooldown { ms: 1000u64, scope: "user" }, m0_typed_handler).is_ok()
+    m.component("button", "m0:button", m0_pure_handler)
+    let route = ComponentRoute.new("button", "m0:{id}", m0_component_handler)
+    assert m.component_route(route).is_ok()
+    assert m.middleware(Middleware { name: "mw", run: m0_middleware }).is_ok()
+    assert m.policy("hello", CommandPolicy { cooldown: Cooldown { ms: 1000u64, scope: "user" }, checks: [Check.guild_only(), Check.permission_all(PERM_VIEW_CHANNEL)], middleware: [Middleware { name: "mw", run: m0_middleware }] }).is_ok()
+    m.on_load(m0_module_load)
+    m.on_unload(m0_module_unload)
+    m.on_failure(m0_failure)
+    let bot = Client { intents: INTENT_GUILDS }
+    assert bot.mount(m).is_ok()
+    assert bot.unmount("m0")
+    let plan = DeferredPlan.new()
+    let _ = plan.edit("done")
+    let _ = plan.followup("next")
+    let _ = plan.action("POST", "/channels/1/messages", "{}")
+    let _ = plan.delete()
+    assert plan.edit_original is .Some(_) && plan.followups.len() == 1u64 && plan.actions.len() == 1u64 && plan.delete_original
+    let task = TaskSpec.new("tick", 1000u64)
+    let _ = task.action("POST", "/channels/1/messages", "{}")
+    let _ = task.initial_delay(0u64)
+    let _ = task.max_runs(1u64)
+    let _ = task.catch_up(false)
+    let _ = task.timeout(1000u64)
+    assert task_spec_valid(task)
+    let job = BackgroundJobSpec.new("job", 1000u64)
+    let _ = job.initial_delay(0u64)
+    let _ = job.max_runs(1u64)
+    let _ = job.deadline(1000u64)
+    assert background_job_spec_valid(job)
+    let state = StateStore.new(8u64, 0u64)
+    assert state.put("k", "v", 0u64, 0u64) && state.get("k", 0u64) == .Some("v")
+    assert Check.custom(m0_guard).evaluate(Event { kind: "button" })
+}
+
+test "m0v16 existing enums and lifecycle values remain compatible" {
+    assert SyncMode.Replace is SyncMode.Replace && SyncMode.CreateOnly is SyncMode.CreateOnly && SyncMode.PlanOnly is SyncMode.PlanOnly
+    assert LifecyclePhase.Starting is LifecyclePhase.Starting && LifecyclePhase.Ready is LifecyclePhase.Ready && LifecyclePhase.Resumed is LifecyclePhase.Resumed
+    assert LifecyclePhase.Stopping is LifecyclePhase.Stopping && LifecyclePhase.Stopped is LifecyclePhase.Stopped && LifecyclePhase.Failed is LifecyclePhase.Failed
+    assert ModulePhase.Load is ModulePhase.Load && ModulePhase.Unload is ModulePhase.Unload
+    assert LogLevel.Off is LogLevel.Off && LogLevel.Error is LogLevel.Error && LogLevel.Warn is LogLevel.Warn && LogLevel.Info is LogLevel.Info && LogLevel.Debug is LogLevel.Debug && LogLevel.Trace is LogLevel.Trace
+    assert CommandErrorKind.User is CommandErrorKind.User && CommandErrorKind.Validation is CommandErrorKind.Validation && CommandErrorKind.Permission is CommandErrorKind.Permission
+    assert CommandErrorKind.Guard is CommandErrorKind.Guard && CommandErrorKind.Cooldown is CommandErrorKind.Cooldown && CommandErrorKind.Capacity is CommandErrorKind.Capacity
+    assert CommandErrorKind.Internal is CommandErrorKind.Internal && CommandErrorKind.Cancelled is CommandErrorKind.Cancelled
+    assert AckStrategy.Defer is AckStrategy.Defer && AckStrategy.DeferUpdate is AckStrategy.DeferUpdate && AckStrategy.Autocomplete is AckStrategy.Autocomplete && AckStrategy.Immediate is AckStrategy.Immediate
+    assert m0_ack_label(AckStrategy.Defer) == "defer" && m0_ack_label(AckStrategy.DeferUpdate) == "defer_update"
+    assert m0_ack_label(AckStrategy.Autocomplete) == "autocomplete" && m0_ack_label(AckStrategy.Immediate) == "immediate"
+    assert RestOutcome.ConfirmedSuccess is RestOutcome.ConfirmedSuccess && RestOutcome.ConfirmedFailure is RestOutcome.ConfirmedFailure && RestOutcome.Ambiguous is RestOutcome.Ambiguous && RestOutcome.NotSent is RestOutcome.NotSent
+    assert BackgroundJobOutcome.Completed is BackgroundJobOutcome.Completed && BackgroundJobOutcome.Cancelled is BackgroundJobOutcome.Cancelled
+    let reply = Reply { kind: 5 }
+    assert reply.kind == 5u64
+    let failure = CommandFailure { kind: "permission", command: "x" }
+    assert failure.kind == "permission" && failure.retry_ms == 0u64
+    let signals = RunSignals { fatal: false }
+    assert !signals.fatal && !signals.stopped
+    let delivery = Delivery { path: "/channels/1/messages", body: "{}", expires: 0u64 }
+    assert delivery.path.len() > 0u64 && delivery.actions.len() == 0u64
+    let page = Page { messages: [], before: "", full: false }
+    assert Page.next_before(page, "") == ""
+}

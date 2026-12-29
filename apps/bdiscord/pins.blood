@@ -1,0 +1,39 @@
+/// Modern channel pins endpoints (`/channels/{id}/messages/pins`). The legacy `/pins` methods
+/// remain available for compatibility.
+namespace bdiscord;
+
+/// GET `/channels/{channel.id}/messages/pins` with ISO8601 `before` timestamp pagination.
+pub fn Rest.channel_pins_page(mut api: Rest, channel: str, before: str, limit: u64) -> Result<PinPage, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(channel) || limit == 0u64 || limit > 50u64 { return .Err(ApiError { kind: "validation" }) }
+    if before.len() > 0u64 && parse_iso_timestamp(before) is .None { return .Err(ApiError { kind: "validation" }) }
+    let path = std.text.with_capacity(160u64)
+    path.push("/channels/${channel}/messages/pins?limit=${limit}")
+    if before.len() > 0u64 { path.push("&before=${percent_encode(before)}") }
+    let r = match api.checked("GET", path, "") {
+        .Ok(r) => r,
+        .Err(e) => return .Err(e),
+    }
+    parse_pin_page(r.body, limit, before)
+}
+
+/// PUT `/channels/{channel.id}/messages/pins/{message.id}`. Requires `PIN_MESSAGES`.
+pub fn Rest.pin_message_modern(mut api: Rest, channel: str, message: str, reason: str) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(channel) || !valid_id(message) { return .Err(ApiError { kind: "validation" }) }
+    api.checked_reason("PUT", "/channels/${channel}/messages/pins/${message}", "", optional_reason(reason))
+}
+
+/// DELETE `/channels/{channel.id}/messages/pins/{message.id}`. Requires `PIN_MESSAGES`.
+pub fn Rest.unpin_message_modern(mut api: Rest, channel: str, message: str, reason: str) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(channel) || !valid_id(message) { return .Err(ApiError { kind: "validation" }) }
+    api.checked_reason("DELETE", "/channels/${channel}/messages/pins/${message}", "", optional_reason(reason))
+}
+
+pub fn Message.pin_modern(mut m: Message, mut api: Rest, reason: str) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(m.channel) || !valid_id(m.id) { return .Err(ApiError { kind: "validation" }) }
+    api.pin_message_modern(m.channel, m.id, reason)
+}
+
+pub fn Message.unpin_modern(mut m: Message, mut api: Rest, reason: str) -> Result<RestReply, ApiError> needs { http.Client, std.sys.Clock } {
+    if !valid_id(m.channel) || !valid_id(m.id) { return .Err(ApiError { kind: "validation" }) }
+    api.unpin_message_modern(m.channel, m.id, reason)
+}

@@ -7,16 +7,33 @@ pub struct ThreadMember {
     pub user_id: str = "",
     pub join_timestamp: str = "",
     pub flags: u64 = 0u64,
+    pub guild_id: str = "",
+    pub member: Option<Member> = .None,
+    pub presence: Option<Presence> = .None,
 }
 
 pub fn ThreadMember.parse(d: std.json.Value) -> Option<ThreadMember> {
     let user_id = json_str(d,"user_id")
     if !valid_id(user_id) { return .None }
+    let guild_id = json_str(d,"guild_id")
+    let member: Option<Member> = if valid_id(guild_id) && json_field(d,"member") is .Some(m) {
+        Member.parse(guild_id, m)
+    } else {
+        Option.None
+    }
+    let presence: Option<Presence> = if json_field(d,"presence") is .Some(p) {
+        Presence.parse(p)
+    } else {
+        Option.None
+    }
     .Some(ThreadMember {
         id:json_str(d,"id"),
         user_id:user_id,
         join_timestamp:json_str(d,"join_timestamp"),
         flags:strict_decimal(json_number(d,"flags")),
+        guild_id:guild_id,
+        member:member,
+        presence:presence,
     })
 }
 

@@ -1,0 +1,578 @@
+namespace bdiscord;
+
+// M2 regression tests: users/DMs, search, modern pins, threads, webhooks, invites,
+// applications, voice, guild extras and shared typed REST helpers.
+
+priv fn m2_user_json(id: str) -> str {
+    "{\"id\":\"${id}\",\"username\":\"user${id}\",\"discriminator\":\"0\",\"global_name\":\"User ${id}\",\"avatar\":\"a\",\"bot\":false,\"email\":\"u${id}@example.com\",\"public_flags\":64,\"collectibles\":{\"nameplate\":{\"sku_id\":\"1\"}},\"primary_guild\":{\"identity_guild_id\":\"1\",\"tag\":\"TAG\"}}"
+}
+
+priv fn m2_guild_json() -> str {
+    r#"{"id":"1","name":"Guild","owner_id":"9","approximate_member_count":12,"approximate_presence_count":4,"afk_channel_id":"2","afk_timeout":300}"#
+}
+
+priv fn m2_member_json(id: str, guild: str) -> str {
+    "{\"user\":{\"id\":\"${id}\",\"username\":\"user${id}\"},\"nick\":\"Nick ${id}\",\"roles\":[\"7\"],\"joined_at\":\"2026-01-01T00:00:00Z\",\"deaf\":false,\"mute\":false}"
+}
+
+priv fn m2_channel_json(id: str, kind: u64) -> str {
+    "{\"id\":\"${id}\",\"guild_id\":\"1\",\"name\":\"channel${id}\",\"type\":${kind},\"position\":0,\"recipients\":[{\"id\":\"2\",\"username\":\"u\"}]}"
+}
+
+priv fn m2_message_json(id: str, channel: str) -> str {
+    "{\"id\":\"${id}\",\"channel_id\":\"${channel}\",\"author\":{\"id\":\"3\"},\"content\":\"hi\",\"timestamp\":\"2026-01-01T00:00:00Z\",\"nonce\":\"n\",\"tts\":true,\"enforce_nonce\":true}"
+}
+
+priv fn m2_thread_json(id: str, guild: str, parent: str) -> str {
+    "{\"id\":\"${id}\",\"guild_id\":\"${guild}\",\"parent_id\":\"${parent}\",\"name\":\"Thread ${id}\",\"owner_id\":\"4\",\"type\":11,\"thread_metadata\":{\"archived\":false,\"locked\":false,\"auto_archive_duration\":1440,\"archive_timestamp\":\"2026-01-01T00:00:00Z\"}}"
+}
+
+priv fn m2_thread_member_json(thread: str, user: str) -> str {
+    "{\"id\":\"${thread}\",\"user_id\":\"${user}\",\"join_timestamp\":\"2026-01-01T00:00:00Z\",\"flags\":1,\"guild_id\":\"3\",\"member\":${m2_member_json(user, "3")}}"
+}
+
+priv fn m2_webhook_info_json(id: str, token: str) -> str {
+    "{\"id\":\"${id}\",\"type\":1,\"guild_id\":\"3\",\"channel_id\":\"2\",\"name\":\"Hook ${id}\",\"avatar\":\"a\",\"application_id\":\"5\",\"token\":\"${token}\",\"url\":\"https://discord.com/api/webhooks/${id}/${token}\",\"user\":${m2_user_json("6")}}"
+}
+
+priv fn m2_invite_json(code: str) -> str {
+    "{\"code\":\"${code}\",\"type\":0,\"guild\":{\"id\":\"1\",\"name\":\"Guild\",\"features\":[\"NEWS\"],\"icon\":\"i\",\"splash\":\"s\",\"banner\":\"b\",\"description\":\"d\",\"verification_level\":2,\"nsfw_level\":1,\"premium_subscription_count\":3},\"channel\":{\"id\":\"2\",\"name\":\"general\"},\"inviter\":${m2_user_json("3")},\"roles\":[{\"id\":\"7\",\"name\":\"Mod\",\"permissions\":\"0\",\"position\":1,\"color\":1}],\"uses\":1,\"max_uses\":5,\"max_age\":60,\"temporary\":true,\"created_at\":\"2026-01-01T00:00:00Z\",\"expires_at\":\"2026-01-02T00:00:00Z\"}"
+}
+
+priv fn m2_application_json() -> str {
+    r#"{"id":"5","name":"App","description":"d","icon":"i","cover_image":"c","bot_public":true,"bot_require_code_grant":false,"owner":{"id":"2","username":"owner"},"verify_key":"k","flags":8,"flags_new":"8","approximate_guild_count":3,"approximate_user_install_count":4,"approximate_user_authorization_count":5,"redirect_uris":["https://example.com/cb"],"interactions_endpoint_url":"https://example.com/interactions","role_connections_verification_url":"https://example.com/verify","event_webhooks_url":"https://example.com/events","event_webhooks_status":2,"event_webhooks_types":["APPLICATION_AUTHORIZED"],"tags":["utility"],"install_params":{"scopes":["bot"],"permissions":"2048"},"integration_types_config":{"0":{"oauth2_install_params":{"scopes":["bot"],"permissions":"2048"}}},"custom_install_url":"https://example.com/install","primary_sku_id":"9","slug":"app","terms_of_service_url":"https://example.com/tos","privacy_policy_url":"https://example.com/privacy","guild_id":"1","bot":{"id":"5","username":"AppBot"}}"#
+}
+
+priv fn m2_voice_state_json(user: str) -> str {
+    "{\"guild_id\":\"1\",\"channel_id\":\"2\",\"user_id\":\"${user}\",\"session_id\":\"sess\",\"deaf\":false,\"mute\":false,\"self_deaf\":false,\"self_mute\":true,\"self_stream\":false,\"self_video\":false,\"suppress\":false,\"request_to_speak_timestamp\":\"2026-01-01T00:00:00Z\"}"
+}
+
+priv fn m2_role_json(id: str) -> str {
+    "{\"id\":\"${id}\",\"name\":\"Role ${id}\",\"permissions\":\"8192\",\"position\":2,\"color\":1,\"colors\":{\"primary_color\":1,\"secondary_color\":2,\"tertiary_color\":3},\"flags\":4}"
+}
+
+priv fn m2_pin_page_json(has_more: bool) -> str {
+    "{\"items\":[{\"pinned_at\":\"2026-01-02T00:00:00Z\",\"message\":${m2_message_json("20", "2")}},{\"pinned_at\":\"2026-01-01T00:00:00Z\",\"message\":${m2_message_json("10", "2")}}],\"has_more\":${if has_more { "true" } else { "false" }}}"
+}
+
+priv fn m2_search_json() -> str {
+    "{\"doing_deep_historical_index\":false,\"documents_indexed\":0,\"total_results\":1,\"messages\":[[${m2_message_json("20", "2")}]],\"threads\":[${m2_thread_json("10", "1", "2")}],\"members\":[${m2_thread_member_json("10", "3")}]}"
+}
+
+test "m2v16 user lookup modify and validation" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_get("/api/v10/users/@me", 200, m2_user_json("1"))
+        http.ClientStubCtrl.on_get("/api/v10/users/2", 200, m2_user_json("2"))
+        http.ClientStubCtrl.on_get("/api/v10/users/3", 200, "not json")
+        http.ClientStubCtrl.on_patch("/api/v10/users/@me", 200, m2_user_json("1"))
+        let api = Rest.new("stub")
+        let .Ok(me) = api.current_user() else { assert false; return }
+        assert me.id == "1" && me.username == "user1" && me.email == "u1@example.com"
+        assert me.collectibles.contains("nameplate") && me.primary_guild.contains("TAG")
+        assert ("${me}").contains("<redacted>") && !("${me}").contains("u1@example.com")
+        let .Ok(other) = api.user("2") else { assert false; return }
+        assert other.id == "2"
+        let .Ok(edited) = api.modify_current_user(CurrentUserEdit { username: .Some("new_name"), avatar: .Some(""), banner: .Some("data:image/png;base64,AA==") }) else { assert false; return }
+        assert edited.id == "1"
+        let sent = http.ClientStubCtrl.requests()
+        let .Json { data } = sent[2].body else { assert false; return }
+        assert data.contains("\"username\":\"new_name\"") && data.contains("\"avatar\":null") && data.contains("\"banner\":\"data:image/png;base64,AA==\"")
+        let .Err(parse_err) = api.user("3") else { assert false; return }
+        assert parse_err.kind == "parse"
+        assert api.user("bad").is_err()
+        assert api.modify_current_user(CurrentUserEdit {}).is_err()
+        assert api.modify_current_user(CurrentUserEdit { username: .Some("a") }).is_err()
+        assert api.modify_current_user(CurrentUserEdit { username: .Some("bad@name") }).is_err()
+        assert api.modify_current_user(CurrentUserEdit { username: .Some("discord_user") }).is_err()
+        assert api.modify_current_user(CurrentUserEdit { avatar: .Some("not-data") }).is_err()
+    }
+}
+
+test "m2v16 current user guilds pagination member leave and connections" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/users/@me/guilds?limit=2" }, 200, "[{\"id\":\"2\",\"name\":\"A\",\"owner\":true,\"permissions\":\"0\"},{\"id\":\"3\",\"name\":\"B\"}]")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/users/@me/guilds?limit=2&before=2" }, 200, "[{\"id\":\"1\",\"name\":\"C\"}]")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/users/@me/guilds?limit=2&after=3&with_counts=true" }, 200, "[{\"id\":\"4\",\"name\":\"D\"},{\"id\":\"5\",\"name\":\"E\"}]")
+        http.ClientStubCtrl.on_get("/api/v10/users/@me/guilds/1/member", 200, m2_member_json("2", "1"))
+        http.ClientStubCtrl.on_delete("/api/v10/users/@me/guilds/1", 204, "")
+        http.ClientStubCtrl.on_get("/api/v10/users/@me/connections", 200, r#"[{"id":"c1","name":"acct","type":"github","verified":true,"friend_sync":true,"show_activity":true,"two_way_link":false,"visibility":1,"integrations":[{"id":"i1"}]}]"#)
+        let api = Rest.new("stub")
+        let .Ok(first) = api.current_user_guilds(CurrentUserGuildsOptions { limit: 2u64 }) else { assert false; return }
+        assert first.items.len() == 2u64 && first.next_cursor == "2" && first.has_more && first.items[0].owner
+        let .Ok(older) = api.current_user_guilds(CurrentUserGuildsOptions { limit: 2u64, before: "2" }) else { assert false; return }
+        assert older.items.len() == 1u64 && older.next_cursor == "" && !older.has_more
+        let .Ok(newer) = api.current_user_guilds(CurrentUserGuildsOptions { limit: 2u64, after: "3", with_counts: true }) else { assert false; return }
+        assert newer.items.len() == 2u64 && newer.next_cursor == "5" && newer.has_more
+        let .Ok(member) = api.current_user_guild_member("1") else { assert false; return }
+        assert member.id == "2" && member.guild == "1"
+        assert api.leave_guild("1").is_ok()
+        let .Ok(connections) = api.current_user_connections() else { assert false; return }
+        assert connections.len() == 1u64 && connections[0].id == "c1" && connections[0].kind == "github" && connections[0].verified && connections[0].integrations.contains("i1")
+        assert api.current_user_guilds(CurrentUserGuildsOptions { limit: 0u64 }).is_err()
+        assert api.current_user_guilds(CurrentUserGuildsOptions { limit: 201u64 }).is_err()
+        assert api.current_user_guilds(CurrentUserGuildsOptions { before: "2", after: "3" }).is_err()
+        assert api.current_user_guilds(CurrentUserGuildsOptions { before: "bad" }).is_err()
+        assert api.current_user_guilds(CurrentUserGuildsOptions { shard: .Some(64u64) }).is_err()
+        assert api.current_user_guild_member("bad").is_err()
+        assert api.leave_guild("bad").is_err()
+    }
+}
+
+test "m2v16 direct messages and group DMs" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_post("/api/v10/users/@me/channels", 200, m2_channel_json("10", 1u64))
+        let api = Rest.new("stub")
+        let .Ok(dm) = api.create_dm("2") else { assert false; return }
+        assert dm.id == "10" && dm.kind == "1" && dm.recipients.len() == 1u64
+        let .Ok(group) = api.create_group_dm(["tok1", "tok2"], [("2", "nick2")]) else { assert false; return }
+        assert group.id == "10"
+        let sent = http.ClientStubCtrl.requests()
+        let .Json { data: dm_body } = sent[0].body else { assert false; return }
+        assert dm_body.contains("\"recipient_id\":\"2\"")
+        let .Json { data: group_body } = sent[1].body else { assert false; return }
+        assert group_body.contains("\"access_tokens\":[\"tok1\",\"tok2\"]") && group_body.contains("\"nicks\":{\"2\":\"nick2\"}")
+        assert api.create_dm("bad").is_err()
+        assert api.create_group_dm([], []).is_err()
+        assert api.create_group_dm(["ok", "bad\n"], []).is_err()
+        assert api.create_group_dm(["ok"], [("bad", "n")]).is_err()
+        assert api.create_group_dm(["ok"], [("2", "n"), ("2", "m")]).is_err()
+    }
+}
+
+test "m2v16 guild message search parses nested results and indexing response" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        let target = "/api/v10/guilds/1/messages/search?limit=2&offset=1&slop=3&content=hello%20world&channel_id=2,3&author_id=4&pinned=true&has=image&max_id=100&min_id=50&sort_by=timestamp&sort_order=asc&include_nsfw=true"
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: target }, 200, m2_search_json())
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/guilds/1/messages/search?limit=25" }, 202, r#"{"message":"Index not yet available. Try again later","code":110000,"documents_indexed":0,"retry_after":2}"#)
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/guilds/1/messages/search?limit=25&content=bad" }, 200, "not json")
+        let api = Rest.new("stub")
+        let .Ok(result) = api.search_guild_messages("1", GuildSearchOptions {
+            content: "hello world", channel_ids: ["2", "3"], author_ids: ["4"], pinned: .Some(true),
+            has: ["image"], limit: 2u64, offset: 1u64, max_id: "100", min_id: "50", slop: 3u64,
+            sort_by: "timestamp", sort_order: "asc", include_nsfw: .Some(true),
+        }) else { assert false; return }
+        assert result.total_results == 1u64 && result.messages.len() == 1u64 && result.messages[0].len() == 1u64
+        assert result.messages[0][0].id == "20" && result.threads.len() == 1u64 && result.members.len() == 1u64
+        assert ("${result}").contains("total_results: 1")
+        let .Err(indexing) = api.search_guild_messages("1", GuildSearchOptions {}) else { assert false; return }
+        assert indexing.kind == "indexing" && indexing.status == 202u16 && indexing.code == 110000u64 && indexing.retry_ms == 2000u64
+        assert indexing.message.contains("Index not yet available")
+        let .Err(parse_err) = api.search_guild_messages("1", GuildSearchOptions { content: "bad" }) else { assert false; return }
+        assert parse_err.kind == "parse"
+        assert api.search_guild_messages("bad", GuildSearchOptions {}).is_err()
+        assert api.search_guild_messages("1", GuildSearchOptions { limit: 0u64 }).is_err()
+        assert api.search_guild_messages("1", GuildSearchOptions { limit: 26u64 }).is_err()
+        assert api.search_guild_messages("1", GuildSearchOptions { offset: 9976u64 }).is_err()
+        assert api.search_guild_messages("1", GuildSearchOptions { slop: 101u64 }).is_err()
+        assert api.search_guild_messages("1", GuildSearchOptions { author_types: ["nobody"] }).is_err()
+        assert api.search_guild_messages("1", GuildSearchOptions { has: ["nope"] }).is_err()
+        assert api.search_guild_messages("1", GuildSearchOptions { embed_types: ["nope"] }).is_err()
+        assert api.search_guild_messages("1", GuildSearchOptions { sort_by: "bad" }).is_err()
+        assert api.search_guild_messages("1", GuildSearchOptions { sort_order: "bad" }).is_err()
+        assert api.search_guild_messages("1", GuildSearchOptions { max_id: "bad" }).is_err()
+    }
+}
+
+test "m2v16 guild extras roles permissions member counts and member updates" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/guilds/1?with_counts=true" }, 200, m2_guild_json())
+        http.ClientStubCtrl.on_patch("/api/v10/guilds/1/channels", 204, "")
+        http.ClientStubCtrl.on_get("/api/v10/guilds/1/roles/7", 200, m2_role_json("7"))
+        http.ClientStubCtrl.on_get("/api/v10/guilds/1/permissions/role/7", 200, r#"{"permissions":"8192"}"#)
+        http.ClientStubCtrl.on_get("/api/v10/guilds/1/permissions/member/2", 200, r#"{"permissions":"2048"}"#)
+        http.ClientStubCtrl.on_get("/api/v10/guilds/1/roles/member-counts", 200, r#"{"7":3,"8":5}"#)
+        http.ClientStubCtrl.on_patch("/api/v10/guilds/1/members/@me", 200, m2_member_json("2", "1"))
+        http.ClientStubCtrl.on_put("/api/v10/guilds/1/members/2", 201, m2_member_json("2", "1"))
+        http.ClientStubCtrl.on_put("/api/v10/guilds/1/members/3", 204, "")
+        let api = Rest.new("stub")
+        let .Ok(guild) = api.guild_with_counts("1", true) else { assert false; return }
+        assert guild.approximate_member_count == 12u64 && guild.approximate_presence_count == 4u64
+        let g = Guild { id: "1", name: "Guild", owner: "9" }
+        let p1 = ChannelPosition { id: "2", position: .Some(1u64), parent_id: .Some("4"), lock_permissions: .Some(true) }
+        let p2 = ChannelPosition { id: "3", position: .Some(2u64) }
+        assert g.set_channel_positions(mut api, [p1, p2], "Reorder").is_ok()
+        let .Ok(role) = api.guild_role("1", "7") else { assert false; return }
+        assert role.id == "7" && role.guild == "1" && role.bits == 8192u64
+        let .Ok(role_perms) = api.guild_role_permissions("1", "7") else { assert false; return }
+        assert role_perms == 8192u64
+        let .Ok(member_perms) = api.guild_member_permissions("1", "2") else { assert false; return }
+        assert member_perms == 2048u64
+        let .Ok(counts) = g.role_member_counts(mut api) else { assert false; return }
+        assert counts.len() == 2u64 && counts[0].role_id == "7" && counts[0].count == 3u64 && counts[1].count == 5u64
+        let .Ok(me) = api.modify_current_member("1", CurrentMemberEdit { nick: .Some("New"), avatar: .Some(""), bio: .Some("bio"), reason: "Profile" }) else { assert false; return }
+        assert me.id == "2"
+        let .Ok(added) = api.add_guild_member("1", "2", AddGuildMember { access_token: "secret-token", nick: .Some("N"), roles: ["7"], mute: .Some(true), deaf: .Some(false) }) else { assert false; return }
+        assert added is .Some(_)
+        let .Ok(already) = api.add_guild_member("1", "3", AddGuildMember { access_token: "secret-token" }) else { assert false; return }
+        assert already is .None
+        let sent = http.ClientStubCtrl.requests()
+        let .Json { data: pos_body } = sent[1].body else { assert false; return }
+        assert pos_body.contains("\"id\":\"2\"") && pos_body.contains("\"parent_id\":\"4\"") && pos_body.contains("\"lock_permissions\":true")
+        assert sent[1].headers.get("x-audit-log-reason") == .Some("Reorder")
+        let .Json { data: member_body } = sent[6].body else { assert false; return }
+        assert member_body.contains("\"nick\":\"New\"") && member_body.contains("\"avatar\":null") && member_body.contains("\"bio\":\"bio\"")
+        assert sent[6].headers.get("x-audit-log-reason") == .Some("Profile")
+        let .Json { data: add_body } = sent[7].body else { assert false; return }
+        assert add_body.contains("\"access_token\":\"secret-token\"") && add_body.contains("\"roles\":[\"7\"]") && add_body.contains("\"mute\":true")
+        let add_spec = AddGuildMember { access_token: "secret-token" }
+        let add_show = "${add_spec}"
+        assert add_show.contains("<redacted>") && !add_show.contains("secret-token")
+        assert g.set_channel_positions(mut api, [], "").is_err()
+        assert g.set_channel_positions(mut api, [ChannelPosition { id: "2", parent_id: .Some("4") }, ChannelPosition { id: "3", parent_id: .Some("5") }], "").is_err()
+        assert g.set_channel_positions(mut api, [ChannelPosition { id: "2" }, ChannelPosition { id: "2" }], "").is_err()
+        assert api.modify_current_member("1", CurrentMemberEdit {}).is_err()
+        assert api.modify_current_member("1", CurrentMemberEdit { nick: .Some(std.text.repeat("n", 33u64)) }).is_err()
+        assert api.modify_current_member("1", CurrentMemberEdit { avatar: .Some("bad") }).is_err()
+        assert api.add_guild_member("1", "2", AddGuildMember { access_token: "" }).is_err()
+        assert api.add_guild_member("1", "2", AddGuildMember { access_token: "tok", roles: ["7", "7"] }).is_err()
+        assert api.guild_role("1", "bad").is_err()
+    }
+}
+
+test "m2v16 voice regions and voice state endpoints" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_get("/api/v10/voice/regions", 200, r#"[{"id":"us-east","name":"US East","optimal":true,"deprecated":false,"custom":false}]"#)
+        http.ClientStubCtrl.on_get("/api/v10/guilds/1/regions", 200, r#"[{"id":"vip","name":"VIP","optimal":false,"deprecated":true,"custom":true}]"#)
+        http.ClientStubCtrl.on_get("/api/v10/guilds/1/voice-states/@me", 200, m2_voice_state_json("2"))
+        http.ClientStubCtrl.on_get("/api/v10/guilds/1/voice-states/2", 200, m2_voice_state_json("2"))
+        http.ClientStubCtrl.on_patch("/api/v10/guilds/1/voice-states/@me", 204, "")
+        http.ClientStubCtrl.on_patch("/api/v10/guilds/1/voice-states/2", 204, "")
+        let api = Rest.new("stub")
+        let .Ok(regions) = api.voice_regions() else { assert false; return }
+        assert regions.len() == 1u64 && regions[0].id == "us-east" && regions[0].optimal
+        let .Ok(guild_regions) = api.guild_voice_regions("1") else { assert false; return }
+        assert guild_regions.len() == 1u64 && guild_regions[0].deprecated && guild_regions[0].custom
+        let .Ok(me) = api.current_user_voice_state("1") else { assert false; return }
+        assert me.user_id == "2" && me.channel == "2" && me.self_mute
+        let .Ok(other) = api.user_voice_state("1", "2") else { assert false; return }
+        assert other.user_id == "2"
+        assert api.modify_current_user_voice_state("1", CurrentVoiceStateEdit { channel_id: .Some("2"), suppress: .Some(false), request_to_speak_timestamp: .Some("2026-01-01T00:00:00Z") }).is_ok()
+        assert api.modify_user_voice_state("1", "2", UserVoiceStateEdit { suppress: .Some(true) }).is_ok()
+        let sent = http.ClientStubCtrl.requests()
+        let .Json { data: me_body } = sent[4].body else { assert false; return }
+        assert me_body.contains("\"channel_id\":\"2\"") && me_body.contains("\"suppress\":false") && me_body.contains("\"request_to_speak_timestamp\":\"2026-01-01T00:00:00Z\"")
+        let .Json { data: user_body } = sent[5].body else { assert false; return }
+        assert user_body.contains("\"suppress\":true")
+        assert api.guild_voice_regions("bad").is_err()
+        assert api.current_user_voice_state("bad").is_err()
+        assert api.user_voice_state("1", "bad").is_err()
+        assert api.modify_current_user_voice_state("1", CurrentVoiceStateEdit {}).is_err()
+        assert api.modify_current_user_voice_state("1", CurrentVoiceStateEdit { request_to_speak_timestamp: .Some("bad") }).is_err()
+        assert api.modify_user_voice_state("1", "2", UserVoiceStateEdit {}).is_err()
+    }
+}
+
+test "m2v16 modern pins reaction type and typed message helpers" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/2/messages/pins?limit=2" }, 200, m2_pin_page_json(true))
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/2/messages/pins?limit=2&before=2026-01-01T00:00:00Z" }, 200, "{\"items\":[{\"pinned_at\":\"2025-12-31T00:00:00Z\",\"message\":${m2_message_json("5", "2")}}],\"has_more\":false}")
+        http.ClientStubCtrl.on_put("/api/v10/channels/2/messages/pins/9", 204, "")
+        http.ClientStubCtrl.on_delete("/api/v10/channels/2/messages/pins/9", 204, "")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/2/messages/9/reactions/fire?limit=2&type=1" }, 200, "[${m2_user_json("2")},${m2_user_json("3")}]")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/2/messages/9/reactions/fire?limit=2&type=1&after=3" }, 200, "[${m2_user_json("4")}]")
+        http.ClientStubCtrl.on_post("/api/v10/channels/2/messages", 200, m2_message_json("9", "2"))
+        http.ClientStubCtrl.on_patch("/api/v10/channels/2/messages/9", 200, m2_message_json("9", "2"))
+        let api = Rest.new("stub")
+        let .Ok(pins) = api.channel_pins_page("2", "", 2u64) else { assert false; return }
+        assert pins.items.len() == 2u64 && pins.next_cursor == "2026-01-01T00:00:00Z" && pins.has_more
+        let .Ok(pins_older) = api.channel_pins_page("2", "2026-01-01T00:00:00Z", 2u64) else { assert false; return }
+        assert pins_older.items.len() == 1u64 && pins_older.next_cursor == "" && !pins_older.has_more
+        assert api.pin_message_modern("2", "9", "Pin").is_ok()
+        assert api.unpin_message_modern("2", "9", "Unpin").is_ok()
+        let msg = Message { id: "9", channel: "2", author: "3", content: "hi", timestamp: "" }
+        assert msg.pin_modern(mut api, "Pin2").is_ok()
+        assert msg.unpin_modern(mut api, "Unpin2").is_ok()
+        let target = ReactionTarget { channel: "2", message: "9", emoji: "fire" }
+        let .Ok(reacted) = api.reaction_users_page_type(target, "", 2u64, REACTION_BURST) else { assert false; return }
+        assert reacted.items.len() == 2u64 && reacted.next_cursor == "3" && reacted.has_more
+        let .Ok(reacted_more) = api.reaction_users_page_type(target, "3", 2u64, REACTION_BURST) else { assert false; return }
+        assert reacted_more.items.len() == 1u64 && reacted_more.next_cursor == "" && !reacted_more.has_more
+        let builder = MessageBuilder.new()
+        builder.content("typed")
+        builder.nonce("abc")
+        builder.tts(true)
+        builder.enforce_nonce(true)
+        let .Ok(sent) = api.send_message_typed("2", builder) else { assert false; return }
+        assert sent.id == "9" && sent.nonce == "n" && sent.tts
+        let edit = MessageBuilder.new()
+        edit.content("edited")
+        let .Ok(edited) = api.edit_message_typed("2", "9", edit) else { assert false; return }
+        assert edited.id == "9"
+        let sent_reqs = http.ClientStubCtrl.requests()
+        let .Json { data: send_body } = sent_reqs[8].body else { assert false; return }
+        assert send_body.contains("\"nonce\":\"abc\"") && send_body.contains("\"tts\":true") && send_body.contains("\"enforce_nonce\":true")
+        assert sent_reqs[2].headers.get("x-audit-log-reason") == .Some("Pin")
+        assert sent_reqs[3].headers.get("x-audit-log-reason") == .Some("Unpin")
+        assert api.channel_pins_page("2", "", 0u64).is_err()
+        assert api.channel_pins_page("2", "", 51u64).is_err()
+        assert api.channel_pins_page("2", "bad", 2u64).is_err()
+        assert api.pin_message_modern("2", "bad", "").is_err()
+        assert api.reaction_users_page_type(target, "", 2u64, 2u64).is_err()
+        let bad_nonce = MessageBuilder.new()
+        bad_nonce.content("x")
+        bad_nonce.nonce(std.text.repeat("n", 26u64))
+        assert api.send_message_typed("2", bad_nonce).is_err()
+        assert api.send_message_typed("bad", builder).is_err()
+    }
+}
+
+test "m2v16 thread management options active threads and with_member" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_post("/api/v10/channels/2/threads", 201, m2_thread_json("10", "3", "2"))
+        http.ClientStubCtrl.on_post("/api/v10/channels/2/messages/9/threads", 201, m2_thread_json("11", "3", "2"))
+        http.ClientStubCtrl.on_patch("/api/v10/channels/10", 200, "{}")
+        http.ClientStubCtrl.on_get("/api/v10/guilds/3/threads/active", 200, "{\"threads\":[${m2_thread_json("10", "3", "2")}],\"members\":[${m2_thread_member_json("10", "3")}]}")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/10/thread-members/2?with_member=true" }, 200, m2_thread_member_json("10", "2"))
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/10/thread-members?with_member=true&limit=2" }, 200, "[${m2_thread_member_json("10", "2")},${m2_thread_member_json("10", "3")}]")
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/channels/10/thread-members?with_member=true&limit=2&after=3" }, 200, "[${m2_thread_member_json("10", "4")}]")
+        let api = Rest.new("stub")
+        let ch = Channel { id: "2", guild: "3", name: "general", kind: "0", parent: "" }
+        let .Ok(priv_thread) = ch.start_thread_options(mut api, ThreadStartOptions { name: "Private", kind: "private", invitable: .Some(false), rate_limit_per_user: .Some(5u64), reason: "Audit" }) else { assert false; return }
+        assert priv_thread.id == "10"
+        let .Ok(from_msg) = ch.start_thread_from_message_options(mut api, "9", ThreadFromMessageOptions { name: "From message", rate_limit_per_user: .Some(3u64), reason: "Audit2" }) else { assert false; return }
+        assert from_msg.id == "11"
+        let forum = Channel { id: "2", guild: "3", name: "forum", kind: "15", parent: "", flags: 16u64 }
+        let first = MessageBuilder.new()
+        first.content("First post")
+        let .Ok(forum_thread) = forum.start_forum_thread_options(mut api, ForumThreadCreate { name: "Forum post", applied_tags: ["7"], rate_limit_per_user: .Some(4u64), message: first.clone(), reason: "Audit3" }) else { assert false; return }
+        assert forum_thread.id == "10"
+        let t = Thread { id: "10", guild: "3", parent: "2", name: "Thread", owner: "4", kind: "public" }
+        assert t.edit(mut api, ThreadEdit { name: "Renamed", reason: "Audit4" }).is_ok()
+        let .Ok(active) = ch.active_threads_full(mut api) else { assert false; return }
+        assert active.threads.len() == 1u64 && active.members.len() == 1u64 && active.members[0].user_id == "3"
+        let .Ok(member) = t.member_with_member(mut api, "2", true) else { assert false; return }
+        assert member.user_id == "2" && member.member is .Some(_)
+        let .Ok(members) = t.members_page_with_member(mut api, 2u64, "", true) else { assert false; return }
+        assert members.items.len() == 2u64 && members.next_cursor == "3" && members.has_more
+        let .Ok(members_more) = t.members_page_with_member(mut api, 2u64, "3", true) else { assert false; return }
+        assert members_more.items.len() == 1u64 && members_more.next_cursor == "" && !members_more.has_more
+        let sent = http.ClientStubCtrl.requests()
+        let .Json { data: priv_body } = sent[0].body else { assert false; return }
+        assert priv_body.contains("\"type\":12") && priv_body.contains("\"invitable\":false") && priv_body.contains("\"rate_limit_per_user\":5")
+        assert sent[0].headers.get("x-audit-log-reason") == .Some("Audit")
+        let .Json { data: msg_body } = sent[1].body else { assert false; return }
+        assert msg_body.contains("\"rate_limit_per_user\":3")
+        let .Json { data: forum_body } = sent[2].body else { assert false; return }
+        assert forum_body.contains("\"message\":{") && forum_body.contains("\"content\":\"First post\"") && forum_body.contains("\"applied_tags\":[\"7\"]")
+        assert sent[3].headers.get("x-audit-log-reason") == .Some("Audit4")
+        assert ch.start_thread_options(mut api, ThreadStartOptions { name: "x", kind: "public", invitable: .Some(true) }).is_err()
+        assert ch.start_thread_options(mut api, ThreadStartOptions { name: "x", kind: "public", rate_limit_per_user: .Some(21601u64) }).is_err()
+        let bad_forum = MessageBuilder.new()
+        bad_forum.content("x")
+        bad_forum.poll(PollBuilder.new("Q"))
+        assert forum.start_forum_thread_options(mut api, ForumThreadCreate { name: "x", applied_tags: ["7"], message: bad_forum }).is_err()
+        assert forum.start_forum_thread_options(mut api, ForumThreadCreate { name: "x", applied_tags: [], message: first }).is_err()
+        assert t.members_page_with_member(mut api, 0u64, "", true).is_err()
+        assert t.members_page_with_member(mut api, 2u64, "bad", true).is_err()
+    }
+}
+
+test "m2v16 typed webhook management and execution" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_post("/api/v10/channels/2/webhooks", 201, m2_webhook_info_json("4", "tok"))
+        http.ClientStubCtrl.on_get("/api/v10/channels/2/webhooks", 200, "[${m2_webhook_info_json("4", "tok")}]")
+        http.ClientStubCtrl.on_get("/api/v10/guilds/3/webhooks", 200, "[${m2_webhook_info_json("4", "tok")}]")
+        http.ClientStubCtrl.on_get("/api/v10/webhooks/4", 200, m2_webhook_info_json("4", "tok"))
+        http.ClientStubCtrl.on_get("/api/v10/webhooks/4/tok", 200, m2_webhook_info_json("4", "tok"))
+        http.ClientStubCtrl.on_patch("/api/v10/webhooks/4", 200, m2_webhook_info_json("4", "tok"))
+        http.ClientStubCtrl.on_patch("/api/v10/webhooks/4/tok", 200, m2_webhook_info_json("4", "tok"))
+        http.ClientStubCtrl.on_delete("/api/v10/webhooks/4", 204, "")
+        http.ClientStubCtrl.on_delete("/api/v10/webhooks/4/tok", 204, "")
+        http.ClientStubCtrl.on(http.Method.Post, http.StubMatch.Target { target: "/api/v10/webhooks/1/tok?wait=true" }, 200, m2_message_json("9", "2"))
+        http.ClientStubCtrl.on_post("/api/v10/webhooks/1/tok", 204, "")
+        http.ClientStubCtrl.on(http.Method.Patch, http.StubMatch.Target { target: "/api/v10/webhooks/1/tok/messages/9?thread_id=55&with_components=true" }, 200, m2_message_json("9", "2"))
+        http.ClientStubCtrl.on(http.Method.Get, http.StubMatch.Target { target: "/api/v10/webhooks/1/tok/messages/9?thread_id=55" }, 200, m2_message_json("9", "2"))
+        http.ClientStubCtrl.on(http.Method.Delete, http.StubMatch.Target { target: "/api/v10/webhooks/1/tok/messages/9?thread_id=55" }, 204, "")
+        http.ClientStubCtrl.on(http.Method.Post, http.StubMatch.Target { target: "/api/v10/webhooks/1/tok/slack?thread_id=55" }, 200, "{}")
+        http.ClientStubCtrl.on(http.Method.Post, http.StubMatch.Target { target: "/api/v10/webhooks/1/tok/github?wait=false" }, 204, "")
+        let api = Rest.new("stub")
+        let .Ok(created) = api.create_webhook_info(WebhookCreate { channel: "2", name: "Deploy", reason: "Create" }) else { assert false; return }
+        assert created.id == "4" && created.token == "tok" && created.url.contains("tok")
+        let created_show = "${created}"
+        assert created_show.contains("token: <redacted>") && !created_show.contains("tok }")
+        let .Ok(channel_list) = api.channel_webhooks_info("2") else { assert false; return }
+        assert channel_list.len() == 1u64
+        let .Ok(guild_list) = api.guild_webhooks_info("3") else { assert false; return }
+        assert guild_list.len() == 1u64
+        let .Ok(info) = api.webhook_info("4") else { assert false; return }
+        assert info.id == "4"
+        let .Ok(with_token) = api.webhook_with_token("4", "tok") else { assert false; return }
+        assert with_token.id == "4"
+        let .Ok(modified) = api.modify_webhook_info("4", WebhookEdit { name: "New", channel: "2" }, "Edit") else { assert false; return }
+        assert modified.id == "4"
+        let .Ok(modified_token) = api.modify_webhook_with_token("4", "tok", WebhookEdit { name: "TokenEdit" }) else { assert false; return }
+        assert modified_token.id == "4"
+        assert api.delete_webhook_reason("4", "Delete").is_ok()
+        assert api.delete_webhook_with_token("4", "tok").is_ok()
+        let hook = Webhook.new("1", "tok")
+        let msg = MessageBuilder.new()
+        msg.content("hello")
+        let .Ok(executed) = hook.execute_message(mut api, msg, WebhookOptions { wait: true }) else { assert false; return }
+        assert executed is .Some(_)
+        let .Ok(no_wait) = hook.execute_message(mut api, msg, WebhookOptions { wait: false }) else { assert false; return }
+        assert no_wait is .None
+        let edit = MessageBuilder.new()
+        edit.content("edited")
+        let .Ok(edited) = hook.edit_message_typed(mut api, "9", edit, WebhookMessageOptions { thread_id: "55", with_components: true }) else { assert false; return }
+        assert edited.id == "9"
+        let .Ok(got) = hook.get_message_typed(mut api, "9", "55") else { assert false; return }
+        assert got.id == "9"
+        assert hook.delete_message_typed(mut api, "9", "55").is_ok()
+        assert hook.execute_slack(mut api, "{\"text\":\"hi\"}", "55", true).is_ok()
+        assert hook.execute_github(mut api, "{\"zen\":\"hi\"}", "", false).is_ok()
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[0].headers.get("x-audit-log-reason") == .Some("Create")
+        assert sent[4].headers.get("authorization") == .None
+        assert sent[5].headers.get("x-audit-log-reason") == .Some("Edit")
+        assert sent[6].headers.get("authorization") == .None
+        assert sent[7].headers.get("x-audit-log-reason") == .Some("Delete")
+        assert sent[8].headers.get("authorization") == .None
+        assert sent[9].headers.get("authorization") == .None
+        let .Json { data: token_edit } = sent[6].body else { assert false; return }
+        assert token_edit.contains("\"name\":\"TokenEdit\"") && !token_edit.contains("channel_id")
+        assert api.create_webhook_info(WebhookCreate { channel: "2", name: "Clyde" }).is_err()
+        assert api.create_webhook_info(WebhookCreate { channel: "2", name: "Deploy", avatar: "bad-avatar" }).is_err()
+        assert api.webhook_with_token("4", "bad token").is_err()
+        assert api.modify_webhook_with_token("4", "tok", WebhookEdit { channel: "2" }).is_err()
+        assert api.modify_webhook_info("4", WebhookEdit {}, "").is_err()
+        assert hook.execute_slack(mut api, "not json", "", true).is_err()
+        assert hook.execute_github(mut api, "{}", "bad", true).is_err()
+        assert hook.get_message_typed(mut api, "9", "bad").is_err()
+    }
+}
+
+test "m2v16 invite target users and typed invite management" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_delete("/api/v10/invites/abc", 200, m2_invite_json("abc"))
+        http.ClientStubCtrl.on_get("/api/v10/invites/abc/target-users", 200, "user_id\n1\n2\n")
+        http.ClientStubCtrl.on_put("/api/v10/invites/abc/target-users/2", 204, "")
+        http.ClientStubCtrl.on_delete("/api/v10/invites/abc/target-users/2", 204, "")
+        http.ClientStubCtrl.on_put("/api/v10/invites/abc/target-users", 204, "")
+        http.ClientStubCtrl.on_post("/api/v10/invites/abc/target-users/bulk-add", 204, "")
+        http.ClientStubCtrl.on_post("/api/v10/invites/abc/target-users/bulk-delete", 204, "")
+        http.ClientStubCtrl.on_get("/api/v10/invites/abc/target-users/job-status", 200, r#"{"status":2,"total_users":10,"processed_users":10,"created_at":"2026-01-01T00:00:00Z","completed_at":"2026-01-01T00:01:00Z","error_message":""}"#)
+        http.ClientStubCtrl.on_post("/api/v10/channels/2/invites", 200, m2_invite_json("new"))
+        let api = Rest.new("stub")
+        let .Ok(deleted) = api.delete_invite_typed("abc", "Cleanup") else { assert false; return }
+        assert deleted.code == "abc" && deleted.roles.len() == 1u64 && deleted.roles[0].id == "7"
+        assert deleted.guild_features.len() == 1u64 && deleted.guild_icon == "i" && deleted.guild_premium_subscription_count == 3u64
+        let .Ok(csv) = api.invite_target_users("abc") else { assert false; return }
+        assert csv.contains("user_id") && csv.contains("2")
+        assert api.add_invite_target_user("abc", "2").is_ok()
+        assert api.remove_invite_target_user("abc", "2").is_ok()
+        assert api.update_invite_target_users("abc", "user_id\n1\n2\n").is_ok()
+        assert api.bulk_add_invite_target_users("abc", ["2", "3"]).is_ok()
+        assert api.bulk_remove_invite_target_users("abc", ["2"]).is_ok()
+        let .Ok(job) = api.invite_target_users_job_status("abc") else { assert false; return }
+        assert job.status == INVITE_TARGET_JOB_COMPLETED && job.total_users == 10u64 && job.processed_users == 10u64 && job.completed_at.len() > 0u64
+        let .Ok(created) = api.create_invite("2", InviteOptions { target_user_ids: ["2", "3"], role_ids: ["7"], reason: "Invite" }) else { assert false; return }
+        assert created.code == "new"
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[0].headers.get("x-audit-log-reason") == .Some("Cleanup")
+        let .Bytes { data: multipart } = sent[4].body else { assert false; return }
+        assert std.bytes.rfind(multipart, b"target_users_file") is .Some(_) && std.bytes.rfind(multipart, b"user_id") is .Some(_)
+        let .Json { data: bulk_add } = sent[5].body else { assert false; return }
+        assert bulk_add.contains("\"user_ids\":[\"2\",\"3\"]")
+        let .Json { data: bulk_remove } = sent[6].body else { assert false; return }
+        assert bulk_remove.contains("\"user_ids\":[\"2\"]")
+        let .Json { data: create_body } = sent[8].body else { assert false; return }
+        assert create_body.contains("\"target_user_ids\":[\"2\",\"3\"]") && create_body.contains("\"role_ids\":[\"7\"]")
+        assert sent[8].headers.get("x-audit-log-reason") == .Some("Invite")
+        assert api.delete_invite_typed("bad code", "").is_err()
+        assert api.add_invite_target_user("abc", "bad").is_err()
+        assert api.update_invite_target_users("abc", "").is_err()
+        assert api.bulk_add_invite_target_users("abc", []).is_err()
+        assert api.bulk_add_invite_target_users("abc", ["2", "2"]).is_err()
+        assert api.create_invite("2", InviteOptions { target_user_ids: ["bad"] }).is_err()
+        assert api.create_invite("2", InviteOptions { role_ids: ["7", "7"] }).is_err()
+    }
+}
+
+test "m2v16 current application edit and activity instance" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_get("/api/v10/applications/@me", 200, m2_application_json())
+        http.ClientStubCtrl.on_patch("/api/v10/applications/@me", 200, m2_application_json())
+        http.ClientStubCtrl.on_get("/api/v10/applications/5/activity-instances/inst-1", 200, r#"{"application_id":"5","instance_id":"inst-1","launch_id":"9","location":{"id":"gc-1-2","kind":"gc","channel_id":"2","guild_id":"1"},"users":["2","3"]}"#)
+        let api = Rest.new("stub")
+        let .Ok(app) = api.current_application() else { assert false; return }
+        assert app.id == "5" && app.name == "App" && app.flags_new == "8" && app.approximate_user_install_count == 4u64
+        assert app.redirect_uris.len() == 1u64 && app.event_webhooks_status == 2u64 && app.tags[0] == "utility"
+        assert app.install_params.contains("scopes") && app.integration_types_config.contains("oauth2_install_params") && app.bot is .Some(_)
+        let .Ok(edited) = api.modify_current_application(ApplicationEdit {
+            description: .Some("new description"), tags: .Some(["utility", "bot"]),
+            install_params: .Some(InstallParams.new(["bot", "applications.commands"], "2048")),
+            event_webhooks_status: .Some(2u64), icon: .Some(""), flags: .Some(8u64),
+        }) else { assert false; return }
+        assert edited.id == "5"
+        let .Ok(instance) = api.application_activity_instance("5", "inst-1") else { assert false; return }
+        assert instance.application_id == "5" && instance.instance_id == "inst-1" && instance.launch_id == "9"
+        assert instance.location is .Some(_) && instance.users.len() == 2u64
+        if instance.location is .Some(loc) { assert loc.kind == "gc" && loc.channel_id == "2" && loc.guild_id == "1" }
+        let sent = http.ClientStubCtrl.requests()
+        let .Json { data: edit_body } = sent[1].body else { assert false; return }
+        assert edit_body.contains("\"description\":\"new description\"") && edit_body.contains("\"tags\":[\"utility\",\"bot\"]")
+        assert edit_body.contains("\"install_params\":{\"scopes\":[\"bot\",\"applications.commands\"],\"permissions\":\"2048\"}")
+        assert edit_body.contains("\"event_webhooks_status\":2") && edit_body.contains("\"icon\":null")
+        assert api.modify_current_application(ApplicationEdit {}).is_err()
+        assert api.modify_current_application(ApplicationEdit { tags: .Some(["a", "b", "c", "d", "e", "f"]) }).is_err()
+        assert api.modify_current_application(ApplicationEdit { tags: .Some([std.text.repeat("t", 21u64)]) }).is_err()
+        assert api.modify_current_application(ApplicationEdit { interactions_endpoint_url: .Some("not a url") }).is_err()
+        assert api.modify_current_application(ApplicationEdit { event_webhooks_status: .Some(3u64) }).is_err()
+        assert api.modify_current_application(ApplicationEdit { install_params: .Some(InstallParams.new([], "0")) }).is_err()
+        assert api.application_activity_instance("bad", "inst-1").is_err()
+        assert api.application_activity_instance("5", "").is_err()
+        assert api.application_activity_instance("5", "bad/instance").is_err()
+    }
+}
+
+test "m2v16 additive channel and message model fields parse" {
+    let .Ok(ch_v) = decode_json("{\"id\":\"2\",\"guild_id\":\"1\",\"name\":\"thread\",\"type\":11,\"app_permissions\":\"2048\",\"member\":${m2_thread_member_json("2", "3")}}") else { assert false; return }
+    let .Some(ch) = Channel.parse(ch_v) else { assert false; return }
+    assert ch.app_permissions == "2048" && ch.member is .Some(_)
+    if ch.member is .Some(m) { assert m.user_id == "3" && m.member is .Some(_) }
+    let .Ok(msg_v) = decode_json("{\"id\":\"9\",\"channel_id\":\"2\",\"author\":{\"id\":\"3\"},\"content\":\"hi\",\"timestamp\":\"2026\",\"mention_channels\":[{\"id\":\"4\"}],\"activity\":{\"type\":1},\"application\":{\"id\":\"5\"},\"interaction_metadata\":{\"id\":\"6\"},\"role_subscription_data\":{\"role_subscription_listing_id\":\"7\"},\"resolved\":{\"users\":{}},\"actor\":{\"id\":\"8\",\"username\":\"actor\"},\"stickers\":[{\"id\":\"9\",\"name\":\"wave\",\"format_type\":1}]}") else { assert false; return }
+    let .Some(msg) = Message.parse(msg_v) else { assert false; return }
+    assert msg.mention_channels.contains("4") && msg.activity.contains("type") && msg.application.contains("5")
+    assert msg.interaction_metadata.contains("6") && msg.role_subscription_data.contains("7") && msg.resolved.contains("users")
+    assert msg.actor is .Some(_) && msg.stickers.len() == 1u64 && msg.stickers[0].id == "9"
+    if msg.actor is .Some(a) { assert a.id == "8" && a.username == "actor" }
+}
+
+test "m2v16 shared typed helpers multipart errors and destructive no retry" {
+    let cfg = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
+        http.ClientStubCtrl.on_get("/api/v10/users/@me", 200, m2_user_json("1"))
+        http.ClientStubCtrl.on_patch("/api/v10/channels/2", 200, "{}")
+        http.ClientStubCtrl.on_put("/api/v10/invites/abc/target-users", 400, r#"{"message":"Invalid Form Body","code":50035,"errors":{"target_users_file":{"_errors":[{"code":"BASE_TYPE_INVALID","message":"bad csv"}]}}}"#)
+        http.ClientStubCtrl.on_delete("/api/v10/users/@me/guilds/2", 500, r#"{"message":"server error","code":0}"#)
+        http.ClientStubCtrl.on_delete("/api/v10/channels/2/messages/pins/9", 500, r#"{"message":"server error","code":0}"#)
+        let state = RateLimitState.shared()
+        provide { RateLimits.Shared(state) } {
+            let api = Rest.new("stub")
+            let .Ok(v) = api.checked_json_shared("GET", "/users/@me", "") else { assert false; return }
+            assert json_str(v, "id") == "1"
+            let .Ok(_) = api.checked_reason_shared("PATCH", "/channels/2", "{}", .Some("Shared")) else { assert false; return }
+            let .Err(multipart_err) = api.update_invite_target_users("abc", "user_id\n1\n") else { assert false; return }
+            assert multipart_err.status == 400u16 && multipart_err.code == 50035u64 && multipart_err.has_field_errors()
+            assert multipart_err.field_error("target_users_file") is .Some(_)
+            let .Err(leave_err) = api.leave_guild("2") else { assert false; return }
+            assert leave_err.status == 500u16 && leave_err.is_server_error()
+            let .Err(unpin_err) = api.unpin_message_modern("2", "9", "") else { assert false; return }
+            assert unpin_err.status == 500u16
+            let sent = http.ClientStubCtrl.requests()
+            assert sent[1].headers.get("x-audit-log-reason") == .Some("Shared")
+            assert sent.len() == 5u64
+        }
+    }
+}
