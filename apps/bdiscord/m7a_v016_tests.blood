@@ -30,7 +30,7 @@ test "m7a bearer command permission endpoint requires caller supplied bearer tok
     provide { http.Client.Stub(move cfg), std.sys.Clock.Fixed } {
         let bot_api = Rest.new("bot-token")
         let perms: Vec<ApplicationCommandPermission> = [ApplicationCommandPermission { id: "7", kind: COMMAND_PERMISSION_ROLE, permission: true }]
-        let .Err(e) = bot_api.edit_command_permissions("1", "2", "3", perms.clone()) else { assert false; return }
+        let .Err(e) = bot_api.edit_command_permissions("1", "2", "3", perms) else { assert false; return }
         assert e.kind == "validation" && http.ClientStubCtrl.request_count() == 0u64
 
         http.ClientStubCtrl.on_put("/api/v10/applications/1/guilds/2/commands/3/permissions", 200, r#"{"id":"3","application_id":"1","guild_id":"2","permissions":[{"id":"7","type":1,"permission":true}]}"#)
