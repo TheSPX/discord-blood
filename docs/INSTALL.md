@@ -31,7 +31,7 @@ Paste the printed `Grant` lines into `package.blood` (or `workspace.blood` if th
 blood pkg add github:ayoubboto/discord-blood@v0.16.0-preview --path apps/bdiscord
 ```
 
-`blood pkg add` writes the `Dep` line. Add the `caps` list to that dependency so the library's functions are allowed to use the services they declare. The final `package.blood` should look like this:
+`blood pkg add` writes the `Dep` line. Add the `caps` list to that dependency so the library's functions are allowed to use the services they declare. Blood 0.0.26 also requires a direct `http` dependency when your bot code references `http` directly (as the minimal bot does), and removes the conflicting `bdiscord -> http` grant. The final `package.blood` should look like this:
 
 ```blood
 Package {
@@ -39,6 +39,7 @@ Package {
     version: "0.1.0"
     entry: "mybot.main"
     deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep {
             name: "bdiscord"
             source: .Git { url: "https://github.com/ayoubboto/discord-blood.git", tag: "v0.16.0-preview", path: "apps/bdiscord" }
@@ -46,7 +47,6 @@ Package {
         }
     ]
     grants: [
-        Grant { via: ["bdiscord", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Grant { via: ["bdiscord", "http", "schedule"], caps: [.Clock] }
         Grant { via: ["bdiscord", "http", "tls"], caps: [.Fs] }
         Grant { via: ["bdiscord", "http", "tls.io"], caps: [.Fs, .Net] }
@@ -57,7 +57,7 @@ Package {
 Notes:
 
 - No `ffi: Ffi {}` and no `allow_ffi` are needed in the consumer. The library package has no `entry` and no `ffi`; the CLI entry point lives in the separate `apps/bdiscord-cli` package.
-- The `caps` on the `bdiscord` dependency cover the services the SDK uses. The `grants` cover the official `http` package and its transitive `schedule`, `tls` and `tls.io` packages.
+- The `caps` on the `bdiscord` dependency cover the services the SDK uses. The direct `http` dependency and the remaining `grants` cover the official `http` package and its transitive `schedule`, `tls` and `tls.io` packages when the consumer references `http` directly. If your bot code never references `http` directly, omit the direct `http` dependency and restore the `bdiscord -> http` grant printed by `--dry-run`.
 - The exact `Grant` lines are always the ones printed by `blood pkg add --dry-run` for the selected tag.
 - `http.ClientFetch` remains supported and is used by the minimal example. For lower interaction latency, provide `http.Client.Live` or `http.Client.Reactor` instead; `HttpPoolMetrics.Reactor` can record connection dials/reuses when paired with `http.Client.Reactor`. The 500 ms p95 target is a measurement objective, not a guarantee.
 - On POSIX, private state/journal/log files are tightened to owner-only permissions (`0600`); Windows has no POSIX mode bits and the helpers are no-ops there. See [SECURITY.md](../SECURITY.md) and [API.md](API.md) for application permissions, credential redaction and storage file permissions.

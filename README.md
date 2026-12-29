@@ -85,9 +85,10 @@ blood pkg add github:ayoubboto/discord-blood@v0.16.0-preview --path apps/bdiscor
 blood pkg lock
 ```
 
-The resulting dependency entry looks like this:
+The resulting dependency entries look like this (Blood 0.0.26 requires the direct `http` dependency when your bot references `http` directly, as the quick-start code does):
 
 ```blood
+Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
 Dep {
     name: "bdiscord"
     source: .Git {
