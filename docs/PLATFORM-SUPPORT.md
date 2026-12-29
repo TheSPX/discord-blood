@@ -4,7 +4,7 @@
 
 | Platform | Offline build/test | Live Discord networking | Status |
 | --- | --- | --- | --- |
-| Windows x86-64 | Verified with Blood 0.0.26 (`blood check`, `lint`, 736 tests, 57 benchmarks, CLI/showcase, examples) | M7-B focused live verification executed on 2026-12-29 for the 0.16.0 candidate (defects fixed; corrected-bot live retest not captured); historical `v0.15.0-preview` record remains | Current offline release-candidate platform |
+| Windows x86-64 | Verified with Blood 0.0.26 (`blood check`, `lint`, 736 tests, 57 benchmarks, CLI/showcase, examples) | M7-B focused live verification executed on 2026-12-29 for the 0.16.0 candidate (defects fixed; final focused guided retest executed against `e5cabf5`); historical `v0.15.0-preview` record remains | Current offline release-candidate platform |
 | Linux x86-64 | **Not verified** | **Not verified** | Unsupported claim pending execution |
 | macOS x86-64/arm64 | **Not verified** | **Not verified** | Unsupported claim pending execution |
 | Other architectures | **Not verified** | **Not verified** | Not claimed |

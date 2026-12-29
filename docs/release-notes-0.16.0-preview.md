@@ -1,6 +1,6 @@
 # Discord Blood v0.16.0-preview - M7-A/M7-B release candidate
 
-> **Status:** unpublished local release candidate on `develop/0.16.0`, built with Blood 0.0.26. No release tag, publication, push or v0.17.0 work has been performed. M7-B focused live verification was executed on 2026-12-29; live defects were fixed and re-verified offline, while the final user-driven live retest of the corrected bot was not captured. Windows x86-64 offline verification completed; Linux x86-64 remains pending. Documentation and artifacts remain in release-candidate status until publication is explicitly authorized.
+> **Status:** unpublished local release candidate on `develop/0.16.0`, built with Blood 0.0.26. No release tag, publication, push or v0.17.0 work has been performed. M7-B focused live verification was executed on 2026-12-29; live defects were fixed and re-verified offline, and a final focused guided retest against exact corrected candidate `e5cabf5` verified the runtime panel, public/private echo, cooldown, admin panel, confirmation prompt and panel feedback flows. The supervised retest captured counters/latency for runtime-status, echo and cooldown before the operator skipped the remaining steps; remaining steps were confirmed in the earlier guided attempt without final diagnostics. Windows x86-64 offline verification completed; Linux x86-64 remains pending. Documentation and artifacts remain in release-candidate status until publication is explicitly authorized.
 
 Discord Blood is a Discord SDK and bot CLI written entirely in Blood. The v0.16.0-preview candidate is additive for `v0.15.0-preview` and 0.16.0 M0-M6 applications. Existing public APIs, literals, handlers, `SyncMode` and diagnostics remain source-compatible. Blood 0.0.26 is required.
 
@@ -39,7 +39,7 @@ The private `blood-guild-bot` repository was upgraded on separate branch `featur
 | Independent consumer | **9/9** tests, check ok, lint 0, build/run ok; pinned to corrected candidate tag |
 | Exhaustive `AckStrategy` consumer | Compiles and runs `compat-ok` against both baseline and corrected candidate; enum variants unchanged |
 | Linux x86-64 offline | Not performed: no WSL/Docker/bash/Linux host; GitHub Actions blocked by existing billing restriction |
-| Live Discord verification | M7-B executed: 30-minute stability, announcements, RESUME, REST pool/latency, synthetic warning/audit persistence, restart recovery and cleanup verified. Live defects found/fixed; corrected-bot live retest not captured (0 interaction deliveries). See [LIVE-VERIFICATION-0.16.0.md](LIVE-VERIFICATION-0.16.0.md) |
+| Live Discord verification | M7-B executed: 30-minute stability, announcements, RESUME, REST pool/latency, synthetic warning/audit persistence, restart recovery and cleanup verified. Live defects found/fixed. Final guided retest against `e5cabf5` verified runtime-status, public/private echo, cooldown, admin panel, confirm/cancel and panel feedback responses; supervised counters/latency captured for runtime-status, echo and cooldown (`ack_succeeded=7 ack_failed=0 jobs_completed=7 jobs_failed=0 cooldown_denied=1 duplicates=0 expired=0`). Remaining interactive steps were skipped by the operator in the supervised retest. See [LIVE-VERIFICATION-0.16.0.md](LIVE-VERIFICATION-0.16.0.md) |
 
 ## Release artifacts
 
@@ -57,7 +57,7 @@ Verify checksums from the directory containing `SHA256SUMS`:
 
 ## Known limitations and release blockers
 
-- **Corrected-bot live retest not captured:** the initial live session found real defects (missing derived-command dispatch and public deferred-ephemeral replies); both were fixed and covered by deterministic effectful-runtime/simulator tests, but the focused live retest session received zero interaction deliveries. Live user-driven verification of the corrected bot remains a limitation.
+- **Final guided retest scope:** the supervised retest captured counters/latency for `/runtime-status`, public/private `/sdk-echo` and cooldown; the operator asked to skip `/sdk-admin`, `/sdk-confirm` and `/panel` after those steps. Those remaining steps were confirmed in the earlier guided attempt (responses and public/private visibility) but that attempt's process ended before final diagnostics were captured. Deterministic effectful-runtime/simulator tests cover all steps.
 - **Synthetic warning coverage only:** the operator skipped live `/warn`; warning/audit persistence was verified with isolated synthetic data only. No destructive moderation was performed live.
 - **REST latency sample is small:** n=30 per version; the v0.16 median was 2.9% slower in this run and no improvement or p95 target is claimed.
 - **Linux/macOS unverified:** Linux offline execution unavailable on this host; reproducible procedure in [PLATFORM-SUPPORT.md](PLATFORM-SUPPORT.md).
