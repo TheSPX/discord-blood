@@ -88,10 +88,22 @@ priv fn route_key(method: str,path: str) -> str {
     let pieces = clean.split("/")
     let key = method.clone()
     let position: u64 = 0
+    let webhook_route = false
     for p in pieces.view_of() {
         if p.len() == 0 { continue }
         position += 1
-        if position == 1 && (p == "interactions" || p == "webhooks") { return "${method}/callback" }
+        if position == 1 && p == "interactions" { return "${method}/callback" }
+        if position == 1 && p == "webhooks" {
+            webhook_route = true
+            key.push("/webhooks")
+            continue
+        }
+        if webhook_route {
+            // Discord keys webhook limits by webhook id; never store the token.
+            key.push("/")
+            if valid_id(p) { key.push(p) } else { key.push(":id") }
+            return key
+        }
         if p == "reactions" { key.push("/reactions"); break }
         key.push("/")
         if valid_id(p) && position > 2 { key.push(":id") } else { key.push(p) }
@@ -102,7 +114,7 @@ priv fn route_key(method: str,path: str) -> str {
 priv fn major_key(path: str) -> str {
     let fields = path.split("/")
     if fields.len() < 3 { return "" }
-    if fields[1] != "guilds" && fields[1] != "channels" { return "" }
+    if fields[1] != "guilds" && fields[1] != "channels" && fields[1] != "webhooks" { return "" }
     let id = fields[2].split("?")
     if id.len() == 0 || !valid_id(id[0]) { return "" }
     "${fields[1]}/${id[0]}"

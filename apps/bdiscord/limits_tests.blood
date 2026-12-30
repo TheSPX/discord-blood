@@ -302,6 +302,20 @@ test "429 with a missing scope is treated as a user bucket limit" {
     assert book.buckets[idx].remaining == 0u64
 }
 
+test "webhook rate-limit keys isolate webhook ids and omit tokens" {
+    let book = RateBook { global_limit: 0u64 }
+    book.observe("PATCH", "/webhooks/123/secret-webhook-token/messages/@original", RestReply { status: 429u16, retry_after_ms: 500u64 }, 10u64)
+    assert book.wait_ms("PATCH", "/webhooks/123/secret-webhook-token/messages/@original", 10u64) == 500u64
+    assert book.wait_ms("PATCH", "/webhooks/456/other-webhook-token/messages/@original", 10u64) == 0u64
+    assert book.wait_ms("GET", "/webhooks/123", 10u64) == 0u64
+    let shown: str = ""
+    std.Show.show(book, mut shown)
+    assert !shown.contains("secret-webhook-token") && !shown.contains("other-webhook-token")
+    book.observe("POST", "/webhooks/123/secret-webhook-token", RestReply { status: 200u16, bucket: "hookbkt", remaining: 0i64, reset_after_ms: 400u64 }, 20u64)
+    assert book.wait_ms("POST", "/webhooks/123/secret-webhook-token", 20u64) == 400u64
+    assert book.wait_ms("POST", "/webhooks/456/other-webhook-token", 20u64) == 0u64
+}
+
 test "observe honors shared remaining without marking a global wait" {
     let book = RateBook {}
     book.observe("GET", "/channels/4/messages", RestReply {
