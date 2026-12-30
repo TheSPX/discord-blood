@@ -376,9 +376,10 @@ pub fn RateBook.reserve(mut book: RateBook, method: str, path: str, now: u64, de
     }
 }
 
-/// Complete a granted reservation with a confirmed HTTP reply. Capacity is never refunded here:
-/// the request may already have been sent. Out-of-order replies are reconciled with `min` and the
-/// bucket epoch so a late older reply cannot increase capacity.
+/// Complete a granted reservation with a confirmed HTTP reply. Capacity is never refunded here
+/// except for a shared 429, which Discord does not count against the bot: that path refunds at
+/// most the reserved unit, and only when the reservation epoch still matches. Out-of-order replies
+/// are reconciled with `min` and the bucket epoch so a late older reply cannot increase capacity.
 pub fn RateBook.complete(mut book: RateBook, reservation: RateReservation, reply: RestReply, now: u64) {
     let entry = in_flight_remove(mut book, reservation.id)
     let .Some(flight) = entry else { return }
@@ -417,20 +418,33 @@ pub fn RateBook.complete(mut book: RateBook, reservation: RateReservation, reply
         book.buckets[idx].reset_at_ms = if delay > std.u64.MAX - now { std.u64.MAX } else { now + delay }
         return
     }
-    if shared_limit && reply.remaining >= 0i64 {
-        // Discord keeps `X-RateLimit-Remaining` unchanged on a shared 429; restore that quota.
-        let header_remaining = reply.remaining.to_u64()
-        let header_limit = if reply.limit > 0i64 { reply.limit.to_u64() } else { 0u64 }
-        book.buckets[idx].known = true
-        if header_limit > 0u64 { book.buckets[idx].limit = header_limit }
-        book.buckets[idx].remaining = header_remaining
-        if book.buckets[idx].limit == 0u64 { book.buckets[idx].limit = header_remaining + 1u64 }
-        return
-    }
     if shared_limit {
-        // Headerless shared 429: the request did not count, so refund the reserved unit.
-        if book.buckets[idx].known && reservation.epoch == book.buckets[idx].epoch && book.buckets[idx].remaining < book.buckets[idx].limit {
-            book.buckets[idx].remaining += 1u64
+        // Discord does not count a shared 429 against the bot. Refund at most the unit this
+        // reservation consumed, and only while the charged bucket is still in the same epoch.
+        if bucket_find(book, flight.bucket_key) is .Some(charged) {
+            if book.buckets[charged].known && reservation.epoch == book.buckets[charged].epoch && book.buckets[charged].limit > 0u64 && book.buckets[charged].remaining < book.buckets[charged].limit {
+                book.buckets[charged].remaining += 1u64
+            }
+        }
+        if !book.buckets[idx].known {
+            if reply.remaining >= 0i64 {
+                let header_remaining = reply.remaining.to_u64()
+                let header_limit = if reply.limit > 0i64 { reply.limit.to_u64() } else { 0u64 }
+                book.buckets[idx].known = true
+                book.buckets[idx].limit = if header_limit > 0u64 { header_limit } else { header_remaining + 1u64 }
+                book.buckets[idx].remaining = if book.buckets[idx].limit > 0u64 && header_remaining > book.buckets[idx].limit { book.buckets[idx].limit } else { header_remaining }
+            }
+            return
+        }
+        if reservation.epoch == book.buckets[idx].epoch {
+            if reply.limit > 0i64 { book.buckets[idx].limit = reply.limit.to_u64() }
+            if reply.remaining >= 0i64 {
+                let header_remaining = reply.remaining.to_u64()
+                if header_remaining < book.buckets[idx].remaining { book.buckets[idx].remaining = header_remaining }
+            }
+            if book.buckets[idx].limit > 0u64 && book.buckets[idx].remaining > book.buckets[idx].limit {
+                book.buckets[idx].remaining = book.buckets[idx].limit
+            }
         }
         return
     }
