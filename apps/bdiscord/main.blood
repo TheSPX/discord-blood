@@ -739,7 +739,7 @@ pub fn exec_words(words: Vec<str>) -> u8 needs {
         },
         Cmd.RoleCreate { guild, name, color } => {
             let c: u64 = match color {
-                Option.Some(h) => match parse_hex_color(h) {
+                Option.Some(h) => match try_parse_hex_color(h) {
                     .Some(v) => v,
                     .None => {
                         std.sys.Stdio.eprintln("invalid color (expected RRGGBB or #RRGGBB)")
