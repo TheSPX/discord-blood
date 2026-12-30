@@ -209,3 +209,111 @@ test "expired direct-route cooldowns stop blocking mappings and active ones are 
     assert keep.deadlines.get("bucket/a", 1_000) is .Some("9000")
     assert keep.deadlines.get("bucket/b", 1_000) is .Some("3000")
 }
+
+test "shared 429 waits Retry-After and keeps remaining quota usable" {
+    // Discord's documented resource-limit example: Remaining stays 9, Retry-After is 1337s.
+    let book = RateBook { global_limit: 0u64 }
+    let probe = book.reserve("GET", "/channels/1/messages", 0u64, 0u64)
+    assert probe.granted
+    book.complete(probe, RestReply { status: 200u16, bucket: "abcd1234", limit: 10i64, remaining: 10i64, reset_after_ms: 64_570u64 }, 0u64)
+    let hit = book.reserve("GET", "/channels/1/messages", 0u64, 0u64)
+    assert hit.granted
+    book.complete(hit, RestReply {
+        status: 429u16,
+        body: r#"{"message":"The resource is being rate limited.","retry_after":1336.57,"global":false}"#,
+        bucket: "abcd1234",
+        limit: 10i64,
+        remaining: 9i64,
+        reset_after_ms: 64_570u64,
+        retry_after_ms: 1_337_000u64,
+        scope: "shared",
+    }, 0u64)
+    assert !book.global_waiting(0u64)
+    assert book.wait_ms("GET", "/channels/1/messages", 0u64) == 1_337_000u64
+    let .Some(idx) = bucket_find(book, "channels/1#abcd1234") else { assert false; return }
+    assert book.buckets[idx].remaining == 9u64
+    let blocked = book.reserve("GET", "/channels/1/messages", 1_000u64, 0u64)
+    assert !blocked.granted && blocked.wait_ms > 0u64
+    let ready = book.reserve("GET", "/channels/1/messages", 1_337_000u64, 0u64)
+    assert ready.granted
+    book.complete(ready, RestReply { status: 200u16, bucket: "abcd1234", limit: 10i64, remaining: 8i64, reset_after_ms: 64_570u64 }, 1_337_000u64)
+    let .Some(after) = bucket_find(book, "channels/1#abcd1234") else { assert false; return }
+    assert book.buckets[after].remaining == 8u64
+}
+
+test "user 429 exhausts the bot bucket until Retry-After" {
+    let book = RateBook { global_limit: 0u64 }
+    let probe = book.reserve("GET", "/channels/2/messages", 0u64, 0u64)
+    assert probe.granted
+    book.complete(probe, RestReply { status: 200u16, bucket: "userbkt", limit: 10i64, remaining: 9i64, reset_after_ms: 64_570u64 }, 0u64)
+    let hit = book.reserve("GET", "/channels/2/messages", 0u64, 0u64)
+    assert hit.granted
+    book.complete(hit, RestReply {
+        status: 429u16,
+        body: r#"{"message":"You are being rate limited.","retry_after":64.57,"global":false}"#,
+        bucket: "userbkt",
+        limit: 10i64,
+        remaining: 0i64,
+        reset_after_ms: 64_570u64,
+        retry_after_ms: 65_000u64,
+        scope: "user",
+    }, 0u64)
+    assert !book.global_waiting(0u64)
+    assert book.wait_ms("GET", "/channels/2/messages", 0u64) == 65_000u64
+    let .Some(idx) = bucket_find(book, "channels/2#userbkt") else { assert false; return }
+    assert book.buckets[idx].remaining == 0u64
+    let blocked = book.reserve("GET", "/channels/2/messages", 1_000u64, 0u64)
+    assert !blocked.granted
+}
+
+test "global 429 sets the global deadline from scope even without X-RateLimit-Global" {
+    let book = RateBook { global_limit: 0u64 }
+    book.observe("GET", "/users/@me", RestReply {
+        status: 429u16,
+        body: r#"{"message":"You are being rate limited.","retry_after":64.57,"global":true}"#,
+        retry_after_ms: 65_000u64,
+        scope: "global",
+    }, 0u64)
+    assert book.global_waiting(0u64)
+    assert book.wait_ms("GET", "/channels/9/messages", 0u64) == 65_000u64
+    assert book.wait_ms("GET", "/users/@me", 65_000u64) == 0u64
+    let reserved = book.reserve("GET", "/channels/9/messages", 0u64, 0u64)
+    assert !reserved.granted && reserved.global
+}
+
+test "429 with a missing scope is treated as a user bucket limit" {
+    let book = RateBook { global_limit: 0u64 }
+    let probe = book.reserve("GET", "/channels/3/messages", 0u64, 0u64)
+    assert probe.granted
+    book.complete(probe, RestReply { status: 200u16, bucket: "noscope", limit: 5i64, remaining: 4i64, reset_after_ms: 1_000u64 }, 0u64)
+    let hit = book.reserve("GET", "/channels/3/messages", 0u64, 0u64)
+    assert hit.granted
+    book.complete(hit, RestReply {
+        status: 429u16,
+        body: r#"{"retry_after":2}"#,
+        bucket: "noscope",
+        limit: 5i64,
+        remaining: 0i64,
+        retry_after_ms: 2_000u64,
+    }, 0u64)
+    assert !book.global_waiting(0u64)
+    assert book.wait_ms("GET", "/channels/3/messages", 0u64) == 2_000u64
+    let .Some(idx) = bucket_find(book, "channels/3#noscope") else { assert false; return }
+    assert book.buckets[idx].remaining == 0u64
+}
+
+test "observe honors shared remaining without marking a global wait" {
+    let book = RateBook {}
+    book.observe("GET", "/channels/4/messages", RestReply {
+        status: 429u16,
+        bucket: "abcd1234",
+        limit: 10i64,
+        remaining: 9i64,
+        reset_after_ms: 64_570u64,
+        retry_after_ms: 1_337_000u64,
+        scope: "shared",
+    }, 0u64)
+    assert !book.global_waiting(0u64)
+    assert book.wait_ms("GET", "/channels/4/messages", 0u64) == 1_337_000u64
+    assert book.wait_ms("GET", "/channels/5/messages", 0u64) == 0u64
+}
